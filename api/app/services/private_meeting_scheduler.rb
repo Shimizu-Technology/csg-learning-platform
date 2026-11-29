@@ -32,7 +32,7 @@ class PrivateMeetingScheduler
   def self.book!(student:, slot:)
     config = slot.private_meeting_config
     enrollment = student.enrollments.active.find_by(cohort_id: config.cohort_id)
-    raise InvalidRequest, "Private meetings are not available for this class" unless config.enabled? && enrollment
+    raise InvalidRequest, "Private meetings are not available for this class" unless eligible?(enrollment)
 
     booking = nil
     config.instructor.with_lock do
@@ -135,7 +135,7 @@ class PrivateMeetingScheduler
 
   def self.require_manager_or_student!(booking, actor)
     if actor.id == booking.student_id
-      raise InvalidRequest, "Private meetings require an active enrollment" unless booking.enrollment.active?
+      raise InvalidRequest, "Private meetings are not available for this class" unless eligible?(booking.enrollment)
       return
     end
     return if actor.admin? || actor.id == booking.instructor_id

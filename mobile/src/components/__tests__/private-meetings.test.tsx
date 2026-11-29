@@ -133,3 +133,10 @@ it('uses singular hour wording when the reschedule cutoff is 1 hour', async () =
   expect(screen.getByText(/Changes close 1 hour before your meeting\./)).toBeTruthy();
   expect(screen.queryByText(/1 hours/)).toBeNull();
 });
+
+it('hides dead Message your instructor actions and shows plain guidance when no contact is messageable', async () => {
+  const screen = show({ ...cohort, message_instructor_id: null, message_instructor_name: null, slots: [] });
+  await settle();
+  expect(screen.queryByText('Message your instructor')).toBeNull();
+  expect(screen.getByText(/for scheduling help\./)).toBeTruthy();
+});

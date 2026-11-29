@@ -201,4 +201,35 @@ describe('learner meetings week order', () => {
     expect(container.textContent).not.toContain('1 hours')
   })
 
+  it('targets message_instructor_id when different from host, and shows plain guidance when no contact is messageable', async () => {
+    const response = await state.getPrivateMeetings()
+    state.createDirectConversation.mockClear()
+    state.createDirectConversation.mockResolvedValue({ data: { direct_conversation: { id: 88 } } })
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{ ...response.data.cohorts[0], instructor_id: 3, instructor_name: 'Meeting Host', message_instructor_id: 44, message_instructor_name: 'Support Coach', slots: [], bookings: [] }],
+      },
+      error: null,
+    })
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    const helpBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Message your instructor')!
+    await act(async () => helpBtn.click())
+    expect(state.createDirectConversation).toHaveBeenCalledWith({ cohort_id: 2, user_ids: [44] })
+
+    // When neither host nor support instructor is messageable, render plain guidance with no Message button.
+    state.createDirectConversation.mockClear()
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{ ...response.data.cohorts[0], instructor_id: 3, instructor_name: 'Meeting Host', message_instructor_id: null, message_instructor_name: null, slots: [], bookings: [] }],
+      },
+      error: null,
+    })
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    expect(Array.from(container.querySelectorAll('button')).filter((b) => b.textContent?.includes('Message your instructor'))).toHaveLength(0)
+    expect(container.textContent).toContain('for scheduling help.')
+    expect(container.textContent).not.toContain('Message your instructor')
+  })
+
 })

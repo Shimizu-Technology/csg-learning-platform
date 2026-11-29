@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { shellNavigation, moreIcon, adminIcon } from './shellNavigation'
 import type { AccessibleCohort } from '../types/api'
-const cohort = (live: boolean, features = {}) => ({ id: 1, workspace_id: 2, available_features: { recordings: true, resources: true }, features, capabilities: { can_submit: false, read_only: false, support_mode: "guided_help", support_expires_at: null, access_expires_at: null, support_instructor_id: null, live_support: live, features } }) as AccessibleCohort
+const cohort = (live: boolean, features = {}, privateMeetingsEnabled: boolean | undefined = live) => ({ id: 1, workspace_id: 2, available_features: { recordings: true, resources: true }, private_meetings_enabled: privateMeetingsEnabled, features, capabilities: { can_submit: false, read_only: false, support_mode: "guided_help", support_expires_at: null, access_expires_at: null, support_instructor_id: null, live_support: live, features } }) as AccessibleCohort
 const labels = (nav: ReturnType<typeof shellNavigation>) => [...nav.primary, ...nav.more, ...nav.admin].map(item => item.label)
 it.each([true, false])('seven global staff destinations, admin=%s, unique icons', admin => {
   const nav = shellNavigation({ staff: true, admin, cohort: cohort(true) })
@@ -48,8 +48,8 @@ it('staff retain all management links with school and cohort all off', () => {
   const features = { announcements: false, private_meetings: false, recordings: false, help_requests: false, interventions: false }
   expect(labels(shellNavigation({ staff: true, admin: true, cohort: cohort(true, features), schoolFeatures: features }))).toEqual(labels(shellNavigation({ staff: true, admin: true, cohort: null })))
 })
-it.each([true, false])('learner defaults survive loading or unavailable access lists: %s', loading => {
-  expect(labels(shellNavigation({ staff: false, admin: false, cohort: null, loading }))).toEqual(['Today', 'Learn', 'Messages', 'My meetings', 'Recordings', 'Resources', 'Updates'])
+it.each([true, false])('learner defaults survive loading or unavailable access lists without advertising meetings: %s', loading => {
+  expect(labels(shellNavigation({ staff: false, admin: false, cohort: null, loading }))).toEqual(['Today', 'Learn', 'Messages', 'Recordings', 'Resources', 'Updates'])
 })
 it('meetings link targets an enabled course even when the selected course has meetings off', () => {
   const available = { ...cohort(true), id: 9 }
@@ -91,4 +91,9 @@ it('shows My meetings for configured self-paced cohorts and hides it when unconf
   // When the selected cohort does not offer meetings, fall back to an eligible cohort.
   const fallbackNav = shellNavigation({ staff: false, admin: false, cohort: liveUnconfigured, cohorts: [liveUnconfigured, selfPacedWithMeetings] })
   expect(fallbackNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=7')
+
+  // An older payload missing private_meetings_enabled never advertises My meetings, even with live_support true.
+  const olderPayload = { ...cohort(true, { private_meetings: true }) }
+  delete olderPayload.private_meetings_enabled
+  expect(labels(shellNavigation({ staff: false, admin: false, cohort: olderPayload, cohorts: [olderPayload] }))).not.toContain('My meetings')
 })

@@ -1257,6 +1257,8 @@ export interface PrivateMeetingCohort {
   end_date: string | null;
   instructor_id?: number;
   instructor_name: string;
+  message_instructor_id?: number | null;
+  message_instructor_name?: string | null;
   weeks: number;
   reschedule_cutoff_hours: number;
   max_student_changes: number;

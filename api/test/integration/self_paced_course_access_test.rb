@@ -364,14 +364,39 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  test "self-paced students can see, book, reschedule, and cancel configured eligible meetings" do
+  test "admins can configure and instructors can publish self-paced meetings for learners to book, reschedule, and cancel" do
+    admin = user("meeting_admin", :admin)
+    unassigned = user("meeting_unassigned", :instructor)
     enrollment = Enrollment.create!(user: @student, cohort: @cohort, access_expires_at: 12.months.from_now)
-    config = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @instructor, duration_minutes: 45, timezone: "America/Chicago", weeks: 4)
+    @cohort.update!(start_date: Date.current, end_date: Date.current + 28.days)
+
+    as_user(admin) do
+      post "/api/v1/staff/private_meeting_configs", params: { cohort_id: @cohort.id, instructor_id: unassigned.id }, headers: auth_headers, as: :json
+    end
+    assert_response :forbidden
+
+    as_user(admin) do
+      post "/api/v1/staff/private_meeting_configs", params: { cohort_id: @cohort.id, instructor_id: @instructor.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+
+    config = @cohort.reload.private_meeting_config
+    config.update!(duration_minutes: 45, timezone: "America/Chicago", weeks: 4)
     # Mid-day cohort local time, so slots stay cleanly within their course week.
     first_start = 2.days.from_now.in_time_zone(config.timezone).change(hour: 10)
     second_start = first_start + 2.hours
-    first_slot = config.private_meeting_slots.create!(instructor: @instructor, starts_at: first_start, ends_at: first_start + 45.minutes)
-    second_slot = config.private_meeting_slots.create!(instructor: @instructor, starts_at: second_start, ends_at: second_start + 45.minutes)
+
+    as_user(@instructor) do
+      post "/api/v1/staff/private_meeting_slots", params: { cohort_id: @cohort.id, starts_at: first_start.iso8601 }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    first_slot_id = response.parsed_body.dig("slots", 0, "id")
+
+    as_user(@instructor) do
+      post "/api/v1/staff/private_meeting_slots", params: { cohort_id: @cohort.id, starts_at: second_start.iso8601 }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    second_slot_id = response.parsed_body.dig("slots", 0, "id")
 
     as_user(@student) { get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers }
     assert_response :success
@@ -388,21 +413,61 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_equal @cohort.id, meeting_cohort.fetch("id")
     assert_equal 45, meeting_cohort.fetch("duration_minutes")
     assert_equal "America/Chicago", meeting_cohort.fetch("timezone")
-    assert_equal [ first_slot.id, second_slot.id ], meeting_cohort.fetch("slots").map { |s| s.fetch("id") }
+    assert_equal @instructor.id, meeting_cohort.fetch("message_instructor_id")
+    assert_equal [ first_slot_id, second_slot_id ], meeting_cohort.fetch("slots").map { |s| s.fetch("id") }
 
-    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: first_slot.id }, headers: auth_headers, as: :json }
+    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: first_slot_id }, headers: auth_headers, as: :json }
     assert_response :created
     booking_id = response.parsed_body.dig("booking", "id")
     assert_equal 1, enrollment.private_meeting_bookings.confirmed.count
 
-    as_user(@student) { patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second_slot.id }, headers: auth_headers, as: :json }
+    as_user(@student) { patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second_slot_id }, headers: auth_headers, as: :json }
     assert_response :success
-    assert_equal second_slot.id, PrivateMeetingBooking.find(booking_id).private_meeting_slot_id
+    assert_equal second_slot_id, PrivateMeetingBooking.find(booking_id).private_meeting_slot_id
 
     as_user(@student) { delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers }
     assert_response :success
     assert PrivateMeetingBooking.find(booking_id).canceled?
     assert_equal 0, enrollment.private_meeting_bookings.confirmed.count
+  end
+
+  test "self-paced meeting scheduling help targets an actually messageable contact or nil" do
+    admin = user("contact_admin", :admin)
+    host = user("meeting_host", :instructor)
+    @cohort.cohort_instructor_assignments.create!(user: host)
+    enrollment = Enrollment.create!(user: @student, cohort: @cohort, access_expires_at: 12.months.from_now)
+    enrollment.record_first_course_open!
+    @student.update!(community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+
+    as_user(admin) do
+      post "/api/v1/staff/private_meeting_configs", params: { cohort_id: @cohort.id, instructor_id: host.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+
+    # Self-paced DM directory only permits @cohort.support_instructor (@instructor), not host.
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_response :success
+    cohort_json = response.parsed_body.fetch("cohorts").sole
+    assert_equal host.id, cohort_json.fetch("instructor_id")
+    assert_equal @instructor.id, cohort_json.fetch("message_instructor_id")
+    assert_equal @instructor.full_name, cohort_json.fetch("message_instructor_name")
+
+    as_user(@student) do
+      post "/api/v1/direct_conversations", params: { cohort_id: @cohort.id, user_ids: [ cohort_json.fetch("message_instructor_id") ] }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    convo_id = response.parsed_body.dig("direct_conversation", "id")
+    as_user(@student) do
+      post "/api/v1/direct_conversations/#{convo_id}/messages", params: { body: "Can we arrange a meeting time?" }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+
+    # Once instructor support expires, no contact is messageable (returns nil instead of a dead target).
+    enrollment.update!(support_expires_at: 1.minute.ago)
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_response :success
+    assert_nil response.parsed_body.dig("cohorts", 0, "message_instructor_id")
+    assert_nil response.parsed_body.dig("cohorts", 0, "message_instructor_name")
   end
 
   test "self-paced meetings stay hidden and blocked when disabled, paused, expired, or from another cohort" do

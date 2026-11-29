@@ -5,8 +5,9 @@ import { useRef, useState, type PropsWithChildren } from 'react';
 import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { CalendarCheck } from 'lucide-react-native';
 import { fonts } from '@/constants/csg-theme';
+import { brand } from '@/lib/brand';
 import { formatCourseTimeRange } from '@/lib/course-time';
-import { availableSlotsForWeek, beforeChangeCutoff, cancelConsequence, canReschedule, currentBookingForWeek, isWeekBookingClosed, meetingJoinUrl, meetingRebookWarning, meetingDurationMinutes, partitionMeetingWeeks, type PrivateMeetingBooking, type PrivateMeetingCohort, type PrivateMeetingSlot } from '@/lib/private-meetings';
+import { availableSlotsForWeek, beforeChangeCutoff, cancelConsequence, canReschedule, currentBookingForWeek, isWeekBookingClosed, meetingJoinUrl, meetingMessageContactId, meetingRebookWarning, meetingDurationMinutes, partitionMeetingWeeks, type PrivateMeetingBooking, type PrivateMeetingCohort, type PrivateMeetingSlot } from '@/lib/private-meetings';
 
 export type MeetingAction = { kind: 'book' | 'reschedule' | 'cancel'; cohort: PrivateMeetingCohort; week: number; slot?: PrivateMeetingSlot; booking?: PrivateMeetingBooking };
 
@@ -23,6 +24,8 @@ export function MeetingCohort({ cohort, targetBookingId, targetWeek, onTargetLay
   const [showPast, setShowPast] = useState(Boolean(focusWeek));
   const [changing, setChanging] = useState<number | null>(null);
   const weeks = partitionMeetingWeeks(cohort.start_date, cohort.weeks, now, cohort.timezone);
+  const canMessage = meetingMessageContactId(cohort) !== null;
+  const helpGuidance = `Contact ${brand.schoolShortName} at ${brand.supportEmail}`;
   return <View style={styles.stack}>
     {targetBookingId && !targetBooking && <Text accessibilityRole="alert" style={styles.warning}>This booking is no longer available in this cohort. Any meetings shown below are your current bookings.</Text>}
     <Text accessibilityRole="header" style={styles.cohortTitle}>{cohort.name}</Text>
@@ -31,7 +34,9 @@ export function MeetingCohort({ cohort, targetBookingId, targetWeek, onTargetLay
     {weeks.current.length === 0 && <Text style={styles.copy}>All meeting weeks for this course are over.</Text>}
     {weeks.current.map(renderWeek)}
     {weeks.past.length > 0 && <><MeetingButton onPress={() => setShowPast(!showPast)} expanded={showPast} testID={`past-weeks-${cohort.id}`}>{showPast ? 'Hide past weeks' : 'Past weeks'} ({weeks.past.length})</MeetingButton>{showPast && weeks.past.map(renderWeek)}</>}
-    <MeetingButton onPress={onMessage} disabled={disabled} label={`Message your instructor for ${cohort.name}`}>Message your instructor</MeetingButton>
+    {canMessage
+      ? <MeetingButton onPress={onMessage} disabled={disabled} label={`Message your instructor for ${cohort.name}`}>Message your instructor</MeetingButton>
+      : <Text style={styles.copy}>Need a different time? {helpGuidance} for scheduling help.</Text>}
   </View>;
 
   function renderWeek(week: number) {
@@ -53,17 +58,17 @@ export function MeetingCohort({ cohort, targetBookingId, targetWeek, onTargetLay
         <Text style={styles.copy}>{meetingDurationMinutes(booking)} minutes with {booking.instructor_name}</Text>
         {join ? <MeetingButton primary disabled={joinDisabled} onPress={() => onJoin(join)} label={`Join Week ${week} meeting on Zoom`}>Join on Zoom</MeetingButton> : !completed && <Text style={styles.info}>{booking.zoom_url ? 'Join opens 15 minutes before your meeting.' : 'Your Zoom link is being prepared. It will appear here before your meeting.'}</Text>}
         {!completed && <>
-          {canReschedule(cohort, booking, now) ? <MeetingButton disabled={disabled} onPress={() => setChanging(isChanging ? null : booking.id)} label={`${isChanging ? 'Keep current time' : 'Reschedule'} Week ${week} meeting`} testID={`reschedule-week-${week}`}>{isChanging ? 'Keep current time' : 'Reschedule'}</MeetingButton> : <Text style={styles.copy}>{beforeChangeCutoff(cohort, booking, now) ? 'You have used your schedule change this week.' : 'Changes for this meeting have closed.'} Message your instructor if you need help.</Text>}
+          {canReschedule(cohort, booking, now) ? <MeetingButton disabled={disabled} onPress={() => setChanging(isChanging ? null : booking.id)} label={`${isChanging ? 'Keep current time' : 'Reschedule'} Week ${week} meeting`} testID={`reschedule-week-${week}`}>{isChanging ? 'Keep current time' : 'Reschedule'}</MeetingButton> : <Text style={styles.copy}>{beforeChangeCutoff(cohort, booking, now) ? 'You have used your schedule change this week.' : 'Changes for this meeting have closed.'} {canMessage ? 'Message your instructor if you need help.' : `${helpGuidance} if you need help.`}</Text>}
           {beforeChangeCutoff(cohort, booking, now) && <MeetingButton danger disabled={disabled} onPress={() => onSelect({ kind: 'cancel', cohort, week, booking })} label={`Cancel Week ${week} meeting`} testID={`cancel-week-${week}`}>Cancel meeting</MeetingButton>}
         </>}
       </View>}
       {(!booking || isChanging) && <View style={styles.stack}>
-        {closed ? <Text style={styles.copy}>Booking for Week {week} has closed — message your instructor.</Text> : !booking && !canBook ? <Text style={styles.warning}>You have used your schedule change for Week {week}. Message your instructor to arrange another time.</Text> : <>
+        {closed ? <Text style={styles.copy}>{canMessage ? `Booking for Week ${week} has closed — message your instructor.` : `Booking for Week ${week} has closed. ${helpGuidance} if you still need a meeting.`}</Text> : !booking && !canBook ? <Text style={styles.warning}>{canMessage ? `You have used your schedule change for Week ${week}. Message your instructor to arrange another time.` : `You have used your schedule change for Week ${week}. ${helpGuidance} to arrange another time.`}</Text> : <>
           <Text style={styles.subheading}>{isChanging ? 'Choose a new time' : 'Available openings'}</Text>
-          {slots.length === 0 ? <Text style={styles.copy}>No openings are available for Week {week} yet. Message your instructor if you need help.</Text> : slots.map((slot, index) => <MeetingButton key={slot.id} disabled={disabled} label={`Choose Week ${week}, ${formatCourseTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone)}`} testID={`meeting-slot-${week}-${index}`} onPress={() => onSelect({ kind: isChanging ? 'reschedule' : 'book', cohort, week, slot, booking })}>{formatCourseTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone)}</MeetingButton>)}
+          {slots.length === 0 ? <Text style={styles.copy}>{canMessage ? `No openings are available for Week ${week} yet. Message your instructor if you need help.` : `No openings are available for Week ${week} yet. ${helpGuidance} if you need help.`}</Text> : slots.map((slot, index) => <MeetingButton key={slot.id} disabled={disabled} label={`Choose Week ${week}, ${formatCourseTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone)}`} testID={`meeting-slot-${week}-${index}`} onPress={() => onSelect({ kind: isChanging ? 'reschedule' : 'book', cohort, week, slot, booking })}>{formatCourseTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone)}</MeetingButton>)}
         </>}
       </View>}
-      {((!booking && (closed || !canBook || slots.length === 0)) || (booking && !completed && !canReschedule(cohort, booking, now))) && <MeetingButton disabled={disabled} onPress={onMessage} label={`Message your instructor about Week ${week}`}>Message your instructor</MeetingButton>}
+      {canMessage && ((!booking && (closed || !canBook || slots.length === 0)) || (booking && !completed && !canReschedule(cohort, booking, now))) && <MeetingButton disabled={disabled} onPress={onMessage} label={`Message your instructor about Week ${week}`}>Message your instructor</MeetingButton>}
     </View>;
   }
 }

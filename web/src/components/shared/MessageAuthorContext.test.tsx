@@ -10,8 +10,8 @@ import type { MessageView as ChannelMessage } from '../../types/api'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const features = vi.hoisted(() => ({ private_meetings: false }))
-const support = vi.hoisted(() => ({ delivery: 'program', mode: 'course_question', help: true, instructorId: 7 as number | null }))
-vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ selectedCohort: { id: 1, features, course_delivery: support.delivery, capabilities: { support_mode: support.mode, support_instructor_id: support.instructorId, features: { ...features, help_requests: support.help } } } }) }))
+const support = vi.hoisted(() => ({ delivery: 'program', mode: 'course_question', help: true, instructorId: 7 as number | null, privateMeetingsEnabled: false as boolean | undefined }))
+vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ selectedCohort: { id: 1, features, course_delivery: support.delivery, private_meetings_enabled: support.privateMeetingsEnabled, capabilities: { support_mode: support.mode, support_instructor_id: support.instructorId, features: { ...features, help_requests: support.help } } } }) }))
 const getUser = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/api', () => ({ api: { getUser, getAvailableDirectUsersForCohort: vi.fn().mockResolvedValue({ data: { users: [{ id: 7 }] } }) } }))
 vi.mock('../admin/StudentContextDrawer', () => ({ StudentContextDrawer: ({ cohortId, studentId, onClose }: { cohortId: number; studentId: number; onClose: () => void }) => <div role="dialog">Student {studentId}, cohort {cohortId}<button onClick={onClose}>Close context</button></div> }))
@@ -52,19 +52,31 @@ it('offers retry on an unavailable lookup, and an honest empty state', async () 
 })
 
 // An Off or unresolved experience keeps the old name-and-role-only popover.
-it('adds actions only On and respects the resolved private-meetings switch', async () => {
+it('adds actions only On and requires private_meetings_enabled for Book a meeting', async () => {
   const instructor = { ...author, role: 'instructor' as const }
   const tree = (v2: boolean) => <MemoryRouter><StudentExperienceProvider v2={v2}><MessageAuthorContext author={instructor} staff={false} cohortId={1} onClose={() => {}} /></StudentExperienceProvider></MemoryRouter>
   features.private_meetings = false
+  support.privateMeetingsEnabled = false
   await act(async () => root.render(tree(false)))
   expect(document.body.textContent).not.toContain('Message Maya Santos')
   await act(async () => root.render(tree(true)))
   expect(document.body.textContent).toContain('Message Maya Santos')
   expect(document.body.textContent).not.toContain('Book a meeting')
+
+  // Feature switch true alone (without private_meetings_enabled: true) hides Book a meeting (including older payloads).
   features.private_meetings = true
+  support.privateMeetingsEnabled = undefined
+  await act(async () => root.render(tree(true)))
+  expect(document.body.textContent).not.toContain('Book a meeting')
+  support.privateMeetingsEnabled = false
+  await act(async () => root.render(tree(true)))
+  expect(document.body.textContent).not.toContain('Book a meeting')
+
+  support.privateMeetingsEnabled = true
   await act(async () => root.render(tree(true)))
   expect(document.querySelector('a[href="/meetings?cohort_id=1&instructor_id=7"]')).not.toBeNull()
   features.private_meetings = false
+  support.privateMeetingsEnabled = false
 })
 
 it('hides Message and Book a meeting for blocked people in the author popover', async () => {

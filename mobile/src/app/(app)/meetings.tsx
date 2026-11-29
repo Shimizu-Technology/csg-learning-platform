@@ -14,7 +14,7 @@ import { openAuthenticatedWebPage } from '@/lib/external-links';
 import { focusScrollTarget } from '@/lib/focus-scroll-target';
 import { useCohort } from '@/providers/cohort-provider';
 import { ApiError } from '@/lib/api';
-import { availableSlotsForWeek, beforeChangeCutoff, canReschedule, currentBookingForWeek, isWeekBookingClosed, type PrivateMeetingCohort, type PrivateMeetingsResponse } from '@/lib/private-meetings';
+import { availableSlotsForWeek, beforeChangeCutoff, canReschedule, currentBookingForWeek, isWeekBookingClosed, meetingMessageContactId, type PrivateMeetingCohort, type PrivateMeetingsResponse } from '@/lib/private-meetings';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -100,12 +100,13 @@ export default function MeetingsScreen() {
   }
 
   async function messageInstructor(cohort: PrivateMeetingCohort) {
-    if (disabled || lock.current) return;
+    const contactId = meetingMessageContactId(cohort);
+    if (!contactId || disabled || lock.current) return;
     lock.current = true;
     setBusy(true);
     setWriteError(null);
     try {
-      const response = await api.createCohortDm(cohort.id, [cohort.instructor_id]);
+      const response = await api.createCohortDm(cohort.id, [contactId]);
       router.push(`/conversation/dm/${response.direct_conversation.id}` as Href);
     } catch { setWriteError('Could not open your instructor conversation. Reconnect and try again.'); }
     finally { lock.current = false; setBusy(false); }

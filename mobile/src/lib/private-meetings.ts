@@ -11,9 +11,15 @@ export interface PrivateMeetingBooking {
 export interface PrivateMeetingCohort {
   timezone?: string;
   id: number; name: string; start_date: string; end_date: string | null;
-  instructor_id: number; instructor_name: string; weeks: number; duration_minutes?: number;
+  instructor_id: number; instructor_name: string;
+  message_instructor_id?: number | null; message_instructor_name?: string | null;
+  weeks: number; duration_minutes?: number;
   reschedule_cutoff_hours: number; max_student_changes: number; bookable_week_numbers: number[];
   slots: PrivateMeetingSlot[]; bookings: PrivateMeetingBooking[];
+}
+
+export function meetingMessageContactId(cohort: PrivateMeetingCohort): number | null {
+  return cohort.message_instructor_id === undefined ? cohort.instructor_id : cohort.message_instructor_id;
 }
 export interface PrivateMeetingsResponse { cohorts: PrivateMeetingCohort[] }
 const DAY = 86_400_000;

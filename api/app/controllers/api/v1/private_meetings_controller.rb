@@ -8,12 +8,14 @@ module Api
       before_action :require_student!
 
       def index
-        enrollments = current_user.enrollments.active.includes(cohort: { private_meeting_config: :instructor })
+        enrollments = current_user.enrollments.active.includes(cohort: [ :workspace, :support_instructor, { private_meeting_config: :instructor } ])
         confirmed_bookings = current_user.student_private_meeting_bookings.confirmed.select(:starts_at, :ends_at).to_a
+        school = FeatureSwitches.school
         cohorts = enrollments.filter_map do |enrollment|
           cohort = enrollment.cohort
-          next unless PrivateMeetingScheduler.eligible?(enrollment)
+          next unless PrivateMeetingScheduler.eligible?(enrollment, features: FeatureSwitches.for(cohort: cohort, school: school))
           config = cohort.private_meeting_config
+          contact = messageable_contact_for(enrollment, config)
 
           slots = config.private_meeting_slots.active.where("starts_at >= ?", Time.current + config.reschedule_cutoff_hours.hours).includes(:instructor).order(:starts_at).to_a
           booked_ids = PrivateMeetingBooking.confirmed.where(private_meeting_slot_id: slots.map(&:id)).pluck(:private_meeting_slot_id)
@@ -28,6 +30,8 @@ module Api
             end_date: cohort.end_date,
             instructor_id: config.instructor_id,
             instructor_name: config.instructor.full_name,
+            message_instructor_id: contact&.id,
+            message_instructor_name: contact&.full_name,
             weeks: config.weeks,
             timezone: config.timezone,
             duration_minutes: config.duration_minutes,
@@ -53,6 +57,8 @@ module Api
 
       def update
         booking = current_user.student_private_meeting_bookings.confirmed.find(params[:id])
+        require_feature!("private_meetings", booking.cohort)
+        return if performed?
         slot = PrivateMeetingSlot.find(params.require(:slot_id))
         require_feature!("private_meetings", slot.private_meeting_config.cohort)
         return if performed?
@@ -62,8 +68,21 @@ module Api
 
       def destroy
         booking = current_user.student_private_meeting_bookings.confirmed.find(params[:id])
+        require_feature!("private_meetings", booking.cohort)
+        return if performed?
         PrivateMeetingScheduler.cancel!(booking: booking, actor: current_user)
         render json: { booking: PrivateMeetingSerializer.booking(booking.reload) }
+      end
+
+      private
+
+      def messageable_contact_for(enrollment, config)
+        cohort = enrollment.cohort
+        return nil if cohort.completed? || cohort.archived? || !enrollment.instructor_support_active?
+
+        candidates = [ config.instructor, cohort.support_instructor ].compact.uniq(&:id)
+        eligible_ids = StaffContact.eligible_ids(enrollment, candidates.map(&:id))
+        candidates.find { |candidate| eligible_ids.include?(candidate.id) }
       end
     end
   end

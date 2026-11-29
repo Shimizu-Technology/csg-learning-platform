@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarDays, ChevronDown, Clock3, ExternalLink, MessageCircle, RefreshCw, Video, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
+import { brand, SUPPORT_EMAIL } from '../../lib/brand'
 import { cancelConsequence, currentBookingForWeek, formatLocalMeetingHint, formatMeetingTime, meetingDurationMinutes, isWeekBookingClosed, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useToast } from '../../contexts/ToastContext'
@@ -17,6 +18,14 @@ import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import type { PrivateMeetingBooking, PrivateMeetingCohort, PrivateMeetingSlot } from '../../types/api'
 import { conversationPath } from '../../lib/routes'
 import { RecordLink } from '../../components/shared/RecordLink'
+
+function messageContactId(cohort: PrivateMeetingCohort): number | null {
+  return cohort.message_instructor_id === undefined ? (cohort.instructor_id ?? null) : cohort.message_instructor_id
+}
+
+function messageContactName(cohort: PrivateMeetingCohort): string {
+  return cohort.message_instructor_name || cohort.instructor_name
+}
 
 export function PrivateMeetings() {
   const toast = useToast()
@@ -32,6 +41,8 @@ export function PrivateMeetings() {
   const destination = useMeetingDestination(loading, cohorts)
 
   const matchingCohorts = cohorts.filter(entry => (!destination.cohortId || entry.id === destination.cohortId) && (!destination.instructorId || entry.instructor_id === destination.instructorId))
+  const messageableCohorts = matchingCohorts.filter(entry => messageContactId(entry) !== null)
+  const hasMessageableContact = messageableCohorts.length > 0
 
   const load = useCallback(async () => {
     setError(null)
@@ -43,25 +54,22 @@ export function PrivateMeetings() {
 
   useEffect(() => { void load() }, [load])
 
-  // Opens (or creates) the private conversation with the course's meeting
-  // instructor instead of dropping the learner on the general inbox.
+  // Opens (or creates) a direct conversation with a contact the learner is
+  // allowed to message (meeting host if permitted, otherwise support instructor).
   async function messageInstructor(target?: PrivateMeetingCohort) {
     if (openingMessages) return
-    const candidates = matchingCohorts.filter(entry => entry.instructor_id)
-    if (!target && candidates.length > 1) { setChoosingInstructor(true); return }
-    const cohort = target ?? candidates[0]
+    if (!target && messageableCohorts.length > 1) { setChoosingInstructor(true); return }
+    const cohort = target ?? messageableCohorts[0]
     setChoosingInstructor(false)
-    if (!cohort?.instructor_id) {
-      navigate('/messages')
-      return
-    }
+    const contactId = cohort ? messageContactId(cohort) : null
+    if (!cohort || !contactId) return
+    const contactName = messageContactName(cohort)
     setOpeningMessages(true)
-    const response = await api.createDirectConversation({ cohort_id: cohort.id, user_ids: [cohort.instructor_id] })
+    const response = await api.createDirectConversation({ cohort_id: cohort.id, user_ids: [contactId] })
     setOpeningMessages(false)
     const conversationId = response.data?.direct_conversation?.id
     if (!conversationId) {
-      toast.error(`We couldn't open your conversation with ${cohort.instructor_name}. Opening your messages instead.`)
-      navigate('/messages')
+      toast.error(`We couldn't open your conversation with ${contactName}. Please try again or contact ${brand.schoolAbbreviation} at ${SUPPORT_EMAIL}.`)
       return
     }
     navigate(conversationPath({ type: 'dm', id: conversationId }))
@@ -131,10 +139,10 @@ export function PrivateMeetings() {
         eyebrow="Time just for you"
         title="My meetings"
         description={hasMatchingCohorts ? `Choose one meeting for each course week. ${headerZoneDescription}` : 'Weekly one-to-one coaching sessions for eligible courses.'}
-        actions={hasMatchingCohorts && <Button variant="secondary" onClick={() => void messageInstructor()} disabled={openingMessages}><MessageCircle className="h-4 w-4" aria-hidden="true" />{openingMessages ? 'Opening…' : 'Message your instructor'}</Button>}
+        actions={hasMatchingCohorts && hasMessageableContact && <Button variant="secondary" onClick={() => void messageInstructor()} disabled={openingMessages}><MessageCircle className="h-4 w-4" aria-hidden="true" />{openingMessages ? 'Opening…' : 'Message your instructor'}</Button>}
       />
 
-      {choosingInstructor && !destination.cohortId && <div role="group" aria-label="Choose your course instructor" className="flex flex-wrap gap-3">{cohorts.filter((cohort) => cohort.instructor_id).map((cohort) => <Button key={cohort.id} variant="secondary" onClick={() => void messageInstructor(cohort)}>{cohort.name} · {cohort.instructor_name}</Button>)}</div>}
+      {choosingInstructor && !destination.cohortId && <div role="group" aria-label="Choose your course instructor" className="flex flex-wrap gap-3">{messageableCohorts.map((cohort) => <Button key={cohort.id} variant="secondary" onClick={() => void messageInstructor(cohort)}>{cohort.name} · {messageContactName(cohort)}</Button>)}</div>}
       {hasMatchingCohorts && destination.bookingId && !cohorts.some((cohort) => cohort.id === destination.cohortId && cohort.bookings.some((booking) => booking.id === destination.bookingId)) && <p role="alert" className="text-ink-secondary">This booking is no longer available in this cohort.</p>}
       {error && <p role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">{error}</p>}
 
@@ -213,6 +221,8 @@ export function PrivateMeetings() {
               const weekClosed = isWeekBookingClosed(cohort.start_date, week, cohort.reschedule_cutoff_hours, Date.now(), cohort.timezone)
               const canceled = Boolean(booking && ['canceled', 'cancelled'].includes(booking.status))
               const meetingOver = booking ? canceled || Date.parse(booking.ends_at) <= Date.now() : false
+              const cohortCanMessage = messageContactId(cohort) !== null
+              const helpFallback = `Contact ${brand.schoolAbbreviation} at ${SUPPORT_EMAIL}`
               return (
                 <article key={week} id={`meeting-${cohort.id}-${week}`} tabIndex={-1} data-booked={booking ? 'true' : undefined} className={`min-w-0 rounded-2xl border p-5 ${destination.cohortId === cohort.id && destination.week === week ? 'ring-2 ring-action-primary' : ''} ${booking ? 'border-line bg-surface-raised shadow-raised' : 'border-line bg-surface-raised'}`}>
                   {targetBooking && <p className="mb-3 text-sm font-semibold text-ink-secondary">Booking {targetBooking.id} · {targetBooking.status === 'canceled' ? 'Canceled' : 'From your update'} · {formatMeetingTime(targetBooking.starts_at, cohort.timezone)}</p>}
@@ -244,7 +254,19 @@ export function PrivateMeetings() {
                   {(!booking || changing) && (
                     <div className="mt-5">
                       <p className="mb-3 text-sm font-semibold text-ink-secondary tabular-nums">{changing ? 'Choose a new time' : weekClosed ? 'Scheduling help' : canBook ? (available.length > 0 ? `${available.length} ${available.length === 1 ? 'time' : 'times'} available` : 'Available times') : 'Scheduling help'}</p>
-                      {weekClosed && !changing ? <p className="text-sm leading-relaxed text-ink-secondary">Booking for Week {week} has closed. <TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> if you still need a meeting.</p> : !booking && !canBook ? <p className="text-sm leading-relaxed text-ink-secondary">You have used your schedule change for Week {week}. <TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> to arrange another time.</p> : available.length === 0 ? <p className="text-sm leading-relaxed text-ink-secondary">No times are open for Week {week} yet. <TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> if you need help.</p> : (
+                      {weekClosed && !changing ? (
+                        <p className="text-sm leading-relaxed text-ink-secondary">
+                          Booking for Week {week} has closed. {cohortCanMessage ? <><TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> if you still need a meeting.</> : `${helpFallback} if you still need a meeting.`}
+                        </p>
+                      ) : !booking && !canBook ? (
+                        <p className="text-sm leading-relaxed text-ink-secondary">
+                          You have used your schedule change for Week {week}. {cohortCanMessage ? <><TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> to arrange another time.</> : `${helpFallback} to arrange another time.`}
+                        </p>
+                      ) : available.length === 0 ? (
+                        <p className="text-sm leading-relaxed text-ink-secondary">
+                          No times are open for Week {week} yet. {cohortCanMessage ? <><TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> if you need help.</> : `${helpFallback} if you need help.`}
+                        </p>
+                      ) : (
                         <div data-testid="meeting-slot-list" className="space-y-2 lg:max-h-80 lg:overflow-y-auto lg:pr-1">
                           {available.map((slot) => {
                             const localHint = formatLocalMeetingHint(slot.starts_at, cohort.timezone)
@@ -285,7 +307,11 @@ export function PrivateMeetings() {
           <p className="text-sm leading-relaxed text-ink-secondary">Changes close {cohort.reschedule_cutoff_hours} {cohort.reschedule_cutoff_hours === 1 ? 'hour' : 'hours'} before a meeting. You can reschedule or cancel and rebook up to {cohort.max_student_changes} {cohort.max_student_changes === 1 ? 'time' : 'times'}. You can still cancel after using a change, but ask your instructor to arrange another time.</p>
         </section>
       ))}
-      {hasMatchingCohorts && <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? <TextButton onClick={() => void messageInstructor()} disabled={openingMessages}>Message your instructor</TextButton>.</p>}
+      {hasMatchingCohorts && (
+        hasMessageableContact
+          ? <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? <TextButton onClick={() => void messageInstructor()} disabled={openingMessages}>Message your instructor</TextButton>.</p>
+          : <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? Contact {brand.schoolAbbreviation} at {SUPPORT_EMAIL} for scheduling help.</p>
+      )}
     </div>
   )
 }

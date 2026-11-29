@@ -192,3 +192,13 @@ it('shows a single useful empty state for a scoped cohort without meetings and l
   fireEvent.press(withOther.screen.getByText('View meetings for your other courses'));
   expect(mockRouter.replace).toHaveBeenCalledWith('/meetings');
 });
+
+it('messages message_instructor_id when self-paced host differs from the permitted support instructor', async () => {
+  mockCohorts = [{ ...cohort, instructor_id: 7, instructor_name: 'Meeting Host', message_instructor_id: 42, message_instructor_name: 'Support Coach', slots: [] }];
+  mockApi.createCohortDm.mockResolvedValue({ direct_conversation: { id: 77 } });
+  const { screen } = show();
+  await waitFor(() => expect(screen.getByLabelText('Message your instructor for Python Fundamentals')).toBeEnabled());
+  fireEvent.press(screen.getByLabelText('Message your instructor for Python Fundamentals'));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/conversation/dm/77'));
+  expect(mockApi.createCohortDm).toHaveBeenCalledWith(2, [42]);
+});

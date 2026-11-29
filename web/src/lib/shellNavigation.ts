@@ -8,10 +8,7 @@ interface Options { staff: boolean; admin: boolean; cohort: AccessibleCohort | n
 
 function cohortOffersMeetings(item: AccessibleCohort): boolean {
   const itemFeatures = item.capabilities?.features || item.features
-  if (itemFeatures?.private_meetings === false) return false
-  if (typeof item.private_meetings_enabled === 'boolean') return item.private_meetings_enabled
-  // Older servers omit private_meetings_enabled; preserve legacy live-support gating.
-  return item.capabilities?.live_support === true
+  return itemFeatures?.private_meetings !== false && item.private_meetings_enabled === true
 }
 
 /** Staff management is always reachable; learner features follow enrollment capabilities. */
@@ -58,7 +55,7 @@ export function shellNavigation({ staff, admin, cohort, cohorts, schoolFeatures,
     more: [
       // The redesign folds cohort home into Learn (C-2), so the item goes with it. Only an explicit on does.
       ...(live && cohort && features?.student_experience_v2 !== true ? [{ to: learnerCohortPath(cohort.id), icon: Layers3, label: 'My cohort' }] : []),
-      ...(meetingCohort || (!cohort && enabled('private_meetings')) ? [{ to: meetingCohort ? `/meetings?cohort_id=${meetingCohort.id}` : '/meetings', icon: CalendarDays, label: 'My meetings' }] : []),
+      ...(meetingCohort ? [{ to: `/meetings?cohort_id=${meetingCohort.id}`, icon: CalendarDays, label: 'My meetings' }] : []),
       ...((redesigned || live) && enabled('recordings') && available('recordings') && !alumniOnly ? [{ to: '/recordings', icon: PlayCircle, label: 'Recordings' }] : []),
       ...(available('resources') ? [{ to: '/resources', icon: Link2, label: 'Resources' }] : []),
       ...(enabled('announcements') ? [{ to: cohort ? `/announcements?cohort_id=${cohort.id}` : '/announcements', icon: Bell, label: 'Updates' }] : []),

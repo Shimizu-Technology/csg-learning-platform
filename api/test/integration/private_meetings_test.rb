@@ -40,20 +40,23 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     meeting_cohort("Finished", host: nil, teacher: @other_instructor).update!(status: :completed)
     self_paced = meeting_cohort("On demand", host: nil, teacher: @other_instructor)
     self_paced.update!(course_delivery: "self_paced")
+    configured_self_paced = meeting_cohort("Self-paced coached", host: @instructor, teacher: @other_instructor)
+    configured_self_paced.cohort_instructor_assignments.create!(user: @instructor)
+    configured_self_paced.update!(course_delivery: "self_paced")
     meeting_cohort("Not mine", host: nil, teacher: @instructor)
 
     as_user(@other_instructor) { get "/api/v1/staff/private_meetings", headers: auth_headers }
     assert_response :success
     body = response.parsed_body
     assert_empty body["cohorts"]
-    assert_equal [ [ @cohort.id, @instructor.id ], [ unhosted.id, nil ] ].sort_by(&:first),
+    assert_equal [ [ @cohort.id, @instructor.id ], [ unhosted.id, nil ], [ configured_self_paced.id, @instructor.id ] ].sort_by(&:first),
       body["other_cohorts"].map { |item| [ item["id"], item.dig("host", "id") ] }.sort_by(&:first)
     assert_equal [ @admin.id ], body["admin_contacts"].map { |item| item["id"] }
     refute_includes response.body, @student.full_name
     refute_includes response.body, "starts_at"
 
     as_user(@instructor) { get "/api/v1/staff/private_meetings", headers: auth_headers }
-    assert_equal [ @cohort.id ], response.parsed_body["cohorts"].map { |item| item["id"] }
+    assert_equal [ @cohort.id, configured_self_paced.id ].sort, response.parsed_body["cohorts"].map { |item| item["id"] }.sort
     assert_equal [ "Not mine" ], response.parsed_body["other_cohorts"].map { |item| item["name"] }
 
     as_user(@admin) { get "/api/v1/staff/private_meetings", headers: auth_headers }
@@ -526,6 +529,83 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
     assert_response :success
     assert_equal [ @cohort.id, self_paced.id ].sort, response.parsed_body.fetch("cohorts").map { |c| c.fetch("id") }.sort
+  end
+
+  test "turning off eligibility denies learner cancel and reschedule, denies wrong owners, and keeps staff cancel working" do
+    first = publish_slot(@start_time)
+    second = publish_slot(@start_time + 2.hours)
+    as_user(@student) do
+      post "/api/v1/private_meetings", params: { slot_id: first.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    booking_id = response.parsed_body.dig("booking", "id")
+    booking = PrivateMeetingBooking.find(booking_id)
+    enrollment = @student.enrollments.find_by!(cohort: @cohort)
+
+    # Wrong-owner student cannot reschedule or cancel via API or scheduler.
+    as_user(@other_student) do
+      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
+      assert_response :not_found
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
+      assert_response :not_found
+    end
+    assert_raises(PrivateMeetingScheduler::InvalidRequest) { PrivateMeetingScheduler.reschedule!(booking: booking, slot: second, actor: @other_student) }
+    assert_raises(PrivateMeetingScheduler::InvalidRequest) { PrivateMeetingScheduler.cancel!(booking: booking, actor: @other_student) }
+    as_user(@other_instructor) do
+      patch "/api/v1/staff/private_meetings/#{booking_id}", params: { status: "canceled" }, headers: auth_headers, as: :json
+      assert_response :forbidden
+    end
+
+    # 1. Feature switch disabled
+    @cohort.update!(settings: { features: { private_meetings: false } })
+    as_user(@student) do
+      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
+      assert_response :forbidden
+      assert_equal "feature_disabled", response.parsed_body["code"]
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
+      assert_response :forbidden
+      assert_equal "feature_disabled", response.parsed_body["code"]
+    end
+    assert booking.reload.confirmed?
+
+    # 2. Meeting config disabled
+    @cohort.update!(settings: { features: { private_meetings: true } })
+    @cohort.private_meeting_config.update!(enabled: false)
+    as_user(@student) do
+      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
+      assert_response :unprocessable_entity
+    end
+    assert booking.reload.confirmed?
+
+    # 3. Enrollment paused
+    @cohort.private_meeting_config.update!(enabled: true)
+    enrollment.paused!
+    as_user(@student) do
+      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
+      assert_response :unprocessable_entity
+    end
+    assert booking.reload.confirmed?
+
+    # 4. Enrollment withdrawn (dropped) + feature/config off
+    enrollment.dropped!
+    @cohort.update!(settings: { features: { private_meetings: false } })
+    @cohort.private_meeting_config.update!(enabled: false)
+    as_user(@student) do
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
+      assert_response :forbidden
+    end
+    assert booking.reload.confirmed?
+
+    # Staff cancellation still works even when learner eligibility is off.
+    as_user(@instructor) do
+      patch "/api/v1/staff/private_meetings/#{booking_id}", params: { status: "canceled" }, headers: auth_headers, as: :json
+    end
+    assert_response :success
+    assert booking.reload.canceled?
   end
 
   private
