@@ -157,9 +157,9 @@ class CourseOutline
       json[:due_on] = due_dates[lesson.id] if personal_pace?
       effective = entry.submission_window
       original = SubmissionWindowStatus.for_lesson(cohort: @enrollment.cohort, lesson: lesson)
-      if effective != original
+      if effective[:submissions_close_at].present? || effective != original
         json[:submission_window] = effective
-        json[:due_on] = LearningCalendar.today(at: effective[:submissions_close_at]).iso8601 if effective[:submissions_close_at]
+        json[:due_on] = LearningCalendar.today(at: effective[:submissions_close_at]).iso8601 if effective != original && effective[:submissions_close_at]
       end
     end
   end

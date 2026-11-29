@@ -8942,7 +8942,7 @@ export interface components {
                 role: "admin" | "instructor";
                 avatar_url: string | null;
             } | null;
-            /** @description Included only for personal-pace cohorts or learners with an active extension; permits the personal deadline UI without changing Off-cohort lesson views. */
+            /** @description Included when the lesson has a finite submission deadline (true while open, false once closed). Retained for backward compatibility with older mobile builds; clients should read submission_window directly. */
             show_personal_deadline?: boolean;
             /** @description Present when the learner can read one or more attachments from their cohort. */
             attached_recordings?: components["schemas"]["AttachedRecording"][];
@@ -8990,6 +8990,8 @@ export interface components {
             submissions_closed: boolean;
             /** @enum {string} */
             status: "open" | "scheduled" | "closed";
+            /** @description True when an active personal extension overrides the cohort or plan deadline. */
+            extended?: boolean;
             /** @description Present in week summaries; omitted in lesson responses. */
             starts_on?: null | string;
             /** @description Present in week summaries; omitted in lesson responses. */
@@ -13014,6 +13016,7 @@ export interface components {
             group_key: string | null;
             /** @description Included only when the cohort has learner-chosen pace on: the lesson's milestone date. */
             due_on?: string | null;
+            submission_window?: components["schemas"]["SubmissionWindowStatus"];
         };
         /** @description Counted lessons and how many are complete, by LearnerProgress.lesson_counts. */
         CourseOutlineCounts: {

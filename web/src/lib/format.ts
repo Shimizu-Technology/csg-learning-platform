@@ -57,6 +57,17 @@ export function formatShortDateTime(
   return `${formatted} ${timeZoneLabel(zone, date)}`
 }
 
+/** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
+export function formatSubmissionDeadline(
+  window: { submissions_close_at?: string | null; submissions_closed?: boolean; extended?: boolean } | null | undefined,
+  timeZone?: string | null,
+): string | null {
+  if (!window?.submissions_close_at || window.submissions_closed) return null
+  const formatted = formatShortDateTime(window.submissions_close_at, '', timeZone)
+  if (!formatted) return null
+  return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`
+}
+
 /** "6:00 PM ChST" */
 export function formatTime(value: string | Date | null | undefined, fallback = 'TBD', timeZone?: string | null): string {
   const date = toDate(value)

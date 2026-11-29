@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { api } from '../../lib/api'
-import { formatShortDate } from '../../lib/format'
+import { formatShortDate, formatSubmissionDeadline } from '../../lib/format'
 import { reviewTiming } from '../../lib/reviewCopy'
 import { Button, LinkButton } from '../ui/Button'
 import type { DashboardData, StudentToday } from '../../types/api'
@@ -46,6 +46,7 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
     finally { setSaving(false) }
   }
   const next = today.next_lesson
+  const nextDeadline = formatSubmissionDeadline(next?.submission_window)
   // Only advertise choosing a pace when the learner can choose one (no staff plan in its place).
   const choosesPace = Boolean(today.personal_pace?.available) && today.personal_pace?.status !== 'staff_plan'
   // A pace chosen before staff turned pace off stays, read-only, with its targets and firm date.
@@ -65,8 +66,8 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
             ? 'Your plan keeps its weekly targets and one firm final-project date, shown on Today. Your instructor can change it.'
           : today.mode === 'self_paced'
             ? hasSubmissionWindows
-              ? 'Read or watch lessons, try the exercises, and submit your work. There are no live class times; check Learn and each lesson for submission deadlines.'
-              : 'Read or watch lessons, try the exercises, and submit your work. There are no live class times; if a lesson has a submission deadline, you’ll see it in Learn and on the lesson.'
+              ? 'Read or watch lessons, try the exercises, and submit your work. There are no live class times; check Today and each lesson for submission deadlines.'
+              : 'Read or watch lessons, try the exercises, and submit your work. There are no live class times. Work through lessons at your own pace.'
             : 'Learn has your lessons and release dates. Today shows your next step and work that needs you.'}
       </Step>
       <Step number={2} title="Your instructor reviews your exercises">
@@ -78,7 +79,10 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
         Connect your account and verify your repository so Learn can receive your exercises.{' '}
         <LinkButton variant="secondary" to={`/profile#github-repository-${data.cohort.id}`}>Connect GitHub</LinkButton>
       </Step>}
-      <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? `Start with ${next.title}` : 'Explore Learn'}>Get to know lessons, submitting work, and getting help.</Step>
+      <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? `Start with ${next.title}` : 'Explore Learn'}>
+        Get to know lessons, submitting work, and getting help.
+        {nextDeadline && <> {nextDeadline}.</>}
+      </Step>
     </ol>
     <div className="mt-4 flex flex-wrap gap-2">
       {next && lessonPath && <LinkButton to={lessonPath} state={{ returnTo: `/dashboard?cohort_id=${data.cohort!.id}`, returnLabel: 'Today' }} className="max-w-full"><span className="min-w-0 [overflow-wrap:anywhere]">Start {next.title}</span><ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></LinkButton>}

@@ -440,15 +440,25 @@ it.each([false, true])('first-run support date describes whether support ended (
   expect(welcome.textContent).not.toContain(ended ? 'Support until' : 'Support ended on')
 })
 
-it('formats the deadline in the configured school zone', async () => {
-  configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CDT' })
+it.each([
+  ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+])('formats the Today deadline in %s (extended: %s)', async (time_zone, time_zone_label, submissions_close_at, extended, expected) => {
+  configureSchoolTime({ time_zone, time_zone_label })
   try {
     state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
     mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({
-      next_lesson: { ...studentToday().next_lesson, submission_window: { week_number: 1, submissions_close_at: '2030-01-16T05:59:59Z', submissions_closed: false, status: 'scheduled' } },
+      next_lesson: {
+        ...studentToday().next_lesson,
+        submission_window: { week_number: 1, submissions_close_at, submissions_closed: false, status: 'scheduled', ...(extended ? { extended: true } : {}) },
+      },
     })) } })
     await render('/dashboard?cohort_id=9', <TodayRoute />)
-    expect(text()).toContain('Submission deadline: Jan 15, 2030, 11:59 PM CST')
+    expect(text()).toContain(expected)
+    if (!extended) expect(text()).not.toContain('(personal extension)')
   } finally { configureSchoolTime() }
 })
 
@@ -480,4 +490,20 @@ it('shows Your meetings on Today when an upcoming booking exists with scheduling
   })
   await render('/dashboard?cohort_id=9', <TodayRoute />)
   expect(container.querySelector('a[href="/meetings?cohort_id=9"]')).toBeNull()
+})
+
+it('shows no deadline on Today for a self-paced cohort without submission windows or when closed', async () => {
+  state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({ mode: 'self_paced' })) } })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(text()).not.toContain('Submission deadline:')
+
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({
+    next_lesson: {
+      ...studentToday().next_lesson,
+      submission_window: { week_number: 1, submissions_close_at: '2026-11-15T13:59:00Z', submissions_closed: true, status: 'closed' },
+    },
+  })) } })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(text()).not.toContain('Submission deadline:')
 })
