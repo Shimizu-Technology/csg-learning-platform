@@ -162,6 +162,7 @@ module Api
       # PATCH /api/v1/enrollments/:id
       def update
         updated = with_school_admin_write do
+          @enrollment = enrollment_scope.find(@enrollment.id) if current_school_context
           @enrollment.user.with_lock do
             @enrollment.with_learning_write_guard(request_started_at: @learning_request_started_at) do
               @enrollment.association(:cohort).reset
@@ -178,7 +179,11 @@ module Api
 
       # DELETE /api/v1/enrollments/:id
       def destroy
-        if @enrollment.destroy
+        destroyed = with_school_admin_write do
+          @enrollment = enrollment_scope.find(@enrollment.id) if current_school_context
+          @enrollment.destroy
+        end
+        if destroyed
           head :no_content
         else
           render json: { errors: @enrollment.errors.full_messages }, status: :conflict
@@ -262,7 +267,7 @@ module Api
       # the cohort's current one, never the one it had when the request began.
       def assign_bulk_content_defaults(enrollment)
         @bulk_modules ||= {}
-        modules = @bulk_modules[@cohort.curriculum_id] ||= @cohort.curriculum.modules.to_a
+        modules = @bulk_modules[@cohort.curriculum_id] ||= @cohort.teaching_modules(context: current_school_context).to_a
         rows = modules.filter_map do |mod|
           defaults = @cohort.content_defaults[mod.id.to_s]
           next unless defaults && defaults["assigned"]

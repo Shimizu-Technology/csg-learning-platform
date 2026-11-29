@@ -731,7 +731,6 @@ api/v1/cohort_instructor_assignments#create:
     - "POST /api/v1/cohorts/:cohort_id/instructor_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -750,7 +749,6 @@ api/v1/cohort_instructor_assignments#destroy:
     - "DELETE /api/v1/cohorts/:cohort_id/instructor_assignments/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_instructor_assignments#index:
   scope: school_scoped
@@ -770,7 +768,6 @@ api/v1/cohort_instructor_assignments#lesson_editing:
     - "PATCH /api/v1/cohorts/:cohort_id/instructor_assignments/:id/lesson_editing(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_learning_insights#show:
   scope: cohort_gated
@@ -832,7 +829,6 @@ api/v1/cohorts#announcements:
     - "PATCH /api/v1/cohorts/:id/announcements(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#class_resources:
   scope: school_scoped
@@ -842,7 +838,6 @@ api/v1/cohorts#class_resources:
     - "PATCH /api/v1/cohorts/:id/class_resources(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#create:
   scope: school_scoped
@@ -852,7 +847,6 @@ api/v1/cohorts#create:
     - "POST /api/v1/cohorts(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -871,7 +865,6 @@ api/v1/cohorts#destroy:
     - "DELETE /api/v1/cohorts/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#github_access:
   scope: school_scoped
@@ -881,7 +874,6 @@ api/v1/cohorts#github_access:
     - "GET /api/v1/cohorts/:id/github_access(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#github_sync_health:
   scope: school_scoped
@@ -891,7 +883,6 @@ api/v1/cohorts#github_sync_health:
     - "GET /api/v1/cohorts/:id/github_sync_health(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#home:
   scope: school_scoped
@@ -921,7 +912,6 @@ api/v1/cohorts#module_access:
     - "PATCH /api/v1/cohorts/:id/module_access(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#setup_readiness:
   scope: school_scoped
@@ -971,7 +961,6 @@ api/v1/cohorts#update:
     - "PUT /api/v1/cohorts/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -990,7 +979,6 @@ api/v1/cohorts#verify_offering_price:
     - "POST /api/v1/cohorts/:id/verify_offering_price(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/community_policies#accept:
   scope: legacy_unscoped
@@ -1896,7 +1884,6 @@ api/v1/enrollments#bulk:
     - "POST /api/v1/cohorts/:cohort_id/enrollments/bulk(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1915,7 +1902,6 @@ api/v1/enrollments#create:
     - "POST /api/v1/cohorts/:cohort_id/enrollments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1934,7 +1920,6 @@ api/v1/enrollments#destroy:
     - "DELETE /api/v1/enrollments/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollments#index:
   scope: school_scoped
@@ -1965,7 +1950,6 @@ api/v1/enrollments#update:
     - "PUT /api/v1/enrollments/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/exercise_check_policies#destroy:
   scope: cohort_gated
@@ -2588,7 +2572,6 @@ api/v1/lesson_assignments#create:
     - "POST /api/v1/enrollments/:enrollment_id/lesson_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/lesson_assignments#destroy:
   scope: school_scoped
@@ -2598,7 +2581,6 @@ api/v1/lesson_assignments#destroy:
     - "DELETE /api/v1/lesson_assignments/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/lesson_assignments#index:
   scope: school_scoped
@@ -3126,7 +3108,6 @@ api/v1/module_assignments#create:
     - "POST /api/v1/enrollments/:enrollment_id/module_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/module_assignments#destroy:
   scope: school_scoped
@@ -3136,7 +3117,6 @@ api/v1/module_assignments#destroy:
     - "DELETE /api/v1/module_assignments/:id(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/module_assignments#index:
   scope: school_scoped

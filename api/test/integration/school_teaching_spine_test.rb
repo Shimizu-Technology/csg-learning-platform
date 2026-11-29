@@ -277,6 +277,36 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     assert_equal @csg.id, @cohort.cohort_module_schedules.sole.school_id
   end
 
+  test "partial ownership never treats untagged teaching rows as assigned or visible" do
+    unowned_module = @cohort.curriculum.modules.create!(name: "Untagged module")
+    unowned_lesson = @mod.lessons.create!(title: "Untagged lesson")
+    @cohort.update!(content_defaults: @cohort.content_defaults.merge(unowned_module.id.to_s => { assigned: true }))
+
+    learner = member(@csg, :student)
+    post "#{path(@cohort)}/enrollments/bulk", params: { rows: [ { email: learner.email } ] }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert_equal [ @mod.id ], @cohort.enrollments.find_by!(user: learner).module_assignments.pluck(:module_id)
+
+    get "#{path(@cohort)}/student_view", headers: auth(@teacher)
+    assert_response :ok
+    assert_equal [ @lesson.id ], response.parsed_body.dig("student_view", "modules", 0, "lessons").pluck("id")
+    refute_includes response.body, unowned_lesson.title
+
+    patch "#{path(@cohort)}/modules/#{@mod.id}/submission_windows",
+      params: { windows: [ { week_number: 1, submissions_close_at: "2026-12-04T15:00:00Z" } ] }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert_equal 1, response.parsed_body.dig("submission_windows", 0, "lessons_count")
+
+    assignment = @enrollment.module_assignments.sole
+    ModuleAssignment.where(id: assignment.id).update_all(school_id: nil, curriculum_id: nil, unlocked: false)
+    previous = @cohort.reload.content_defaults
+    patch "#{path(@cohort)}/module_access", params: { module_id: @mod.id, assigned: true, unlocked: true }, headers: auth(@admin), as: :json
+    assert_response :not_found
+    assert_equal previous, @cohort.reload.content_defaults
+    assert_equal false, assignment.reload.unlocked
+    assert_nil assignment.school_id
+  end
+
   private
 
   def member(school, role, state: :active, platform_role: :student)

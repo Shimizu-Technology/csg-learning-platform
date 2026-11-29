@@ -57,6 +57,7 @@ class CohortHomeProjection
     return [] unless staff? || FeatureSwitches.for(cohort: @cohort)["announcements"]
 
     announcements = if @context
+      # Scoped announcements await the ownership schema from slice 6.
       scope = @context.scope(Announcement)
       staff? ? scope : scope.visible_now
     else

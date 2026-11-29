@@ -38,6 +38,13 @@ module CohortSchoolBoundary
     enrollment.cohort.public_send(association, context: current_school_context).find(resolved).id
   end
 
+  def require_owned_teaching_record!(record)
+    return unless current_school_context && record&.persisted?
+    return if current_school_context.owns?(record)
+
+    raise ActiveRecord::RecordNotFound
+  end
+
   def require_school_provider_binding!
     return unless current_school_context
 

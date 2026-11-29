@@ -31,9 +31,7 @@ module Api
           # shared module's id; the override belongs on the cohort's copy.
           module_id = resolved_module_id(@enrollment, module_assignment_params[:module_id])
           assignment = @enrollment.module_assignments.find_or_initialize_by(module_id: module_id)
-          if current_school_context && assignment.persisted? && !current_school_context.owns?(assignment)
-            raise ActiveRecord::RecordNotFound
-          end
+          require_owned_teaching_record!(assignment)
 
           assignment.assign_attributes(normalized_assignment_params(@enrollment).merge(module_id: module_id))
 

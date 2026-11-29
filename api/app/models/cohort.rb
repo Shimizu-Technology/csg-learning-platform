@@ -329,6 +329,14 @@ class Cohort < ApplicationRecord
     context ? context.scope(curriculum.modules) : curriculum.modules
   end
 
+  # Use the module's published, ordered association (often already preloaded).
+  def published_teaching_lessons(curriculum_module, context:)
+    lessons = curriculum_module.lessons
+    return lessons unless context
+
+    lessons.select { |lesson| context.owns?(lesson) && lesson.curriculum_id == curriculum_id }
+  end
+
   def teaching_lessons(context:)
     scope = Lesson.where(module_id: teaching_modules(context: context).reorder(nil).select(:id))
     context ? context.scope(scope).where(curriculum_id: curriculum_id) : scope

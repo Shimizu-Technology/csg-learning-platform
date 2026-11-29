@@ -188,8 +188,10 @@ module Api
           lock_cohort_for_module_write!(@cohort, curriculum_module)
           enrollments = (current_school_context ? @cohort.roster(context: current_school_context) : @cohort.enrollments).active.order(:id).includes(:module_assignments, :lesson_assignments)
           schedule = @cohort.cohort_module_schedules.find_by(module_id: curriculum_module.id)
+          require_owned_teaching_record!(schedule)
           assignments_exist = enrollments.any? do |enrollment|
-            enrollment.module_assignments.any? { |assignment| assignment.module_id == curriculum_module.id }
+            enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context)
+              .any? { |assignment| assignment.module_id == curriculum_module.id }
           end
           module_already_assigned = @cohort.content_defaults.dig(curriculum_module.id.to_s, "assigned") || schedule.present? || assignments_exist
           if @cohort.alumni? && assigned == false
@@ -214,12 +216,13 @@ module Api
           enrollments.reset.each do |enrollment|
             with_learning_write_guard(enrollment) do
               if assigned == false
-                enrollment.lesson_assignments.where(lesson_id: lesson_ids).destroy_all
-                enrollment.module_assignments.where(module_id: curriculum_module.id).destroy_all
+                enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context).where(lesson_id: lesson_ids).destroy_all
+                enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context).where(module_id: curriculum_module.id).destroy_all
                 next
               end
 
               assignment = enrollment.module_assignments.find_or_initialize_by(module_id: curriculum_module.id)
+              require_owned_teaching_record!(assignment)
               if @cohort.alumni?
                 assignment.unlocked = true
                 assignment.unlock_date_override = nil
@@ -469,7 +472,8 @@ module Api
         schedule_index = cohort.cohort_module_schedules.index_by(&:module_id)
         active_enrollments = (current_school_context ? cohort.roster(context: current_school_context) : cohort.enrollments).active.includes(module_assignments: :curriculum_module).to_a
         assignment_index = active_enrollments.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |enrollment, hash|
-          enrollment.module_assignments.each { |assignment| hash[assignment.module_id] << assignment }
+          enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context)
+            .each { |assignment| hash[assignment.module_id] << assignment }
         end
         github_config = (cohort.settings || {}).dig("module_github_config") || {}
         module_data = modules.map do |mod|
@@ -531,8 +535,8 @@ module Api
           library_summary: {
             module_count: module_data.size,
             lesson_count: module_data.sum { |mod| mod[:lessons_count] },
-            recording_count: cohort.curriculum.modules.sum do |mod|
-              mod.lessons.count do |lesson|
+            recording_count: cohort.teaching_modules(context: current_school_context).sum do |mod|
+              cohort.published_teaching_lessons(mod, context: current_school_context).count do |lesson|
                 lesson.content_blocks.any? { |block| block.video? || block.recording? }
               end
             end
@@ -602,7 +606,7 @@ module Api
         start_date = cohort_student_view_module_start_date(cohort, mod, schedule, assignments, assigned)
         module_available = assigned && cohort_student_view_module_available?(cohort, assignments, start_date)
         requires_github = module_github_config["requires_github"] || false
-        lesson_data = mod.lessons.map do |lesson|
+        lesson_data = cohort.published_teaching_lessons(mod, context: current_school_context).map do |lesson|
           cohort_student_view_lesson_json(cohort, mod, lesson, start_date, module_available, requires_github)
         end
 
@@ -663,6 +667,7 @@ module Api
       end
 
       def cohort_student_view_announcements(cohort)
+        # Scoped announcements await the ownership schema from slice 6.
         announcements = current_school_context ? current_school_context.scope(Announcement) : Announcement.all
         announcements.visible_now.includes(:author, :cohort)
                     .where(
@@ -715,7 +720,8 @@ module Api
             cohort: cohort,
             curriculum_module: mod,
             week_number: week_number,
-            module_start_date: module_start_date
+            module_start_date: module_start_date,
+            school_context: current_school_context
           )
         end
       end
@@ -864,7 +870,8 @@ module Api
           learning = CohortLearningProjection.new(cohort: cohort, context: current_school_context).call
           active_enrollments = cohort.roster(context: current_school_context).active.includes(module_assignments: :curriculum_module)
           assignment_index = active_enrollments.each_with_object(Hash.new { |h, k| h[k] = [] }) do |enrollment, hash|
-            enrollment.module_assignments.each { |assignment| hash[assignment.module_id] << assignment }
+            enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context)
+            .each { |assignment| hash[assignment.module_id] << assignment }
           end
           schedule_index = cohort.cohort_module_schedules.index_by(&:module_id)
 
@@ -879,7 +886,7 @@ module Api
               name: mod.name,
               module_type: mod.module_type,
               position: mod.position,
-              lessons_count: mod.lessons.size,
+              lessons_count: cohort.published_teaching_lessons(mod, context: current_school_context).size,
               assigned_count: assignments.size,
               assigned: cohort.alumni? || cohort.content_defaults.dig(mod.id.to_s, "assigned") == true || assignments.size.positive?,
               default_unlocked: cohort.alumni? || cohort.content_defaults.dig(mod.id.to_s, "unlocked") == true,

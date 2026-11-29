@@ -37,6 +37,7 @@ module Api
               week_number: week_number
             )
 
+            require_owned_teaching_record!(window)
             if close_at.blank?
               window&.destroy!
             else
@@ -107,7 +108,8 @@ module Api
             cohort: cohort,
             curriculum_module: curriculum_module,
             week_number: week_number,
-            module_start_date: module_start_date
+            module_start_date: module_start_date,
+            school_context: current_school_context
           )
         end
       end
