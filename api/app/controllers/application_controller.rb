@@ -88,7 +88,7 @@ class ApplicationController < ActionController::API
   end
 
   def cache_school_settings(&block)
-    SchoolContext::Request.set(context: nil) do
+    SchoolContext::Request.set(context: nil, legacy_csg_cache: {}) do
       SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
     end
   end

@@ -61,6 +61,24 @@ class UserTest < ModelCoverageTestCase
     student.unarchive!
     assert_not student.reload.archived?
   end
+
+  test "a stale unarchive keeps an invite accepted by a concurrent account update active" do
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    invitee = User.create!(email: "stale-unarchive@example.test", clerk_id: "pending_unarchive", archived_at: 1.day.ago)
+    membership = csg.school_memberships.create!(user: invitee, role: :student, state: :revoked)
+    stale = User.find(invitee.id)
+
+    invitee.unarchive!
+    assert membership.reload.pending?
+    invitee.update!(clerk_id: "accepted_unarchive")
+    assert membership.reload.active?
+
+    stale.update!(archived_at: nil, role: :instructor)
+    assert stale.saved_change_to_archived_at?, "sync keeps the originating write's dirty flags"
+    assert stale.invite_pending?, "the originating instance still carries its old Clerk subject"
+    assert membership.reload.active?
+    assert membership.instructor?
+  end
   test "a message author cannot be hard deleted and keeps their authorship" do
     message = sample_message
     assert_not student.destroy

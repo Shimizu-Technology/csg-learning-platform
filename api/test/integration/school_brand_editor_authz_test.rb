@@ -24,7 +24,7 @@ class SchoolBrandEditorAuthzTest < ActionDispatch::IntegrationTest
       test "#{role} with #{state.to_s.tr('_', ' ')}" do
         user = person(role)
         arrange(user, state)
-        allowed = role == :owner
+        allowed = role == :owner && state == :no_membership
 
         as_user(user) { get "/api/v1/schools", headers: auth_headers }
         assert_response(allowed ? :success : :forbidden)
@@ -38,6 +38,13 @@ class SchoolBrandEditorAuthzTest < ActionDispatch::IntegrationTest
         allowed ? assert_equal("Changed", @demo.reload.short_name) : assert_nil(@demo.reload.short_name)
       end
     end
+  end
+
+  test "a legacy owner with an active CSG membership retains platform access" do
+    user = person(:owner)
+    School.csg.school_memberships.create!(user: user, role: :admin, state: :active)
+    as_user(user) { get "/api/v1/schools", headers: auth_headers }
+    assert_response :success
   end
 
   private

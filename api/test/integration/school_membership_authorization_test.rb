@@ -4,7 +4,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   include ActiveSupport::Testing::TimeHelpers
 
   setup do
-    @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "PLATFORM_OWNER_USER_ID", "OWNER_ADMIN_EMAILS")
+    @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "PLATFORM_OWNER_USER_ID", "OWNER_ADMIN_EMAILS", "ALLOW_OPEN_SIGNUPS")
     @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
     @actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago", accent_color: "#0f766e")
     @admin = account("school-admin", role: :student)
@@ -28,7 +28,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
-    %w[ACTIVE_SCHOOL_SLUGS PLATFORM_OWNER_USER_ID OWNER_ADMIN_EMAILS].each { |key| ENV[key] = @env[key] }
+    %w[ACTIVE_SCHOOL_SLUGS PLATFORM_OWNER_USER_ID OWNER_ADMIN_EMAILS ALLOW_OPEN_SIGNUPS].each { |key| ENV[key] = @env[key] }
     ClerkAuth.define_singleton_method(:verify, @original_verify)
     ClerkUserProfileService.define_method(:fetch, @original_profile)
   end
@@ -186,11 +186,14 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   test "staff detail selects its own school" do
+    @peer.update!(last_sign_in_at: 1.day.ago)
     get "/api/v1/team_members/#{@peer.id}", headers: auth(@admin, "csg")
     assert_response :ok
     assert_equal "instructor", body.dig("team_member", "role")
     assert_empty body.dig("team_member", "teaching")
     assert_nil body.dig("team_member", "safety")
+    assert_nil body.dig("team_member", "last_sign_in_at")
+    assert_equal false, body.dig("team_member", "sign_in_visible")
     get "/api/v1/team_members/#{@foreign.id}", headers: auth(@admin, "csg")
     assert_response :not_found
     get "/api/v1/team_members/#{@foreign.id}", headers: auth(@foreign, "actualize")
@@ -253,14 +256,90 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     FrontendUrlResolver.define_singleton_method(:resolve, original_resolve)
   end
 
-  test "school invite rejects a globally archived account without adding a membership" do
-    @foreign.archive!
-    assert_no_difference("SchoolMembership.count") do
-      post "/api/v1/users", params: { email: @foreign.email, role: "student" }, headers: auth(@admin, "csg"), as: :json
+  test "school invites expose the same pending state and role conflict for unknown active-elsewhere and archived emails" do
+    @foreign.update!(first_name: "Zoe", last_name: "Private")
+    archived = account("archived-elsewhere", role: :instructor, first_name: "Ada")
+    archived.update!(last_name: "Private")
+    @actualize.school_memberships.create!(user: archived, role: :instructor, state: :active)
+    archived.archive!
+    headers = auth(@admin, "csg")
+    emails = [ "new-invite@example.test", @foreign.email, archived.email ]
+    acknowledgments = []
+    conflicts = []
+    assert_difference("User.count", 1) do
+      assert_difference("SchoolMembership.count", 3) do
+        emails.each do |email|
+          post "/api/v1/users", params: { email: email, role: "student" }, headers: headers, as: :json
+          assert_response :accepted
+          acknowledgments << response.body.dup
+          assert_equal %w[message], body.keys
+          post "/api/v1/users", params: { email: email, role: "instructor" }, headers: headers, as: :json
+          assert_response :conflict
+          conflicts << response.body.dup
+        end
+      end
     end
-    assert_response :unprocessable_entity
-    assert_equal "This account is archived. A platform owner must restore it first.", body["error"]
-    assert @foreign.reload.archived?
+    assert_equal 1, acknowledgments.uniq.size
+    assert_equal 1, conflicts.uniq.size
+
+    get "/api/v1/users", headers: headers
+    assert_response :ok
+    invitees = body.fetch("users").select { |user| emails.include?(user["email"]) }
+    assert_equal emails.sort, invitees.pluck("email").sort
+    assert_equal invitees.pluck("id").sort, invitees.pluck("id"), "pending rows sort by id even when their stored first names differ"
+    archived.update!(last_name: "Aardvark")
+    get "/api/v1/users", headers: headers
+    assert_response :ok
+    assert_equal invitees.pluck("id"), body.fetch("users").select { |user| emails.include?(user["email"]) }.pluck("id")
+    invitees.each do |invitee|
+      fields = %w[membership_state role invite_pending invite_state first_name last_name archived_at last_sign_in_at]
+      expected = [ "pending", "student", true, "not_sent", nil, nil, nil, nil ]
+      assert_equal expected, invitee.values_at(*fields)
+      get "/api/v1/users/#{invitee.fetch('id')}", headers: headers
+      assert_response :ok
+      assert_equal expected, body.fetch("user").values_at(*fields)
+    end
+    assert archived.reload.archived?
+    assert @actualize.school_memberships.find_by!(user: archived).active?
+  end
+
+  test "rollback hides unredeemed CSG invites to active-elsewhere and archived accounts and prevents legacy restoration" do
+    @foreign.update!(first_name: "Private active name", last_name: "Private surname")
+    archived = User.create!(email: "rollback-archived-elsewhere@example.test", clerk_id: "pending_rollback_archived_elsewhere",
+      first_name: "Private archived name", archived_at: 1.day.ago)
+    @actualize.school_memberships.create!(user: archived, role: :student, state: :pending)
+    invitees = [ @foreign, archived ]
+    invitees.each do |user|
+      post "/api/v1/users", params: { email: user.email, role: "student" }, headers: auth(@admin, "csg"), as: :json
+      assert_response :accepted
+      assert user.csg_membership.pending?
+    end
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    headers = auth(@owner)
+    [ false, true ].each do |include_archived|
+      get "/api/v1/users", params: { include_archived: include_archived }, headers: headers
+      assert_response :ok
+      assert_empty body.fetch("users").pluck("id") & invitees.map(&:id)
+    end
+
+    invitees.each do |user|
+      account_before = user.reload.attributes
+      membership_before = user.csg_membership.attributes
+      get "/api/v1/users/#{user.id}", headers: headers
+      assert_response :not_found
+      patch "/api/v1/users/#{user.id}/unarchive", headers: headers
+      assert_response :not_found
+      assert_no_difference([ "User.count", "SchoolMembership.count" ]) do
+        post "/api/v1/users", params: { email: user.email, role: "student", github_username: "new-handle", skip_invite: true }, headers: headers, as: :json
+      end
+      assert_response :accepted
+      assert_equal %w[message], body.keys
+      assert_equal account_before, user.reload.attributes
+      assert_equal membership_before, user.csg_membership.attributes
+      assert user.csg_membership.pending?
+    end
+    assert archived.reload.archived?
   end
 
   test "re-inviting a revoked member makes the membership pending with the requested role" do
@@ -270,9 +349,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_no_difference("SchoolMembership.count") do
       post "/api/v1/users", params: { email: @peer.email, role: "student" }, headers: auth(@admin, "csg"), as: :json
     end
-    assert_response :created
-    assert_equal "pending", body.dig("user", "membership_state")
-    assert_equal "student", body.dig("user", "role")
+    assert_response :accepted
     assert membership.reload.pending?
     assert membership.student?
 
@@ -293,10 +370,11 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   test "pending invite binds account and school and does not expose a shared-email profile" do
     @foreign.update!(first_name: "Other school name")
     post "/api/v1/users", params: { email: @foreign.email.upcase, role: "instructor" }, headers: auth(@admin, "csg"), as: :json
-    assert_response :created
-    assert_nil body.dig("user", "first_name")
-    assert_equal "pending", body.dig("user", "membership_state")
+    assert_response :accepted
+    assert_equal %w[message], body.keys
     membership = @csg.school_memberships.find_by!(user: @foreign)
+    assert membership.pending?
+    assert membership.instructor?
     token = SchoolInvitation.issue(membership)
 
     post "/api/v1/sessions", headers: auth(@foreign, "actualize").merge("X-School-Invite" => token)
@@ -462,15 +540,20 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal "school_action_unavailable", body["code"]
   end
 
-  test "flag off keeps legacy response bytes when memberships change without changing branding" do
+  test "flag off keeps legacy response bytes for accounts without memberships and equivalent CSG memberships" do
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     @foreign.update!(handle: "legacy_viewer", editor_mode: "markdown")
+    SchoolMembership.delete_all
+    legacy_cohort.enrollments.create!(user: @peer)
     travel_to Time.utc(2026, 11, 30, 12) do
       with_fake_handoff do
-        csg_membership = @csg.school_memberships.create!(user: @foreign, role: :admin, state: :active)
         baseline = legacy_api_responses(auth(@foreign))
-        csg_membership.update!(state: :paused, role: :student)
-        @actualize.school_memberships.find_by!(user: @foreign).update!(state: :revoked, role: :student)
+        [ @admin, @peer, @foreign, @owner ].each do |user|
+          @csg.school_memberships.create!(user: user, role: user.role, state: :active)
+        end
+        assert_equal [ @csg.id ], @foreign.school_memberships.active.pluck(:school_id)
+        assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
+        @actualize.school_memberships.create!(user: @foreign, role: :student, state: :active)
         assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
       end
     end
@@ -480,21 +563,294 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     csg_membership = @csg.school_memberships.find_by!(user: @peer)
     other_membership = @actualize.school_memberships.create!(user: @peer, role: :admin, state: :paused)
-    patch "/api/v1/users/#{@peer.id}", params: { role: "instructor" }, headers: auth(@foreign), as: :json
+    patch "/api/v1/users/#{@peer.id}", params: { role: "instructor" }, headers: auth(@owner), as: :json
     assert_response :ok
     assert csg_membership.reload.instructor?
 
-    delete "/api/v1/users/#{@peer.id}", headers: auth(@foreign)
+    delete "/api/v1/users/#{@peer.id}", headers: auth(@owner)
     assert_response :ok
     assert csg_membership.reload.revoked?
-    patch "/api/v1/users/#{@peer.id}/unarchive", headers: auth(@foreign)
+    patch "/api/v1/users/#{@peer.id}/unarchive", headers: auth(@owner)
     assert_response :ok
     assert csg_membership.reload.active?
     assert other_membership.reload.paused?
     assert other_membership.admin?
   end
 
+  test "foreign-only invitations cannot authorize or appear in legacy CSG directories and rosters" do
+    email = "actualize-only@example.test"
+    post "/api/v1/users", params: { email: email, role: "student" }, headers: auth(@foreign, "actualize"), as: :json
+    assert_response :accepted
+    invitee = User.find_by!(email: email)
+    assert invitee.invite_pending?
+    assert_equal [ @actualize.id ], invitee.school_memberships.pluck(:school_id)
+    @new_identities["real-clerk-invitee"] = { email: email, email_verified: true }
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    post "/api/v1/sessions", headers: { "Authorization" => "Bearer real-clerk-invitee" }
+    assert_response :forbidden
+    assert_equal "account_not_authorized", body["code"]
+    assert invitee.reload.invite_pending?
+    assert_empty invitee.clerk_identities
+    post "/api/v1/sessions", headers: auth(@foreign)
+    assert_response :forbidden
+
+    [ nil, { include_archived: true } ].each do |params|
+      get "/api/v1/users", headers: auth(@owner), params: params
+      assert_response :ok
+      ids = body.fetch("users").pluck("id")
+      assert_includes ids, @owner.id, "legacy account without membership"
+      assert_includes ids, @peer.id, "account with CSG membership"
+      refute_includes ids, invitee.id
+      refute_includes ids, @foreign.id
+    end
+
+    [ "/api/v1/users/#{invitee.id}", "/api/v1/team_members/#{@foreign.id}" ].each do |path|
+      get path, headers: auth(@owner)
+      assert_response :not_found
+    end
+    [ invitee, @peer ].each { |user| legacy_cohort.enrollments.create!(user: user) }
+    get "/api/v1/cohorts/#{legacy_cohort.id}/enrollments", headers: auth(@owner)
+    assert_response :ok
+    assert_equal [ @peer.id ], body.fetch("enrollments").pluck("user_id")
+  end
+
+  test "activation revocation and demotion still restrict existing CSG accounts after rollback" do
+    revoked = account("legacy-revoked", role: :instructor)
+    demoted = account("legacy-demoted", role: :admin)
+    paused = account("legacy-paused", role: :student)
+    { revoked => :instructor, demoted => :admin, paused => :student }.each do |user, role|
+      @csg.school_memberships.create!(user: user, role: role, state: :active)
+      post "/api/v1/sessions", headers: auth(user, "csg")
+      assert_response :ok
+    end
+    _, agent_token = AgentPostingToken.issue!(user: demoted, name: "Rollback test")
+    _, home_base_token = HomeBaseToken.issue!(user: demoted)
+    delete "/api/v1/users/#{revoked.id}", headers: auth(@admin, "csg")
+    assert_response :ok
+    patch "/api/v1/users/#{demoted.id}", headers: auth(@admin, "csg"), params: { role: "student" }, as: :json
+    assert_response :ok
+    paused.csg_membership.paused!
+    ENV["OWNER_ADMIN_EMAILS"] = demoted.email
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    [ revoked, paused ].each do |user|
+      post "/api/v1/sessions", headers: auth(user)
+      assert_response :forbidden
+      assert_equal "account_not_authorized", body["code"]
+    end
+    post "/api/v1/sessions", headers: auth(demoted)
+    assert_response :ok
+    assert_equal [ "student", false, false ], body.fetch("user").values_at("role", "is_staff", "is_admin")
+    get "/api/v1/users", headers: auth(demoted)
+    assert_response :forbidden
+    assert_nil AgentPostingToken.authenticate(agent_token)
+    assert_nil HomeBaseToken.authenticate(home_base_token)
+    get "/api/v1/cohorts/#{legacy_cohort.id}", headers: auth(demoted)
+    assert_response :forbidden
+    assert demoted.reload.admin?, "legacy authorization leaves the stored platform role intact"
+    assert demoted.csg_membership.reload.student?
+    refute revoked.reload.archived?, "activation only revoked the membership"
+
+    get "/api/v1/users", headers: auth(@owner), params: { role: "student" }
+    assert_response :ok
+    assert_includes body.fetch("users").map { |user| user.values_at("id", "role") }, [ demoted.id, "student" ]
+    get "/api/v1/team_members/#{demoted.id}", headers: auth(@owner)
+    assert_response :not_found
+  end
+
+  [ false, true ].each do |backfilled|
+    test "legacy invite acceptance and open signup with CSG backfill #{backfilled ? 'present' : 'absent'}" do
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      SchoolMembership.delete_all unless backfilled
+      invited_email = "legacy-pending@example.test"
+
+      post "/api/v1/users", headers: auth(@owner), params: { email: invited_email, role: "instructor", skip_invite: true }, as: :json
+      assert_response(backfilled ? :accepted : :created)
+      invitee = User.find_by!(email: invited_email)
+      assert invitee.invite_pending?
+      if backfilled
+        assert_equal [ "instructor", "pending" ], [ invitee.csg_membership.role, invitee.csg_membership.state ]
+      else
+        assert_equal invitee.id, body.dig("user", "id")
+        assert_empty invitee.school_memberships
+      end
+
+      post_verified_session("legacy-invited", invited_email)
+      assert_response :ok
+      assert_equal "instructor", body.dig("user", "role")
+      assert_equal "legacy-invited", invitee.reload.clerk_id
+      if backfilled
+        assert invitee.csg_membership.active?
+        invitee.csg_membership.pending!
+        post_verified_session("legacy-invited", invited_email)
+        assert_response :forbidden
+      else
+        assert_empty invitee.school_memberships
+      end
+
+      ENV["ALLOW_OPEN_SIGNUPS"] = "true"
+      signup_email = "legacy-self-signup@example.test"
+      post_verified_session("legacy-self-signup", signup_email)
+      assert_response :ok
+      signup = User.find_by!(email: signup_email)
+      if backfilled
+        assert_equal [ "student", "active" ], [ signup.csg_membership.role, signup.csg_membership.state ]
+      else
+        assert_empty signup.school_memberships
+      end
+    end
+  end
+
+  test "legacy add acknowledges foreign-only and unknown emails identically" do
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    headers = auth(@owner)
+    params = { role: "student", skip_invite: true }
+    assert_difference([ "User.count", "SchoolMembership.count" ], 1) do
+      post "/api/v1/users", headers: headers, params: params.merge(email: "new-legacy-invite@example.test"), as: :json
+    end
+    assert_response :accepted
+    unknown_response = response.body.dup
+
+    assert_no_difference([ "User.count", "SchoolMembership.count" ]) do
+      post "/api/v1/users", headers: headers, params: params.merge(email: @foreign.email), as: :json
+    end
+    assert_response :accepted
+    assert_equal unknown_response, response.body
+    assert_nil @foreign.reload.csg_membership
+    assert @foreign.admin?
+  end
+
+  test "legacy re-add restores revoked and paused CSG memberships without raising the role" do
+    accepted = account("legacy-readd-accepted", role: :admin)
+    pending = User.create!(email: "legacy-readd-pending@example.test", clerk_id: "pending_legacy_readd")
+    revoked = @csg.school_memberships.create!(user: accepted, role: :student, state: :active)
+    paused = @csg.school_memberships.create!(user: pending, role: :student, state: :paused)
+    delete "/api/v1/users/#{accepted.id}", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert revoked.reload.revoked?
+    refute accepted.reload.archived?
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    [ accepted, pending ].each do |user|
+      post "/api/v1/users", headers: auth(@owner), params: { email: user.email, role: "student", skip_invite: true }, as: :json
+      assert_response :created
+      assert_equal user.id, body.dig("user", "id")
+      assert_equal "student", body.dig("user", "role")
+    end
+    assert revoked.reload.active?
+    assert revoked.student?
+    assert paused.reload.pending?
+    post "/api/v1/sessions", headers: auth(accepted)
+    assert_response :ok
+    assert_equal "student", body.dig("user", "role")
+  end
+
+  test "legacy unarchive restores membership access and makes an archived pending invite redeemable" do
+    pending = User.create!(email: "legacy-unarchive-pending@example.test", clerk_id: "pending_legacy_unarchive", archived_at: 1.day.ago)
+    membership = @csg.school_memberships.create!(user: pending, role: :student, state: :revoked)
+    active = account("legacy-unarchive-active", role: :student)
+    active_membership = @csg.school_memberships.create!(user: active, role: :student, state: :revoked)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    original_dispatch = UserInvitationDispatchService.instance_method(:call)
+    UserInvitationDispatchService.define_method(:call) { UserInvitationDispatchService::Result.new(status: "queued", error: nil) }
+    patch "/api/v1/users/#{pending.id}/unarchive", headers: auth(@owner)
+    assert_response :ok
+    assert membership.reload.pending?
+    refute pending.reload.archived?
+    post_verified_session("legacy-unarchived", pending.email)
+    assert_response :ok
+    assert membership.reload.active?
+
+    patch "/api/v1/users/#{active.id}/unarchive", headers: auth(@owner)
+    assert_response :ok
+    assert_equal "User restored", body["message"]
+    assert active_membership.reload.active?
+  ensure
+    UserInvitationDispatchService.define_method(:call, original_dispatch) if original_dispatch
+  end
+
+  test "legacy last admin cannot step down until another effective admin exists" do
+    demoted = account("legacy-admin-continuity", role: :admin)
+    membership = @csg.school_memberships.create!(user: demoted, role: :admin, state: :active)
+    patch "/api/v1/users/#{demoted.id}", headers: auth(@admin, "csg"), params: { role: "student" }, as: :json
+    assert_response :ok
+    assert demoted.reload.admin?
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    patch "/api/v1/users/#{@owner.id}", headers: auth(@owner), params: { role: "instructor" }, as: :json
+    assert_response :unprocessable_entity
+    assert_includes body.fetch("errors").join, "last active admin"
+
+    patch "/api/v1/users/#{demoted.id}", headers: auth(@owner), params: { role: "admin" }, as: :json
+    assert_response :ok
+    assert membership.reload.admin?, "the explicit role write also updates an unchanged platform role"
+    assert_equal "admin", body.dig("user", "role")
+    patch "/api/v1/users/#{@owner.id}", headers: auth(@owner), params: { role: "instructor" }, as: :json
+    assert_response :ok
+  end
+
+  test "legacy staff recipients honor an activated demotion and inactive memberships" do
+    learner = account("legacy-recipient-learner", role: :student)
+    enrollment = legacy_cohort.enrollments.create!(user: learner)
+    demoted = account("legacy-recipient-demoted", role: :instructor)
+    legacy_cohort.cohort_instructor_assignments.create!(user: demoted)
+    demoted.admin!
+    @csg.school_memberships.create!(user: demoted, role: :admin, state: :active)
+    paused = account("legacy-recipient-paused", role: :admin)
+    @csg.school_memberships.create!(user: paused, role: :admin, state: :paused)
+    pending = User.create!(email: "legacy-recipient-pending@example.test", clerk_id: "pending_recipient", role: :admin)
+    @csg.school_memberships.create!(user: pending, role: :admin, state: :pending)
+
+    patch "/api/v1/users/#{demoted.id}", headers: auth(@admin, "csg"), params: { role: "student" }, as: :json
+    assert_response :ok
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    assert demoted.reload.admin?
+
+    community = Workspace.create!(name: "Recipient community", slug: "recipient-community", workspace_type: :community)
+    community.workspace_memberships.create!(user: demoted)
+    targets = [ legacy_cohort.workspace, community ].map do |workspace|
+      workspace.channels.create!(name: "Staff only", visibility: :staff_only).recipients
+    end
+    targets += %i[staff global].map { |audience| Announcement.new(audience: audience).recipients }
+    file = CohortFile.create!(cohort: legacy_cohort, title: "Recipient check", kind: "doc", doc_content: "Test")
+    notifications = NotificationDeliveryService.new.cohort_file_to_staff(file, actor: learner, title: "Changed", body: "Test")
+    report = ContentReport.create!(reporter: learner, reported_user: demoted, reason: :spam)
+    admin_alerts = NotificationDeliveryService.admin_alert(report, push: false)
+    candidates = [ @owner, demoted, paused, pending ].map(&:id)
+    ids_by_recipient = targets.map { |relation| relation.reorder(nil).pluck(:id) }
+    ids_by_recipient += [ notifications.map(&:user_id), admin_alerts.map(&:user_id), StaffContact.eligible_ids(enrollment, candidates) ]
+    ids_by_recipient.each do |ids|
+      assert_includes ids, @owner.id
+      assert_empty ids & candidates.drop(1)
+    end
+  end
+
+  test "activated staff channels use active school roles for cohort and community recipients" do
+    teacher = account("activated-channel-instructor", role: :instructor)
+    @csg.school_memberships.create!(user: teacher, role: :instructor, state: :active)
+    legacy_cohort.cohort_instructor_assignments.create!(user: teacher)
+    community = Workspace.create!(name: "Activated community", slug: "activated-channel-community", workspace_type: :community)
+    [ teacher, @foreign, @owner ].each { |user| community.workspace_memberships.create!(user: user) }
+    channels = [ legacy_cohort.workspace, community ].map do |workspace|
+      workspace.channels.create!(name: "Staff only", visibility: :staff_only)
+    end
+    channels.each { |channel| assert_empty channel.recipients }
+    context = SchoolContext.resolve(user: @admin, selector: "csg")
+    SchoolContext::Request.set(context: context) do
+      channels.each do |channel|
+        assert_equal [ @admin.id, teacher.id ].sort, channel.recipients.reorder(nil).pluck(:id).sort
+      end
+    end
+  end
+
   private
+
+  def post_verified_session(subject, email)
+    @new_identities[subject] = { email: email, email_verified: true }
+    post "/api/v1/sessions", headers: { "Authorization" => "Bearer #{subject}" }
+  end
 
   def legacy_cohort
     @legacy_cohort ||= Cohort.create!(name: "Legacy CSG cohort", start_date: Date.current, status: :active,
@@ -548,7 +904,9 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       [ :get, "/api/v1/profile", nil ],
       [ :patch, "/api/v1/profile", { handle: "legacy_viewer" } ],
       [ :patch, "/api/v1/editor_preferences", { mode: "markdown" } ],
-      [ :post, "/api/v1/web_handoffs", { destination: "/admin/team" } ]
+      [ :post, "/api/v1/web_handoffs", { destination: "/admin/team" } ],
+      [ :get, "/api/v1/cohorts/#{legacy_cohort.id}/enrollments", nil ],
+      [ :get, "/api/v1/direct_conversations/available_users", { cohort_id: legacy_cohort.id } ]
     ]
     calls.map do |method, path, params|
       options = method == :get ? {} : { as: :json }

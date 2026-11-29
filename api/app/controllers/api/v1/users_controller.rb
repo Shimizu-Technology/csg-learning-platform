@@ -41,7 +41,7 @@ module Api
             .where.not(id: current_user.blocked_relationship_user_ids)
         end
         # The id tie-break keeps pages stable when names repeat.
-        users = users.order(:last_name, :first_name, :id)
+        users = order_directory(users)
 
         if params[:role].present?
           users = filter_directory_role(users, params[:role])
@@ -95,14 +95,22 @@ module Api
 
         user = User.where("LOWER(email) = ?", email).first || User.new(email: email)
         is_new = user.new_record?
+        if !is_new && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
+          Rails.logger.info("[LegacyCsgMembership] invitation suppressed for foreign-only account user_id=#{user.id} actor_id=#{current_user.id}")
+          return acknowledge_school_invitation
+        end
+
+        neutral_response = is_new && SchoolMembership.exists?
         requested_role = params[:role].to_s.strip.downcase.presence || "student"
-        if !is_new && user.role != requested_role
-          message = if requested_role == "student" && user.staff?
+        existing_role = LegacyCsgMembership.role_for(user) unless is_new
+        if !is_new && existing_role != requested_role
+          staff = %w[instructor admin].include?(existing_role)
+          message = if requested_role == "student" && staff
             "This email belongs to a staff account. Manage their role in Team before adding them as a student."
           else
             "This account already exists. Change its role explicitly in Team."
           end
-          return render json: { error: message, code: user.staff? ? "staff_account_exists" : "account_role_conflict" }, status: :conflict
+          return render json: { error: message, code: staff ? "staff_account_exists" : "account_role_conflict" }, status: :conflict
         end
         user.clerk_id = "pending_#{SecureRandom.uuid}" if user.clerk_id.blank?
         was_archived = user.archived?
@@ -110,14 +118,21 @@ module Api
         user.role = User.roles.key?(requested_role) ? requested_role : :student if is_new
         user.github_username = user_create_params[:github_username] if user_create_params[:github_username].present?
 
-        if user.save
-          warnings = github_username_warnings(user)
-          skip = ActiveModel::Type::Boolean.new.cast(params[:skip_invite])
-          send_clerk_invitation_and_email(user) if should_send_invite?(user, is_new: is_new, was_archived: was_archived, skip: skip)
-          render json: { user: user_json(user), **warnings }, status: :created
-        else
-          render json: { errors: user.errors.full_messages }, status: :unprocessable_entity
+        restored = false
+        saved = User.transaction do
+          next false unless user.save
+
+          restored = LegacyCsgMembership.restore!(user) unless is_new
+          true
         end
+        return render json: { errors: user.errors.full_messages }, status: :unprocessable_entity unless saved
+
+        warnings = github_username_warnings(user) unless neutral_response
+        skip = ActiveModel::Type::Boolean.new.cast(params[:skip_invite])
+        send_clerk_invitation_and_email(user) if should_send_invite?(user, is_new: is_new, restoring: was_archived || restored, skip: skip)
+        return acknowledge_school_invitation if neutral_response
+
+        render json: { user: user_json(user), **warnings }, status: :created
       end
 
       # POST /api/v1/users/:id/resend_invite
@@ -178,7 +193,16 @@ module Api
       def update
         return update_school_member if current_school_context
 
-        if @user.update(user_params)
+        attributes = user_params
+        updated = @user.with_lock do
+          next false unless @user.update(attributes)
+
+          if attributes.key?(:role) && !@user.saved_change_to_role?
+            LegacyCsgMembership.sync!(@user, explicit_role: true)
+          end
+          true
+        end
+        if updated
           render json: { user: user_json(@user), **github_username_warnings(@user) }
         else
           render json: { errors: @user.errors.full_messages }, status: :unprocessable_entity
@@ -221,11 +245,15 @@ module Api
           return render json: { message: "School membership updated", user: user_json(@user, membership: membership) }
         end
 
-        unless @user.archived?
+        restored = @user.with_lock do
+          was_archived = @user.archived?
+          @user.unarchive! if was_archived
+          LegacyCsgMembership.restore!(@user) || was_archived
+        end
+        unless restored
           return render json: { message: "User already active", user: user_json(@user) }
         end
 
-        @user.unarchive!
         invitation = dispatch_invitation(@user) if @user.invite_pending?
 
         render json: {
@@ -239,19 +267,22 @@ module Api
 
       def set_user
         if current_school_context
-          scope = current_school_context.memberships.joins(:user).merge(User.not_archived)
+          scope = current_school_context.memberships.joins(:user).merge(SchoolDirectory.visible_memberships)
           scope = scope.where(state: :active) unless current_school_admin?
           @membership = scope.find_by!(user_id: params[:id])
           @user = @membership.user
         else
-          @user = User.find(params[:id])
+          @user = LegacyCsgMembership.csg_people(User.all).find(params[:id])
         end
       end
 
       def directory = SchoolDirectory.new(current_school_context)
 
       def directory_users(include_archived)
-        return include_archived ? User.all : User.not_archived unless current_school_context
+        unless current_school_context
+          people = include_archived ? LegacyCsgMembership.csg_people(User.all) : User.not_archived
+          return people.includes(:csg_membership)
+        end
 
         states = if include_archived
           SchoolMembership::STATES
@@ -264,13 +295,23 @@ module Api
       end
 
       def directory_role(user)
-        return user.role unless current_school_context
+        return LegacyCsgMembership.role_for(user) unless current_school_context
 
         user == @user ? @membership.role : user.school_role
       end
 
+      def order_directory(users)
+        return users.order(:last_name, :first_name, :id) unless current_school_context
+
+        users.order(
+          Arel.sql("CASE WHEN school_memberships.state = 'active' THEN users.last_name END"),
+          Arel.sql("CASE WHEN school_memberships.state = 'active' THEN users.first_name END"),
+          :id
+        )
+      end
+
       def filter_directory_role(users, role)
-        return users.where(role: role) unless current_school_context
+        return LegacyCsgMembership.with_role(users, role) unless current_school_context
 
         users.where(school_memberships: { role: role })
       end
@@ -293,11 +334,17 @@ module Api
       def create_school_member(email)
         role = params[:role].to_s.strip.downcase.presence || "student"
         membership = directory.invite(email: email, role: role)
+        return acknowledge_school_invitation if membership.nil? || membership.pending?
+
         render json: { user: user_json(membership.user, membership: membership) }, status: :created
       rescue SchoolDirectory::RoleConflict => error
         render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
+      def acknowledge_school_invitation
+        render json: { message: "School invitation request received" }, status: :accepted
       end
 
       def update_school_member
@@ -360,11 +407,11 @@ module Api
         UserInvitationDispatchService.new(user: user, invited_by: current_user).call
       end
 
-      def should_send_invite?(user, is_new:, was_archived:, skip:)
+      def should_send_invite?(user, is_new:, restoring:, skip:)
         return false if skip
         return true if is_new
 
-        was_archived && user.invite_pending?
+        restoring && user.invite_pending?
       end
 
       def user_json(user, membership: @membership)
@@ -374,7 +421,7 @@ module Api
           first_name: user.first_name,
           last_name: user.last_name,
           full_name: user.full_name,
-          role: user.role,
+          role: current_school_context ? user.role : LegacyCsgMembership.role_for(user),
           github_username: user.github_username,
           avatar_url: user.avatar_url,
           handle: user.handle,

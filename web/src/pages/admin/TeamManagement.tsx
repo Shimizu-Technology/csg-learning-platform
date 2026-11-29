@@ -170,7 +170,8 @@ export function TeamManagement() {
     if (res.error) {
       showNotification('error', `Failed to add member: ${res.error}`)
     } else {
-      showNotification('success', [`${addEmail.trim()} added as ${addRole}`, ...(res.data?.warnings || [])].join(' '))
+      const message = res.data && 'message' in res.data ? res.data.message : `${addEmail.trim()} added as ${addRole}`
+      showNotification('success', [message, ...(res.data?.warnings || [])].join(' '))
       setAddEmail('')
       setAddGithub('')
       setShowAddModal(false)

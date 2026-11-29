@@ -41,7 +41,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       assert_kind_of Array, entry["routes"], "Missing routes for #{key}"
       assert_inventory_matches "routes for #{key}", route_signatures.fetch(key), entry["routes"]
       assert_kind_of Array, entry["reviewed_lookups"], "Missing reviewed lookups for #{key}"
-      if entry["scope"] == "school_scoped"
+      if entry["scope"] == "school_scoped" || entry["activation_denied"]
         tests = entry.fetch("tests", [])
         assert_kind_of Array, tests, "Invalid school boundary coverage for #{key}"
         assert tests.any?, "Missing school boundary coverage for #{key}"
@@ -63,6 +63,38 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       end
       assert_inventory_matches "reviewed lookups for #{key}",
         lookups.fetch(key, []), reviewed.pluck("lookup")
+    end
+  end
+
+  test "routed controller access declarations agree with the manifest" do
+    controller_routes.each do |path, pairs|
+      controller = "#{path}_controller".camelize.constantize
+      next unless controller < ApplicationController
+
+      access = controller.school_access
+      assert_includes %i[unmigrated account required optional], access, "#{path}: unknown school_access value #{access.inspect}"
+
+      pairs.each do |_, action|
+        key = "#{path}##{action}"
+        entry = manifest.fetch(key)
+        instance = controller.new
+        instance.instance_variable_set(:@_action_name, action)
+        account_only = instance.send(:account_only_action?)
+        assert_includes [ true, false ], account_only, "#{key}: account_only_action? must return a boolean for the routed action"
+
+        if entry["activation_denied"]
+          assert_equal :required, access, "#{key}: activation_denied is for actions that require a school context and still refuse activated requests"
+          refute account_only, "#{key}: remove activation_denied from account-only actions"
+          assert_equal "legacy_unscoped", entry["scope"], "#{key}: classify activation-denied compatibility paths as legacy_unscoped"
+          assert_present_string entry["reason"], "#{key}: explain why activated requests are denied"
+        elsif account_only || access == :account
+          assert_equal "platform_global", entry["scope"], "#{key}: classify account-only actions as platform_global or require a school context"
+        elsif %i[required optional].include?(access)
+          assert_equal "school_scoped", entry["scope"], "#{key}: classify required or optional school access as school_scoped, or document an activation_denied compatibility path"
+        else
+          refute_equal "school_scoped", entry["scope"], "#{key}: declare required or optional school_access before classifying this action as school_scoped"
+        end
+      end
     end
   end
 
@@ -103,12 +135,14 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     end
   end
 
-  def controller_lookups
-    controller_routes = routes.filter_map do |route|
+  def controller_routes
+    @controller_routes ||= routes.filter_map do |route|
       controller, action = route.defaults.values_at(:controller, :action)
       [ controller, action ] if controller && action
     end.uniq.group_by(&:first)
+  end
 
+  def controller_lookups
     controller_routes.each_with_object({}) do |(controller, pairs), inventory|
       path = Rails.root.join("app/controllers/#{controller}_controller.rb")
       next unless path.file?
@@ -128,8 +162,9 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
         roots = [ methods[action.to_sym], *callback_roots(callbacks, methods, action) ].compact
         inventory["#{controller}##{action}"] = reachable_nodes(methods, roots).flat_map do |node|
           locals = request_locals(node)
+          context_locals = propagate_locals(node, Set.new) { |value, names| context_relation?(value, names) }
           call_nodes(node).filter_map do |call|
-            "#{node.name}: #{call.slice}" if request_model_lookup?(call, locals)
+            "#{node.name}: #{call.slice}" if request_model_lookup?(call, locals, context_locals)
           end
         end.sort
       end
@@ -236,7 +271,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     call.receiver.nil? || call.receiver.is_a?(Prism::SelfNode)
   end
 
-  def request_model_lookup?(call, locals)
+  def request_model_lookup?(call, locals, context_locals)
     values = case call.name
     when :find, :find_by, :find_by!
       arguments(call)
@@ -253,7 +288,18 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
 
     receiver = call.receiver
     receiver = receiver.receiver while receiver.is_a?(Prism::CallNode)
-    constant?(receiver) && values.any? { |value| request_derived?(value, locals) }
+    (constant?(receiver) || context_relation?(call.receiver, context_locals)) &&
+      values.any? { |value| request_derived?(value, locals) }
+  end
+
+  def context_relation?(node, locals)
+    while node.is_a?(Prism::CallNode)
+      return true if %i[current_school_context memberships school_memberships].include?(node.name)
+      return true if node.name == :current && node.receiver&.slice == "SchoolContext"
+
+      node = node.receiver
+    end
+    node.is_a?(Prism::LocalVariableReadNode) && locals.include?(node.name)
   end
 
   def constant?(node)
@@ -270,11 +316,15 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       end
     end
 
+    propagate_locals(node, locals) { |value, names| request_derived?(value, names) }
+  end
+
+  def propagate_locals(node, locals)
     writes = descendants(node).select { |child| LOCAL_WRITE_NODES.include?(child.class) }
     loop do
       size = locals.size
       writes.each do |write|
-        next unless request_derived?(write.value, locals)
+        next unless yield(write.value, locals)
 
         if write.is_a?(Prism::MultiWriteNode)
           targets = write.compact_child_nodes.reject { |child| child.equal?(write.value) }

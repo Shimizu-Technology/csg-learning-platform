@@ -16,7 +16,7 @@ class PresenceChannel < ApplicationCable::Channel
 
   def subscribed
     user = User.find_by(id: current_user.id)
-    return reject if user.nil? || user.archived? || !user.staff?
+    return reject if user.nil? || user.archived? || !LegacyCsgMembership.authorize(user)&.staff?
     return stream_from(ADMIN_STREAM) if user.admin?
 
     # Same rule as User#accessible_cohorts for an instructor: assigned cohorts only.
