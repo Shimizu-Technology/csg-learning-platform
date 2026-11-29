@@ -5,6 +5,7 @@ import { ScrollView } from 'react-native';
 import LessonScreen from '../../app/(app)/lesson/[id]';
 
 let mockConnected = true;
+let mockFocused = true;
 let mockAlumni = false;
 let mockV2 = false;
 const mockUpdateProgress = jest.fn();
@@ -15,7 +16,14 @@ const mockReplace = jest.fn();
 const mockSaveDraft = jest.fn().mockResolvedValue(undefined);
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('expo-network', () => ({ useNetworkState: () => ({ isConnected: mockConnected, isInternetReachable: mockConnected }) }));
-jest.mock('expo-router', () => ({ usePathname: () => '/', useLocalSearchParams: () => ({ id: '138', cohort_id: '2' }), useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: mockReplace }) }));
+jest.mock('expo-router', () => ({
+  usePathname: () => '/',
+  useLocalSearchParams: () => ({ id: '138', cohort_id: '2' }),
+  useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: mockReplace }),
+  useFocusEffect: (callback: () => void) => jest.requireActual('react').useEffect(() => {
+    if (mockFocused) callback();
+  }, [callback, mockFocused]),
+}));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
@@ -41,8 +49,59 @@ const savedLesson = { id: 138, cohort_id: 2, module_id: 2, title: 'Connectivity 
   { ...base, id: 4, block_type: 'video', title: 'Watch', has_s3_video: true },
 ] };
 let client: QueryClient;
-beforeEach(() => { mockConnected = true; mockAlumni = false; mockV2 = false; jest.clearAllMocks(); mockLesson.mockResolvedValue({ lesson: savedLesson }); client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } }); });
+beforeEach(() => { mockConnected = true; mockFocused = true; mockAlumni = false; mockV2 = false; jest.clearAllMocks(); mockLesson.mockResolvedValue({ lesson: savedLesson }); client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000, gcTime: Infinity }, mutations: { retry: false } } }); });
 afterEach(() => { cleanup(); client.clear(); });
+
+function lessonWithDeadline(time: string) {
+  return { lesson: { ...savedLesson, submission_window: { submissions_close_at: `2030-01-15T00:${time}:00Z`, submissions_closed: false } } };
+}
+
+it('revalidates a fresh cached lesson on open and keeps its deadline visible while loading', async () => {
+  client.setQueryData(learningKeys.lesson(4, 138, 2), lessonWithDeadline('30'));
+  let resolveRefresh!: (value: ReturnType<typeof lessonWithDeadline>) => void;
+  mockLesson.mockImplementationOnce(() => new Promise(resolve => { resolveRefresh = resolve; }));
+
+  const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  expect(screen.getByText('Submission deadline: Jan 15, 2030, 10:30 AM ChST')).toBeTruthy();
+  expect(mockLesson).toHaveBeenCalledWith(138, expect.anything(), 2);
+
+  await act(async () => { resolveRefresh(lessonWithDeadline('45')); });
+  expect(await screen.findByText('Submission deadline: Jan 15, 2030, 10:45 AM ChST')).toBeTruthy();
+  expect(mockLesson).toHaveBeenCalledTimes(1);
+});
+
+it('revalidates when the same mounted lesson regains focus', async () => {
+  mockLesson.mockResolvedValueOnce(lessonWithDeadline('30'));
+  const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  expect(await screen.findByText(/10:30 AM ChST/)).toBeTruthy();
+  expect(mockLesson).toHaveBeenCalledTimes(1);
+
+  mockFocused = false;
+  screen.rerender(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  mockLesson.mockResolvedValueOnce(lessonWithDeadline('45'));
+  expect(mockLesson).toHaveBeenCalledTimes(1);
+
+  mockFocused = true;
+  screen.rerender(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  expect(await screen.findByText(/10:45 AM ChST/)).toBeTruthy();
+  expect(mockLesson).toHaveBeenCalledTimes(2);
+});
+
+it('shows the last-known deadline when opened offline and refreshes after reconnecting', async () => {
+  mockConnected = false;
+  client.setQueryData(learningKeys.lesson(4, 138, 2), lessonWithDeadline('30'));
+  const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  expect(screen.getByText(/10:30 AM ChST/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Mark complete' })).toBeDisabled();
+  expect(mockLesson).not.toHaveBeenCalled();
+
+  mockConnected = true;
+  mockLesson.mockResolvedValueOnce(lessonWithDeadline('45'));
+  screen.rerender(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  expect(await screen.findByText(/10:45 AM ChST/)).toBeTruthy();
+  expect(mockLesson).toHaveBeenCalledTimes(1);
+});
+
 it('pauses every write after online lesson refresh fails and restores the draft after successful reconnect refetch', async () => {
   const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Mark complete' })).toBeEnabled());
