@@ -92,7 +92,12 @@ const server = await createServer({
     })
   } }] : [])],
   resolve: { alias: { '@clerk/clerk-react': fileURLToPath(new URL('./clerk-stub.tsx', import.meta.url)) }, dedupe: ['react', 'react-dom'] },
-  define: { 'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('pk_test_local_qa'), 'import.meta.env.VITE_API_URL': JSON.stringify(''), 'import.meta.env.VITE_PUBLIC_POSTHOG_KEY': JSON.stringify('') },
+  define: {
+    'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('pk_test_local_qa'),
+    'import.meta.env.VITE_API_URL': JSON.stringify(''),
+    'import.meta.env.VITE_PUBLIC_POSTHOG_KEY': JSON.stringify(''),
+    'import.meta.env.VITE_QA_SIGN_IN_USER': JSON.stringify(process.env.QA_DEMO_SCHOOL ? '23' : '3'),
+  },
   server: { host: '127.0.0.1', port: Number(process.env.QA_WEB_PORT), strictPort: true, fs: { allow: [web, fileURLToPath(new URL('./', import.meta.url))] }, proxy: { '/api': { target }, '/cable': { target, ws: true } } },
 })
 await server.listen()

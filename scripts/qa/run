@@ -88,6 +88,7 @@ def start():
     # Do not inherit provider credentials, Rails URLs, or frontend analytics keys.
     env = {key: value for key, value in os.environ.items() if not key.startswith(('CLERK_', 'STRIPE_', 'AWS_', 'RESEND_', 'GITHUB_', 'VITE_', 'DATABASE_', 'RAILS_'))}
     env.update(CLERK_PRIMARY_ENVIRONMENT='development', CLERK_DEVELOPMENT_ISSUER='https://test.clerk.invalid', RAILS_ENV='test', DATABASE_URL=f'postgresql://localhost/{database}', PARALLEL_WORKERS='1', QA_API_PORT=str(state['api_port']), QA_WEB_PORT=str(state['web_port']))
+    demo = bool(env.get('QA_DEMO_SCHOOL'))
     try:
         command(['createdb', '-h', 'localhost', database])
         state['created'] = True
@@ -119,7 +120,10 @@ def start():
             else:
                 raise RuntimeError(f'Server {number} not ready; inspect .qa-local logs')
         print(json.dumps(state, indent=2))
-        for index, name in enumerate(['admin', 'instructor', 'program', 'behind', 'paused', 'self_paced', 'new_student', 'alumni'], 1):
+        names = ['Admin 1', 'Instructor 1', 'Wren', 'Tamsin', 'Bram', 'Odette'] if demo else [
+            'admin', 'instructor', 'program', 'behind', 'paused', 'self_paced', 'new_student', 'alumni',
+        ]
+        for index, name in enumerate(names, 21 if demo else 1):
             print(f'{name}: http://127.0.0.1:{state["web_port"]}/dashboard?qa_user={index}')
     except BaseException:
         try:
