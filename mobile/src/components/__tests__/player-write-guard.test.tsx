@@ -1,9 +1,11 @@
-import { act, cleanup, render } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { NativeVideoPlayer } from '../native-video-player';
 import { InAppMediaPlayer } from '../in-app-media-player';
 
 const mockListeners: Record<string, (event: never) => void> = {};
-const mockPlayer = { replaceAsync: jest.fn().mockResolvedValue(undefined), pause: jest.fn(), play: jest.fn(), currentTime: 0 };
+const mockPlayer = { replaceAsync: jest.fn().mockResolvedValue(undefined), pause: jest.fn(), play: jest.fn(), currentTime: 0, playbackRate: 1, playing: false };
+jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('expo', () => ({ useEventListener: (_player: unknown, name: string, listener: (event: never) => void) => { mockListeners[name] = listener; } }));
 jest.mock('expo-video', () => ({ useVideoPlayer: () => mockPlayer, VideoView: jest.requireActual('react-native').View }));
 jest.mock('expo-screen-orientation', () => ({ lockAsync: jest.fn().mockResolvedValue(undefined), OrientationLock: { PORTRAIT_UP: 1 } }));
@@ -132,4 +134,53 @@ it('shows an Open recording action for Google Drive links instead of an embed', 
   expect(screen.getByText('This recording opens in your browser')).toBeTruthy();
   expect(screen.getByText(/Automatic watch progress isn’t tracked/)).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open recording' })).toBeTruthy();
+});
+
+it('shows the current speed in a compact picker and restores a choice on the next video', async () => {
+  await AsyncStorage.clear();
+  const props = { fetchStream, saveProgress: jest.fn().mockResolvedValue(undefined), userId: 42 };
+  const first = render(<NativeVideoPlayer title="First lesson" {...props} />);
+  const trigger = first.getByRole('button', { name: 'Playback speed, 1 times' });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(first.queryAllByRole('radio')).toHaveLength(0);
+  fireEvent.press(trigger);
+  expect(first.getAllByRole('radio').map((option) => option.props.accessibilityLabel)).toEqual(
+    [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map((rate) => `Play at ${rate} times speed`),
+  );
+  fireEvent.press(first.getByRole('radio', { name: 'Play at 1.1 times speed' }));
+  expect(first.getByRole('button', { name: 'Playback speed, 1.1 times' })).toBeVisible();
+  expect(first.queryAllByRole('radio')).toHaveLength(0);
+  expect(mockPlayer.pause).toHaveBeenCalled();
+  act(() => {
+    mockPlayer.playbackRate = Math.fround(1.1);
+    mockListeners.playbackRateChange({ playbackRate: mockPlayer.playbackRate } as never);
+  });
+  expect(first.getByRole('button', { name: 'Playback speed, 1.1 times' })).toBeVisible();
+  first.unmount();
+
+  mockPlayer.playbackRate = 1;
+  const next = render(<NativeVideoPlayer title="Next lesson" {...props} />);
+  await waitFor(() => expect(next.getByRole('button', { name: 'Playback speed, 1.1 times' })).toBeEnabled());
+  expect(mockPlayer).toHaveProperty('playbackRate', 1.1);
+  mockPlayer.playbackRate = 1;
+  act(() => mockListeners.sourceLoad({ duration: 100 } as never));
+  expect(mockPlayer).toHaveProperty('playbackRate', 1.1);
+  next.unmount();
+
+  const other = render(<NativeVideoPlayer title="Other learner" {...props} userId={43} />);
+  await waitFor(() => expect(other.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
+});
+
+it('applies the last speed in embedded HTML and saves only explicit rate messages', async () => {
+  const key = 'csg:playback-rate:v1:42';
+  await AsyncStorage.setItem(key, '1.75');
+  const view = render(<InAppMediaPlayer title="Linked recording" url="https://vimeo.com/123456" userId={42} />);
+  const webView = await view.findByLabelText('Linked recording Vimeo player');
+  expect(webView.props.source.html).toContain('restoringRate = 1.75');
+  const report = (message: object) => fireEvent(webView, 'message', { nativeEvent: { data: JSON.stringify(message) } });
+  report({ type: 'progress', position: 1, duration: 100, rate: 1 });
+  expect(await AsyncStorage.getItem(key)).toBe('1.75');
+  report({ type: 'playbackratechange', rate: 1.25 });
+  await waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('1.25'));
+  expect(webView.props.source.html).toContain('restoringRate = 1.75');
 });

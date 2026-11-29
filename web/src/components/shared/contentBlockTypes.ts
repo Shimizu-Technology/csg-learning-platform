@@ -57,6 +57,7 @@ export interface ContentBlockRendererProps {
   /** Always open Hafa Code starters in a new tab (editor preview keeps unsaved edits). */
   starterOpensNewTab?: boolean
   reviewerName?: string
+  enableVideoPageShortcuts?: boolean
   completionInFooter?: boolean
   onProgressUpdate?: () => void
 }

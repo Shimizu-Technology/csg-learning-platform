@@ -350,6 +350,8 @@ describe('AuthProvider lesson editor backups', () => {
     root = createRoot(container)
     await render()
 
+    window.localStorage.setItem('csg:playback-rate:v1:41', '1.75')
+    window.localStorage.setItem('csg:playback-rate:v1:77', '0.9')
     window.localStorage.setItem(localDraftKey(41, 2), JSON.stringify(backup))
     window.localStorage.setItem(localDraftKey(41, 3), JSON.stringify(backup))
     window.localStorage.setItem(localDraftKey(77, 2), JSON.stringify(backup))
@@ -367,6 +369,8 @@ describe('AuthProvider lesson editor backups', () => {
     expect(window.localStorage.getItem(localDraftKey(41, 4))).toBeNull()
     expect(window.localStorage.getItem(localDraftKey(77, 2))).not.toBeNull()
     expect(window.localStorage.getItem('csg:unrelated')).toBe('kept')
+    expect(window.localStorage.getItem('csg:playback-rate:v1:41')).toBeNull()
+    expect(window.localStorage.getItem('csg:playback-rate:v1:77')).toBe('0.9')
   })
 
   it('removes every lesson backup when the viewer signs out before their session loads', async () => {

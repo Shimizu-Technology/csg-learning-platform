@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const viewer = vi.hoisted(() => ({ user: null as { id: number } | null }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => viewer }))
 vi.mock('./LazyMarkdownEditor', async () => ({ LazyMarkdownEditor: (await import('./MarkdownEditor')).MarkdownEditor }))
 vi.mock('../../contexts/ToastContext', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
@@ -35,6 +37,7 @@ const vimeo = vi.hoisted(() => ({
   create: vi.fn(),
   handlers: new Map<string, (event: { seconds: number; duration: number; playbackRate: number }) => void>(),
   pause: vi.fn(async () => undefined),
+  setPlaybackRate: vi.fn(async (rate: number) => rate),
   destroy: vi.fn(async () => undefined),
 }))
 vi.mock('@vimeo/player', () => ({
@@ -45,12 +48,14 @@ vi.mock('@vimeo/player', () => ({
     setCurrentTime = async () => undefined
     ready = async () => undefined
     play = async () => undefined
+    setPlaybackRate = vimeo.setPlaybackRate
     pause = vimeo.pause
     destroy = vimeo.destroy
   },
 }))
 
 import { ContentBlockRenderer } from './ContentBlockRenderer'
+import { readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import { api } from '../../lib/api'
 import { StudentExperienceProvider } from '../../lib/studentExperience'
 
@@ -468,10 +473,61 @@ describe('linked recording compatibility and recovery', () => {
   afterEach(() => {
     vimeo.create.mockClear()
     vimeo.handlers.clear()
+    viewer.user = null
     vimeo.pause.mockClear()
     vimeo.destroy.mockClear()
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it.each([false, true])('tries the saved Vimeo speed and accepts a learner change (rate unavailable=%s)', async (unavailable) => {
+    viewer.user = { id: 117 }
+    rememberPlaybackRate(117, 0.9)
+    vimeo.setPlaybackRate.mockClear()
+    if (unavailable) vimeo.setPlaybackRate.mockRejectedValueOnce(new Error('Playback speed disabled'))
+    const root = createRoot(document.createElement('div'))
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+      expect(vimeo.setPlaybackRate).toHaveBeenCalledWith(0.9)
+      expect(readPlaybackRate(117)).toBe(0.9)
+      if (!unavailable) {
+        vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 0.9 })
+        vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 1.5 })
+        expect(readPlaybackRate(117)).toBe(1.5)
+      }
+    } finally {
+      act(() => root.unmount())
+      localStorage.clear()
+    }
+  })
+
+  it('snaps on YouTube readiness without replacing the preferred speed, then saves a provider control change', async () => {
+    viewer.user = { id: 117 }
+    rememberPlaybackRate(117, 1.75)
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={{ ...block, video_url: 'https://youtu.be/abcdef12345' }} cohortId={2} />))
+      const frame = container.querySelector('iframe')!
+      const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage')
+      const deliver = (data: object, origin = 'https://www.youtube.com') =>
+        window.dispatchEvent(new MessageEvent('message', { origin, source: frame.contentWindow, data }))
+      const initial = { event: 'initialDelivery', info: { playbackRate: 1, availablePlaybackRates: [1, 1.5, 2] } }
+      deliver(initial, 'https://example.invalid')
+      expect(postMessage).not.toHaveBeenCalled()
+      deliver(initial)
+      expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [1.5] }), 'https://www.youtube.com')
+      deliver({ event: 'onPlaybackRateChange', info: 1.5 })
+      expect(readPlaybackRate(117)).toBe(1.75)
+      deliver({ event: 'onPlaybackRateChange', info: 2 })
+      expect(readPlaybackRate(117)).toBe(2)
+      deliver({ event: 'onPlaybackRateChange', info: 2.5 })
+      expect(readPlaybackRate(117)).toBe(2)
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+      localStorage.clear()
+    }
   })
 
   it.each([['http', false], ['http', true], ['https', false]])('preserves source-less Vimeo completion (%s, readOnly=%s)', async (protocol, readOnly) => {

@@ -1,3 +1,5 @@
+import { useAuthContext } from '../../contexts/AuthContext'
+import { nearestPlaybackRate, PLAYBACK_RATES, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import type { PlaybackSample } from '../../lib/sectionWatch'
 import { creditedPlaybackSeconds, normalizedProgress } from '../../lib/playbackCredit'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react'
@@ -42,6 +44,7 @@ type FullscreenContainer = HTMLDivElement & { webkitRequestFullscreen?: () => vo
 type FullscreenVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void }
 
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStreamUrl, onSaveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, onUserSeek, trackProgress = true, anchorProgress = false, enablePageShortcuts = false }, ref) {
+  const userId = useAuthContext().user?.id
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const totalWatchedRef = useRef(initialTotalWatched)
@@ -58,7 +61,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const onPlaybackSampleRef = useRef(onPlaybackSample)
   const onPlaybackStateChangeRef = useRef(onPlaybackStateChange)
   const onUserSeekRef = useRef(onUserSeek)
-  const playbackRateRef = useRef(1)
   const anchoredRef = useRef(false)
   const skipPauseSaveRef = useRef(false)
 
@@ -75,7 +77,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const [error, setError] = useState<string | null>(null)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(false)
-  const [playbackRate, setPlaybackRate] = useState(1)
+  const [playbackRate, setPlaybackRate] = useState(() => nearestPlaybackRate(readPlaybackRate(userId)))
+  const playbackRateRef = useRef(playbackRate)
+  const [speedAnnouncement, setSpeedAnnouncement] = useState('')
+  useEffect(() => {
+    const rate = nearestPlaybackRate(readPlaybackRate(userId))
+    playbackRateRef.current = rate
+    if (videoRef.current) videoRef.current.playbackRate = rate
+  }, [userId])
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [bufferedEnd, setBufferedEnd] = useState(0)
@@ -176,6 +185,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     const handleLoaded = () => {
       setDuration(Number.isFinite(video.duration) ? video.duration : 0)
       video.playbackRate = playbackRateRef.current
+      setPlaybackRate(playbackRateRef.current)
       sourceChangePendingRef.current = false
       const pendingSeek = pendingSeekRef.current
       if (pendingSeek) {
@@ -304,8 +314,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     // The native fullscreen player has its own mute control; keep ours in step.
     const handleVolumeChange = () => setMuted(video.muted)
     const handleRateChange = () => {
-      playbackRateRef.current = video.playbackRate
-      setPlaybackRate(video.playbackRate)
+      if (video.playbackRate === playbackRateRef.current) setPlaybackRate(video.playbackRate)
     }
 
     video.addEventListener('loadedmetadata', handleLoaded)
@@ -463,7 +472,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
   const changeRate = (rate: number) => {
     const video = videoRef.current
-    if (video) video.playbackRate = rate
+    if (!video || rate === playbackRateRef.current) return
+    playbackRateRef.current = rate
+    video.playbackRate = rate
+    setPlaybackRate(rate)
+    rememberPlaybackRate(userId, rate)
   }
 
   const handleMouseMove = () => {
@@ -481,16 +494,26 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     void video.play()
   }
 
-  const shortcutsRef = useRef({ togglePlay, skip, toggleMute, toggleFullscreen })
-  shortcutsRef.current = { togglePlay, skip, toggleMute, toggleFullscreen }
+  const shortcutsRef = useRef({ togglePlay, skip, toggleMute, toggleFullscreen, changeRate })
+  shortcutsRef.current = { togglePlay, skip, toggleMute, toggleFullscreen, changeRate }
 
-  const handlePlaybackKey = useCallback((event: { defaultPrevented: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; key: string; target: EventTarget | null; preventDefault: () => void }, allowSpace: boolean) => {
+  const handlePlaybackKey = useCallback((event: { defaultPrevented: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; key: string; target: EventTarget | null; preventDefault: () => void }, allowSpace: boolean) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
     const topDialog = Array.from(document.querySelectorAll('[data-app-modal]')).at(-1)
     if (topDialog && (!containerRef.current || !topDialog.contains(containerRef.current))) return
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-code-editor]')) return
     const key = event.key.toLowerCase()
+    if (event.shiftKey && (key === '>' || key === '<')) {
+      if (event.repeat || !videoRef.current) return
+      const current = PLAYBACK_RATES.findIndex((rate) => rate === playbackRateRef.current)
+      const next = PLAYBACK_RATES[current + (key === '>' ? 1 : -1)]
+      if (next === undefined) return
+      event.preventDefault()
+      shortcutsRef.current.changeRate(next)
+      setSpeedAnnouncement(`Playback speed ${next}×`)
+      return
+    }
     if (key === ' ') {
       if (!allowSpace) return
       if (target?.closest('button, a, summary, [role="button"]')) return
@@ -650,8 +673,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           </div>
           <div className="ml-auto flex items-center">
             <select aria-label="Playback speed" value={playbackRate} onChange={(event) => changeRate(Number(event.currentTarget.value))} className="h-11 min-w-[4.25rem] rounded-xl bg-media px-2 text-xs tabular-nums text-on-media focus-visible:outline-2 focus-visible:outline-on-media">
-              {[0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+              {PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
             </select>
+            <span className="sr-only" aria-live="polite" aria-atomic="true">{speedAnnouncement}</span>
             <button type="button" onClick={toggleFullscreen} aria-label="Full screen" title="Full screen (F)" className={controlClass}>
               <Maximize className="h-4 w-4" aria-hidden="true" />
             </button>

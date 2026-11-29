@@ -38,8 +38,8 @@ export function Profile() {
   const { v2 } = useStudentExperience()
   const toast = useToast()
   const confirmAction = useConfirm()
-  const { user: sessionUser } = useAuthContext()
-  const { openUserProfile, signOut } = useClerk()
+  const { user: sessionUser, signOut } = useAuthContext()
+  const { openUserProfile } = useClerk()
   const [data, setData] = useState<ProfileData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -279,7 +279,7 @@ export function Profile() {
               <UserCog className="h-4 w-4" aria-hidden="true" />
               Manage account
             </Button>
-            <Button variant="quiet" onClick={() => void signOut({ redirectUrl: '/sign-in' })}>
+            <Button variant="quiet" onClick={() => void signOut?.()}>
               <LogOut className="h-4 w-4" aria-hidden="true" />
               Sign out
             </Button>

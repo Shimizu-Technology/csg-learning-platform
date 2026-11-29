@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuthContext } from '../../contexts/AuthContext'
 import { useClerk, useUser } from '@clerk/clerk-react'
 import { Check, ChevronUp, LogOut, Settings, UserRound } from 'lucide-react'
 import { Avatar } from '../ui/Avatar'
@@ -26,7 +27,8 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
-  const { signOut, openUserProfile } = useClerk()
+  const { openUserProfile } = useClerk()
+  const { signOut } = useAuthContext()
   const { user: clerkUser } = useUser()
   const photo = avatarUrl || (clerkUser?.hasImage ? clerkUser.imageUrl : null)
   const { preference, setPreference } = useTheme()
@@ -127,7 +129,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             ))}
           </div>
           <div className="my-1 border-t border-line" role="separator" />
-          <button role="menuitem" type="button" onClick={() => { close(); void signOut({ redirectUrl: '/sign-in' }) }} className={itemClass}>
+          <button role="menuitem" type="button" onClick={() => { close(); void signOut?.() }} className={itemClass}>
             <LogOut className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign out
           </button>

@@ -64,18 +64,19 @@ describe('embeddedMediaHtml', () => {
     expect(html).toContain('window.csgPause');
   });
 
-  it('reports YouTube buffering state and the last sample from the provider duration', () => {
-    const html = embeddedMediaHtml(resolveMediaSource('https://youtu.be/abcdef12345')!);
+  it('restores the nearest YouTube speed and reports changes, buffering and the final sample', () => {
+    const html = embeddedMediaHtml(resolveMediaSource('https://youtu.be/abcdef12345')!, 0, 1.75);
     const script = html.match(/<script nonce="csg-player">([\s\S]*?)<\/script>/)![1];
     const postMessage = jest.fn();
     const events: Record<string, (event?: { data: number }) => void> = {};
     const seekTo = jest.fn();
     const playVideo = jest.fn();
+    const setPlaybackRate = jest.fn();
     const context = {
       YT: {
         Player: jest.fn((_id, options) => {
           Object.assign(events, options.events);
-          return { getDuration: () => 20, getCurrentTime: () => 8, getPlayerState: () => 2, getPlaybackRate: () => 2, seekTo, playVideo };
+          return { getDuration: () => 20, getCurrentTime: () => 8, getPlayerState: () => 2, getPlaybackRate: () => 1, getAvailablePlaybackRates: () => [1, 1.5, 2], setPlaybackRate, seekTo, playVideo };
         }),
         PlayerState: { ENDED: 0, PLAYING: 1, BUFFERING: 3 },
       },
@@ -86,6 +87,12 @@ describe('embeddedMediaHtml', () => {
     runInNewContext(script + '\nwindow.csgSeekTo(25, true); onYouTubeIframeAPIReady();', context);
     expect(seekTo).not.toHaveBeenCalled();
     events.onReady();
+    expect(setPlaybackRate).toHaveBeenCalledWith(1.5);
+    const messages = postMessage.mock.calls.length;
+    events.onPlaybackRateChange({ data: 1.5 });
+    expect(postMessage).toHaveBeenCalledTimes(messages);
+    events.onPlaybackRateChange({ data: 2 });
+    expect(JSON.parse(postMessage.mock.lastCall![0])).toEqual({ type: 'playbackratechange', rate: 2 });
     expect(seekTo).toHaveBeenCalledWith(20, true);
     expect(playVideo).toHaveBeenCalledTimes(1);
     events.onStateChange({ data: 3 });

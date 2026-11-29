@@ -3,7 +3,12 @@
 import { act, createRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { signOutViewer } from '../../lib/signOutViewer'
 import { VideoPlayer, type VideoPlayerHandle } from './VideoPlayer'
+
+const viewer = vi.hoisted(() => ({ id: 17 }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: viewer }) }))
 
 describe('VideoPlayer section seeking', () => {
   const roots: ReturnType<typeof createRoot>[] = []
@@ -11,6 +16,73 @@ describe('VideoPlayer section seeking', () => {
   afterEach(() => {
     roots.splice(0).forEach((root) => act(() => root.unmount()))
     vi.restoreAllMocks()
+    localStorage.clear()
+    viewer.id = 17
+  })
+
+  it('applies all eight choices and restores the viewer speed on a different video', async () => {
+    const mount = async (title: string) => {
+      const container = document.createElement('div')
+      const root = createRoot(container)
+      roots.push(root)
+      await act(async () => root.render(<VideoPlayer title={title} fetchStreamUrl={async () => '/synthetic.mp4'} onSaveProgress={vi.fn()} />))
+      const video = container.querySelector('video')!
+      act(() => video.dispatchEvent(new Event('loadedmetadata')))
+      return { select: container.querySelector<HTMLSelectElement>('[aria-label="Playback speed"]')!, video }
+    }
+    const first = await mount('First lesson')
+    expect(Array.from(first.select.options, ({ value }) => Number(value))).toEqual([0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2])
+    act(() => {
+      first.select.value = '1.75'
+      first.select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(first.video.playbackRate).toBe(1.75)
+    expect((await mount('Next lesson')).video.playbackRate).toBe(1.75)
+    viewer.id = 99
+    expect((await mount('Other learner')).video.playbackRate).toBe(1)
+  })
+
+  it('steps speed with shifted punctuation and keeps typing, modifiers and repeats separate', async () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    roots.push(root)
+    try {
+      await act(async () => root.render(<>
+        <VideoPlayer title="Lesson" fetchStreamUrl={async () => '/synthetic.mp4'} onSaveProgress={vi.fn()} enablePageShortcuts />
+        <input /><textarea /><div contentEditable="plaintext-only" /><div data-code-editor><div tabIndex={0} /></div>
+      </>))
+      const video = container.querySelector('video')!
+      const announcement = container.querySelector('[aria-live="polite"]')
+      const press = (target: EventTarget, options: KeyboardEventInit = {}) =>
+        act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key: '>', shiftKey: true, bubbles: true, ...options })) })
+
+      press(document.body)
+      expect(video.playbackRate).toBe(1.1)
+      expect(announcement?.textContent).toBe('Playback speed 1.1×')
+      for (const target of container.querySelectorAll('input, textarea, [contenteditable], [data-code-editor] > div')) press(target)
+      for (const options of [{ shiftKey: false }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }]) press(document.body, options)
+      expect(video.playbackRate).toBe(1.1)
+      press(document.body, { key: '<' })
+      expect(video.playbackRate).toBe(1)
+      for (let i = 0; i < 7; i += 1) press(document.body)
+      expect(video.playbackRate).toBe(2)
+      expect(announcement?.textContent).toBe('Playback speed 2×')
+    } finally {
+      container.remove()
+    }
+  })
+
+  it('clears only the signing-out viewer’s playback rate', async () => {
+    rememberPlaybackRate(17, 1.75)
+    rememberPlaybackRate(18, 0.9)
+    const signOut = vi.fn(async () => {
+      expect(readPlaybackRate(17)).toBe(1)
+      rememberPlaybackRate(17, 2)
+    })
+    await signOutViewer(17, signOut)
+    expect(signOut).toHaveBeenCalledOnce()
+    expect(readPlaybackRate(17)).toBe(1)
+    expect(readPlaybackRate(18)).toBe(0.9)
   })
 
   it('ending after a seek saves observed credit only', async () => {

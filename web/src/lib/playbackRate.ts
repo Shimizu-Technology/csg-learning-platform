@@ -1,0 +1,41 @@
+export const PLAYBACK_RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const
+
+export function isPlaybackRate(rate: unknown): rate is number {
+  return typeof rate === 'number' && rate >= 0.25 && rate <= 2
+}
+
+export function nearestPlaybackRate(rate: number, available: readonly number[] = PLAYBACK_RATES): number {
+  const supported = available.filter(isPlaybackRate)
+  return supported.slice(1).reduce((best, candidate) =>
+    Math.abs(candidate - rate) < Math.abs(best - rate) ? candidate : best, supported[0] ?? 1)
+}
+
+const storageKey = (userId: number) => `csg:playback-rate:v1:${userId}`
+
+export function readPlaybackRate(userId?: number): number {
+  if (userId === undefined) return 1
+  try {
+    const rate = Number(localStorage.getItem(storageKey(userId)))
+    return isPlaybackRate(rate) ? rate : 1
+  } catch {
+    return 1
+  }
+}
+
+export function rememberPlaybackRate(userId: number | undefined, rate: number) {
+  if (userId === undefined || !isPlaybackRate(rate)) return
+  try {
+    localStorage.setItem(storageKey(userId), String(rate))
+  } catch {
+    // Playback still works when browser storage is blocked.
+  }
+}
+
+export function clearPlaybackRate(userId: number | null) {
+  if (userId === null) return
+  try {
+    localStorage.removeItem(storageKey(userId))
+  } catch {
+    // Storage availability must not prevent sign-out.
+  }
+}

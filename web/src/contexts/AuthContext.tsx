@@ -13,6 +13,8 @@ import { clearRecordSummaryCache } from '../lib/recordSummary'
 import { clearRecordQueueCache } from '../lib/recordQueueCache'
 import { clearRosters } from '../lib/recordQueue'
 import { clearViewerLocalDrafts } from '../pages/admin/lessonEditor/localDraft'
+import { clearPlaybackRate } from '../lib/playbackRate'
+import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import type { SessionEnrollment, User } from '../types/api'
 
@@ -155,6 +157,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (signedOutUserId && typeof window !== 'undefined') clearComposerStateFromWindow(signedOutUserId, window)
       // Unsaved lesson backups leave with the viewer; pending backup writes are cancelled.
       clearViewerLocalDrafts(signedOutUserId)
+      clearPlaybackRate(signedOutUserId)
       setUser(null)
       setEnrollments([])
       setSessionError(null)
@@ -171,7 +174,9 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   }, [isLoaded, isSignedIn, clerkUserId, syncSession])
 
   const signOut = useCallback(async () => {
-    await clerkSignOut?.({ redirectUrl: '/sign-in' })
+    await signOutViewer(applicationUserIdRef.current, async () => {
+      await clerkSignOut?.({ redirectUrl: '/sign-in' })
+    })
   }, [clerkSignOut])
 
   return (

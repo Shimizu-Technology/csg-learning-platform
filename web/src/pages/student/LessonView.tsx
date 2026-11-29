@@ -212,6 +212,8 @@ export function LegacyLessonView() {
 
   const visibleBlocks = user?.is_staff ? lesson.content_blocks : lesson.content_blocks.filter((block: any) => !isEmptyMediaBlock(block))
   // Only reviewed work can need a redo; an imported Redo elsewhere is past feedback.
+  const hostedVideos = visibleBlocks.filter((block) => block.s3_video_key && ['video', 'recording'].includes(block.block_type))
+  const primaryVideoId = hostedVideos.length === 1 ? hostedVideos[0].id : undefined
   const redoBlocks = visibleBlocks.filter((block: any) => block.submissions?.[0]?.grade === 'R' && isGradableWorkBlock(block))
   // Where this lesson stands and the enrollment's next step, from the server (AS-10).
   const learnerStatus = !user?.is_staff && !savedData ? lesson.learner_status : undefined
@@ -258,7 +260,7 @@ export function LegacyLessonView() {
     {githubStatus}
     <div className="min-w-0 space-y-5">{visibleBlocks.map((block: any) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 outline-none">
       <RubricPanel rubric={block.rubric} />
-      <ContentBlockRenderer block={block} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={{ url: lessonReturnUrl({ origin: window.location.origin, pathname: location.pathname, search: cohortQuery || location.search }, `block-${block.id}`), label: lesson.title }} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
+      <ContentBlockRenderer block={block} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={{ url: lessonReturnUrl({ origin: window.location.origin, pathname: location.pathname, search: cohortQuery || location.search }, `block-${block.id}`), label: lesson.title }} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
     </section>)}</div>
   </LessonExperience>
 
@@ -330,6 +332,7 @@ export function LegacyLessonView() {
             <RubricPanel rubric={block.rubric} />
             <ContentBlockRenderer
               block={block}
+              enableVideoPageShortcuts={block.id === primaryVideoId}
               cohortId={lesson.cohort_id}
               isStaff={user?.is_staff}
               requiresGithub={lesson.requires_github}
