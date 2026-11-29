@@ -87,6 +87,34 @@ class CoursePackagesTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "admin can preview and import packages with video_segments over base64 and JSON" do
+    @package["key"] = "api-video-segments"
+    @package["modules"][0]["lessons"][0]["blocks"][0]["block_type"] = "recording"
+    @package["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [
+      { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 120, "required" => true },
+      { "label" => "Bonus Q&A", "start_seconds" => 120, "end_seconds" => 300, "required" => false }
+    ]
+    encoded = Base64.strict_encode64(JSON.generate(@package))
+
+    as_user(@admin) { post "/api/v1/course_packages/preview", params: { package_base64: encoded }, headers: auth_headers, as: :json }
+    assert_response :success
+
+    as_user(@admin) { post "/api/v1/course_packages", params: { package_base64: encoded }, headers: auth_headers, as: :json }
+    assert_response :created
+    curriculum = Curriculum.find(JSON.parse(response.body).dig("import", "curriculum_id"))
+    block = curriculum.modules.ordered.first.lessons.ordered.first.content_blocks.ordered.first
+    assert_equal [
+      { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 120, "required" => true },
+      { "label" => "Bonus Q&A", "start_seconds" => 120, "end_seconds" => 300, "required" => false }
+    ], block.metadata["video_segments"]
+    assert_equal VideoSegmentSet::CURRENT_VERSION, block.metadata["video_segments_version"]
+
+    # Idempotent re-import over JSON payload
+    as_user(@admin) { post "/api/v1/course_packages", params: { package: @package }, headers: auth_headers, as: :json }
+    assert_response :created
+    assert JSON.parse(response.body).dig("import", "unchanged")
+  end
+
   private
 
 

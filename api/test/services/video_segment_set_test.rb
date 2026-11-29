@@ -18,4 +18,14 @@ class VideoSegmentSetTest < ActiveSupport::TestCase
 
     assert_equal "Recording section 1 must end after it starts", error.message
   end
+
+  test "preserves source order when sections share the same start_seconds" do
+    normalized = VideoSegmentSet.normalize_for_authoring([
+      { label: "Core walkthrough", start_seconds: 30, end_seconds: 120, required: true },
+      { label: "Optional context", start_seconds: 30, end_seconds: 120, required: false }
+    ])
+
+    assert_equal [ "Core walkthrough", "Optional context" ], normalized.map { |s| s["label"] }
+    assert_equal [ true, false ], normalized.map { |s| s["required"] }
+  end
 end

@@ -10,6 +10,9 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
     assert_equal CoursePackageImporter::TEXT_LIMIT, CoursePackageMarkdownConverter::TEXT_LIMIT
     assert_equal CoursePackageImporter::MEDIA_BODY_URI_PATTERN, CoursePackageMarkdownConverter::MEDIA_BODY_URI_PATTERN
     assert_equal CoursePackageImporter::MEDIA_BODY_S3_KEY_PATTERN, CoursePackageMarkdownConverter::MEDIA_BODY_S3_KEY_PATTERN
+    assert_equal CoursePackageImporter::MEDIA_BLOCK_TYPES, CoursePackageMarkdownConverter::MEDIA_BLOCK_TYPES
+    assert_equal CoursePackageImporter::ALLOWED_VIDEO_BLOCK_KEYS, CoursePackageMarkdownConverter::ALLOWED_VIDEO_KEYS
+    assert_equal CoursePackageImporter::VIDEO_SEGMENT_KEYS, CoursePackageMarkdownConverter::VIDEO_SEGMENT_KEYS
     assert_equal CurriculumModule::SCHEDULE_PATTERNS, CoursePackageMarkdownConverter::SCHEDULE_PATTERNS
     assert_equal CurriculumModule.module_types.keys.sort, CoursePackageMarkdownConverter::MODULE_TYPES.sort
     assert_equal Lesson.lesson_types.keys.sort, CoursePackageMarkdownConverter::LESSON_TYPES.sort
@@ -1141,6 +1144,339 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
       assert_equal "summary", blocks[1]["key"]
       assert_equal "text", blocks[1]["block_type"]
       assert_equal "part: 2", blocks[1]["title"]
+    end
+  end
+
+  test "PKG-01 round-trip converts synthetic fixture with 4 sections, imports into DB, and rejects invalid variant" do
+    valid_dir = Rails.root.join("test", "fixtures", "files", "course_packages", "pkg_01_valid").to_s
+    invalid_dir = Rails.root.join("test", "fixtures", "files", "course_packages", "pkg_01_invalid").to_s
+
+    expected_segments = [
+      { "label" => "Route table overview", "start_seconds" => 0, "end_seconds" => 312, "required" => true },
+      { "label" => "Controller actions and params", "start_seconds" => 312, "end_seconds" => 870, "required" => true },
+      { "label" => "Extended Q&A tangent", "start_seconds" => 870, "end_seconds" => 1265, "required" => false },
+      { "label" => "Live debugging walkthrough", "start_seconds" => 3730, "end_seconds" => 4500, "required" => true }
+    ]
+
+    # Convert via Ruby service and standalone CLI (ensures zero Rails runtime coupling)
+    json = CoursePackageMarkdownConverter.new(valid_dir).to_json
+    cli = Rails.root.join("..", "scripts", "course-package-convert").to_s
+    cli_stdout, cli_stderr, cli_status = Open3.capture3(RbConfig.ruby, cli, valid_dir)
+    assert cli_status.success?, "Standalone CLI failed: #{cli_stderr}"
+    assert_equal json, cli_stdout
+
+    parsed = JSON.parse(json)
+    recording_json_block = parsed.dig("modules", 0, "lessons", 0, "blocks", 0)
+    assert_equal "recording", recording_json_block["block_type"]
+    assert_equal "", recording_json_block["body"]
+    assert_equal expected_segments, recording_json_block["video_segments"]
+
+    # Import into DB and confirm exact lesson-editor metadata contract
+    first_import = CoursePackageImporter.new(parsed).call
+    assert_equal false, first_import[:unchanged]
+    curriculum = Curriculum.find(first_import[:curriculum_id])
+    saved_block = curriculum.modules.ordered.first.lessons.ordered.first.content_blocks.ordered.first
+
+    assert_equal "recording", saved_block.block_type
+    assert_equal "", saved_block.body
+    assert_equal expected_segments, saved_block.metadata["video_segments"]
+    assert_equal VideoSegmentSet::CURRENT_VERSION, saved_block.metadata["video_segments_version"]
+    assert_equal "staff_authored", saved_block.metadata["video_segments_review_method"]
+    assert_equal Date.current.iso8601, saved_block.metadata["video_segments_reviewed_at"]
+
+    # Section IDs (start:end timestamp pairs) work with LessonVideoSections and stay identical on re-import
+    saved_block.update!(s3_video_key: "content_videos/550e8400-e29b-41d4-a716-446655440000/routing.mp4")
+    sections_before = LessonVideoSections.new(saved_block)
+    assert sections_before.core?
+    reimport = CoursePackageImporter.new(parsed).call
+    assert_equal({ curriculum_id: curriculum.id, unchanged: true }, reimport)
+    assert_equal expected_segments, saved_block.reload.metadata["video_segments"]
+
+    # Invalid PKG-01 variant fails explicitly with file path, line number, and section number
+    error = assert_raises(CoursePackageMarkdownConverter::Error) do
+      CoursePackageMarkdownConverter.new(invalid_dir).call
+    end
+    assert_includes error.message, "modules/01-routing/01-routing-basics.md:11"
+    assert_includes error.message, "Recording section 2 must end after it starts"
+  end
+
+  test "parses markdown recording sections across bullet styles, separators, h:mm:ss, single-block lessons, chronological sorting, overlaps, and YAML metadata" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+
+      # Single-block video lesson with out-of-order sections, overlapping ranges, * bullets, em-dash, spaces, and case-insensitive (Optional)
+      write_repo_file(dir, "modules/01-core/01-single-video.md", <<~MD)
+        ---
+        key: single-video
+        title: Single Video Lesson
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        * 1:05:00 — 1:12:30 Wrap-up Q&A (Optional)
+        - 0:00 - 5:12 Intro - part 1
+        - 05:12–14:30 Core deep dive
+        - 05:12–14:30 Side note on same footage (OPTIONAL)
+      MD
+
+      # Multi-block lesson using YAML video_segments on a video block while keeping prose in adjacent text block
+      write_repo_file(dir, "modules/01-core/02-yaml-sections.md", <<~MD)
+        ---
+        key: yaml-sections
+        title: YAML Sections Lesson
+        lesson_type: video
+        release_day: 1
+        required: true
+        blocks:
+          clip:
+            video_segments:
+              - label: Second part
+                start_seconds: 300
+                end_seconds: 600
+                required: false
+              - label: First part
+                start_seconds: 0
+                end_seconds: 300
+        ---
+
+        <!-- block key=clip type=video -->
+
+        <!-- block key=reading type=text -->
+        - 00:00–05:00 Timestamp list inside a text block stays literal prose.
+      MD
+
+      # Existing video block without sections emits no video_segments key
+      write_repo_file(dir, "modules/01-core/03-placeholder.md", <<~MD)
+        ---
+        key: placeholder
+        title: Empty Video Placeholder
+        lesson_type: video
+        release_day: 2
+        required: true
+        ---
+
+        <!-- block key=clip type=video -->
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      lessons = package.dig("modules", 0, "lessons")
+
+      single_block = lessons[0].dig("blocks", 0)
+      assert_equal "video", single_block["block_type"]
+      assert_equal "", single_block["body"]
+      assert_equal [
+        { "label" => "Intro - part 1", "start_seconds" => 0, "end_seconds" => 312, "required" => true },
+        { "label" => "Core deep dive", "start_seconds" => 312, "end_seconds" => 870, "required" => true },
+        { "label" => "Side note on same footage", "start_seconds" => 312, "end_seconds" => 870, "required" => false },
+        { "label" => "Wrap-up Q&A", "start_seconds" => 3900, "end_seconds" => 4350, "required" => false }
+      ], single_block["video_segments"]
+
+      yaml_clip, yaml_text = lessons[1].fetch("blocks")
+      assert_equal [
+        { "label" => "First part", "start_seconds" => 0, "end_seconds" => 300, "required" => true },
+        { "label" => "Second part", "start_seconds" => 300, "end_seconds" => 600, "required" => false }
+      ], yaml_clip["video_segments"]
+      refute yaml_text.key?("video_segments")
+      assert_equal "- 00:00–05:00 Timestamp list inside a text block stays literal prose.", yaml_text["body"]
+
+      placeholder_clip = lessons[2].dig("blocks", 0)
+      refute placeholder_clip.key?("video_segments")
+      assert_equal "", placeholder_clip["body"]
+
+      # Verify full package passes CoursePackageImporter validation
+      assert_equal 3, CoursePackageImporter.new(package).preview[:lessons]
+    end
+  end
+
+  test "rejects invalid recording sections with file path, line number, and section number without silent drops" do
+    cases = [
+      [
+        "end equals start",
+        "- 00:00–05:00 Intro\n- 05:00–05:00 Zero length",
+        11,
+        "Recording section 2 must end after it starts"
+      ],
+      [
+        "end before start",
+        "- 10:00–09:59 Backwards",
+        10,
+        "Recording section 1 must end after it starts"
+      ],
+      [
+        "missing label",
+        "- 00:00–05:00",
+        10,
+        "Recording section 1 needs a label"
+      ],
+      [
+        "optional tag without label",
+        "- 00:00–05:00 (optional)",
+        10,
+        "Recording section 1 needs a label"
+      ],
+      [
+        "label over 120 chars",
+        "- 00:00–05:00 #{'a' * 121}",
+        10,
+        "Recording section 1 label is too long"
+      ],
+      [
+        "bad seconds 99",
+        "- 00:99–05:00 Bad seconds",
+        10,
+        'Invalid timestamp "00:99" in recording section 1'
+      ],
+      [
+        "single-digit seconds",
+        "- 0:5–05:00 Bad format",
+        10,
+        'Invalid timestamp "0:5" in recording section 1'
+      ],
+      [
+        "bad hours minutes >= 60",
+        "- 1:60:00–2:00:00 Bad minutes",
+        10,
+        'Invalid timestamp "1:60:00" in recording section 1'
+      ],
+      [
+        "non-numeric timestamp",
+        "- abc–05:00 Non numeric",
+        10,
+        'Invalid timestamp "abc" in recording section 1'
+      ],
+      [
+        "missing end timestamp",
+        "- 00:00 Intro only",
+        10,
+        "Invalid recording section 1"
+      ],
+      [
+        "missing bullet prefix on timestamp line",
+        "00:00–05:00 Forgot bullet",
+        10,
+        "Invalid recording section line"
+      ],
+      [
+        "stray prose line inside section list (no silent drop)",
+        "- 00:00–05:00 Intro\nStray line without bullet",
+        11,
+        "Invalid recording section line"
+      ],
+      [
+        "more than 40 sections",
+        (0...41).map { |i| format("- %02d:00–%02d:30 Section %d", i, i, i + 1) }.join("\n"),
+        50,
+        "A recording can have at most 40 sections"
+      ],
+      [
+        "media URL hidden inside section label",
+        "- 00:00–05:00 Watch https://vimeo.com/12345",
+        9,
+        "Media must be attached through the normal upload flow"
+      ]
+    ]
+
+    cases.each do |description, block_body, expected_line, expected_fragment|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-bad-sections.md", <<~MD)
+          ---
+          key: bad-sections
+          title: Bad Sections
+          lesson_type: video
+          release_day: 0
+          required: true
+          ---
+
+          <!-- block key=recording type=recording -->
+          #{block_body}
+        MD
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error, "Expected failure for #{description}") do
+          CoursePackageMarkdownConverter.new(dir).call
+        end
+        assert_includes error.message, "modules/01-core/01-bad-sections.md:#{expected_line}", "Wrong line for #{description}: #{error.message}"
+        assert_includes error.message, expected_fragment, "Wrong message for #{description}: #{error.message}"
+      end
+    end
+  end
+
+  test "rejects video_segments on non-video blocks, conflicting section sources, and disallowed video media keys" do
+    # Non-video block with YAML video_segments
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-text-segments.md", <<~MD)
+        ---
+        key: text-segments
+        title: Text Segments
+        lesson_type: reading
+        release_day: 0
+        required: true
+        video_segments:
+          - label: Intro
+            start_seconds: 0
+            end_seconds: 60
+        ---
+        Reading body.
+      MD
+
+      error = assert_raises(CoursePackageMarkdownConverter::Error) do
+        CoursePackageMarkdownConverter.new(dir).call
+      end
+      assert_includes error.message, "modules/01-core/01-text-segments.md"
+      assert_includes error.message, "Recording sections are only allowed on video or recording blocks"
+    end
+
+    # Conflicting YAML video_segments and inline section list
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-conflict-segments.md", <<~MD)
+        ---
+        key: conflict-segments
+        title: Conflict Segments
+        lesson_type: video
+        release_day: 0
+        required: true
+        blocks:
+          recording:
+            video_segments:
+              - label: From YAML
+                start_seconds: 0
+                end_seconds: 60
+        ---
+
+        <!-- block key=recording type=recording -->
+        - 00:00–01:00 From Markdown
+      MD
+
+      error = assert_raises(CoursePackageMarkdownConverter::Error) do
+        CoursePackageMarkdownConverter.new(dir).call
+      end
+      assert_includes error.message, "cannot specify both 'video_segments' metadata and an inline recording section list"
+    end
+
+    # Other video/s3/media keys remain rejected
+    %w[video_url s3_video_key video_versions video_segments_version media_url].each do |bad_key|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-bad-key.md", <<~MD)
+          ---
+          key: bad-key
+          title: Bad Key
+          lesson_type: video
+          release_day: 0
+          required: true
+          ---
+
+          <!-- block key=recording type=recording #{bad_key}="forbidden" -->
+        MD
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error) do
+          CoursePackageMarkdownConverter.new(dir).call
+        end
+        assert_includes error.message, "Media must be attached through the normal upload flow"
+      end
     end
   end
 

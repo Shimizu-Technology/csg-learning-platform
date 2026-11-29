@@ -6,13 +6,15 @@ Admins can use **Content → Import course package** to preview a JSON file, con
 
 `POST /api/v1/course_packages/preview` validates without writing. `POST /api/v1/course_packages` imports within one transaction. Both require an admin. The browser sends `{ "package_base64": "<strict base64 of UTF-8 JSON>" }` so literal shell, SQL and HTML teaching code can pass through the production firewall as a file payload. The API checks encoded and decoded size, valid UTF-8, JSON object shape and the complete existing importer contract. Legacy `{ "package": <package object> }` requests remain supported; supplying both formats is rejected. Base64 is transport encoding, not encryption; authentication, TLS, log filtering and restricted staff fields remain required. Staff answer text belongs in each block’s `solution`, never its learner `body`. Existing student serializers omit solutions. Treat the source JSON as private staff material.
 
-A schema-v1 package contains `key`, `revision`, `title`, `description`, `total_weeks` and `modules`. Each module has `key`, `title`, `description`, `total_days`, `schedule_days`, optional `module_type` (defaults to `workshop`; supports `prework`, `live_class`, `capstone`, `advanced`, `workshop`, `recording`) and `lessons`. Each lesson has `key`, `title`, `lesson_type`, `release_day`, `required` and `blocks`. Each block has `key`, `block_type`, optional `title`, `body`, `solution`, `filename` and `submission_type`. Use stable keys; release days are zero-based module offsets and must fit the selected schedule.
+A schema-v1 package contains `key`, `revision`, `title`, `description`, `total_weeks` and `modules`. Each module has `key`, `title`, `description`, `total_days`, `schedule_days`, optional `module_type` (defaults to `workshop`; supports `prework`, `live_class`, `capstone`, `advanced`, `workshop`, `recording`) and `lessons`. Each lesson has `key`, `title`, `lesson_type`, `release_day`, `required` and `blocks`. Each block has `key`, `block_type`, optional `title`, `body`, `solution`, `filename`, `submission_type`, `rubric`, and (for `video` or `recording` blocks only) `video_segments`. Use stable keys; release days are zero-based module offsets and must fit the selected schedule.
 
 Use `mon_thu` for Monday through Thursday. The first week uses offsets 0 through 3, and the second week starts at offset 7.
 
 A project block can include `rubric: { title, description, criteria: [{ title, description }] }`. Criteria appear in the existing learner self-review and staff grading flow. Put public acceptance criteria there; keep private solutions in `solution`. Rubrics allow 1–12 criteria. Point weights can be stated in each criterion’s title/description; the importer does not invent numeric scoring rules or entitlements.
 
-Limits: 2 MB JSON, 20 modules, 250 total lessons, 20 blocks per lesson, 100,000 characters per body/solution. An empty `video` block is a recording placeholder. Media URLs and S3 keys are rejected; attach media in the normal authenticated upload flow.
+A `video` or `recording` block can include `video_segments`: an ordered list of up to 40 timestamped sections matching `VideoSegmentSet` (v2), each `{ "label": string (≤120 chars), "start_seconds": integer ≥0, "end_seconds": integer > start_seconds, "required": boolean (defaults to true) }`. The importer saves them through the same `ContentBlock#author_video_sections` path the lesson editor uses, sorted chronologically by `start_seconds`. Section IDs are timestamp pairs (`start_seconds:end_seconds`), so re-importing unchanged ranges preserves existing learner section credit.
+
+Limits: 2 MB JSON, 20 modules, 250 total lessons, 20 blocks per lesson, 100,000 characters per body/solution, up to 40 recording sections per video/recording block (label ≤120 characters). An empty `video` block is a recording placeholder. `video_segments` is the only allowed `video*` key; raw media URLs, S3 keys, and provider references remain rejected (attach media in the normal authenticated upload flow).
 
 ## Revisions and preservation
 
@@ -61,8 +63,28 @@ my-course/
 
 Every lesson starts with YAML frontmatter containing `key`, `title`, `lesson_type`, `release_day`, and `required`.
 
-- **Single-block lesson:** omit `<!-- block ... -->` markers and write plain Markdown below frontmatter. Optional frontmatter keys `block_key` (defaults to `main`), `block_type` (inferred from `lesson_type`), `block_title`, `filename`, `submission_type`, `rubric`, `solution`, and `solution_file` configure the single block.
-- **Multi-block lesson:** split the Markdown body with `<!-- block ... -->` markers using `key=value` attributes, inline YAML, or multiline YAML comments. Complex metadata such as project `rubric` definitions can live in frontmatter `blocks:` keyed by block key or inside a multiline `<!-- block ... -->` comment.
+- **Single-block lesson:** omit `<!-- block ... -->` markers and write plain Markdown below frontmatter. Optional frontmatter keys `block_key` (defaults to `main`), `block_type` (inferred from `lesson_type`), `block_title`, `filename`, `submission_type`, `rubric`, `solution`, `solution_file`, and `video_segments` (for `video`/`recording` blocks) configure the single block.
+- **Multi-block lesson:** split the Markdown body with `<!-- block ... -->` markers using `key=value` attributes, inline YAML, or multiline YAML comments. Complex metadata such as project `rubric` or structured `video_segments` definitions can live in frontmatter `blocks:` keyed by block key or inside a multiline `<!-- block ... -->` comment.
+
+### Timestamped recording sections
+
+Under any `video` or `recording` block (multi-block or single-block), authors can list timestamped sections as a plain Markdown bullet list:
+
+```markdown
+<!-- block key=recording type=recording title="Week 1: Routing" -->
+- 00:00–05:12 Intro to routes
+- 05:12-14:30 Controller actions and params
+- 14:30–21:05 Q&A tangent (optional)
+- 1:02:10–1:15:00 Live debugging demo
+```
+
+- Start each line with `- ` or `* `, followed by `<start>–<end> <label>`.
+- Range separators accept hyphen (`-`), en-dash (`–`), or em-dash (`—`), with or without surrounding spaces.
+- Timestamps accept `mm:ss` (`0:00`, `05:12`, `90:00`) and `h:mm:ss` (`1:02:10`). Seconds (and minutes in `h:mm:ss`) must be two digits `00`–`59`.
+- Sections are Core (`required: true`) by default. Append `(optional)` (case-insensitive) at the end of a line to mark it Optional (`required: false`).
+- The converter emits `video_segments` in chronological order matching `VideoSegmentSet` v2 (`{ label, start_seconds, end_seconds, required }`) and leaves `body` empty so the list is not duplicated as prose.
+- Validation is strict — no lines are silently dropped. Missing labels, labels over 120 characters, bad timestamps, `end <= start`, more than 40 sections, stray non-section lines inside a section list, or `video_segments` on non-video/recording blocks fail with the lesson file path, line number, and section number.
+- Structured YAML `video_segments:` metadata (`[{ label, start_seconds, end_seconds, required }]`) is also accepted on `video`/`recording` blocks (cannot be combined with an inline section list on the same block). Raw media URLs, S3 keys, and other `video*` keys remain rejected.
 
 ### Private staff solutions
 
@@ -141,4 +163,4 @@ scripts/course-package-convert path/to/my-course --dry-run --verify
 cd api && bin/rails 'course_packages:convert_markdown[../path/to/my-course,../python-fundamentals.json]'
 ```
 
-The converter enforces the exact schema-v1 limits (2 MB JSON, 20 modules, 250 lessons, 20 blocks/lesson, 100,000 chars per body/solution, 1–12 rubric criteria, valid `release_day` for `schedule_days`, no media URLs or S3 keys) and emits stable, byte-identical JSON for idempotent re-imports. Keep all answer-bearing source files private — including lesson Markdown containing inline `<!-- solution -->` markers or a `solution` metadata/frontmatter field, `solutions/` files, and the generated JSON — and treat them as private staff material.
+The converter enforces the exact schema-v1 limits (2 MB JSON, 20 modules, 250 lessons, 20 blocks/lesson, 100,000 chars per body/solution, 1–12 rubric criteria, up to 40 recording sections per video/recording block with labels ≤120 chars, valid `release_day` for `schedule_days`, no media URLs or S3 keys) and emits stable, byte-identical JSON for idempotent re-imports. Keep all answer-bearing source files private — including lesson Markdown containing inline `<!-- solution -->` markers or a `solution` metadata/frontmatter field, `solutions/` files, and the generated JSON — and treat them as private staff material.

@@ -8,6 +8,14 @@ class CoursePackageImporter
   IDENTIFIER = /\A[a-z0-9][a-z0-9-]{0,79}\z/
   TEXT_LIMIT = 100_000
   MEDIA_BLOCK_TYPES = %w[video recording].freeze
+  ALLOWED_VIDEO_BLOCK_KEYS = %w[video_segments].freeze
+  VIDEO_SEGMENT_KEYS = %w[label start_seconds end_seconds required].freeze
+  VIDEO_SEGMENT_METADATA_KEYS = %w[
+    video_segments
+    video_segments_version
+    video_segments_review_method
+    video_segments_reviewed_at
+  ].freeze
   MEDIA_BODY_URI_PATTERN = /\b(?:https?|s3):\/\//i
   MEDIA_BODY_S3_KEY_PATTERN = /(?:\A|[\s"'`(>=])\/?(?:content_videos|recordings|message_attachments|course_resource_uploads|uploads|videos)\/\S+/i
 
@@ -96,7 +104,21 @@ class CoursePackageImporter
       raise InvalidPackage, "Package cannot remove existing blocks" if (blocks.keys.compact - data.fetch("blocks").map { |block| block.fetch("key") }).any?
       data.fetch("blocks").each_with_index do |block, block_position|
         record = blocks[block.fetch("key")] || lesson.content_blocks.build
-        record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: (record.metadata || {}).merge("package_lesson_key" => data.fetch("key"), "package_block_key" => block.fetch("key"), "course_package_key" => @package.fetch("key")))
+        metadata = (record.metadata || {}).merge(
+          "package_lesson_key" => data.fetch("key"),
+          "package_block_key" => block.fetch("key"),
+          "course_package_key" => @package.fetch("key")
+        )
+        metadata = metadata.except(*VIDEO_SEGMENT_METADATA_KEYS) unless block.key?("video_segments")
+        record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: metadata)
+        if block.key?("video_segments")
+          normalized_segments = VideoSegmentSet.normalize_for_authoring(block["video_segments"])
+          if record.new_record? ||
+              record.metadata["video_segments"] != normalized_segments ||
+              record.metadata["video_segments_version"] != VideoSegmentSet::CURRENT_VERSION
+            record.author_video_sections(normalized_segments)
+          end
+        end
         record.rubric = import_rubric(record.rubric, block["rubric"], mod.curriculum)
         blocks_changed = true if record.new_record? || record.changed?
         record.save!
@@ -154,7 +176,7 @@ class CoursePackageImporter
             {
               lesson: lesson.attributes.slice("id", "title", "lesson_type", "position", "release_day", "required", "requires_submission", "archived_at"),
               blocks: lesson.content_blocks.order(:id).map do |block|
-                block.attributes.slice("id", "block_type", "position", "title", "body", "solution", "filename", "submission_type", "submission_config", "rubric_id").merge("package_keys" => block.metadata.slice("package_lesson_key", "package_block_key", "course_package_key"))
+                block.attributes.slice("id", "block_type", "position", "title", "body", "solution", "filename", "submission_type", "submission_config", "rubric_id").merge("package_keys" => block.metadata.slice("package_lesson_key", "package_block_key", "course_package_key", "video_segments"))
               end
             }
           end
@@ -206,7 +228,8 @@ class CoursePackageImporter
           text!(block["title"], 160)
           text!(block["filename"], 160)
           validate_rubric!(block["rubric"]) if block.key?("rubric")
-          fail_with("Media must be attached through the normal upload flow") if block.keys.any? { |key| key.match?(/video|s3|media_url/i) }
+          fail_with("Media must be attached through the normal upload flow") if block.keys.any? { |key| key.match?(/video|s3|media_url/i) && !ALLOWED_VIDEO_BLOCK_KEYS.include?(key) }
+          validate_video_segments!(block["video_segments"], block_type: block["block_type"], lesson_key: lesson["key"], block_key: block["key"]) if block.key?("video_segments")
           if MEDIA_BLOCK_TYPES.include?(block["block_type"]) && media_reference_in_body?(block["body"])
             fail_with("Media must be attached through the normal upload flow")
           end
@@ -223,11 +246,18 @@ class CoursePackageImporter
 
   def canonical_package(package)
     canonical_modules = package.fetch("modules").map do |mod|
-      if mod["module_type"] == "workshop"
-        mod.reject { |key, _| key == "module_type" }
-      else
-        mod
+      canonical_mod = mod["module_type"] == "workshop" ? mod.reject { |key, _| key == "module_type" } : mod
+      canonical_lessons = canonical_mod.fetch("lessons").map do |lesson|
+        canonical_blocks = lesson.fetch("blocks").map do |block|
+          if block.key?("video_segments")
+            block.merge("video_segments" => VideoSegmentSet.normalize_for_authoring(block["video_segments"]))
+          else
+            block
+          end
+        end
+        lesson.merge("blocks" => canonical_blocks)
       end
+      canonical_mod.merge("lessons" => canonical_lessons)
     end
     package.merge("modules" => canonical_modules)
   end
@@ -236,6 +266,47 @@ class CoursePackageImporter
     return false unless body.is_a?(String) && !body.empty?
 
     MEDIA_BODY_URI_PATTERN.match?(body) || MEDIA_BODY_S3_KEY_PATTERN.match?(body)
+  end
+
+  def validate_video_segments!(segments, block_type:, lesson_key:, block_key:)
+    context = "lesson '#{lesson_key}' block '#{block_key}'"
+    unless MEDIA_BLOCK_TYPES.include?(block_type)
+      fail_with("Recording sections are only allowed on video or recording blocks (#{context})")
+    end
+    unless segments.is_a?(Array)
+      fail_with("Recording sections must be a list of sections with a start and end (#{context})")
+    end
+
+    segments.each_with_index do |segment, index|
+      unless segment.is_a?(Hash)
+        fail_with("Recording section #{index + 1} must be an object (#{context})")
+      end
+      unknown = segment.keys.map(&:to_s) - VIDEO_SEGMENT_KEYS
+      if unknown.any?
+        if unknown.any? { |key| key.match?(/video|s3|media_url/i) }
+          fail_with("Media must be attached through the normal upload flow")
+        end
+        fail_with("Recording section #{index + 1} has unknown key(s): #{unknown.sort.join(', ')} (#{context})")
+      end
+      if segment.key?("label") && !segment["label"].is_a?(String)
+        fail_with("Recording section #{index + 1} label must be a string (#{context})")
+      end
+      if segment.key?("required") && ![ true, false ].include?(segment["required"])
+        fail_with("Recording section #{index + 1} required must be true or false (#{context})")
+      end
+      %w[start_seconds end_seconds].each do |field|
+        unless segment[field].is_a?(Integer)
+          fail_with("Recording section #{index + 1} #{field.delete_suffix('_seconds')} must be a non-negative whole number of seconds (#{context})")
+        end
+      end
+    end
+
+    normalized = VideoSegmentSet.normalize_for_authoring(segments)
+    if normalized.any? { |segment| media_reference_in_body?(segment["label"]) }
+      fail_with("Media must be attached through the normal upload flow")
+    end
+  rescue ArgumentError => error
+    fail_with("#{error.message} (#{context})")
   end
 
   def validate_rubric!(rubric)
