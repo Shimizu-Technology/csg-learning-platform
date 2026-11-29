@@ -3,9 +3,13 @@ require "mail"
 
 # Boot-time brand configuration shares config.x.school with SchoolTime.
 module SchoolBrand
+  # Also the fixed name of the CSG school record (School::CSG_NAME), which
+  # SCHOOL_NAME does not change.
+  DEFAULT_NAME = "Code School of Guam".freeze
+
   def self.configure(env = ENV)
     {
-      name: env["SCHOOL_NAME"].presence || "Code School of Guam",
+      name: env["SCHOOL_NAME"].presence || DEFAULT_NAME,
       product_name: env["PRODUCT_NAME"].presence || "CSG Learn",
       abbreviation: env["SCHOOL_ABBREVIATION"].presence || "CSG",
       short_name: env["SCHOOL_SHORT_NAME"].presence || "Code School",
