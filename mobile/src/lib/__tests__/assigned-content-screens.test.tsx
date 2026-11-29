@@ -29,7 +29,7 @@ const mockDashboard: StudentDashboard = {
 };
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
-jest.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: jest.fn(), isPending: false }), useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled: boolean }) => ({ data: queryKey[2] === 'dashboard' ? { dashboard: mockDashboard } : queryKey[2] === 'private-meetings' ? (enabled ? mockMeetings : undefined) : mockWeeklyPlan ? { weekly_plan: mockWeeklyPlan } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false }) }));
+jest.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: jest.fn(), isPending: false }), useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled: boolean }) => ({ data: queryKey[3] === 'dashboard' ? { dashboard: mockDashboard } : queryKey[3] === 'private-meetings' ? (enabled ? mockMeetings : undefined) : mockWeeklyPlan ? { weekly_plan: mockWeeklyPlan } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false }) }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: { createCohortDm: mockCreateDm }, user: { id: 1, is_staff: false }, enrollments: [] }) }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohortId: 1 }) }));

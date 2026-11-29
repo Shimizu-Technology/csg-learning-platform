@@ -1,4 +1,7 @@
 import { brand } from '../../lib/brand'
+import { useSchoolBrand } from '@/lib/school-brand';
+import { SCHOOL_ACTION_UNAVAILABLE_MESSAGE } from '@/lib/school-context';
+import { SchoolPicker } from '@/components/school-picker';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
@@ -20,8 +23,21 @@ export const unstable_settings = { initialRouteName: '(tabs)' };
 export default function AppLayout() {
   const styles = useStyles();
   const { colors: c, dark } = useTheme();
+  useSchoolBrand();
   const { loaded, signedIn, demo } = useCsgAuth();
-  const { api, user, loading, error, accessDenied, refresh, signOut } = useSession();
+  const {
+    api,
+    user,
+    loading,
+    error,
+    accessDenied,
+    availableSchools,
+    schoolSelectionRequired,
+    schoolActionUnavailable,
+    refresh,
+    selectSchool,
+    signOut,
+  } = useSession();
   const router = useRouter();
   const pathname = usePathname();
   const lastPresenceAtRef = useRef(0);
@@ -56,6 +72,28 @@ export default function AppLayout() {
   if (!signedIn) return <Redirect href="/(auth)/sign-in" />;
   if (loading) return <View style={styles.gate}><LoadingState label={`Opening your ${brand.schoolAbbreviation} account`} /></View>;
   if (accessDenied) return <Redirect href={'/(auth)/access-denied' as Href} />;
+  if (schoolSelectionRequired) {
+    return (
+      <SchoolPicker
+        schools={availableSchools}
+        error={error}
+        onSelect={(choice) => void selectSchool(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName })}
+        onSignOut={() => void signOut()}
+      />
+    );
+  }
+  if (schoolActionUnavailable) {
+    return (
+      <View style={styles.gate}>
+        <ErrorState
+          title="Not available for this school"
+          message={error || SCHOOL_ACTION_UNAVAILABLE_MESSAGE}
+          retry={() => void refresh()}
+        />
+        <Button accessibilityRole="button" onPress={() => void signOut()} style={styles.signOut} variant="quiet" label="Use a different account" textStyle={styles.signOutText} />
+      </View>
+    );
+  }
   if (!user) {
     return (
       <View style={styles.gate}>

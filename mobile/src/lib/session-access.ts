@@ -1,5 +1,13 @@
 import { type SchoolTimeConfig } from './school-time';
 import { ApiError } from './api';
+import {
+  isImplicitCsgScope,
+  normalizeSchoolScope,
+  SCHOOL_ACCESS_REQUIRED_CODE,
+  SCHOOL_ACTION_UNAVAILABLE_CODE,
+  SCHOOL_SELECTION_REQUIRED_CODE,
+  type SchoolScope,
+} from './school-context';
 import type { SessionEnrollment, SessionUser } from './types';
 
 const ACCESS_DENIED_CODES = new Set([
@@ -10,24 +18,31 @@ const ACCESS_DENIED_CODES = new Set([
 ]);
 const SESSION_CACHE_VERSION = 4;
 
+export interface CachedSchoolConfig extends SchoolTimeConfig {
+  id?: number;
+  slug?: string;
+}
+
 interface CachedSession {
   version: typeof SESSION_CACHE_VERSION;
   subject: string;
-  school?: SchoolTimeConfig;
+  school?: CachedSchoolConfig;
   user: SessionUser;
   enrollments: SessionEnrollment[];
 }
 
 export interface CachedSessionData {
-  school?: SchoolTimeConfig;
+  school?: CachedSchoolConfig;
   user: SessionUser;
   enrollments: SessionEnrollment[];
 }
 
-function validSchool(value: unknown): value is SchoolTimeConfig {
+function validSchool(value: unknown): value is CachedSchoolConfig {
   if (!value || typeof value !== "object") return false;
   const school = value as Record<string, unknown>;
   if (typeof school.time_zone !== "string" || typeof school.time_zone_label !== "string") return false;
+  if (school.id !== undefined && (!Number.isInteger(school.id) || (school.id as number) <= 0)) return false;
+  if (school.slug !== undefined && typeof school.slug !== 'string') return false;
   try { new Intl.DateTimeFormat("en", { timeZone: school.time_zone }); return true; } catch { return false; }
 }
 
@@ -51,6 +66,31 @@ export function isSessionAccessDenied(error: unknown) {
   return error instanceof ApiError
     && error.status === 403
     && Boolean(error.code && ACCESS_DENIED_CODES.has(error.code));
+}
+
+export function isSchoolSelectionRequired(error: unknown): error is ApiError {
+  return error instanceof ApiError
+    && error.status === 403
+    && error.code === SCHOOL_SELECTION_REQUIRED_CODE;
+}
+
+export function isSchoolActionUnavailable(error: unknown): error is ApiError {
+  return error instanceof ApiError
+    && error.status === 403
+    && error.code === SCHOOL_ACTION_UNAVAILABLE_CODE;
+}
+
+export function isSchoolAccessDenied(error: unknown): error is ApiError {
+  return error instanceof ApiError
+    && error.status === 403
+    && error.code === SCHOOL_ACCESS_REQUIRED_CODE;
+}
+
+export function sessionCacheKey(subject: string, school?: SchoolScope | null): string {
+  const scope = normalizeSchoolScope(school);
+  return isImplicitCsgScope(scope)
+    ? `csg.session.user.${subject}`
+    : `csg.session.user.${subject}.school.${scope}`;
 }
 
 export function canUseCachedSession(error: unknown) {
@@ -93,24 +133,44 @@ export function canReadCachedEnrollment(enrollment: SessionEnrollment, now = Dat
       || (typeof enrollment.access_expires_at === 'string' && Date.parse(enrollment.access_expires_at) > now));
 }
 
-export function serializeCachedSession(user: SessionUser, enrollments: SessionEnrollment[], subject: string, school?: SchoolTimeConfig) {
-  const session: CachedSession = { version: SESSION_CACHE_VERSION, subject, user, enrollments, school };
+export function serializeCachedSession(user: SessionUser, enrollments: SessionEnrollment[], subject: string, school?: CachedSchoolConfig) {
+  const safeSchool: CachedSchoolConfig | undefined = school
+    ? {
+        ...(school.id !== undefined ? { id: school.id } : {}),
+        ...(school.slug !== undefined ? { slug: school.slug } : {}),
+        ...(school.name !== undefined ? { name: school.name } : {}),
+        ...(school.product_name !== undefined ? { product_name: school.product_name } : {}),
+        ...(school.support_email !== undefined ? { support_email: school.support_email } : {}),
+        ...(school.site_url !== undefined ? { site_url: school.site_url } : {}),
+        time_zone: school.time_zone,
+        time_zone_label: school.time_zone_label,
+      }
+    : undefined;
+  const session: CachedSession = { version: SESSION_CACHE_VERSION, subject, user, enrollments, ...(safeSchool ? { school: safeSchool } : {}) };
   return JSON.stringify(session);
 }
 
-export function parseCachedSession(value: string, expectedSubject: string): CachedSessionData | null {
+export function parseCachedSession(value: string, expectedSubject: string, expectedSchool?: SchoolScope | null): CachedSessionData | null {
   if (!expectedSubject) return null;
+  const targetSchool = expectedSchool != null ? normalizeSchoolScope(expectedSchool) : null;
   try {
     const parsed: unknown = JSON.parse(value);
     if (!parsed || typeof parsed !== 'object') return null;
     const cached = parsed as Record<string, unknown>;
 
     if (cached.version === SESSION_CACHE_VERSION) {
-      return cached.subject === expectedSubject
-        && validSessionUser(cached.user)
-        && validSessionEnrollments(cached.enrollments)
-        ? { user: cached.user, enrollments: cached.enrollments, school: validSchool(cached.school) ? cached.school : undefined }
-        : null;
+      if (cached.subject !== expectedSubject || !validSessionUser(cached.user) || !validSessionEnrollments(cached.enrollments)) {
+        return null;
+      }
+      const parsedSchool = validSchool(cached.school) ? cached.school : undefined;
+      if (targetSchool !== null && normalizeSchoolScope(parsedSchool) !== targetSchool) {
+        return null;
+      }
+      return { user: cached.user, enrollments: cached.enrollments, school: parsedSchool };
+    }
+
+    if (targetSchool !== null && !isImplicitCsgScope(targetSchool)) {
+      return null;
     }
 
     if (cached.version === 2 || cached.version === 3) {

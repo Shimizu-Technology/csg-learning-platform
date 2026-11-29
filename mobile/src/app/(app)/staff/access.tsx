@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState, ErrorState, LoadingState } from '@/components/screen-states';
 import { fonts } from '@/constants/csg-theme';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -34,12 +35,13 @@ export default function StaffAccessScreen() {
   const [search, setSearch] = useState('');
   const [resendingUserId, setResendingUserId] = useState<number | null>(null);
   const resendingRef = useRef(false);
-  const cohortsQuery = useQuery({ queryKey: ['staff-access-cohorts', user?.id], queryFn: ({ signal }) => api.cohorts(signal), enabled: Boolean(user?.is_staff && !auth.demo) });
+  const schoolScope = resolveSchoolScope();
+  const cohortsQuery = useQuery({ queryKey: ['staff-access-cohorts', schoolScope, user?.id], queryFn: ({ signal }) => api.cohorts(signal), enabled: Boolean(user?.is_staff && !auth.demo) });
   const cohorts = cohortsQuery.data?.cohorts || [];
   const selectedCohortId = cohortId ?? cohorts[0]?.id ?? null;
-  const accessQuery = useQuery({ queryKey: ['staff-access', selectedCohortId], queryFn: ({ signal }) => api.cohortAccess(selectedCohortId!, signal), enabled: Boolean(selectedCohortId && !auth.demo) });
+  const accessQuery = useQuery({ queryKey: ['staff-access', schoolScope, user?.id, selectedCohortId], queryFn: ({ signal }) => api.cohortAccess(selectedCohortId!, signal), enabled: Boolean(selectedCohortId && !auth.demo) });
   const organization = accessQuery.data?.cohort.github_organization_name;
-  const githubQuery = useQuery({ queryKey: ['staff-github-access', selectedCohortId, organization], queryFn: async ({ signal }) => {
+  const githubQuery = useQuery({ queryKey: ['staff-github-access', schoolScope, user?.id, selectedCohortId, organization], queryFn: async ({ signal }) => {
     try { return await api.cohortGithubAccess(selectedCohortId!, signal); }
     catch (error) { if (!signal.aborted) setFilter('all'); throw error; }
   }, enabled: Boolean(selectedCohortId && organization && !auth.demo), staleTime: 60_000 });

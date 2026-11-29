@@ -79,26 +79,27 @@ class SchoolMembershipTest < ActiveSupport::TestCase
     CableConnectionReset.define_singleton_method(:call) { |user| calls << user.id }
 
     membership.update!(role: :admin)
-    assert_empty calls
+    assert_equal [ @person.id ], calls
 
-    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,csg-demo"
     SchoolMembership.transaction(requires_new: true) do
       membership.update!(state: :revoked)
       raise ActiveRecord::Rollback
     end
     membership.reload.touch
-    assert_empty calls
-
-    membership.update!(role: :instructor)
     assert_equal [ @person.id ], calls
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,csg-demo"
+    membership.update!(role: :instructor)
+    assert_equal [ @person.id ] * 2, calls
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     SchoolMembership.transaction(requires_new: true) do
       membership.update!(state: :revoked)
       membership.update!(updated_at: 1.second.from_now)
-      assert_equal [ @person.id ], calls
+      assert_equal [ @person.id ] * 2, calls
     end
-    assert_equal [ @person.id ] * 2, calls
-    membership.destroy!
     assert_equal [ @person.id ] * 3, calls
+    membership.destroy!
+    assert_equal [ @person.id ] * 4, calls
   ensure
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous
     CableConnectionReset.define_singleton_method(:call, original) if original

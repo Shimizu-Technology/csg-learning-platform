@@ -201,6 +201,28 @@ function textSubmission(overrides: Partial<Submission> = {}) {
   })
 }
 
+describe('SubmissionReviewPanel GitHub controls', () => {
+  it.each([
+    'https://git.example.com/learner/prework',
+    'https://github.com.example.com/learner/prework',
+  ])('shows the repository without GitHub controls for %s', async (repoUrl) => {
+    await renderPanel(makeSubmission({
+      submission_type: 'repo_url_submission', repo_url: repoUrl, commit_sha: null, grade_suggestion: undefined,
+    }))
+
+    expect([...container.querySelectorAll<HTMLAnchorElement>('a[href]')].map((link) => link.href)).toContain(repoUrl)
+    expect(findButton('Check GitHub again')).toBeUndefined()
+    expect(container.textContent).not.toContain("The student hasn't submitted a commit yet.")
+  })
+
+  it('keeps the GitHub check and missing-commit hint for a GitHub repository', async () => {
+    await renderPanel(makeSubmission({ commit_sha: null, grade_suggestion: undefined }))
+
+    expect(findButton('Check GitHub again')?.disabled).toBe(true)
+    expect(container.textContent).toContain("The student hasn't submitted a commit yet.")
+  })
+})
+
 describe('SubmissionReviewPanel in-browser code checks', () => {
   it('runs the exercise checks on the saved text and selects Pass without saving', async () => {
     runCodeChecks.mockResolvedValue(summarizeCodeChecks([result('c1', 'Adds numbers', true), result('c2', 'Handles zero', true)]))

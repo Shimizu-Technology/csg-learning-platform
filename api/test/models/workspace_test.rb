@@ -51,4 +51,58 @@ class WorkspaceTest < ActiveSupport::TestCase
     refute community.channels_manageable_by?(admin)
     refute community.visible_to?(teacher)
   end
+
+  test "directory and recipient admin inclusion uses active school roles under activation" do
+    original_slugs = ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    other = School.create!(slug: "workspace-other", name: "Other", time_zone: "UTC")
+    actor = workspace_user("viewer", :admin)
+    school_admin = workspace_user("school-admin", :student)
+    foreign_admin = workspace_user("foreign-admin", :admin)
+    paused_admin = workspace_user("paused-admin", :admin)
+    membership_student = workspace_user("membership-student", :admin)
+    legacy_admin = workspace_user("legacy-admin", :admin)
+    support = workspace_user("support", :instructor)
+    curriculum = Curriculum.create!(name: "Directory curriculum")
+    cohort = Cohort.create!(curriculum: curriculum, name: "Cohort directory", start_date: Date.current, status: :active)
+    community = Workspace.create!(name: "Community directory", slug: "community-directory", workspace_type: :community)
+    peer_course = Cohort.create!(curriculum: curriculum, name: "Peer directory", start_date: Date.current, status: :active,
+      course_delivery: "self_paced", settings: { "features" => { "self_paced_peer_space" => true } })
+    peer_course.cohort_instructor_assignments.create!(user: support)
+    peer_course.update!(support_instructor: support)
+    SchoolSetting.current.update!(features: { "self_paced_peer_space" => true })
+
+    [ cohort.workspace, community ].each do |workspace|
+      assert_includes workspace.available_users_for(actor), foreign_admin
+      assert_includes workspace.recipient_users, legacy_admin
+      refute_includes workspace.recipient_users, school_admin
+    end
+    assert_includes peer_course.workspace.recipient_users, foreign_admin
+
+    [ actor, school_admin ].each { |user| csg.school_memberships.create!(user: user, role: :admin, state: :active) }
+    csg.school_memberships.create!(user: paused_admin, role: :admin, state: :paused)
+    csg.school_memberships.create!(user: membership_student, role: :student, state: :active)
+    other.school_memberships.create!(user: foreign_admin, role: :admin, state: :active)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,workspace-other"
+    context = SchoolContext.resolve(user: actor, selector: "csg")
+
+    SchoolContext::Request.set(context: context) do
+      [ cohort.workspace, community ].each do |workspace|
+        assert_equal [ school_admin.id ], workspace.messageable_users_for(actor).reorder(nil).pluck(:id)
+        assert_equal [ actor.id, school_admin.id ].sort, workspace.recipient_users.reorder(nil).pluck(:id).sort
+      end
+      assert Channel.self_paced_peer_space_enabled?(peer_course)
+      assert_equal [ actor.id, school_admin.id, support.id ].sort, peer_course.workspace.recipient_users.reorder(nil).pluck(:id).sort
+    end
+
+    assert_empty community.recipient_users, "missing context cannot contribute global admins"
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
+  private
+
+  def workspace_user(name, role)
+    User.create!(clerk_id: "workspace-#{name}", email: "workspace-#{name}@example.test", role: role)
+  end
 end

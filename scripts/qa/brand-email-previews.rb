@@ -1,6 +1,6 @@
-# Renders branded email previews for a CSG learner (persona 3) and the demo
-# school's student (persona 23) without sending anything (W3-A). Requires a
-# harness started with QA_DEMO_SCHOOL. From the api/ directory:
+# Renders deployment and demo-school email previews using the same synthetic
+# learner, without sending anything. Requires a harness started with
+# QA_DEMO_SCHOOL. From the api/ directory:
 #   DATABASE_URL=postgresql://localhost/<qa db> bundle exec ruby ../scripts/qa/brand-email-previews.rb [out_dir]
 require_relative 'boot'
 require 'cgi'
@@ -8,11 +8,11 @@ require 'cgi'
 abort 'Refusing: RESEND_API_KEY is set; previews never send mail' if ENV['RESEND_API_KEY'].present?
 ENV['RESEND_FROM_EMAIL'] = 'noreply@shimizu-technology.com' # display only; no API key, so no delivery
 out = Pathname(ARGV[0] || Rails.root.join('../.qa-local/email-previews')).tap(&:mkpath)
-inviter = User.find(1)
-cohort = Cohort.find_by!(name: 'QA Program')
+inviter = User.find(21)
+user = User.find(23)
+cohort = Cohort.find_by!(name: 'Demo Cohort A')
 
-{ 'csg' => User.find(3), 'actualize-demo' => User.find(23) }.each do |label, user|
-  brand = SchoolBranding.for(user)
+{ 'csg' => SchoolBranding.deployment, 'actualize-demo' => SchoolBranding.for(user) }.each do |label, brand|
   emails = {
     'invite' => [ UserInviteEmailService.send(:subject, brand),
                   UserInviteEmailService.send(:invite_html, user: user, invited_by: inviter, button_link: 'https://learn.example.com', brand: brand) ],

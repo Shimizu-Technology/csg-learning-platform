@@ -40,8 +40,8 @@ describe('server state messaging persistence', () => {
 describe('durable learning snapshots', () => {
   it('excludes pending promises and keeps saved meetings after an offline refresh failure', async () => {
     const source = createServerStateClient();
-    const meetingsKey = ['learning', 7, 'private-meetings'];
-    const pendingKey = ['learning', 7, 'not-loaded'];
+    const meetingsKey = ['learning', 'csg', 7, 'private-meetings'];
+    const pendingKey = ['learning', 'csg', 7, 'not-loaded'];
     const saved = { cohorts: [{ id: 2, name: 'Python' }] };
     source.setQueryData(meetingsKey, saved);
     source.getQueryCache().build(source, { queryKey: pendingKey });

@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fonts } from '@/constants/csg-theme';
+import { resolveSchoolScope } from '@/lib/school-context';
 import type { RecordingItem } from '@/lib/types';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useSession } from '@/providers/session-provider';
@@ -14,7 +15,7 @@ export function RecordingPublishPanel({ item, onPublished }: { item: RecordingIt
   const { colors: c } = useTheme();
   const { api, user } = useSession();
   const cohorts = useQuery({
-    queryKey: ['recording-management-cohorts', user?.id],
+    queryKey: ['recording-management-cohorts', resolveSchoolScope(), user?.id],
     queryFn: ({ signal }) => api.cohorts(signal),
     enabled: Boolean(user?.is_staff),
   });

@@ -1,5 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { LessonEditorFields } from './lesson-editor';
+import {
+  legacyStorageKey,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
+  matchesUserScopedStorageKey,
+  readWithLegacyFallback,
+  resolveSchoolScope,
+  scopedStorageKey,
+  type SchoolScope,
+} from './school-context';
 import { beginUserStorageCleanup, userStorageCleanupIsCurrent, userStorageGeneration, userStorageGenerationIsCurrent, userStorageIsActive, type UserStorageCleanup } from './user-storage-lifecycle';
 
 const curriculumDraftWrites = new Map<string, Promise<void>>();
@@ -12,8 +22,12 @@ export type LessonEditorDraft = Omit<LessonEditorFields, OptionalDraftFields> & 
   saved_at: string;
 };
 
-export function lessonEditorDraftKey(userId: number, lessonId: number) {
-  return `csg.lesson-editor-draft.${userId}.${lessonId}`;
+export function legacyLessonEditorDraftKey(userId: number, lessonId: number) {
+  return legacyStorageKey('lesson-editor-draft', `${userId}.${lessonId}`);
+}
+
+export function lessonEditorDraftKey(userId: number, lessonId: number, school?: SchoolScope | null) {
+  return scopedStorageKey('lesson-editor-draft', `${userId}.${lessonId}`, school);
 }
 
 function enqueueDraftWrite(userId: number, key: string, operation: (generation: number) => Promise<void>) {
@@ -29,13 +43,18 @@ function enqueueDraftWrite(userId: number, key: string, operation: (generation: 
   });
 }
 
-export async function loadLessonEditorDraft(userId: number, lessonId: number) {
+export async function loadLessonEditorDraft(userId: number, lessonId: number, school?: SchoolScope | null) {
   if (!userStorageIsActive(userId)) return null;
+  const scope = resolveSchoolScope(school);
   const generation = userStorageGeneration(userId);
-  const key = lessonEditorDraftKey(userId, lessonId);
+  const key = lessonEditorDraftKey(userId, lessonId, scope);
+  const legacyKey = legacyLessonEditorDraftKey(userId, lessonId);
   const pending = curriculumDraftWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await AsyncStorage.getItem(key);
+  const value = await readWithLegacyFallback(key, legacyKey, scope, {
+    shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, generation),
+    enqueueCopy: (operation) => enqueueDraftWrite(userId, key, async () => { await operation(); }),
+  });
   if (!userStorageGenerationIsCurrent(userId, generation) || !value) return null;
   try {
     const draft = JSON.parse(value) as Partial<LessonEditorDraft>;
@@ -59,8 +78,10 @@ export async function loadLessonEditorDraft(userId: number, lessonId: number) {
   }
 }
 
-export function saveLessonEditorDraft(userId: number, lessonId: number, fields: LessonEditorFields, baseUpdatedAt: string) {
-  const key = lessonEditorDraftKey(userId, lessonId);
+export function saveLessonEditorDraft(userId: number, lessonId: number, fields: LessonEditorFields, baseUpdatedAt: string, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  const key = lessonEditorDraftKey(userId, lessonId, scope);
+  markScopedKeyWritten(key);
   return enqueueDraftWrite(userId, key, async (generation) => {
     const draft: LessonEditorDraft = { ...fields, base_updated_at: baseUpdatedAt, saved_at: new Date().toISOString() };
     await AsyncStorage.setItem(key, JSON.stringify(draft));
@@ -68,15 +89,25 @@ export function saveLessonEditorDraft(userId: number, lessonId: number, fields: 
   });
 }
 
-export function clearLessonEditorDraft(userId: number, lessonId: number) {
-  const key = lessonEditorDraftKey(userId, lessonId);
-  return enqueueDraftWrite(userId, key, () => AsyncStorage.removeItem(key));
+export function clearLessonEditorDraft(userId: number, lessonId: number, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  const key = lessonEditorDraftKey(userId, lessonId, scope);
+  const legacyKey = legacyLessonEditorDraftKey(userId, lessonId);
+  markScopedKeyWritten(key);
+  return enqueueDraftWrite(userId, key, async () => {
+    await AsyncStorage.removeItem(key);
+    await markScopedKeyCleared(key, legacyKey, scope);
+  });
 }
 
-export async function clearUserLessonEditorDrafts(userId: number, cleanup: UserStorageCleanup = beginUserStorageCleanup(userId)) {
-  const prefix = `csg.lesson-editor-draft.${userId}.`;
-  const pending = Array.from(curriculumDraftWrites.entries()).filter(([key]) => key.startsWith(prefix)).map(([, write]) => write.catch(() => undefined));
+export async function clearUserLessonEditorDrafts(
+  userId: number,
+  cleanup: UserStorageCleanup = beginUserStorageCleanup(userId),
+  school?: SchoolScope | null,
+) {
+  const matches = (key: string) => matchesUserScopedStorageKey(key, 'lesson-editor-draft', userId, school);
+  const pending = Array.from(curriculumDraftWrites.entries()).filter(([key]) => matches(key)).map(([, write]) => write.catch(() => undefined));
   await Promise.all(pending);
-  const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(prefix));
+  const keys = (await AsyncStorage.getAllKeys()).filter(matches);
   if (userStorageCleanupIsCurrent(cleanup) && keys.length) await AsyncStorage.multiRemove(keys);
 }

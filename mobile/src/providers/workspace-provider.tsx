@@ -2,6 +2,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { demoWorkspaces } from '@/lib/demo-data';
+import {
+  legacyStorageKey,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
+  readWithLegacyFallback,
+  resolveSchoolScope,
+  scopedStorageKey,
+  type SchoolScope,
+} from '@/lib/school-context';
 import type { WorkspaceSummary } from '@/lib/types';
 import { resolveActiveWorkspaceId, workspaceIdForCohort } from '@/lib/workspaces';
 import { useCsgAuth } from './auth-provider';
@@ -20,20 +29,24 @@ interface WorkspaceValue {
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
 
-export function workspaceCacheKey(userId: number) { return `csg.workspaces.${userId}`; }
-export function activeWorkspaceCacheKey(userId: number) { return `csg.workspace.active.${userId}`; }
+export function legacyWorkspaceCacheKey(userId: number) { return legacyStorageKey('workspaces', String(userId)); }
+export function legacyActiveWorkspaceCacheKey(userId: number) { return legacyStorageKey('workspace.active', String(userId)); }
+export function workspaceCacheKey(userId: number, school?: SchoolScope | null) { return scopedStorageKey('workspaces', String(userId), school); }
+export function activeWorkspaceCacheKey(userId: number, school?: SchoolScope | null) { return scopedStorageKey('workspace.active', String(userId), school); }
 
 export function WorkspaceProvider({ children }: PropsWithChildren) {
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, schoolScope: sessionSchoolScope } = useSession();
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { selectedCohortId, selectCohort } = useCohort();
   const userId = user?.id ?? null;
+  const contextIdentity = userId ? `${schoolScope}:${userId}` : null;
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(auth.demo ? demoWorkspaces : []);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<number | null>(auth.demo ? demoWorkspaces[0]?.id ?? null : null);
   const [loading, setLoading] = useState(!auth.demo);
   const [error, setError] = useState<string | null>(null);
   const workspaceCountRef = useRef(workspaces.length);
-  const activeUserIdRef = useRef<number | null>(userId);
+  const activeContextKeyRef = useRef<string | null>(contextIdentity);
   const selectedCohortIdRef = useRef(selectedCohortId);
   const communityOverrideRef = useRef<{ workspaceId: number; cohortId: number | null } | null>(null);
   const lastAppliedCohortWorkspaceRef = useRef<string | null | undefined>(undefined);
@@ -53,16 +66,22 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     let applied = false;
     const operation = persistenceQueueRef.current.catch(() => undefined).then(async () => {
       if (generation !== persistenceGenerationRef.current || !isCurrent()) return;
-      const key = activeWorkspaceCacheKey(userId);
-      if (workspaceId === null) await AsyncStorage.removeItem(key);
-      else await AsyncStorage.setItem(key, String(workspaceId));
+      const key = activeWorkspaceCacheKey(userId, schoolScope);
+      const legacyKey = legacyActiveWorkspaceCacheKey(userId);
+      markScopedKeyWritten(key);
+      if (workspaceId === null) {
+        await AsyncStorage.removeItem(key);
+        await markScopedKeyCleared(key, legacyKey, schoolScope);
+      } else {
+        await AsyncStorage.setItem(key, String(workspaceId));
+      }
       if (generation !== persistenceGenerationRef.current || !isCurrent()) return;
       applied = true;
     });
     persistenceQueueRef.current = operation.catch(() => undefined);
     await operation;
     return applied;
-  }, [userId]);
+  }, [schoolScope, userId]);
 
   const resolveCurrentWorkspace = useCallback((nextWorkspaces: WorkspaceSummary[], storedId: number | null) => {
     const cohortId = selectedCohortIdRef.current;
@@ -95,20 +114,31 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     // Only block the screen while a user has no workspace data yet. Subsequent
     // refreshes retain the current workspace and update it in place.
     setLoading(workspaceCountRef.current === 0);
-    const listKey = workspaceCacheKey(userId);
-    const activeKey = activeWorkspaceCacheKey(userId);
+    const listKey = workspaceCacheKey(userId, schoolScope);
+    const legacyListKey = legacyWorkspaceCacheKey(userId);
+    const activeKey = activeWorkspaceCacheKey(userId, schoolScope);
+    const legacyActiveKey = legacyActiveWorkspaceCacheKey(userId);
+    const isCurrentContext = () => activeContextKeyRef.current === contextIdentity;
     try {
       const nextWorkspaces = auth.demo ? demoWorkspaces : (await api.workspaces()).workspaces;
-      const storedId = Number(await AsyncStorage.getItem(activeKey)) || null;
+      if (!isCurrentContext()) return;
+      const storedId = Number(await readWithLegacyFallback(activeKey, legacyActiveKey, schoolScope, { shouldCommitCopy: isCurrentContext })) || null;
+      if (!isCurrentContext()) return;
       const nextActiveId = resolveCurrentWorkspace(nextWorkspaces, storedId);
       setWorkspaces(nextWorkspaces);
       if (selectedCohortIdRef.current === null || communityOverrideRef.current) {
         setActiveWorkspaceId(nextActiveId);
       }
       setError(null);
+      markScopedKeyWritten(listKey);
       await AsyncStorage.setItem(listKey, JSON.stringify(nextWorkspaces));
     } catch (requestError) {
-      const [cachedList, cachedActive] = await Promise.all([AsyncStorage.getItem(listKey), AsyncStorage.getItem(activeKey)]);
+      if (!isCurrentContext()) return;
+      const [cachedList, cachedActive] = await Promise.all([
+        readWithLegacyFallback(listKey, legacyListKey, schoolScope, { shouldCommitCopy: isCurrentContext }),
+        readWithLegacyFallback(activeKey, legacyActiveKey, schoolScope, { shouldCommitCopy: isCurrentContext }),
+      ]);
+      if (!isCurrentContext()) return;
       if (cachedList) {
         try {
           const cachedWorkspaces = JSON.parse(cachedList) as WorkspaceSummary[];
@@ -125,14 +155,13 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       }
       setError((requestError as Error).message);
     } finally {
-      setLoading(false);
+      if (isCurrentContext()) setLoading(false);
     }
-  }, [api, auth.demo, resolveCurrentWorkspace, userId]);
+  }, [api, auth.demo, contextIdentity, resolveCurrentWorkspace, schoolScope, userId]);
 
   useEffect(() => {
-    const nextUserId = userId;
-    if (activeUserIdRef.current !== nextUserId) {
-      activeUserIdRef.current = nextUserId;
+    if (activeContextKeyRef.current !== contextIdentity) {
+      activeContextKeyRef.current = contextIdentity;
       persistenceGenerationRef.current += 1;
       communityOverrideRef.current = null;
       pendingWorkspaceSelectionRef.current = null;
@@ -143,7 +172,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     }
     const frame = requestAnimationFrame(() => void refresh());
     return () => cancelAnimationFrame(frame);
-  }, [auth.demo, refresh, userId]);
+  }, [auth.demo, contextIdentity, refresh]);
 
   useEffect(() => {
     if (!userId) {
@@ -165,9 +194,9 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     }
     if (override?.cohortId === selectedCohortId) return;
     communityOverrideRef.current = null;
-    const selectionKey = `${selectedCohortId}:${workspaceId ?? 'none'}`;
+    const selectionKey = `${contextIdentity}:${selectedCohortId}:${workspaceId ?? 'none'}`;
     if (lastAppliedCohortWorkspaceRef.current === selectionKey) return;
-    const isCurrent = () => activeUserIdRef.current === userId && selectedCohortIdRef.current === selectedCohortId && communityOverrideRef.current === null;
+    const isCurrent = () => activeContextKeyRef.current === contextIdentity && selectedCohortIdRef.current === selectedCohortId && communityOverrideRef.current === null;
     void persistWorkspaceSelection(workspaceId, isCurrent).then((applied) => {
       if (!applied) return;
       lastAppliedCohortWorkspaceRef.current = selectionKey;
@@ -175,7 +204,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     }).catch((storageError) => {
       if (isCurrent()) setError((storageError as Error).message);
     });
-  }, [persistWorkspaceSelection, selectedCohortId, userId, workspaces]);
+  }, [contextIdentity, persistWorkspaceSelection, selectedCohortId, userId, workspaces]);
 
   const selectWorkspace = useCallback(async (workspaceId: number) => {
     const workspace = workspaces.find((item) => item.id === workspaceId);
@@ -186,7 +215,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       ? { workspaceId, cohortId: selectedCohortIdRef.current }
       : null;
     communityOverrideRef.current = override;
-    const isCurrent = () => activeUserIdRef.current === userId && pendingWorkspaceSelectionRef.current === selection && communityOverrideRef.current === override;
+    const isCurrent = () => activeContextKeyRef.current === contextIdentity && pendingWorkspaceSelectionRef.current === selection && communityOverrideRef.current === override;
     try {
       const applied = await persistWorkspaceSelection(workspaceId, isCurrent);
       if (!applied) return;
@@ -201,7 +230,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     } finally {
       if (pendingWorkspaceSelectionRef.current === selection) pendingWorkspaceSelectionRef.current = null;
     }
-  }, [persistWorkspaceSelection, selectCohort, userId, workspaces]);
+  }, [contextIdentity, persistWorkspaceSelection, selectCohort, userId, workspaces]);
 
   const activeWorkspace = useMemo(
     () => workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null,

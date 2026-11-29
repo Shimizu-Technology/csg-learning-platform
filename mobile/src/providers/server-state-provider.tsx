@@ -5,6 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { createLearningPersister } from '@/lib/learning-cache';
+import { resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
 import { createServerStateClient, SERVER_CACHE_MAX_AGE, shouldPersistServerQuery } from '@/lib/server-state';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
@@ -14,21 +15,50 @@ import { useSession } from '@/providers/session-provider';
 const CACHE_BUSTER = 'csg-learning-v1';
 
 export function ServerStateProvider({ children }: PropsWithChildren) {
-  const { user } = useSession();
+  const { user, schoolScope: sessionSchoolScope } = useSession();
   const { demo } = useCsgAuth();
   if (!user) return <AnonymousServerState>{children}</AnonymousServerState>;
-  return <UserServerState key={`${user.id}:${demo ? 'demo' : 'live'}`} persist={!demo} userId={user.id}>{children}</UserServerState>;
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
+  return (
+    <UserServerState
+      key={`${user.id}:${schoolScope}:${demo ? 'demo' : 'live'}`}
+      persist={!demo}
+      schoolScope={schoolScope}
+      userId={user.id}
+    >
+      {children}
+    </UserServerState>
+  );
+}
+
+function clearClientOnUnmount(queryClient: ReturnType<typeof createServerStateClient>) {
+  // Defer cleanup until after React runs PersistQueryClientProvider's unmount
+  // cleanup (unsubscribe). Calling queryClient.clear() synchronously in the
+  // parent effect fires the persister subscription and overwrites SQLite with
+  // an empty query list.
+  queueMicrotask(() => {
+    const queries = queryClient.getQueryCache().getAll();
+    queryClient.clear();
+    queries.forEach((query) => { query.destroy(); });
+  });
 }
 
 function AnonymousServerState({ children }: PropsWithChildren) {
   const [queryClient] = useState(createServerStateClient);
+  useEffect(() => () => { clearClientOnUnmount(queryClient); }, [queryClient]);
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-function UserServerState({ children, persist, userId }: PropsWithChildren<{ persist: boolean; userId: number }>) {
+function UserServerState({
+  children,
+  persist,
+  schoolScope,
+  userId,
+}: PropsWithChildren<{ persist: boolean; schoolScope: SchoolScope; userId: number }>) {
   const [queryClient] = useState(createServerStateClient);
+  useEffect(() => () => { clearClientOnUnmount(queryClient); }, [queryClient]);
   useEffect(() => onWebHandoffClosed(() => { void queryClient.invalidateQueries(); }), [queryClient]);
-  const persister = useMemo(() => createLearningPersister(userId), [userId]);
+  const persister = useMemo(() => createLearningPersister(userId, schoolScope), [schoolScope, userId]);
   if (!persist) return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   return (
     <PersistQueryClientProvider

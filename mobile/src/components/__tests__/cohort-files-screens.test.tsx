@@ -105,13 +105,13 @@ test('learners who reach the staff files screen see staff-only guidance', () => 
 test('private folder queries stay out of offline storage and vanish once access is revoked', async () => {
   const screen = mount(<ResourcesScreen />);
   await screen.findByText('Resume Draft v1');
-  const cached = client.getQueryCache().findAll({ queryKey: ['learning', 3, 'cohort-files', 4] });
+  const cached = client.getQueryCache().findAll({ queryKey: ['learning', 'csg', 3, 'cohort-files', 4] });
   expect(cached).toHaveLength(1);
   expect(cached[0].meta).toEqual({ persist: false });
   api.cohortFiles.mockRejectedValue(new ApiError('Not enrolled in this cohort', 403));
   await cached[0].fetch();
   await waitFor(() => expect(screen.queryByText('Resume Draft v1')).toBeNull());
-  expect(client.getQueryData(['learning', 3, 'cohort-files', 4])).toBeNull();
+  expect(client.getQueryData(['learning', 'csg', 3, 'cohort-files', 4])).toBeNull();
   expect(screen.queryByText(/could not load/)).toBeNull();
 });
 
@@ -121,7 +121,7 @@ test('staff who lose a cohort stop seeing its student folders', async () => {
   api.cohortFiles.mockRejectedValue(new ApiError('Cannot access this cohort', 403));
   const screen = mount(<StaffCohortFilesScreen />);
   await screen.findByText('No access to these files');
-  expect(client.getQueryCache().findAll({ queryKey: ['staff-cohort-files', 4] })[0].meta).toEqual({ persist: false });
+  expect(client.getQueryCache().findAll({ queryKey: ['staff-cohort-files', 'csg', 2, 4] })[0].meta).toEqual({ persist: false });
 });
 
 test('a failed files request shows a retry banner, and downloads wait for storage', async () => {

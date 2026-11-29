@@ -73,5 +73,5 @@ describe('paged Updates caches', () => {
 it('invalidates Updates, conversation attention and all Today cohort caches after a conversation read', () => {
   const client = { invalidateQueries: jest.fn().mockResolvedValue(undefined) };
   refreshUnreadCaches(client as never, 7);
-  expect(client.invalidateQueries.mock.calls.map(([filters]) => filters.queryKey)).toEqual([['messaging', 7, 'inbox'], ['updates', 7], ['learning', 7, 'dashboard']]);
+  expect(client.invalidateQueries.mock.calls.map(([filters]) => filters.queryKey)).toEqual([['messaging', 'csg', 7, 'inbox'], ['updates', 'csg', 7], ['learning', 'csg', 7, 'dashboard']]);
 });

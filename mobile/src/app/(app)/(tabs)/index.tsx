@@ -2,8 +2,8 @@ import { ClosedWorkRecovery, closedRequiredWork } from '@/components/closed-work
 import { StudentTodayV2 } from '@/components/student-today-v2';
 import { SearchHeaderButton } from '@/components/search-header-button';
 import { brand } from '../../../lib/brand'
+import { useSchoolBrand } from '@/lib/school-brand';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
-import { SUPPORT_EMAIL } from '@/lib/config';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery } from '@tanstack/react-query';
@@ -36,6 +36,7 @@ import { useCohort } from '@/providers/cohort-provider';
 export default function TodayScreen() {
   const styles = useStyles();
   const { colors: c, statusTones } = useTheme();
+  useSchoolBrand();
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.5;
@@ -103,7 +104,7 @@ export default function TodayScreen() {
         setOpeningWebPath(null);
       }
     };
-    const emailSupport = (subject: string) => void Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`).catch(() => Alert.alert('Contact support', `Email ${SUPPORT_EMAIL} for help.`));
+    const emailSupport = (subject: string) => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${encodeURIComponent(subject)}`).catch(() => Alert.alert('Contact support', `Email ${brand.supportEmail} for help.`));
 
     return (
       <SafeAreaView edges={['top']} style={styles.safe}>
@@ -163,7 +164,7 @@ export default function TodayScreen() {
               )}
               <Pressable accessibilityRole="button" onPress={() => emailSupport(`${brand.productName} enrollment help`)} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
                 <Mail color={c.text.strong} size={17} />
-                <Text style={styles.secondaryButtonText}>Contact support ({SUPPORT_EMAIL})</Text>
+                <Text style={styles.secondaryButtonText}>Contact support ({brand.supportEmail})</Text>
               </Pressable>
             </View>
           )}
@@ -197,11 +198,11 @@ export default function TodayScreen() {
               if (dashboard.support_instructor_id && dashboard.cohort) {
                 const result = await api.createCohortDm(dashboard.cohort.id, [dashboard.support_instructor_id]);
                 router.push(`/conversation/dm/${result.direct_conversation.id}`);
-              } else await Linking.openURL(`mailto:${SUPPORT_EMAIL}`);
+              } else await Linking.openURL(`mailto:${brand.supportEmail}`);
             } catch {
-              Alert.alert('Could not message staff', `Try again or email ${SUPPORT_EMAIL}.`, [
+              Alert.alert('Could not message staff', `Try again or email ${brand.supportEmail}.`, [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Email support', onPress: () => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`).catch(() => Alert.alert('Email support', `Email ${SUPPORT_EMAIL} for help.`)) },
+                { text: 'Email support', onPress: () => void Linking.openURL(`mailto:${brand.supportEmail}`).catch(() => Alert.alert('Email support', `Email ${brand.supportEmail} for help.`)) },
               ]);
             }
           }} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Ask about resuming</Text></Pressable></View> : library ? <LearningCard onPress={libraryFirst ? () => router.push(`/lesson/${libraryFirst.id}`) : undefined}><Text style={styles.cardTitle}>{libraryFirst ? `${dashboard.continue_lesson?.id === libraryFirst.id || libraryLessons.some((lesson) => lesson.completed) ? 'Continue' : 'Start with'} ${libraryFirst.title}` : 'Explore your learning library'}</Text><Text style={styles.cardMeta}>Browse lessons and recordings at your own pace.</Text></LearningCard> : courseNotOpen && showWeeklyPlan && weeklyPlan?.plan_kind === 'self_paced' ? null : courseNotOpen ? <View accessibilityRole="summary" style={styles.notOpen} testID="course-not-open">
