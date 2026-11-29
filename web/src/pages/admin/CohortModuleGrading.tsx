@@ -1064,8 +1064,8 @@ export function CohortModuleGrading() {
                               {submission ? (
                                 <SubmissionStatus grade={submission.grade} />
                               ) : (
-                                <Badge tone={WITHOUT_ATTEMPT[status].badge} className="max-w-full whitespace-normal">
-                                  {status === MANUAL_COMPLETE ? 'Completed' : status}
+                                <Badge tone={WITHOUT_ATTEMPT[status].badge} className="max-w-full">
+                                  <span className="whitespace-normal">{status === MANUAL_COMPLETE ? 'Completed' : status}</span>
                                 </Badge>
                               )}
                               {clickable && (
