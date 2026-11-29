@@ -1,5 +1,5 @@
 import { useAuthContext } from '../../contexts/AuthContext'
-import { readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { clampPlaybackRate, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import { connectYouTubePlayback } from '../../lib/youtubePlayback'
 import { videoVersions, rememberedVersion } from '../../lib/videoVersions'
 import { getYouTubeId, getVimeoEmbed } from '../../lib/videoUrls'
@@ -247,7 +247,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     if (progress) saveBlockProgress(progress)
   }, [saveBlockProgress])
 
-  const sampleLinkedVideo = useCallback((seconds: number, duration: number, playing: boolean, rate: number, pause: () => void, ended = false, seeking = false) => {
+  const sampleLinkedVideo = useCallback((seconds: number, duration: number, playing: boolean, reportedRate: number, pause: () => void, ended = false, seeking = false) => {
     if (latestRef.current.assetKey !== assetKey) return
     onPlaybackStateChange({ currentTime: seconds, playing: playing && !ended })
     const at = performance.now()
@@ -261,6 +261,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     }
     if (!wait && last && !seeking) {
       const elapsed = (at - last.at) / 1000
+      const rate = clampPlaybackRate(reportedRate)
       const watched = observedSectionSeconds(creditedPlaybackSeconds({
         previousTime: last.seconds, currentTime: seconds, elapsedWallSeconds: elapsed, playbackRate: rate, playing: playing || ended,
       }), elapsed, rate)

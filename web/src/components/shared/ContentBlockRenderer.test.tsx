@@ -501,7 +501,7 @@ describe('linked recording compatibility and recovery', () => {
     }
   })
 
-  it('snaps on YouTube readiness without replacing the preferred speed, then saves a provider control change', async () => {
+  it.each(['event', 'snapshot', 'rejected'])('handles YouTube restore with %s before the first manual pick', async (ack) => {
     viewer.user = { id: 117 }
     rememberPlaybackRate(117, 1.75)
     const container = document.body.appendChild(document.createElement('div'))
@@ -512,17 +512,23 @@ describe('linked recording compatibility and recovery', () => {
       const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage')
       const deliver = (data: object, origin = 'https://www.youtube.com') =>
         window.dispatchEvent(new MessageEvent('message', { origin, source: frame.contentWindow, data }))
-      const initial = { event: 'initialDelivery', info: { playbackRate: 1, availablePlaybackRates: [1, 1.5, 2] } }
+      const initial = { event: 'initialDelivery', info: { availablePlaybackRates: [1, 1.5, 2] } }
       deliver(initial, 'https://example.invalid')
       expect(postMessage).not.toHaveBeenCalled()
       deliver(initial)
       expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [1.5] }), 'https://www.youtube.com')
-      deliver({ event: 'onPlaybackRateChange', info: 1.5 })
+      // YouTube can report the old rate before applying setPlaybackRate.
+      deliver({ event: 'infoDelivery', info: { playbackRate: 1 } })
+      if (ack === 'snapshot') deliver({ event: 'infoDelivery', info: { playbackRate: 1.5 } })
+      if (ack !== 'rejected') deliver({ event: 'onPlaybackRateChange', info: 1.5 })
       expect(readPlaybackRate(117)).toBe(1.75)
-      deliver({ event: 'onPlaybackRateChange', info: 2 })
-      expect(readPlaybackRate(117)).toBe(2)
+      const manualRate = ack === 'rejected' ? 1 : 2
+      deliver({ event: 'infoDelivery', info: { playbackRate: manualRate } })
+      expect(readPlaybackRate(117)).toBe(1.75)
+      deliver({ event: 'onPlaybackRateChange', info: manualRate })
+      expect(readPlaybackRate(117)).toBe(manualRate)
       deliver({ event: 'onPlaybackRateChange', info: 2.5 })
-      expect(readPlaybackRate(117)).toBe(2)
+      expect(readPlaybackRate(117)).toBe(manualRate)
     } finally {
       act(() => root.unmount())
       container.remove()

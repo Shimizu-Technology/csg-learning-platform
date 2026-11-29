@@ -29,6 +29,10 @@ export function isPlaybackRate(rate: unknown): rate is number {
   return typeof rate === 'number' && rate >= 0.25 && rate <= 2;
 }
 
+export function clampPlaybackRate(rate: number): number {
+  return Math.max(0.25, Math.min(2, rate));
+}
+
 export function nearestHostedPlaybackRate(rate: number) {
   return PLAYBACK_RATES.reduce((best, candidate) =>
     Math.abs(candidate - rate) < Math.abs(best - rate) ? candidate : best);

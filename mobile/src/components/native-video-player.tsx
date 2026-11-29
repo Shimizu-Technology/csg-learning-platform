@@ -13,7 +13,7 @@ import { fonts } from '@/constants/csg-theme';
 import { rememberPlaybackRate, useSavedPlaybackRate } from '@/lib/playback-rate';
 import { observedSectionSeconds, SeekSettlement, type PlaybackSample } from '@/lib/section-watch';
 import type { VideoProgressInput } from '@/lib/types';
-import { creditedPlaybackSeconds, formatVideoTime, isPlaybackRate, nearestHostedPlaybackRate, normalizedProgress, PLAYBACK_RATES, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
+import { clampPlaybackRate, creditedPlaybackSeconds, formatVideoTime, isPlaybackRate, nearestHostedPlaybackRate, normalizedProgress, PLAYBACK_RATES, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
 
 type StreamResponse = { stream_url: string; expires_at: string };
 
@@ -196,8 +196,15 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
 
   useEventListener(player, 'playbackRateChange', ({ playbackRate }) => {
     if (player.playbackRate !== playbackRate) return;
-    rateRef.current = playbackRate;
-    const displayedRate = Number(playbackRate.toFixed(2));
+    const clampedRate = clampPlaybackRate(playbackRate);
+    rateRef.current = clampedRate;
+    if (playbackRate > 2) {
+      applyRate(clampedRate);
+      rememberPlaybackRate(userId, clampedRate);
+      return;
+    }
+    if (!isPlaybackRate(playbackRate)) return;
+    const displayedRate = Number(clampedRate.toFixed(2));
     if (!isPlaybackRate(displayedRate) || displayedRate === chosenRateRef.current) return;
     chosenRateRef.current = displayedRate;
     setRate(displayedRate);
@@ -363,12 +370,12 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     </View>
     <View style={styles.statusRow}><Text style={styles.time}>{formatVideoTime(currentTime)} / {formatVideoTime(duration)}</Text>{!trackProgress ? <Text style={styles.sync}>Preview mode</Text> : (completionSaved ?? completed) ? <View style={styles.synced}><Check color={c.status.success.fg} size={13} /><Text style={styles.completeText}>Watched</Text></View> : <Text style={[styles.sync, syncError && !onPlaybackSample && styles.syncError]}>{syncError && !onPlaybackSample ? 'Progress will retry' : playing ? 'Watching' : onPlaybackSample ? 'Paused' : 'Progress saved'}</Text>}</View>
     <View style={styles.speedControl}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Playback speed, ${rate} times`} accessibilityState={{ expanded: speedPickerOpen }} disabled={savedRate === null} onPress={() => setSpeedPickerOpen((open) => !open)} style={[styles.speed, styles.speedTrigger]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Playback speed, ${rate} times`} accessibilityState={{ expanded: speedPickerOpen, disabled: savedRate === null }} disabled={savedRate === null} onPress={() => setSpeedPickerOpen((open) => !open)} style={[styles.speed, styles.speedTrigger]}>
         <Text style={styles.speedText}>Playback speed · {rate}×</Text>
         {speedPickerOpen ? <ChevronUp accessible={false} size={14} color={c.text.body} /> : <ChevronDown accessible={false} size={14} color={c.text.body} />}
       </Pressable>
       {speedPickerOpen && <View accessibilityRole="radiogroup" accessibilityLabel="Playback speed" style={styles.speedRow}>
-        {PLAYBACK_RATES.map((speed) => <Pressable key={speed} accessibilityRole="radio" accessibilityState={{ checked: rate === speed }} accessibilityLabel={`Play at ${speed} times speed`} onPress={() => changeRate(speed)} style={[styles.speed, rate === speed && styles.speedActive]}>
+        {PLAYBACK_RATES.map((speed) => <Pressable key={speed} accessibilityRole="radio" accessibilityState={{ checked: rate === speed, selected: rate === speed }} accessibilityLabel={`Play at ${speed} times speed`} onPress={() => changeRate(speed)} style={[styles.speed, rate === speed && styles.speedActive]}>
           <Text style={[styles.speedText, rate === speed && styles.speedTextActive]}>{speed}×</Text>
         </Pressable>)}
       </View>}

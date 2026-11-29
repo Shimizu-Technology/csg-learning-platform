@@ -102,10 +102,14 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       const res = await api.createSession()
       if (requestGeneration !== sessionRequestGenerationRef.current) return false
       if (res.data?.user) {
-        if (applicationUserIdRef.current !== res.data.user.id) {
+        const previousUserId = applicationUserIdRef.current
+        if (previousUserId !== res.data.user.id) {
           forgetViewerSummaries()
           // Another account took over this browser: the last one's unsaved lesson backups go.
-          if (applicationUserIdRef.current !== null) clearViewerLocalDrafts(applicationUserIdRef.current)
+          if (previousUserId !== null) {
+            clearViewerLocalDrafts(previousUserId)
+            clearPlaybackRate(previousUserId)
+          }
         }
         // Only this staff member's grading drafts stay, even when no earlier viewer is known
         // (a fresh tab after someone else used this browser).
@@ -133,7 +137,10 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
       const denied = isAccessDeniedResponse(res)
       // Access revoked: no unsaved review stays readable in this browser.
-      if (denied) forgetAllGradingDrafts()
+      if (denied) {
+        forgetAllGradingDrafts()
+        clearPlaybackRate(null)
+      }
       setUser(null)
       setEnrollments([])
       setAccessDenied((wasDenied) => denied || wasDenied)

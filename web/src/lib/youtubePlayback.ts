@@ -18,7 +18,7 @@ export function connectYouTubePlayback(
   const command = (func: string, ...args: unknown[]) => send({ event: 'command', func, args })
   let restored = false
   let requested: number | undefined
-  let observed: number | undefined
+  let observed = 1
 
   const receive = (event: MessageEvent) => {
     if (event.origin !== origin || event.source !== iframe.contentWindow) return
@@ -31,27 +31,33 @@ export function connectYouTubePlayback(
     if (!data || typeof data.event !== 'string') return
     const delivery = data.event === 'initialDelivery' || data.event === 'infoDelivery'
     const info = delivery ? data.info as YouTubePlaybackInfo | undefined : undefined
+    if (!restored && isPlaybackRate(info?.playbackRate)) observed = info.playbackRate
     if (!restored && Array.isArray(info?.availablePlaybackRates) && info.availablePlaybackRates.length) {
       restored = true
-      observed = info.playbackRate
       const rate = nearestPlaybackRate(readPlaybackRate(userId), info.availablePlaybackRates)
       if (rate !== observed) {
         requested = rate
         command('setPlaybackRate', rate)
       }
     }
-    const reported = data.event === 'onPlaybackRateChange' ? data.info : info?.playbackRate
-    if (restored && isPlaybackRate(reported) && reported !== observed) {
+    if (requested !== undefined && info?.playbackRate === requested) {
+      observed = requested
+      requested = undefined
+    }
+    if (data.event === 'onPlaybackRateChange' && isPlaybackRate(data.info)) {
+      const reported = data.info
+      // The nearest supported restore can differ from the saved preference.
+      if (reported !== requested && (reported !== observed || requested !== undefined)) {
+        rememberPlaybackRate(userId, reported)
+      }
       observed = reported
-      // The nearest supported rate can differ from the saved preference.
-      if (reported !== requested) rememberPlaybackRate(userId, reported)
       requested = undefined
     }
     onMessage?.(data)
   }
   const listen = () => {
     restored = false
-    observed = undefined
+    observed = 1
     requested = undefined
     send({ event: 'listening', id })
     command('addEventListener', 'onStateChange')

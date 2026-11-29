@@ -171,6 +171,22 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   await waitFor(() => expect(other.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
 });
 
+it('clamps an external native speed and exposes the checked and selected state', async () => {
+  const key = 'csg:playback-rate:v1:48';
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn()} userId={48} />);
+  expect(screen.getByRole('button', { name: 'Playback speed, 1 times' })).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
+  act(() => {
+    mockPlayer.playbackRate = 3;
+    mockListeners.playbackRateChange({ playbackRate: 3 } as never);
+  });
+  expect(mockPlayer.playbackRate).toBe(2);
+  fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 2 times' }));
+  expect(screen.getByRole('radio', { name: 'Play at 2 times speed', checked: true, selected: true })).toBeVisible();
+  await waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('2'));
+  mockPlayer.playbackRate = 1;
+});
+
 it('applies the last speed in embedded HTML and saves only explicit rate messages', async () => {
   const key = 'csg:playback-rate:v1:42';
   await AsyncStorage.setItem(key, '1.75');

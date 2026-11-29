@@ -42,7 +42,7 @@ describe('VideoPlayer section seeking', () => {
     expect((await mount('Other learner')).video.playbackRate).toBe(1)
   })
 
-  it('steps speed with shifted punctuation and keeps typing, modifiers and repeats separate', async () => {
+  it('steps speed with ISO punctuation and skips composition, typing, modifiers and repeats', async () => {
     const container = document.body.appendChild(document.createElement('div'))
     const root = createRoot(container)
     roots.push(root)
@@ -60,16 +60,58 @@ describe('VideoPlayer section seeking', () => {
       expect(video.playbackRate).toBe(1.1)
       expect(announcement?.textContent).toBe('Playback speed 1.1×')
       for (const target of container.querySelectorAll('input, textarea, [contenteditable], [data-code-editor] > div')) press(target)
-      for (const options of [{ shiftKey: false }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }]) press(document.body, options)
+      for (const options of [{ isComposing: true }, { key: 'Process' }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }]) press(document.body, options)
       expect(video.playbackRate).toBe(1.1)
-      press(document.body, { key: '<' })
+      press(container.querySelector('[tabindex="0"]')!, { key: '<', shiftKey: false, isComposing: true })
+      expect(video.playbackRate).toBe(1.1)
+      press(document.body, { key: '<', shiftKey: false })
       expect(video.playbackRate).toBe(1)
       for (let i = 0; i < 7; i += 1) press(document.body)
       expect(video.playbackRate).toBe(2)
       expect(announcement?.textContent).toBe('Playback speed 2×')
+      const select = container.querySelector('select')!
+      act(() => {
+        select.value = '1.5'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(announcement?.textContent).toBe('')
     } finally {
       container.remove()
     }
+  })
+
+  it('syncs external rates, clamps above 2× and ignores the loading reset', async () => {
+    rememberPlaybackRate(17, 1.5)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    roots.push(root)
+    const fetchStreamUrl = async () => '/synthetic.mp4'
+    const render = () => root.render(<VideoPlayer title="Synthetic" fetchStreamUrl={fetchStreamUrl} onSaveProgress={vi.fn()} />)
+    await act(async () => render())
+    const video = container.querySelector('video')!
+    const select = container.querySelector('select')!
+    const externalRate = (rate: number) => act(() => {
+      video.playbackRate = rate
+      video.dispatchEvent(new Event('ratechange'))
+    })
+    externalRate(1)
+    expect(readPlaybackRate(17)).toBe(1.5)
+    expect(select.value).toBe('1.5')
+    Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_METADATA })
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    externalRate(0.5)
+    expect(select.value).toBe('0.5')
+    expect(readPlaybackRate(17)).toBe(0.5)
+    externalRate(3)
+    expect(video.playbackRate).toBe(2)
+    expect(select.value).toBe('2')
+    expect(readPlaybackRate(17)).toBe(2)
+
+    viewer.id = 18
+    rememberPlaybackRate(18, 0.9)
+    await act(async () => render())
+    expect(video.playbackRate).toBe(0.9)
+    expect(select.value).toBe('0.9')
   })
 
   it('sign-out clears saved playback rates before and after Clerk runs', async () => {

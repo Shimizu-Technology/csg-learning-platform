@@ -101,6 +101,64 @@ describe('embeddedMediaHtml', () => {
     expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ ended: true, playing: false, position: 20 });
   });
 
+  it.each([
+    ['missing method', {}],
+    ['undefined', { getAvailablePlaybackRates: () => undefined }],
+    ['null', { getAvailablePlaybackRates: () => null }],
+    ['non-array', { getAvailablePlaybackRates: () => '1,2' }],
+    ['empty array', { getAvailablePlaybackRates: () => [] }],
+  ])('seeks and emits the initial YouTube sample with %s', (_label, rateProvider) => {
+    const html = embeddedMediaHtml(resolveMediaSource('https://youtu.be/abcdef12345')!, 0, 1.75);
+    const script = html.match(/<script nonce="csg-player">([\s\S]*?)<\/script>/)![1];
+    const postMessage = jest.fn();
+    const seekTo = jest.fn();
+    const setPlaybackRate = jest.fn();
+    let onReady!: () => void;
+    const context = {
+      YT: {
+        Player: jest.fn((_id, options) => {
+          onReady = options.events.onReady;
+          return { getDuration: () => 20, getCurrentTime: () => 8, getPlayerState: () => 2, getPlaybackRate: () => 1, setPlaybackRate, seekTo, ...rateProvider };
+        }),
+        PlayerState: { PLAYING: 1, BUFFERING: 3 },
+      },
+      window: { ReactNativeWebView: { postMessage } },
+    };
+    runInNewContext(script + '\nwindow.csgSeekTo(8, false); onYouTubeIframeAPIReady();', context);
+    onReady();
+    expect(setPlaybackRate).not.toHaveBeenCalled();
+    expect(seekTo).toHaveBeenCalledWith(8, true);
+    expect(JSON.parse(postMessage.mock.lastCall![0])).toMatchObject({ type: 'progress', position: 8, duration: 20, rate: 1 });
+  });
+
+  it('keeps Vimeo seeking and manual speed reporting after a rejected restore', async () => {
+    const html = embeddedMediaHtml(resolveMediaSource('https://vimeo.com/123456')!, 0, 1.5);
+    const script = html.match(/<script nonce="csg-player">([\s\S]*?)<\/script>/)![1];
+    const postMessage = jest.fn();
+    const setCurrentTime = jest.fn().mockResolvedValue(8);
+    const setPlaybackRate = jest.fn().mockRejectedValue(new Error('Speed unavailable'));
+    const events = new Map<string, (event: { playbackRate: number }) => void>();
+    const context = {
+      Vimeo: {
+        Player: jest.fn(() => ({
+          ready: () => Promise.resolve(),
+          getDuration: () => Promise.resolve(20),
+          setCurrentTime,
+          setPlaybackRate,
+          on: (name: string, handler: (event: { playbackRate: number }) => void) => events.set(name, handler),
+        })),
+      },
+      document: { getElementById: jest.fn() },
+      window: { ReactNativeWebView: { postMessage } },
+    };
+    runInNewContext(script + '\nwindow.csgSeekTo(8, false);', context);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(setCurrentTime).toHaveBeenCalledWith(8);
+    expect(setPlaybackRate).toHaveBeenCalledWith(1.5);
+    events.get('playbackratechange')!({ playbackRate: 1.5 });
+    expect(JSON.parse(postMessage.mock.lastCall![0])).toEqual({ type: 'playbackratechange', rate: 1.5 });
+  });
+
   it('uses synchronized progress as the resume point', () => {
     const source = resolveMediaSource('https://youtube.com/watch?v=dQw4w9WgXcQ&t=30');
     if (!source) throw new Error('expected source');

@@ -13,7 +13,7 @@ import { embeddedMediaHtml, isAllowedMediaNavigation, resolveMediaSource } from 
 import { rememberPlaybackRate, useSavedPlaybackRate } from '@/lib/playback-rate';
 import type { VideoProgressInput } from '@/lib/types';
 import { observedSectionSeconds, SeekSettlement, type PlaybackSample } from '@/lib/section-watch';
-import { creditedPlaybackSeconds, normalizedProgress, PROGRESS_SAVE_INTERVAL_MS } from '@/lib/video-progress';
+import { clampPlaybackRate, creditedPlaybackSeconds, normalizedProgress, PROGRESS_SAVE_INTERVAL_MS } from '@/lib/video-progress';
 import { NativeVideoPlayer, type NativeVideoPlayerHandle } from './native-video-player';
 
 interface InAppMediaPlayerProps {
@@ -140,14 +140,15 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
       stopAtSecondsRef.current = null;
       onStopAtReachedRef.current?.();
     }
+    const rate = clampPlaybackRate(message.rate ?? 1);
     const observed = creditedPlaybackSeconds({
       previousTime: lastTimeRef.current,
       currentTime: position,
       elapsedWallSeconds: elapsed,
-      playbackRate: message.rate ?? 1,
+      playbackRate: rate,
       playing: !wait && !message.seeking && !message.buffering && (playing || previousPlaying || Boolean(message.ended)),
     });
-    const watched = observedSectionSeconds(observed, elapsed, message.rate ?? 1);
+    const watched = observedSectionSeconds(observed, elapsed, rate);
     totalWatchedRef.current += onPlaybackSampleRef.current ? watched : observed;
     onPlaybackSampleRef.current?.(lastTimeRef.current, position, watched);
     currentTimeRef.current = position;

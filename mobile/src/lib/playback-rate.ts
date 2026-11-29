@@ -10,8 +10,12 @@ const pendingWrites = new Map<number, Promise<void>>();
 async function readPlaybackRate(userId: number): Promise<number> {
   const generation = userStorageGeneration(userId);
   await pendingWrites.get(userId);
-  const rate = Number(await AsyncStorage.getItem(storageKey(userId)).catch(() => null));
-  return userStorageGenerationIsCurrent(userId, generation) && isPlaybackRate(rate) ? rate : 1;
+  try {
+    const rate = Number(await AsyncStorage.getItem(storageKey(userId)));
+    return userStorageGenerationIsCurrent(userId, generation) && isPlaybackRate(rate) ? rate : 1;
+  } catch {
+    return 1;
+  }
 }
 
 export function useSavedPlaybackRate(userId?: number, loadKey?: string | number) {

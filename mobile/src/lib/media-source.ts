@@ -129,12 +129,15 @@ const youtubeBridge = (savedRate: number) => `
     player = new YT.Player('player-frame', { events: {
       onReady: function() {
         playerReady = true;
-        var rates = player.getAvailablePlaybackRates().filter(function(rate) { return rate >= 0.25 && rate <= 2; });
+        var availableRates = typeof player.getAvailablePlaybackRates === 'function' ? player.getAvailablePlaybackRates() : null;
+        var rates = Array.isArray(availableRates)
+          ? availableRates.filter(function(rate) { return typeof rate === 'number' && rate >= 0.25 && rate <= 2; })
+          : [];
         var saved = ${savedRate};
         var nearest = rates.reduce(function(best, rate) {
           return Math.abs(rate - saved) < Math.abs(best - saved) ? rate : best;
         }, rates[0] || 1);
-        if (nearest !== player.getPlaybackRate()) {
+        if (rates.length && nearest !== player.getPlaybackRate()) {
           restoringRate = nearest;
           player.setPlaybackRate(nearest);
         }

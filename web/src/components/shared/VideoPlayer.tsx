@@ -1,5 +1,5 @@
 import { useAuthContext } from '../../contexts/AuthContext'
-import { nearestPlaybackRate, PLAYBACK_RATES, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { clampPlaybackRate, isPlaybackRate, nearestPlaybackRate, PLAYBACK_RATES, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import type { PlaybackSample } from '../../lib/sectionWatch'
 import { creditedPlaybackSeconds, normalizedProgress } from '../../lib/playbackCredit'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react'
@@ -83,6 +83,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   useEffect(() => {
     const rate = nearestPlaybackRate(readPlaybackRate(userId))
     playbackRateRef.current = rate
+    setPlaybackRate(rate)
     if (videoRef.current) videoRef.current.playbackRate = rate
   }, [userId])
   const [currentTime, setCurrentTime] = useState(0)
@@ -212,7 +213,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       const elapsedSinceLastTick = lastTickAtRef.current ? (tickNow - lastTickAtRef.current) / 1000 : 0
       const watched = creditedPlaybackSeconds({
         previousTime: lastTimeRef.current, currentTime: now,
-        elapsedWallSeconds: elapsedSinceLastTick, playbackRate: video.playbackRate,
+        elapsedWallSeconds: elapsedSinceLastTick, playbackRate: clampPlaybackRate(video.playbackRate),
         playing: playing && !video.seeking,
       })
       totalWatchedRef.current += watched
@@ -314,7 +315,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     // The native fullscreen player has its own mute control; keep ours in step.
     const handleVolumeChange = () => setMuted(video.muted)
     const handleRateChange = () => {
-      if (video.playbackRate === playbackRateRef.current) setPlaybackRate(video.playbackRate)
+      if (sourceChangePendingRef.current || video.readyState < HTMLMediaElement.HAVE_METADATA) return
+      if (video.playbackRate > 2) video.playbackRate = 2
+      const rate = video.playbackRate
+      if (!isPlaybackRate(rate) || rate === playbackRateRef.current) return
+      playbackRateRef.current = rate
+      setPlaybackRate(rate)
+      rememberPlaybackRate(userId, rate)
     }
 
     video.addEventListener('loadedmetadata', handleLoaded)
@@ -352,7 +359,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       video.removeEventListener('volumechange', handleVolumeChange)
       video.removeEventListener('ratechange', handleRateChange)
     }
-  }, [streamUrl, error, loading, initialPosition, sendProgress, showBufferingSoon, hideBuffering, trackProgress, anchorProgress])
+  }, [streamUrl, error, loading, initialPosition, sendProgress, showBufferingSoon, hideBuffering, trackProgress, anchorProgress, userId])
 
   useEffect(() => {
     return () => {
@@ -470,7 +477,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     if (video) seek(video.currentTime + seconds)
   }
 
-  const changeRate = (rate: number) => {
+  const changeRate = (requestedRate: number) => {
+    const rate = nearestPlaybackRate(requestedRate)
     const video = videoRef.current
     if (!video || rate === playbackRateRef.current) return
     playbackRateRef.current = rate
@@ -497,16 +505,17 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const shortcutsRef = useRef({ togglePlay, skip, toggleMute, toggleFullscreen, changeRate })
   shortcutsRef.current = { togglePlay, skip, toggleMute, toggleFullscreen, changeRate }
 
-  const handlePlaybackKey = useCallback((event: { defaultPrevented: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; key: string; target: EventTarget | null; preventDefault: () => void }, allowSpace: boolean) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+  const handlePlaybackKey = useCallback((event: { defaultPrevented: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; isComposing?: boolean; repeat: boolean; key: string; target: EventTarget | null; preventDefault: () => void }, allowSpace: boolean, isComposing = event.isComposing) => {
+    if (event.defaultPrevented || isComposing || event.key === 'Process' || event.metaKey || event.ctrlKey || event.altKey) return
     const topDialog = Array.from(document.querySelectorAll('[data-app-modal]')).at(-1)
     if (topDialog && (!containerRef.current || !topDialog.contains(containerRef.current))) return
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-code-editor]')) return
     const key = event.key.toLowerCase()
-    if (event.shiftKey && (key === '>' || key === '<')) {
+    if (key === '>' || key === '<') {
       if (event.repeat || !videoRef.current) return
-      const current = PLAYBACK_RATES.findIndex((rate) => rate === playbackRateRef.current)
+      const nearest = nearestPlaybackRate(playbackRateRef.current)
+      const current = PLAYBACK_RATES.findIndex((rate) => rate === nearest)
       const next = PLAYBACK_RATES[current + (key === '>' ? 1 : -1)]
       if (next === undefined) return
       event.preventDefault()
@@ -587,7 +596,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       className="@container group relative w-full overflow-hidden rounded-2xl bg-media focus-visible:outline-2 focus-visible:outline-on-media [&:fullscreen]:grid [&:fullscreen]:h-dvh [&:fullscreen]:w-dvw [&:fullscreen]:grid-rows-[minmax(0,1fr)_auto]"
       onMouseMove={handleMouseMove}
       onMouseLeave={() => { if (playing) setShowControls(false) }}
-      onKeyDown={(event) => handlePlaybackKey(event, true)}
+      onKeyDown={(event) => handlePlaybackKey(event, true, event.nativeEvent.isComposing)}
     >
       <div className="relative aspect-video w-full group-[:fullscreen]:aspect-auto group-[:fullscreen]:min-h-0">
         <video
@@ -639,6 +648,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               disabled={duration <= 0}
               onChange={(event) => seek(Number(event.currentTarget.value))}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.key === 'Process') return
                 const direction = ['ArrowRight', 'ArrowUp'].includes(event.key) ? 1
                   : ['ArrowLeft', 'ArrowDown'].includes(event.key) ? -1 : 0
                 if (!direction) return
@@ -672,7 +682,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             </button>
           </div>
           <div className="ml-auto flex items-center">
-            <select aria-label="Playback speed" value={playbackRate} onChange={(event) => changeRate(Number(event.currentTarget.value))} className="h-11 min-w-[4.25rem] rounded-xl bg-media px-2 text-xs tabular-nums text-on-media focus-visible:outline-2 focus-visible:outline-on-media">
+            <select aria-label="Playback speed" value={playbackRate} onChange={(event) => {
+              setSpeedAnnouncement('')
+              changeRate(Number(event.currentTarget.value))
+            }} className="h-11 min-w-[4.25rem] rounded-xl bg-media px-2 text-xs tabular-nums text-on-media focus-visible:outline-2 focus-visible:outline-on-media">
+              {playbackRate !== nearestPlaybackRate(playbackRate) && <option value={playbackRate}>{playbackRate}×</option>}
               {PLAYBACK_RATES.map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
             </select>
             <span className="sr-only" aria-live="polite" aria-atomic="true">{speedAnnouncement}</span>

@@ -4,6 +4,10 @@ export function isPlaybackRate(rate: unknown): rate is number {
   return typeof rate === 'number' && rate >= 0.25 && rate <= 2
 }
 
+export function clampPlaybackRate(rate: number): number {
+  return Math.max(0.25, Math.min(2, rate))
+}
+
 export function nearestPlaybackRate(rate: number, available: readonly number[] = PLAYBACK_RATES): number {
   const supported = available.filter(isPlaybackRate)
   return supported.slice(1).reduce((best, candidate) =>
