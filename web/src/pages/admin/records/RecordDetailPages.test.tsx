@@ -200,6 +200,17 @@ it('an admin goes back to School activity', async () => {
   expect(backLink().getAttribute('href')).toBe('/admin/activity')
 })
 
+it.each([
+  ['grade_progress_exported', 'Exported grades (CSV)'],
+  ['grade_progress_exported_with_former_learners', 'Exported grades including former learners (CSV)'],
+])('shows a label for activity event %s', async (event_type, label) => {
+  mocks.getRecordDetail.mockResolvedValue({ data: { detail: {
+    ...event, event_type, category: null, record_type: null, record_label: null, record: null,
+  } }, error: null, status: 200 })
+  await render('/admin/activity/66')
+  expect(container.querySelector('h1')?.textContent).toBe(label)
+})
+
 it.each(['/admin/recordings/21', '/admin/office-hours/15', '/admin/meetings/14', '/admin/learning-plans/33', '/admin/channels/30', '/admin/rubrics/55', '/admin/activity/66'])(
   '%s shows No access when the server answers 404', async (path) => {
     mocks.getRecordDetail.mockResolvedValue({ data: null, error: 'Not found', status: 404 })

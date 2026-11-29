@@ -53,6 +53,19 @@ it('settles a failed feed and only retries explicitly', async () => {
   await click('Try again')
   expect(api.getActivityEvents).toHaveBeenCalledTimes(2)
 })
+it('shows distinct labels for default and opt-in grade exports', async () => {
+  const { actor } = event
+  const exports = ['grade_progress_exported', 'grade_progress_exported_with_former_learners'].map((event_type, index) => ({
+    ...event, id: 91 + index, event_type, subject_user: actor, subject_user_id: actor.id,
+    record_type: null, record_id: null, record_label: null, destination: null,
+  }))
+  vi.mocked(api.getActivityEvents).mockResolvedValue({ error: null, data: { activity_events: exports, next_before_id: null, recorded_since: null } })
+  const router = createMemoryRouter([{ path: '/', element: <StaffActivityFeed /> }])
+  await act(async () => root.render(<RouterProvider router={router} />))
+  expect(container.textContent).toContain('Exported grades (CSV)')
+  expect(container.textContent).toContain('Exported grades including former learners (CSV)')
+  expect(container.querySelectorAll('a[aria-label^="Details: Exported grades"]')).toHaveLength(2)
+})
 it('leaves the School activity heading to the page title, and keeps it on a cohort tab (U-3.5)', async () => {
   const school = createMemoryRouter([{ path: '/admin/activity', element: <StaffActivityFeed /> }], { initialEntries: ['/admin/activity'] })
   await act(async () => root.render(<RouterProvider router={school} />))

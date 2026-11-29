@@ -3,6 +3,9 @@ import { useLocation, useParams, useNavigate, useSearchParams } from 'react-rout
 import {
   ArrowLeft,
   BadgeCheck,
+  CalendarClock,
+  CalendarX,
+  ClipboardCheck,
   ClipboardList,
   RefreshCw,
   Filter,
@@ -28,10 +31,9 @@ import {
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { Modal } from '../../components/shared/Modal'
-import { StatusBadge } from '../../components/shared/StatusBadge'
 import { SubmissionStatus } from '../../components/shared/SubmissionStatus'
 import { Avatar } from '../../components/ui/Avatar'
-import { Badge } from '../../components/ui/Badge'
+import { Badge, type BadgeTone } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { FilterChip, SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { formatShortDate, formatShortDateTime } from '../../lib/format'
@@ -41,6 +43,7 @@ import {
   type SubmissionReviewHandle,
 } from '../../components/admin/SubmissionReviewPanel'
 import type { Submission } from '../../types/api'
+import type { components } from '../../types/api.generated'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { RecordHeader, staffBreadcrumb } from '../../components/shared/RecordHeader'
 import { useBackLink } from '../../lib/recordOrigin'
@@ -57,12 +60,28 @@ const CELL_TONES = {
   success: 'bg-success-soft text-success-ink hover:bg-success-line',
   warning:
     'bg-warning-soft text-warning-ink ring-1 ring-inset ring-warning-line hover:bg-warning-line',
+  missed: 'bg-surface-sunken text-ink-muted ring-1 ring-inset ring-line-strong',
   progress: 'bg-surface-raised text-ink-secondary ring-1 ring-inset ring-line-strong',
   empty: 'bg-surface-sunken text-ink-muted',
 } as const
 
 /** Grid cells use Lucide icons, never glyphs (T-13); letter grades stay letters, Pass is a badge check. */
 type LegendItem = { tone: keyof typeof CELL_TONES; icon?: LucideIcon; text?: string; label: string }
+type GradebookStudent = components['schemas']['CohortModuleGradebook']['students'][number]
+type StatusWithoutAttempt = GradebookStudent['statuses_without_attempt'][string]
+const MARKED_COMPLETE = 'Marked complete (no submission)'
+const MISSED = 'Missed (submissions closed)'
+const MANUAL_COMPLETE = 'Completed (no submission needed)'
+const WITHOUT_ATTEMPT: Record<StatusWithoutAttempt, Omit<LegendItem, 'label'> & { badge: BadgeTone; title?: string }> = {
+  [MARKED_COMPLETE]: { tone: 'success', icon: ClipboardCheck, badge: 'success' },
+  [MISSED]: { tone: 'missed', icon: CalendarX, badge: 'neutral' },
+  [MANUAL_COMPLETE]: { tone: 'success', icon: Check, badge: 'success', title: 'Completed by student — no submission required' },
+  'In progress': { tone: 'progress', icon: CircleDashed, badge: 'info', title: 'In progress — no submission required' },
+  'Upcoming': { tone: 'empty', icon: CalendarClock, badge: 'neutral' },
+  'Not done yet': { tone: 'empty', icon: Minus, badge: 'neutral', title: 'Not done yet — no submission required' },
+  'Not submitted': { tone: 'empty', icon: Minus, badge: 'neutral' },
+}
+
 function legendFor(gradingScale: string | null | undefined): LegendItem[] {
   return [
     { tone: 'pending', icon: Clock, label: 'Waiting for review' },
@@ -70,9 +89,9 @@ function legendFor(gradingScale: string | null | undefined): LegendItem[] {
       ? { tone: 'success', icon: BadgeCheck, label: 'Passed' }
       : { tone: 'success', text: 'A', label: 'Graded' },
     { tone: 'warning', icon: RotateCcw, label: 'Redo requested' },
-    { tone: 'success', icon: Check, label: 'Completed (no submission needed)' },
-    { tone: 'progress', icon: CircleDashed, label: 'In progress' },
-    { tone: 'empty', icon: Minus, label: 'Not submitted' },
+    ...([MANUAL_COMPLETE, MARKED_COMPLETE, 'In progress', 'Upcoming', 'Not submitted', MISSED] as const).map(
+      (label) => ({ label, ...WITHOUT_ATTEMPT[label] }),
+    ),
   ]
 }
 
@@ -118,6 +137,7 @@ interface StudentSummary {
   ungraded: number
   graded: number
   redo: number
+  statuses_without_attempt?: Record<number, StatusWithoutAttempt>
 }
 
 type SubmissionItem = Submission
@@ -146,6 +166,16 @@ interface ProgressItem {
   content_block_id: number
   status: string
   completed_at: string | null
+}
+
+function noAttemptStatus(student: StudentSummary, exercise: ExerciseInfo, progress?: ProgressItem | null): StatusWithoutAttempt {
+  const status = student.statuses_without_attempt?.[exercise.id]
+  if (status) return status
+
+  // The preceding server version sent progress and the cohort window only.
+  if (progress?.status === 'completed') return exercise.requires_submission ? MARKED_COMPLETE : MANUAL_COMPLETE
+  if (!exercise.requires_submission) return progress?.status === 'in_progress' ? 'In progress' : 'Not done yet'
+  return exercise.submission_window?.submissions_closed ? MISSED : 'Not submitted'
 }
 
 interface GradingData {
@@ -357,17 +387,20 @@ export function CohortModuleGrading() {
   )
 
   const selectedStudentExercises = useMemo(() => {
-    if (!data || !selectedStudentId) return []
+    if (!data || !selectedStudent) return []
 
     return data.exercises.map((exercise) => {
-      const key = `${selectedStudentId}:${exercise.id}`
+      const key = `${selectedStudent.user_id}:${exercise.id}`
+      const submission = submissionLookup.get(key)
+      const progress = progressLookup.get(key)
       return {
         exercise,
-        submission: submissionLookup.get(key) ?? null,
-        progress: progressLookup.get(key) ?? null,
+        submission,
+        progress,
+        status: noAttemptStatus(selectedStudent, exercise, progress),
       }
     })
-  }, [data, selectedStudentId, submissionLookup, progressLookup])
+  }, [data, selectedStudent, submissionLookup, progressLookup])
 
   function openGridCell(userId: number, exerciseId: number) {
     const submission = submissionLookup.get(`${userId}:${exerciseId}`)
@@ -600,7 +633,7 @@ export function CohortModuleGrading() {
                 <span key={label} className="flex items-center gap-1.5">
                   <span
                     aria-hidden="true"
-                    className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold ${CELL_TONES[tone]}`}
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${CELL_TONES[tone]}`}
                   >
                     {Icon ? <Icon className="h-3.5 w-3.5" /> : text}
                   </span>
@@ -662,10 +695,10 @@ export function CohortModuleGrading() {
                 data.students.filter((s) => {
                   const sub = submissionLookup.get(`${s.user_id}:${ex.id}`)
                   const progress = progressLookup.get(`${s.user_id}:${ex.id}`)
-                  return (
-                    (sub && sub.grade && sub.grade !== 'R') ||
-                    (!ex.requires_submission && progress?.status === 'completed')
-                  )
+                  if (sub) return sub.grade && sub.grade !== 'R'
+
+                  const status = noAttemptStatus(s, ex, progress)
+                  return status === MANUAL_COMPLETE || status === MARKED_COMPLETE
                 }).length,
               0,
             )
@@ -798,28 +831,13 @@ export function CohortModuleGrading() {
                                 label = sub.grade
                                 title = `Grade ${sub.grade} — click to review`
                               }
-                            } else if (!ex.requires_submission) {
-                              if (progress?.status === 'completed') {
-                                cellClass = CELL_TONES.success
-                                label = ''
-                                CellIcon = Check
-                                title = 'Completed by student — no submission required'
-                              } else if (progress?.status === 'in_progress') {
-                                cellClass = CELL_TONES.progress
-                                label = ''
-                                CellIcon = CircleDashed
-                                title = 'In progress — no submission required'
-                              } else {
-                                cellClass = CELL_TONES.empty
-                                label = ''
-                                CellIcon = Minus
-                                title = 'Not done yet — no submission required'
-                              }
                             } else {
-                              cellClass = CELL_TONES.empty
+                              const status = noAttemptStatus(student, ex, progress)
+                              const presentation = WITHOUT_ATTEMPT[status]
+                              cellClass = CELL_TONES[presentation.tone]
                               label = ''
-                              CellIcon = Minus
-                              title = 'Not submitted'
+                              CellIcon = presentation.icon || null
+                              title = presentation.title || status
                             }
 
                             return (
@@ -990,7 +1008,7 @@ export function CohortModuleGrading() {
                       description="This module does not have any exercise blocks yet."
                     />
                   ) : (
-                    selectedStudentExercises.map(({ exercise, submission, progress }) => {
+                    selectedStudentExercises.map(({ exercise, submission, progress, status }) => {
                       const clickable = Boolean(submission)
                       const requiresSubmission = exercise.requires_submission
                       const isSelected =
@@ -1010,7 +1028,7 @@ export function CohortModuleGrading() {
                           aria-current={isSelected ? 'true' : undefined}
                           className={`pressable min-h-11 w-full rounded-2xl border p-3 text-left sm:p-4 ${statusTone} ${clickable ? '' : 'cursor-default'}`}
                         >
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0">
                               <p
                                 className="truncate text-sm font-semibold text-ink"
@@ -1043,17 +1061,17 @@ export function CohortModuleGrading() {
                                 </p>
                               )}
                             </div>
-                            <div className="flex shrink-0 items-center gap-2">
+                            <div className="flex shrink-0 items-center gap-2 sm:max-w-[55%]">
                               {submission ? (
                                 <SubmissionStatus grade={submission.grade} />
-                              ) : requiresSubmission ? (
-                                <Badge tone="neutral">Not submitted</Badge>
-                              ) : progress?.status === 'completed' ? (
-                                <Badge tone="success">Completed</Badge>
-                              ) : progress?.status === 'in_progress' ? (
-                                <StatusBadge status="in_progress" short />
                               ) : (
-                                <Badge tone="neutral">Not done</Badge>
+                                <Badge
+                                  tone={WITHOUT_ATTEMPT[status].badge}
+                                  className="max-w-full"
+                                  multiline={status === MARKED_COMPLETE || status === MISSED}
+                                >
+                                  {status === MANUAL_COMPLETE ? 'Completed' : status}
+                                </Badge>
                               )}
                               {clickable && (
                                 <ChevronRight

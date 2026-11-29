@@ -15,8 +15,19 @@ module Api
           return render json: { error: "Grade CSV downloads are disabled for this cohort", code: "feature_disabled" }, status: :forbidden
         end
 
-        export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at)
-        ActivityEvent.record!(event_type: "grade_progress_exported", actor: current_user, cohort: @cohort)
+        former_learners_param = params[:include_former_learners]
+        unless [ nil, "", "0", "1" ].include?(former_learners_param)
+          return render json: { error: "include_former_learners must be empty, 0, or 1" }, status: :unprocessable_entity
+        end
+        include_former_learners = former_learners_param == "1"
+        if include_former_learners && !current_user.admin?
+          return render_forbidden("Admin access required to include former learners")
+        end
+
+        export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at,
+          include_former_learners: include_former_learners)
+        event_type = include_former_learners ? "grade_progress_exported_with_former_learners" : "grade_progress_exported"
+        ActivityEvent.record!(event_type: event_type, actor: current_user, cohort: @cohort)
         response.headers["Content-Type"] = "text/csv; charset=utf-8"
         response.headers["Content-Disposition"] = %(attachment; filename="#{export.filename}")
         response.headers["Cache-Control"] = "private, no-store"
@@ -26,7 +37,7 @@ module Api
 
       # GET /api/v1/cohorts/:cohort_id/modules/:module_id/submissions
       def index
-        student_ids = @cohort.enrollments.active.pluck(:user_id)
+        active_enrollments = @cohort.enrollments.active(at: @learning_request_started_at)
         exercise_blocks = ContentBlock.joins(:lesson)
           .where(lessons: { module_id: @curriculum_module.id })
           .where(block_type: [ :exercise, :code_challenge, :checkpoint ])
@@ -36,16 +47,20 @@ module Api
           .select(&:gradable_work_block?)
         block_ids = exercise_blocks.map(&:id)
 
-        enrollment_ids = @cohort.enrollments.active.pluck(:id)
+        enrollment_ids = active_enrollments.pluck(:id)
         submissions = Submission.includes(:user, { enrollment: :cohort }, { content_block: { lesson: :curriculum_module } }, :grader)
           .where(enrollment_id: enrollment_ids, content_block_id: block_ids)
-          .order(created_at: :desc).to_a
+          .order(created_at: :desc, id: :desc).to_a
         latest_attempt_ids = Submission.latest_attempt_ids_for(submissions)
         progress_records = Progress.where(enrollment_id: enrollment_ids, content_block_id: block_ids)
 
-        students_data = @cohort.enrollments.active.joins(:user).includes(:user).merge(User.not_archived).map do |enrollment|
+        school_features = FeatureSwitches.school(read_only: true)
+        enrollments = active_enrollments.joins(:user).includes(:user).merge(User.not_archived).to_a
+        projections = LearnerProgress.for_all(enrollments, now: @learning_request_started_at, school_features: school_features)
+        submissions_by_user = submissions.group_by(&:user_id)
+        students_data = enrollments.map do |enrollment|
           user = enrollment.user
-          user_submissions = submissions.select { |s| s.user_id == user.id }
+          user_submissions = submissions_by_user.fetch(user.id, [])
           {
             user_id: user.id,
             full_name: user.full_name,
@@ -55,7 +70,8 @@ module Api
             submitted: user_submissions.map(&:content_block_id).uniq.size,
             ungraded: user_submissions.count { |s| s.grade.nil? },
             graded: user_submissions.count { |s| s.grade.present? && s.grade != "R" },
-            redo: user_submissions.count { |s| s.grade == "R" }
+            redo: user_submissions.count { |s| s.grade == "R" },
+            statuses_without_attempt: statuses_without_attempt(projections.fetch(enrollment.id), exercise_blocks, school_features)
           }
         end
 
@@ -63,7 +79,7 @@ module Api
         requires_github = mod_gh["requires_github"] || false
 
         exercises = exercise_blocks.map do |cb|
-          submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: @cohort)
+          submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: @cohort, school: school_features)
           submission_window = SubmissionWindowStatus.for_lesson(cohort: @cohort, lesson: cb.lesson)
 
           {
@@ -73,7 +89,7 @@ module Api
             release_day: cb.lesson.release_day,
             lesson_id: cb.lesson_id,
             lesson_title: cb.lesson.title,
-            requires_submission: cb.review_required?(requires_github: requires_github),
+            requires_submission: ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type),
             submission_type: submission_type,
             submission_config: cb.submission_config || {},
             github_sync: submission_type == "prework_github_sync",
@@ -165,6 +181,22 @@ module Api
       end
 
       private
+
+      def statuses_without_attempt(projection, exercise_blocks, school_features)
+        assigned_lessons = projection.lessons.index_by(&:id)
+        exercise_blocks.each_with_object({}) do |block, statuses|
+          next if projection.latest_submissions.key?(block.id)
+
+          lesson = assigned_lessons[block.lesson_id]
+          progress = lesson && projection.lesson_progress(lesson)
+          statuses[block.id] = GradeProgressStatus.without_attempt(
+            state: projection.block_state(block),
+            available: progress&.available,
+            submissions_closed: progress&.submission_window&.fetch(:submissions_closed),
+            review_required: GradeProgressStatus.review_required?(block, projection.enrollment, school: school_features)
+          )
+        end
+      end
 
       def authorize_cohort_teacher!
         require_cohort_access!(@cohort, teacher: true)

@@ -687,8 +687,11 @@ export const api = {
     if (options.folder) query.set('folder', options.folder);
     return fetchBlob(`/api/v1/cohorts/${cohortId}/files/export_zip?${query.toString()}`, 'files.zip');
   },
-  exportCohortGradeProgressCsv: (cohortId: number) =>
-    fetchBlob(`/api/v1/cohorts/${cohortId}/grade_progress.csv`, `cohort-${cohortId}-grades.csv`),
+  exportCohortGradeProgressCsv: (cohortId: number, includeFormerLearners = false) =>
+    fetchBlob(
+      `/api/v1/cohorts/${cohortId}/grade_progress.csv${queryString({ include_former_learners: includeFormerLearners ? 1 : undefined })}`,
+      `cohort-${cohortId}-grades.csv`,
+    ),
   getCurriculumFiles: (curriculumId: number) =>
     fetchApi<components['schemas']['CurriculumFilesResponse']>(`/api/v1/curricula/${curriculumId}/files`, { cache: 'no-store' }),
   createCurriculumFileUpload: (curriculumId: number, data: components['schemas']['CurriculumFileUploadInput']) =>

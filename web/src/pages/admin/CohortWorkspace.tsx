@@ -236,7 +236,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             <Students key={cohort.id} cohort={cohort} />
           </>
         )}
-        {activeTab === 'learning' && <Learning cohort={cohort} canConfigure={Boolean(user?.is_admin)} />}
+        {activeTab === 'learning' && <Learning cohort={cohort} isAdmin={Boolean(user?.is_admin)} />}
         {activeTab === 'activity' && <StaffActivityFeed cohort={cohort} />}
         {activeTab === 'recordings' && (
           <section className="app-surface p-5 sm:p-6">
