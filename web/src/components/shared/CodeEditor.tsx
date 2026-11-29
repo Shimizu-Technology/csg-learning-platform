@@ -1,4 +1,4 @@
-import { Component, type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { Component, type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import MonacoEditor, { type OnMount } from '@monaco-editor/react'
 import { Button } from '../ui/Button'
 import { Keyboard } from 'lucide-react'
@@ -99,6 +99,11 @@ export function CodeEditor({
   const containerRef = useRef<HTMLDivElement>(null)
   const helpButtonRef = useRef<HTMLButtonElement>(null)
   const tabMovesFocusRef = useRef<{ set: (value: boolean) => void } | null>(null)
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
+  const latestPropRef = useRef(value)
+  const latestTextRef = useRef(value)
+  const pendingEchoesRef = useRef(new Set<string>())
+  const applyingExternalValueRef = useRef(false)
   const [tabMovesFocus, setTabMovesFocus] = useState(false)
   const coarsePointer = useMediaQuery('(pointer: coarse)')
   const phoneViewport = useMediaQuery(PHONE_CODE_EDITOR_QUERY)
@@ -119,6 +124,35 @@ export function CodeEditor({
   const usePlainTextarea = activePreferPlain || mode === 'fallback'
   const showFallbackNotice = !activePreferPlain && mode === 'fallback'
   const showHelp = showKeyboardHelp && editable && !activePreferPlain
+
+  useLayoutEffect(() => {
+    latestPropRef.current = value
+    const editor = editorRef.current
+    const model = editor?.getModel()
+    if (!editor || !model) return
+
+    const pendingEchoes = pendingEchoesRef.current
+    if (value === latestTextRef.current) {
+      pendingEchoes.clear()
+      return
+    }
+    // React can commit an earlier edit while Monaco already contains newer input.
+    if (pendingEchoes.delete(value)) return
+    pendingEchoes.clear()
+
+    const selections = editor.getSelections()
+    applyingExternalValueRef.current = true
+    try {
+      // Edit the model so resets also work in read-only mode and retain undo history.
+      model.pushStackElement()
+      model.pushEditOperations(selections, [{ range: model.getFullModelRange(), text: value }], () => selections)
+      model.pushStackElement()
+      if (selections) editor.setSelections(selections)
+      latestTextRef.current = editor.getValue()
+    } finally {
+      applyingExternalValueRef.current = false
+    }
+  }, [value])
 
   useEffect(() => {
     tabMovesFocusRef.current?.set(tabMovesFocus)
@@ -166,6 +200,15 @@ export function CodeEditor({
   // editor that mounts read-only and later becomes editable still lets
   // keyboard users leave it.
   const handleMount: OnMount = (editor, monaco) => {
+    // The wrapper creates its model before calling onMount. Catch any prop
+    // change that landed in between.
+    if (editor.getValue() !== latestPropRef.current) editor.setValue(latestPropRef.current)
+    latestTextRef.current = editor.getValue()
+    editorRef.current = editor
+    editor.onDidDispose(() => {
+      editorRef.current = null
+      pendingEchoesRef.current.clear()
+    })
     const tabKey = editor.createContextKey<boolean>('csgTabMovesFocus', false)
     tabMovesFocusRef.current = tabKey
     tabKey.set(tabMovesFocus)
@@ -247,11 +290,19 @@ export function CodeEditor({
             <MonacoEditor
               height={height || minHeight}
               language={language}
-              value={value}
+              defaultValue={value}
               // The code tokens in both themes, so the editor matches <CodeBlock>.
               theme={MONACO_THEME_NAMES[theme]}
               beforeMount={defineMonacoThemes}
-              onChange={(v) => onChange?.(v ?? '')}
+              onChange={(v) => {
+                if (applyingExternalValueRef.current) return
+                const text = v ?? ''
+                latestTextRef.current = text
+                if (onChange) {
+                  pendingEchoesRef.current.add(text)
+                  onChange(text)
+                }
+              }}
               onMount={handleMount}
               options={{
                 readOnly: readOnly || busy,

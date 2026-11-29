@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react'
+import { act, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { editorProps, loaderState, mediaState, throwOnMonaco } = vi.hoisted(() => ({
+const { editorProps, loaderState, mediaState, throwOnMonaco, delayedMonaco } = vi.hoisted(() => ({
   editorProps: [] as Array<Record<string, unknown>>,
   loaderState: {
     status: 'ready' as 'idle' | 'loading' | 'ready' | 'failed',
@@ -15,13 +15,63 @@ const { editorProps, loaderState, mediaState, throwOnMonaco } = vi.hoisted(() =>
     phone: false,
   },
   throwOnMonaco: { active: false },
+  delayedMonaco: { active: false, text: '', type: vi.fn<(text: string) => void>() },
 }))
 
+function DelayedMonaco({ value, defaultValue, onChange, onMount }: {
+  value?: string
+  defaultValue?: string
+  onChange: (text: string) => void
+  onMount: (editor: unknown, monaco: unknown) => void
+}) {
+  const [editor] = useState(() => {
+    const replace = (text: string) => {
+      delayedMonaco.text = text
+      onChange(text)
+    }
+    const model = {
+      getFullModelRange: () => ({}),
+      pushEditOperations: (_selection: unknown, edits: { text: string }[]) => replace(edits[0].text),
+      pushStackElement: () => {},
+    }
+    return {
+      replace,
+      getValue: () => delayedMonaco.text,
+      setValue: replace,
+      getModel: () => model,
+      getSelections: () => null,
+      createContextKey: () => ({ set: () => {} }),
+      addCommand: () => {},
+      onDidDispose: () => {},
+    }
+  })
+  const [initial] = useState(() => ({
+    text: value ?? defaultValue ?? '',
+    mount: onMount,
+  }))
+
+  useEffect(() => {
+    delayedMonaco.text = initial.text
+    delayedMonaco.type.mockImplementation((text) => editor.replace(delayedMonaco.text + text))
+    initial.mount(editor, { KeyCode: { Escape: 9, Tab: 2 }, KeyMod: { Shift: 1024 } })
+  }, [editor, initial])
+
+  useEffect(() => {
+    if (value === undefined) return
+    // The wrapper's controlled write happens later and does not emit onChange.
+    const timer = setTimeout(() => { delayedMonaco.text = value }, 10)
+    return () => clearTimeout(timer)
+  }, [value])
+
+  return null
+}
+
 vi.mock('@monaco-editor/react', () => ({
-  default: (props: Record<string, unknown>) => {
+  default: (props: Record<string, unknown> & Parameters<typeof DelayedMonaco>[0]) => {
     if (throwOnMonaco.active) throw new Error('Monaco render boom')
     editorProps.push(props)
-    return <textarea data-fake-monaco="true" aria-label="Fake Monaco input" value={String(props.value ?? '')} onChange={(e) => (props.onChange as ((v: string) => void) | undefined)?.(e.target.value)} />
+    if (delayedMonaco.active) return <DelayedMonaco {...props} />
+    return <textarea data-fake-monaco="true" aria-label="Fake Monaco input" value={props.value ?? props.defaultValue ?? ''} onChange={(e) => props.onChange(e.target.value)} />
   },
 }))
 
@@ -49,6 +99,8 @@ beforeEach(() => {
   mediaState.coarse = false
   mediaState.phone = false
   throwOnMonaco.active = false
+  delayedMonaco.active = false
+  delayedMonaco.type.mockReset()
 })
 
 afterEach(() => {
@@ -90,6 +142,8 @@ describe('CodeEditor keyboard escape', () => {
     const commands: Array<{ keybinding: number; handler: () => void; context?: string }> = []
     const contextKey = { value: false, set(next: boolean) { this.value = next } }
     const editor = {
+      getValue: () => '',
+      onDidDispose: () => {},
       createContextKey: () => contextKey,
       addCommand: (keybinding: number, handler: () => void, context?: string) => { commands.push({ keybinding, handler, context }) },
     }
@@ -134,6 +188,38 @@ describe('CodeEditor keyboard escape', () => {
 })
 
 describe('CodeEditor resilience and fallbacks', () => {
+  it('keeps newer Monaco keystrokes when React commits an older echo, then applies external values silently', async () => {
+    vi.useFakeTimers()
+    delayedMonaco.active = true
+    const onChange = vi.fn()
+    const root = createRoot(document.createElement('div'))
+    const render = (value: string, readOnly = false) => act(() => {
+      root.render(<CodeEditor value={value} onChange={onChange} readOnly={readOnly} />)
+    })
+
+    try {
+      await render('starter')
+      await act(() => vi.advanceTimersByTime(10))
+      expect(delayedMonaco.text).toBe('starter')
+      delayedMonaco.type('a')
+      const firstEcho = onChange.mock.lastCall![0] as string
+      delayedMonaco.type('b')
+      await render(firstEcho)
+      await act(() => vi.advanceTimersByTime(10))
+      delayedMonaco.type('c')
+
+      expect(onChange.mock.lastCall).toEqual(['starterabc'])
+      await render('starterabc')
+      await render('restored draft')
+      expect(delayedMonaco.text).toBe('restored draft')
+      await render('starter', true)
+      expect(delayedMonaco.text).toBe('starter')
+      expect(onChange.mock.calls).toEqual([['startera'], ['starterab'], ['starterabc']])
+    } finally {
+      await act(() => root.unmount())
+    }
+  })
+
   it('falls back to an accessible textarea when Monaco initialization rejects', async () => {
     loaderState.status = 'idle'
     loaderState.ensureMonacoLoaded.mockRejectedValueOnce(new Error('CDN blocked'))
