@@ -6,7 +6,7 @@
 # Brand columns (W3-A) give a non-CSG school its own short name, logo, accent,
 # support email and sender display name; SchoolBranding reads them. CSG's
 # brand stays on the deployment settings (SchoolBrand), so its row leaves them
-# null. Nothing here grants access: authorization still uses users.role.
+# null. The school model provides identity; membership policy governs access.
 class School < ApplicationRecord
   CSG_ID = 1
   CSG_SLUG = "csg".freeze

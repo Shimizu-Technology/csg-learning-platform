@@ -1,10 +1,10 @@
 module Api
   module V1
-    # Platform-owner view and edit of school brands (W3-A). The gate is
-    # PlatformOwner (an admin on OWNER_ADMIN_EMAILS), never a membership or the
-    # branding fallback, so school admins cannot edit brands yet. CSG's brand
-    # stays on the deployment settings and is read-only here.
+    # Platform owners view and edit school brands. Activation uses the configured
+    # account grant. CSG's brand stays on the deployment settings and is read-only here.
     class SchoolsController < ApplicationController
+      self.school_access = :account
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_platform_owner!
@@ -38,6 +38,8 @@ module Api
       private
 
       def require_platform_owner!
+        return super if SchoolContext.enabled?
+
         return if performed?
 
         render_forbidden("Platform owner access required") unless PlatformOwner.owner?(current_user)

@@ -244,11 +244,9 @@ deployment brand.
 - **Staff:** Settings → School identity previews the admin's resolved brand.
   Below it, **platform owners** edit non-CSG schools (`GET /api/v1/schools`,
   `GET` and `PATCH /api/v1/schools/:id`), with a live preview of the From line,
-  the logo and the computed button colour. A platform owner is an admin whose
-  email is in `OWNER_ADMIN_EMAILS` (`PlatformOwner`); memberships never grant
-  it, so school admins cannot edit brands yet. CSG is read-only. The
-  architecture's separately provisioned platform principal replaces this
-  before a second school goes live.
+  the logo and the computed button colour. With activation off, the owner is an
+  admin listed in `OWNER_ADMIN_EMAILS`. With activation on, the owner is the
+  verified account configured by `PLATFORM_OWNER_USER_ID`. CSG is read-only.
 - **Native:** not yet. The app uses the session's time zone but its build-time
   brand (Wave 3 native).
 

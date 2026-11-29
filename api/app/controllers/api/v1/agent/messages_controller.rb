@@ -53,6 +53,7 @@ module Api
           end
 
           @current_user = @agent_posting_token.user
+          authorize_school_request! if SchoolContext.enabled?
           @agent_posting_token.update_column(:last_used_at, Time.current)
         end
 

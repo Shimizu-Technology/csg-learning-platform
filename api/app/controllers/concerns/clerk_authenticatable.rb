@@ -49,6 +49,7 @@ module ClerkAuthenticatable
     end
 
     if @current_user
+      authorize_school_request! if SchoolContext.enabled?
       update_authenticated_user(@current_user, decoded)
       return
     end
@@ -72,21 +73,21 @@ module ClerkAuthenticatable
     authenticate_user! unless @current_user
     return if performed?
 
-    render_forbidden("Admin access required") unless @current_user&.admin?
+    render_forbidden("Admin access required") unless @current_user && current_school_admin?
   end
 
   def require_staff!
     authenticate_user! unless @current_user
     return if performed?
 
-    render_forbidden("Staff access required") unless @current_user&.staff?
+    render_forbidden("Staff access required") unless @current_user && current_school_staff?
   end
 
   def require_student!
     authenticate_user! unless @current_user
     return if performed?
 
-    render_forbidden("Student access required") unless @current_user&.student?
+    render_forbidden("Student access required") unless @current_user && current_school_role == "student"
   end
 
   def resolve_known_clerk_user(issuer:, clerk_id:)
@@ -257,7 +258,7 @@ module ClerkAuthenticatable
       next unless user.persisted?
       raise ActiveRecord::Rollback unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id)
 
-      enroll_local_student(user) if user.student? && !Rails.env.production? && !ActiveModel::Type::Boolean.new.cast(ENV["OPEN_COURSE_SIGNUPS"])
+      enroll_local_student(user) if !SchoolContext.enabled? && user.student? && !Rails.env.production? && !ActiveModel::Type::Boolean.new.cast(ENV["OPEN_COURSE_SIGNUPS"])
       authenticated_user = user
     end
     authenticated_user
@@ -307,13 +308,13 @@ module ClerkAuthenticatable
   end
 
   def allow_auth_bootstrap?
-    return false if Rails.env.production?
+    return false if Rails.env.production? || SchoolContext.enabled?
 
     Rails.env.development? || Rails.env.test? || ActiveModel::Type::Boolean.new.cast(ENV["ALLOW_AUTH_BOOTSTRAP"])
   end
 
   def owner_admin_email?(email)
-    PlatformOwner.email?(email)
+    !SchoolContext.enabled? && PlatformOwner.email?(email)
   end
 
   def allow_open_signup?

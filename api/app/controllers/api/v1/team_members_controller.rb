@@ -3,13 +3,22 @@ module Api
     # GET /api/v1/team_members/:id: one staff person's record page (L-3.6), for admins.
     # Students are not team members, so their ids answer 404, the same as a missing id.
     class TeamMembersController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
 
       def show
-        member = User.where(role: %i[instructor admin]).find(params[:id])
-        assignments = member.cohort_instructor_assignments.includes(:cohort, :edit_granted_by)
+        context = current_school_context
+        if context
+          member = SchoolDirectory.new(context).people(roles: %w[instructor admin], states: [ "active" ]).find(params[:id])
+          assignment_scope = context.assignments_for(member)
+        else
+          member = User.where(role: %i[instructor admin]).find(params[:id])
+          assignment_scope = member.cohort_instructor_assignments
+        end
+        assignments = assignment_scope.includes(:cohort, :edit_granted_by)
           .sort_by { |assignment| [ cohort_rank(assignment.cohort), -assignment.cohort.start_date.jd, assignment.cohort_id ] }
 
         cohort_ids = assignments.map(&:cohort_id)
@@ -24,12 +33,12 @@ module Api
             first_name: member.first_name,
             last_name: member.last_name,
             full_name: member.full_name,
-            role: member.role,
+            role: context ? member.school_role : member.role,
             avatar_url: member.avatar_url,
             github_username: member.github_username,
-            last_sign_in_at: member.last_sign_in_at,
+            last_sign_in_at: context ? nil : member.last_sign_in_at,
             archived_at: member.archived_at,
-            invite_pending: member.invite_pending?,
+            invite_pending: context ? false : member.invite_pending?,
             created_at: member.created_at,
             is_self: member.id == current_user.id,
             # Read-only here; editing access is changed on the cohort's Teaching team tab.
@@ -37,7 +46,7 @@ module Api
             message_cohort_id: message_cohort_id(member, assignments),
             workload: workload_json(member),
             # Reports by and about them and blocks they made or received (L-3.2), as counts; Safety lists them.
-            safety: PersonSafety.for(viewer: current_user, user_id: member.id)
+            safety: context ? nil : PersonSafety.for(viewer: current_user, user_id: member.id)
           }
         }
       end
@@ -51,6 +60,8 @@ module Api
 
       def teaching_json(assignment)
         cohort = assignment.cohort
+        grantor = assignment.edit_granted_by
+        grantor = nil if grantor && current_school_context && !current_school_context.memberships.active.exists?(user_id: grantor.id)
         {
           cohort: { id: cohort.id, name: cohort.name, status: cohort.status, course_delivery: cohort.course_delivery, start_date: cohort.start_date },
           assigned_at: assignment.created_at,
@@ -59,7 +70,7 @@ module Api
           waiting_review: @waiting.fetch(cohort.id, 0),
           open_help: @open_help.fetch(cohort.id, 0),
           edit_granted_at: assignment.edit_granted_at,
-          edit_granted_by: assignment.edit_granted_by && { id: assignment.edit_granted_by.id, full_name: assignment.edit_granted_by.full_name }
+          edit_granted_by: grantor && { id: grantor.id, full_name: grantor.full_name }
         }
       end
 
@@ -69,6 +80,13 @@ module Api
       # follow-up first, and help requests they have picked up and not closed.
       def workload_json(member)
         plans = Intervention.active.where(owner_id: member.id)
+        help = HelpRequest.active_queue.where(owner_id: member.id)
+        if (context = current_school_context)
+          cohort_ids = context.cohorts.select(:id)
+          student_ids = context.memberships.active.select(:user_id)
+          plans = plans.where(enrollment_id: Enrollment.where(cohort_id: cohort_ids, user_id: student_ids).select(:id))
+          help = help.where(cohort_id: cohort_ids)
+        end
         {
           follow_ups_count: plans.count,
           follow_ups: plans.includes(enrollment: [ :user, :cohort ])
@@ -78,7 +96,7 @@ module Api
                 student: { id: enrollment.user.id, name: enrollment.user.full_name },
                 cohort: { id: enrollment.cohort.id, name: enrollment.cohort.name } }
             end,
-          owned_help_count: HelpRequest.active_queue.where(owner_id: member.id).count
+          owned_help_count: help.count
         }
       end
 
@@ -91,8 +109,11 @@ module Api
       def message_cohort_id(member, assignments)
         return nil if member.id == current_user.id || member.archived?
 
-        if member.admin?
-          live_cohorts(Cohort.all).order(start_date: :desc, id: :desc).pick(:id)
+        context = current_school_context
+        return nil if context && !Workspace.column_names.include?("school_id")
+
+        if context ? member.school_role == "admin" : member.admin?
+          live_cohorts(context ? context.cohorts : Cohort.all).order(start_date: :desc, id: :desc).pick(:id)
         else
           live = assignments.map(&:cohort).select { |cohort| %w[active upcoming].include?(cohort.status) && !cohort.self_paced? }
           live_cohorts(Cohort.where(id: live.map(&:id))).order(start_date: :desc, id: :desc).pick(:id)
@@ -100,8 +121,9 @@ module Api
       end
 
       def live_cohorts(scope)
+        workspaces = current_school_context ? current_school_context.scope(Workspace) : Workspace
         scope.where(status: %i[active upcoming]).where.not(course_delivery: "self_paced")
-          .where.not(id: Workspace.archived.where.not(cohort_id: nil).select(:cohort_id))
+          .where.not(id: workspaces.archived.where.not(cohort_id: nil).select(:cohort_id))
       end
     end
   end

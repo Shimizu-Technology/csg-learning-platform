@@ -10264,7 +10264,7 @@ export interface components {
                 features: {
                     [key: string]: boolean;
                 };
-                review_response_time?: string;
+                review_response_time?: string | null;
             };
             status: string;
             enrolled_at: string | null;
@@ -10332,7 +10332,7 @@ export interface components {
             first_name: string | null;
             last_name: string | null;
             github_username: string | null;
-            role: string;
+            role: string | null;
             github_identity?: components["schemas"]["GithubIdentity"];
         };
         ProfileResponse: {
@@ -10353,6 +10353,8 @@ export interface components {
             features: {
                 [key: string]: boolean;
             };
+            id?: number;
+            slug?: string;
             brand: components["schemas"]["SchoolBrand"];
         };
         SessionResponse: {
@@ -11099,6 +11101,8 @@ export interface components {
             github_username: string | null;
             avatar_url: string | null;
             handle: string | null;
+            /** @enum {string} */
+            membership_state?: "pending" | "active" | "paused" | "revoked";
         };
         UsersListResponse: {
             users: components["schemas"]["UserListItem"][];
@@ -11607,7 +11611,7 @@ export interface components {
             /** @description A cohort whose workspace lets the viewer message this person; null when there is none or this is the viewer's own page. */
             message_cohort_id: null | number;
             workload: components["schemas"]["TeamMemberWorkload"];
-            safety: components["schemas"]["PersonSafety"];
+            safety: components["schemas"]["PersonSafety"] | null;
         };
         TeamMemberResponse: {
             team_member: components["schemas"]["TeamMember"];

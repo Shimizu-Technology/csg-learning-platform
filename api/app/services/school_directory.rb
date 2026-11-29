@@ -1,0 +1,91 @@
+# Staff writes are serialized per school. Recheck the acting membership before
+# mutations and keep global account fields outside this writer.
+class SchoolDirectory
+  class InvalidChange < StandardError; end
+  class RoleConflict < StandardError; end
+
+  def initialize(context)
+    @context = context
+  end
+
+  def people(roles: SchoolMembership::ROLES, states: %w[active pending])
+    memberships = @context.memberships.where(role: roles, state: states)
+    User.not_archived.joins(:school_memberships).merge(memberships)
+      .select("users.*", "school_memberships.role AS school_role", "school_memberships.state AS school_state",
+        "school_memberships.updated_at AS school_membership_updated_at")
+  end
+
+  def invite(email:, role:)
+    email = email.to_s.strip.downcase
+    with_admin do
+      user = User.where("LOWER(email) = ?", email).first ||
+        User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
+      user.lock!
+      raise InvalidChange, "This account is archived. A platform owner must restore it first." if user.archived?
+
+      membership = @context.memberships.find_or_initialize_by(user: user)
+      if membership.new_record?
+        membership.update!(role: role, state: :pending)
+      elsif membership.revoked?
+        membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
+      elsif membership.role != role
+        raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
+      end
+      membership
+    end
+  end
+
+  def update(user_id, role:)
+    change(user_id) do |membership|
+      preserve_admin!(membership) unless role == "admin"
+      membership.update!(role: role, updated_at: next_revision(membership)) unless membership.role == role
+    end
+  end
+
+  def revoke(user_id)
+    change(user_id) do |membership|
+      raise InvalidChange, "You cannot archive yourself" if membership.user_id == @context.user_id
+
+      preserve_admin!(membership)
+      membership.update!(state: :revoked, updated_at: next_revision(membership)) unless membership.revoked?
+    end
+  end
+
+  def restore(user_id)
+    change(user_id) do |membership|
+      # A revoked invite must be redeemed again. Restoration alone cannot
+      # restore access or revive any earlier invitation token.
+      membership.update!(state: :pending, updated_at: next_revision(membership)) if membership.revoked?
+    end
+  end
+
+  private
+
+  def change(user_id)
+    with_admin do
+      membership = @context.memberships.find_by!(user_id: user_id)
+      yield membership
+      membership
+    end
+  end
+
+  def with_admin
+    School.find(@context.school_id).with_lock do
+      actor = @context.memberships.active.admin.joins(:user).merge(User.not_archived)
+      raise SchoolContext::Denied unless actor.exists?(id: @context.membership_id, user_id: @context.user_id)
+
+      yield
+    end
+  end
+
+  def next_revision(membership)
+    [ Time.current, membership.updated_at + Rational(1, 1_000_000) ].max
+  end
+
+  def preserve_admin!(membership)
+    return unless membership.active? && membership.admin? && !membership.user.archived?
+    return if @context.memberships.active.admin.joins(:user).merge(User.not_archived).where.not(id: membership.id).exists?
+
+    raise InvalidChange, "Cannot remove the last active school admin"
+  end
+end

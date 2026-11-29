@@ -91,17 +91,23 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     purchase = CoursePurchase.create!(user: @student, cohort: @cohort, stripe_price_id: @cohort.stripe_price_id, price_cents: 14_900, stripe_session_id: "cs_test_python")
     secret = "whsec_test_course"
     previous = ENV["STRIPE_WEBHOOK_SECRET"]
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     ENV["STRIPE_WEBHOOK_SECRET"] = secret
     payload = { id: "evt_test_failed", object: "event", type: "checkout.session.async_payment_failed", data: { object: { id: "cs_test_python", object: "checkout.session" } } }.to_json
     timestamp = Time.current
     signature = Stripe::Webhook::Signature.compute_signature(timestamp, payload, secret)
     header = Stripe::Webhook::Signature.generate_header(timestamp, signature)
-    post "/api/v1/course_checkout_webhooks", params: payload, headers: { "Stripe-Signature" => header, "CONTENT_TYPE" => "application/json" }
-    assert_response :success
-    assert_equal "failed", purchase.reload.status
-    assert_nil purchase.checkout_url
+    [ "", "csg,actualize" ].each do |slugs|
+      ENV["ACTIVE_SCHOOL_SLUGS"] = slugs
+      purchase.update!(status: "pending")
+      post "/api/v1/course_checkout_webhooks", params: payload, headers: { "Stripe-Signature" => header, "CONTENT_TYPE" => "application/json" }
+      assert_response :success
+      assert_equal "failed", purchase.reload.status
+      assert_nil purchase.checkout_url
+    end
   ensure
     ENV["STRIPE_WEBHOOK_SECRET"] = previous
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
   end
 
   test "signed expiry clears a pending checkout but cannot downgrade a paid purchase" do

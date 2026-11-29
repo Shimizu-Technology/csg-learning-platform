@@ -2,8 +2,8 @@
 # most one membership per school, and may hold different roles in different
 # schools. Check constraints hold role and state to the values below.
 #
-# Not yet used for authorization: users.role remains the live CSG role until
-# the scoped authorization slice moves request checks onto memberships.
+# SchoolContext authorizes active memberships in activated schools. Before
+# activation, legacy CSG requests still use users.role.
 class SchoolMembership < ApplicationRecord
   ROLES = %w[student instructor admin].freeze
   STATES = %w[pending active paused revoked].freeze
@@ -15,4 +15,18 @@ class SchoolMembership < ApplicationRecord
   enum :state, STATES.index_with(&:itself), validate: true
 
   validates :user_id, uniqueness: { scope: :school_id }
+
+  after_update :reset_cable_connections_on_commit, if: -> { SchoolContext.enabled? && (saved_change_to_role? || saved_change_to_state?) }
+  after_destroy_commit :reset_cable_connections, if: -> { SchoolContext.enabled? }
+
+  private
+
+  def reset_cable_connections_on_commit
+    # Capture the change before another save in the transaction can replace it.
+    self.class.current_transaction.after_commit { reset_cable_connections }
+  end
+
+  def reset_cable_connections
+    CableConnectionReset.call(user)
+  end
 end

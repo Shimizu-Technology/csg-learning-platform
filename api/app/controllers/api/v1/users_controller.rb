@@ -1,8 +1,14 @@
 module Api
   module V1
     class UsersController < ApplicationController
+      rescue_from SchoolDirectory::InvalidChange do |error|
+        render json: { error: error.message }, status: :unprocessable_entity
+      end
+
       USERS_PER_PAGE = 50
       MAX_USERS_PER_PAGE = 100
+
+      self.school_access = :required
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
@@ -14,29 +20,31 @@ module Api
       def index
         include_archived = ActiveModel::Type::Boolean.new.cast(params[:include_archived])
         include_enrollments = ActiveModel::Type::Boolean.new.cast(params[:include_enrollments])
-        if include_archived && !current_user.admin?
+        if include_archived && !current_school_admin?
           render_forbidden("Admin access required to include archived users")
           return
         end
 
-        users = include_archived ? User.all : User.not_archived
-        if current_user.instructor?
-          cohort_ids = current_user.cohort_instructor_assignments.select(:cohort_id)
+        users = directory_users(include_archived)
+        if current_school_role == "instructor"
+          cohort_ids = school_assignments(current_user).select(:cohort_id)
           peer_ids = CohortInstructorAssignment.where(cohort_id: cohort_ids).select(:user_id)
           student_ids = Enrollment.where(cohort_id: cohort_ids).select(:user_id)
-          users = users.where(id: student_ids).or(users.where(id: peer_ids)).or(users.where(role: :admin))
+          users = users.where(id: student_ids).or(users.where(id: peer_ids)).or(filter_directory_role(users, :admin))
         end
         if ActiveModel::Type::Boolean.new.cast(params[:people_search])
           # Keep management access unchanged while making messaging discovery
           # honor blocks in either direction, including for staff.
-          users = users.not_archived.where(role: :student, id: Enrollment.select(:user_id))
+          enrollment_scope = current_school_context ? Enrollment.where(cohort_id: current_school_context.cohorts.select(:id)) : Enrollment
+          users = users.where(school_memberships: { state: :active }) if current_school_context
+          users = filter_directory_role(users.not_archived, :student).where(id: enrollment_scope.select(:user_id))
             .where.not(id: current_user.blocked_relationship_user_ids)
         end
         # The id tie-break keeps pages stable when names repeat.
         users = users.order(:last_name, :first_name, :id)
 
         if params[:role].present?
-          users = users.where(role: params[:role])
+          users = filter_directory_role(users, params[:role])
         end
 
         # Every current web and mobile caller (including installed mobile
@@ -44,17 +52,17 @@ module Api
         # per_page to get one page plus a meta block.
         paginated = params[:page].present? || params[:per_page].present?
         if paginated
-          total_count = users.count
+          total_count = current_school_context ? users.count(:id) : users.count
           users = users.offset((page_param - 1) * per_page_param).limit(per_page_param)
         end
-        users = users.includes(enrollments: :cohort) if include_enrollments
+        users = users.includes(enrollments: :cohort) if include_enrollments && !current_school_context
         teachable_ids = teachable_cohort_ids if include_enrollments
 
         response_json = {
           users: users.map { |user|
             payload = user_json(user)
             if include_enrollments
-              enrollments = user.enrollments
+              enrollments = school_enrollments(user)
               enrollments = enrollments.select { |enrollment| teachable_ids.include?(enrollment.cohort_id) } if teachable_ids
               payload[:enrollments] = enrollments.map { |enrollment|
                 {
@@ -82,6 +90,8 @@ module Api
         if email.blank?
           return render json: { errors: [ "Email is required" ] }, status: :unprocessable_entity
         end
+
+        return create_school_member(email) if current_school_context
 
         user = User.where("LOWER(email) = ?", email).first || User.new(email: email)
         is_new = user.new_record?
@@ -112,6 +122,13 @@ module Api
 
       # POST /api/v1/users/:id/resend_invite
       def resend_invite
+        if current_school_context
+          return render json: { error: "User has no pending school invitation" }, status: :unprocessable_entity unless @membership.pending?
+
+          return render json: { error: "School invitation delivery is unavailable", code: "school_invite_delivery_unavailable" },
+            status: :service_unavailable
+        end
+
         if @user.archived?
           return render json: { error: "Archived users must be added again before an invite can be sent" }, status: :unprocessable_entity
         end
@@ -132,11 +149,12 @@ module Api
 
       # GET /api/v1/users/:id
       def show
-        enrollments = @user.enrollments.includes(cohort: :curriculum)
-        if current_user.instructor?
+        enrollments = school_enrollments(@user).includes(cohort: :curriculum)
+        if current_school_role == "instructor"
           teachable_ids = teachable_cohort_ids
           enrollments = enrollments.select { |enrollment| teachable_ids.include?(enrollment.cohort_id) }
-          unless enrollments.any? || @user.admin? || (@user.instructor? && @user.assigned_cohorts.where(id: current_user.assigned_cohorts.select(:id)).exists?)
+          unless enrollments.any? || directory_role(@user) == "admin" ||
+              (directory_role(@user) == "instructor" && school_assignments(@user).where(cohort_id: school_assignments(current_user).select(:cohort_id)).exists?)
             render_forbidden("Cannot access this user")
             return
           end
@@ -158,6 +176,8 @@ module Api
 
       # PATCH /api/v1/users/:id
       def update
+        return update_school_member if current_school_context
+
         if @user.update(user_params)
           render json: { user: user_json(@user), **github_username_warnings(@user) }
         else
@@ -167,6 +187,11 @@ module Api
 
       # DELETE /api/v1/users/:id
       def destroy
+        if current_school_context
+          membership = directory.revoke(@user.id)
+          return render json: { message: "Membership revoked", action: "archived", user: user_json(@user, membership: membership) }
+        end
+
         if @user.id == current_user.id
           return render json: { error: "You cannot archive yourself" }, status: :unprocessable_entity
         end
@@ -191,6 +216,11 @@ module Api
 
       # PATCH /api/v1/users/:id/unarchive
       def unarchive
+        if current_school_context
+          membership = directory.restore(@user.id)
+          return render json: { message: "School membership updated", user: user_json(@user, membership: membership) }
+        end
+
         unless @user.archived?
           return render json: { message: "User already active", user: user_json(@user) }
         end
@@ -208,7 +238,77 @@ module Api
       private
 
       def set_user
-        @user = User.find(params[:id])
+        if current_school_context
+          scope = current_school_context.memberships.joins(:user).merge(User.not_archived)
+          scope = scope.where(state: :active) unless current_school_admin?
+          @membership = scope.find_by!(user_id: params[:id])
+          @user = @membership.user
+        else
+          @user = User.find(params[:id])
+        end
+      end
+
+      def directory = SchoolDirectory.new(current_school_context)
+
+      def directory_users(include_archived)
+        return include_archived ? User.all : User.not_archived unless current_school_context
+
+        states = if include_archived
+          SchoolMembership::STATES
+        elsif current_school_admin?
+          %w[active pending]
+        else
+          %w[active]
+        end
+        directory.people(states: states)
+      end
+
+      def directory_role(user)
+        return user.role unless current_school_context
+
+        user == @user ? @membership.role : user.school_role
+      end
+
+      def filter_directory_role(users, role)
+        return users.where(role: role) unless current_school_context
+
+        users.where(school_memberships: { role: role })
+      end
+
+      def school_enrollments(user)
+        return user.enrollments unless current_school_context
+
+        state = user == @user ? @membership.state : user.school_state
+        return user.enrollments.none unless state == "active"
+
+        current_school_context.enrollments_for(user)
+      end
+
+      def school_assignments(user)
+        return user.cohort_instructor_assignments unless current_school_context
+
+        current_school_context.assignments_for(user)
+      end
+
+      def create_school_member(email)
+        role = params[:role].to_s.strip.downcase.presence || "student"
+        membership = directory.invite(email: email, role: role)
+        render json: { user: user_json(membership.user, membership: membership) }, status: :created
+      rescue SchoolDirectory::RoleConflict => error
+        render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
+      def update_school_member
+        if user_params.keys != [ "role" ]
+          return render json: { error: "Update only the school membership role here" }, status: :unprocessable_entity
+        end
+
+        membership = directory.update(@user.id, role: user_params[:role])
+        render json: { user: user_json(@user, membership: membership) }
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       def page_param
@@ -235,9 +335,9 @@ module Api
       # matching User#can_teach_cohort? (admins see every enrollment, so
       # callers only use this for instructors). nil means "no filter".
       def teachable_cohort_ids
-        return nil unless current_user.instructor?
+        return nil unless current_school_role == "instructor"
 
-        current_user.cohort_instructor_assignments.pluck(:cohort_id).to_set
+        school_assignments(current_user).pluck(:cohort_id).to_set
       end
 
       def github_username_warnings(user)
@@ -267,8 +367,8 @@ module Api
         was_archived && user.invite_pending?
       end
 
-      def user_json(user)
-        {
+      def user_json(user, membership: @membership)
+        payload = {
           id: user.id,
           email: user.email,
           first_name: user.first_name,
@@ -289,6 +389,26 @@ module Api
           invite_last_error: user.invite_last_error,
           created_at: user.created_at
         }
+
+        return payload unless current_school_context
+
+        state = membership ? membership.state : user.school_state
+        changed_at = membership ? membership.updated_at : user.school_membership_updated_at
+        payload.merge(
+          role: membership ? membership.role : user.school_role,
+          archived_at: state == "revoked" ? changed_at : nil,
+          membership_state: state,
+          invite_pending: state == "pending",
+          invite_state: state == "active" ? "accepted" : "not_sent",
+          invite_delivery_status: state == "active" ? "accepted" : "not_sent",
+          invite_sent_at: nil, invite_expires_at: nil, invite_last_error: nil,
+          last_seen_at: nil, last_sign_in_at: nil
+        ).tap do |data|
+          unless state == "active"
+            data.merge!(first_name: nil, last_name: nil, full_name: user.email.split("@").first,
+              avatar_url: nil, github_username: nil, handle: nil, created_at: changed_at)
+          end
+        end
       end
 
       def invitation_json(user)

@@ -13,6 +13,11 @@ module Api
             return
           end
 
+          if SchoolContext.enabled?
+            render json: { error: "School access is unavailable for this action", code: "school_action_unavailable" }, status: :forbidden
+            return
+          end
+
           digest = HomeBaseDigest.new(token.user).call
           token.update_column(:last_used_at, Time.current)
           render json: digest

@@ -1,8 +1,5 @@
-# Platform owners run Hafa Class itself (school provisioning and branding).
-# Today that is an admin whose verified email is in OWNER_ADMIN_EMAILS, the
-# repository's existing owner list. It never depends on school memberships, so
-# a school admin cannot edit school brands. The architecture's separately
-# provisioned platform principal replaces this before a second school goes live.
+# Platform ownership is separate from school membership. Activation uses the
+# configured account ID; legacy branding administration keeps its email gate.
 module PlatformOwner
   module_function
 
@@ -11,6 +8,11 @@ module PlatformOwner
     return false if normalized.blank?
 
     ENV.fetch("OWNER_ADMIN_EMAILS", "").split(",").map { |entry| entry.to_s.strip.downcase }.include?(normalized)
+  end
+
+  def granted_to?(user)
+    granted_id = ENV["PLATFORM_OWNER_USER_ID"]
+    !!(user&.persisted? && !user.archived? && granted_id == user.id.to_s)
   end
 
   def owner?(user)

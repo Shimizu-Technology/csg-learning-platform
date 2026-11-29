@@ -19,7 +19,9 @@ class Workspace < ApplicationRecord
 
   scope :ordered, -> { order(:name) }
 
-  def self.visible_for(user)
+  def self.visible_for(user, context: SchoolContext.current)
+    return visible_for_school(user, context) if SchoolContext.enabled?
+
     return none unless user && !user.archived?
     if user.staff?
       return active.includes(:cohort) if user.admin?
@@ -35,16 +37,40 @@ class Workspace < ApplicationRecord
     active.where(id: enrollment_scope.select(:id)).or(active.where(id: membership_scope.select(:id))).distinct
   end
 
-  def visible_to?(user)
+  def self.visible_for_school(user, context)
+    return none unless context&.for_user?(user)
+
+    visible = context.scope(self).active
+    cohort_scope = visible.where(cohort_id: context.accessible_cohorts(user).select(:id))
+    community_scope = visible.community
+    unless context.admin?
+      community_scope = community_scope.where(id: user.workspace_memberships.select(:workspace_id))
+    end
+    cohort_scope.or(community_scope).includes(:cohort)
+  end
+  private_class_method :visible_for_school
+
+  def visible_to?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self)
+      return context.can_access_cohort?(user, cohort) if cohort?
+      return context.admin? || workspace_memberships.exists?(user_id: user.id)
+    end
+
     return user.can_access_cohort?(cohort) if cohort?
     return true if user.admin?
 
     workspace_memberships.exists?(user_id: user.id)
   end
 
-  def channels_manageable_by?(user)
+  def channels_manageable_by?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self)
+
+      return community? ? context.admin? : user.can_teach_cohort?(cohort, context: context)
+    end
 
     community? ? user.admin? : user.can_teach_cohort?(cohort)
   end

@@ -1,6 +1,8 @@
 module Api
   module V1
     class SessionsController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -8,36 +10,62 @@ module Api
       def create
         record_new_session!
 
-        # The flat fields keep their shape for signed iOS builds; `brand` adds
-        # the resolved school's logo, accent and platform name (SchoolBranding).
-        brand = SchoolBranding.for(current_user)
+        return render_scoped_session if SchoolContext.enabled?
+
+        brand = current_school_brand
+
         render json: {
           school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: SchoolSetting.current.public_catalog_mode, name: brand.name, product_name: brand.product_name, support_email: brand.support_email, site_url: brand.site_url, time_zone: brand.time_zone, time_zone_label: brand.time_zone_label, brand: brand.as_json },
           user: user_json(current_user),
-          enrollments: current_user.enrollments.includes(cohort: { curriculum: :modules }).map { |e|
-            {
-              id: e.id,
-              cohort: {
-                id: e.cohort.id,
-                name: e.cohort.name,
-                cohort_type: e.cohort.cohort_type,
-                start_date: e.cohort.start_date,
-                status: e.cohort.effective_status,
-                features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: e.cohort)),
-                review_response_time: e.cohort.effective_review_response_time,
-                course_delivery: e.cohort.course_delivery
-              },
-              status: e.status,
-              enrolled_at: e.enrolled_at,
-              access_expires_at: e.access_expires_at,
-              first_opened_at: e.first_opened_at,
-              support_expires_at: e.support_expires_at
-            }
-          }
+          enrollments: session_enrollments(current_user.enrollments)
         }
       end
 
       private
+
+      def school_invitation_token = request.headers[SchoolInvitation::HEADER]
+
+      def render_scoped_session
+        context = current_school_context
+        raise SchoolContext::Denied unless context
+
+        setting = current_school_setting
+        features = FeatureSwitches.for_setting(setting)
+        brand = current_school_brand
+        render json: {
+          school: brand.to_h.slice(:name, :product_name, :support_email, :site_url, :time_zone, :time_zone_label).merge(
+            brand: brand.as_json,
+            id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features),
+            public_catalog_mode: setting&.public_catalog_mode || "hidden"
+          ),
+          user: user_json(current_user),
+          enrollments: session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
+        }
+      end
+
+      def session_enrollments(scope, features: nil, setting: nil)
+        scope.includes(cohort: { curriculum: :modules }).map do |e|
+          cohort = e.cohort
+          {
+            id: e.id,
+            cohort: {
+              id: cohort.id,
+              name: cohort.name,
+              cohort_type: cohort.cohort_type,
+              start_date: cohort.start_date,
+              status: cohort.effective_status,
+              features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort, school: features)),
+              review_response_time: features ? cohort.review_response_time.presence || setting&.review_response_time : cohort.effective_review_response_time,
+              course_delivery: cohort.course_delivery
+            },
+            status: e.status,
+            enrolled_at: e.enrolled_at,
+            access_expires_at: e.access_expires_at,
+            first_opened_at: e.first_opened_at,
+            support_expires_at: e.support_expires_at
+          }
+        end
+      end
 
       def record_new_session!
         # A refresh calls this endpoint too. A Clerk sid identifies a real auth
@@ -58,6 +86,13 @@ module Api
         end
       end
 
+      def session_community_policy(user)
+        policy = CommunityPolicy.as_json(user)
+        return policy unless current_school_context && !current_school_context.csg?
+
+        policy.merge(accepted: false, accepted_at: nil)
+      end
+
       def user_json(user)
         {
           id: user.id,
@@ -66,14 +101,14 @@ module Api
           first_name: user.first_name,
           last_name: user.last_name,
           full_name: user.full_name,
-          role: user.role,
+          role: current_school_role,
           github_username: user.github_username,
           avatar_url: user.avatar_url,
           handle: user.handle,
           last_seen_at: user.last_seen_at,
-          is_admin: user.admin?,
-          is_staff: user.staff?,
-          community_policy: CommunityPolicy.as_json(user),
+          is_admin: current_school_admin?,
+          is_staff: current_school_staff?,
+          community_policy: session_community_policy(user),
           editor_preferences: user.editor_preferences
         }
       end

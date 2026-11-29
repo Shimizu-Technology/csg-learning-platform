@@ -1,9 +1,12 @@
 module Api
   module V1
     class FeatureSettingsController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
+      before_action :require_school_settings_storage!
 
       def show
         render json: payload
@@ -11,6 +14,10 @@ module Api
 
       def changes
         scope = FeatureSwitchChange.includes(:actor, :cohort).order(created_at: :desc, id: :desc)
+        if (context = current_school_context)
+          scope = context.scope(FeatureSwitchChange).merge(scope)
+          scope = scope.where(cohort_id: nil).or(scope.where(cohort_id: context.cohorts.select(:id)))
+        end
         scope = scope.where(cohort_id: cohort.id) if cohort
         rows = scope.limit(50).to_a
         render json: {
@@ -21,7 +28,7 @@ module Api
       def update
         features = params.fetch(:features, ActionController::Parameters.new).to_unsafe_h.slice(*FeatureSwitches::KEYS)
         FeatureSwitches.validate!(features)
-        record = cohort || SchoolSetting.current
+        record = cohort || current_school_setting
         record.with_lock do
           before = payload
           record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
@@ -31,7 +38,8 @@ module Api
             mode = params[:public_catalog_mode] || record.public_catalog_mode
             record.update!(features: params.key?(:features) ? features.compact : record.features, public_catalog_mode: mode)
           end
-          FeatureSwitchChange.create!(actor: current_user, cohort: cohort, before: before, after: payload)
+          history = current_school_context ? current_school_context.scope(FeatureSwitchChange) : FeatureSwitchChange
+          history.create!(actor: current_user, cohort: cohort, before: before, after: payload)
         end
         render json: payload
       rescue ArgumentError, ActiveRecord::RecordInvalid => e
@@ -40,16 +48,35 @@ module Api
 
       private
 
+      def require_school_settings_storage!
+        return unless current_school_context
+
+        # Resolve a requested cohort from the selected school before checking
+        # settings availability, so foreign and missing IDs share a 404.
+        cohort
+        return if current_school_setting && FeatureSwitchChange.column_names.include?("school_id")
+
+        render json: { error: "School settings storage is unavailable", code: "school_settings_unavailable" },
+          status: :service_unavailable
+      end
+
       def cohort
-        @cohort ||= Cohort.find(params[:cohort_id]) if params[:cohort_id].present?
+        return if params[:cohort_id].blank?
+
+        @cohort ||= if current_school_context
+          current_school_context.cohorts.find(params[:cohort_id])
+        else
+          Cohort.find(params[:cohort_id])
+        end
       end
 
       def payload
-        school = SchoolSetting.current
-        { review_response_time: cohort ? cohort.effective_review_response_time : school.review_response_time,
+        school = current_school_setting
+        defaults = FeatureSwitches.for_setting(school)
+        { review_response_time: cohort&.review_response_time.presence || school.review_response_time,
           review_response_time_override: cohort&.review_response_time,
           review_response_time_default: school.review_response_time,
-          features: FeatureSwitches.for(cohort: cohort), defaults: FeatureSwitches.for,
+          features: FeatureSwitches.for(cohort: cohort, school: defaults), defaults: defaults,
           overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS),
           cohort: cohort && { id: cohort.id, name: cohort.name }, public_catalog_mode: school.public_catalog_mode }
       end

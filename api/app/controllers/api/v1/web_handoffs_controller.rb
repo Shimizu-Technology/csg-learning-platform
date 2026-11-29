@@ -1,6 +1,8 @@
 module Api
   module V1
     class WebHandoffsController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -11,12 +13,17 @@ module Api
           render json: { error: "Unsupported web destination" }, status: :unprocessable_entity
           return
         end
-        if WebHandoffDestination::POLICY.fetch("admin_only_paths").include?(destination_path) && !current_user.admin?
+        if WebHandoffDestination::POLICY.fetch("admin_only_paths").include?(destination_path) && !current_school_admin?
           render_forbidden("Admin access is required for this destination")
           return
         end
-        if destination_path.start_with?("/admin") && !current_user.staff?
+        if destination_path.start_with?("/admin") && !current_school_staff?
           render_forbidden("Staff access is required for this destination")
+          return
+        end
+
+        if current_school_context && !SchoolContext.unambiguous_csg?(current_user)
+          render_forbidden("Web handoff is unavailable for this school selection", code: "school_handoff_unavailable")
           return
         end
 

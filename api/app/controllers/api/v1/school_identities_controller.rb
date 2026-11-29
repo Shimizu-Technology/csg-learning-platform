@@ -1,6 +1,8 @@
 module Api
   module V1
     class SchoolIdentitiesController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
@@ -9,7 +11,8 @@ module Api
       # endpoint takes no school selector and shows only brand fields and the
       # recipient-visible From line. The platform owner API handles school edits.
       def show
-        brand = SchoolBranding.for(current_user)
+        brand = current_school_brand
+        frontend_origin = FrontendUrlResolver.resolve
         render json: {
           school_identity: {
             name: brand.name,
@@ -22,8 +25,8 @@ module Api
             time_zone: brand.time_zone,
             time_zone_label: brand.time_zone_label,
             site_url: brand.site_url,
-            app_url: SchoolBrand.current.app_url,
-            frontend_origin: FrontendUrlResolver.resolve,
+            app_url: (frontend_origin if current_school_context) || SchoolBrand.current.app_url,
+            frontend_origin: frontend_origin,
             source: brand.source,
             school_id: brand.school_id,
             slug: brand.slug,
@@ -33,6 +36,10 @@ module Api
           }
         }
       end
+
+      private
+
+      def school_selector = nil
     end
   end
 end

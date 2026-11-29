@@ -1,6 +1,10 @@
 class ApplicationController < ActionController::API
   include ClerkAuthenticatable
 
+  # Controllers opt in once their boundary is reviewed. During activation an
+  # authenticated action without a reviewed policy fails closed.
+  class_attribute :school_access, instance_writer: false, default: :unmigrated
+
   # Before authentication: bound bootstrap and public catalog abuse. All other
   # authenticated traffic shares allowances by user, never by campus/NAT IP.
   ApiRateLimits::PUBLIC.each do |name, policy|
@@ -26,7 +30,55 @@ class ApplicationController < ActionController::API
   # can't be slipped into our S3 bucket as something the player won't render.
   VIDEO_MIME_PATTERN = /\Avideo\/[a-z0-9][a-z0-9.\-+]*\z/i
 
+  rescue_from SchoolContext::Denied do |error|
+    render_forbidden(error.message, code: error.code)
+  end
+
   private
+
+  def authorize_school_request!
+    return if school_access == :account || account_only_action?
+    unless %i[required optional].include?(school_access)
+      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+    end
+
+    SchoolContext::Request.context = SchoolContext.resolve(user: current_user,
+      selector: school_selector, optional: school_access == :optional, invitation: school_invitation_token)
+  end
+
+  def account_only_action? = false
+  def school_selector = request.headers[SchoolContext::SELECTOR_HEADER]
+  def school_invitation_token = nil
+  def current_school_context = SchoolContext.current
+
+  def current_school_role = SchoolContext.role_for(current_user)
+
+  def current_school_admin? = current_school_role == "admin"
+  def current_school_staff? = %w[admin instructor].include?(current_school_role)
+
+  def require_platform_owner!
+    authenticate_user! unless current_user
+    return if performed?
+    return render_forbidden("Platform owner access required") unless PlatformOwner.granted_to?(current_user)
+
+    Rails.logger.info("[PlatformOwner] authorized user_id=#{current_user.id} action=#{controller_path}##{action_name}")
+  end
+
+  def current_school_setting
+    SchoolSetting.for_context(current_school_context)
+  end
+
+  def current_school_brand
+    return SchoolBranding.for(current_user) unless SchoolContext.enabled?
+
+    context = current_school_context
+    raise SchoolContext::Denied unless context
+
+    school = School.find_by(id: context.school_id)
+    raise SchoolContext::Denied unless school
+
+    SchoolBranding.for_school(school)
+  end
 
   def render_rate_limit(window)
     # A full window is conservative even if the counter is about to expire.
@@ -36,11 +88,21 @@ class ApplicationController < ActionController::API
   end
 
   def cache_school_settings(&block)
-    SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, &block)
+    SchoolContext::Request.set(context: nil) do
+      SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
+    end
   end
 
   def require_feature!(key, cohort = nil)
-    return if current_user.staff? || FeatureSwitches.for(cohort: cohort)[key]
+    if SchoolContext.enabled?
+      context = current_school_context
+      raise SchoolContext::Denied unless context && (cohort.nil? || context.owns?(cohort))
+
+      defaults = FeatureSwitches.for_setting(current_school_setting)
+      return if context.staff? || FeatureSwitches.for(cohort: cohort, school: defaults)[key]
+    elsif current_user.staff? || FeatureSwitches.for(cohort: cohort)[key]
+      return
+    end
 
     render json: { error: "This feature is disabled for this course", code: "feature_disabled", feature: key }, status: :forbidden
   end

@@ -5,6 +5,8 @@ module Api
     # the account so they follow the person across browsers and devices; the
     # session response carries the current values.
     class EditorPreferencesController < ApplicationController
+      self.school_access = :account
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
