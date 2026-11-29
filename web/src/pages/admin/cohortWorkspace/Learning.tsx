@@ -22,9 +22,11 @@ function DownloadGrades({ cohortId }: { cohortId: number }) {
     try {
       const result = await api.exportCohortGradeProgressCsv(cohortId)
       if (!result.data) throw new Error(result.error || 'Could not download grades.')
-      const footer = await result.data.blob.slice(-128).text()
-      if (!/(?:^|\r\n)Total rows: \d+\r\n$/.test(footer)) throw new Error('The grades CSV was incomplete. Try again.')
-      saveBlob(result.data.blob, result.data.filename)
+      const { blob, filename } = result.data
+      const trailer = (await blob.slice(-128).text()).match(/(?:^|\r\n)(Total rows: \d+\r\n)$/)?.[1]
+      if (!trailer) throw new Error('The grades CSV was incomplete. Try again.')
+      // The trailer only proves the file is complete; drop it so spreadsheets see learner rows only.
+      saveBlob(blob.slice(0, blob.size - trailer.length, blob.type), filename)
       toast.success('Grades CSV downloaded.')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not download grades.')

@@ -67,6 +67,7 @@ it('shows a busy button until the file finishes and announces the download', asy
   await act(async () => finish(exportResponse('Learner,Grade\r\nSam,B\r\nTotal rows: 1\r\n')))
   expect(saveBlob).toHaveBeenCalledOnce()
   expect(vi.mocked(saveBlob).mock.calls[0][1]).toBe('python-grades.csv')
+  expect(await vi.mocked(saveBlob).mock.calls[0][0].text()).toBe('Learner,Grade\r\nSam,B\r\n')
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Grades CSV downloaded.')
   expect(button.disabled).toBe(false)
   expect(button.getAttribute('aria-busy')).toBe('false')
