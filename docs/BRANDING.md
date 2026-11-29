@@ -120,7 +120,7 @@ or custom wording. Preserve any descriptions that should remain unchanged.
 
 ## Remaining intentional static values and checks
 
-- External/data identifiers intentionally preserved: `Cohort::ALUMNI_GITHUB_ORGANIZATION` (`Code-School-of-Guam-Alumni`), `HAFA_CODE_ORIGIN` (`https://code.shimizu-technology.com`), `web/src/pages/admin/cohortSettings/SettingsFields.tsx` GitHub org placeholder, and `mobile/src/lib/native-content-href.ts` legacy CSG origin allowlist entry alongside `brand.appUrl`.
+- External/data identifiers intentionally preserved: `Cohort::ALUMNI_GITHUB_ORGANIZATION` (`Code-School-of-Guam-Alumni`), `HAFA_CODE_ORIGIN` (`https://code.shimizu-technology.com`), and `mobile/src/lib/native-content-href.ts` legacy CSG origin allowlist entry alongside `brand.appUrl`.
 - Technical storage/cache keys intentionally preserved for client upgrade compatibility (not user-visible): `csg-learn:*` `localStorage` keys, `csg-learn-shell-v4` / `csg-learn-runtime-v4` service worker cache names, `csg-learning-v1` mobile query cache buster.
 - Voice transcription prompt hint: `OpenaiVoiceProvider::VOCABULARY` (non-UI speech-to-text vocabulary).
 - Native identity in `mobile/app.json` and `mobile/eas.json` remains CSG's until a separate school's operator build is provisioned.

@@ -16,7 +16,9 @@ ActiveRecord::Base.transaction do
     25 => %w[student Bram Demo], 26 => %w[student Odette Demo] }.each do |id, (role, first, last)|
     key = role == 'student' ? first.downcase : role
     user = User.create!(id: id, clerk_id: "qa_demo_#{key}", email: "#{first.downcase}.#{last.downcase}@example.com", first_name: first, last_name: last,
-                        role: role, community_terms_accepted_at: Time.current, community_terms_version: CommunityPolicy::VERSION,
+                        # Odette has not signed in yet: she meets the community guidelines gate first.
+                        role: role, community_terms_accepted_at: key == 'odette' ? nil : Time.current,
+                        community_terms_version: key == 'odette' ? nil : CommunityPolicy::VERSION,
                         last_sign_in_at: 2.days.ago, last_seen_at: Time.current)
     ClerkIdentity.create!(user: user, issuer: 'https://test.clerk.invalid', clerk_user_id: user.clerk_id)
     demo_people[key] = user

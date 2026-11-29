@@ -4080,6 +4080,46 @@ api/v1/school_identities#show:
   routes:
     - "GET /api/v1/school_identity(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/schools#index:
+  scope: platform_global
+  school_path: user
+  policy: "require_platform_owner! (PlatformOwner: admin on OWNER_ADMIN_EMAILS)"
+  routes:
+    - "GET /api/v1/schools(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/schools#show:
+  scope: platform_global
+  school_path: user
+  policy: "require_platform_owner! (PlatformOwner: admin on OWNER_ADMIN_EMAILS)"
+  routes:
+    - "GET /api/v1/schools/:id(.:format)"
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "show: School.find_by(id: params[:id])"
+      guard: "require_platform_owner! runs first; only platform owners reach this lookup, and schools are platform records."
+api/v1/schools#update:
+  scope: platform_global
+  school_path: user
+  policy: "require_platform_owner! (PlatformOwner: admin on OWNER_ADMIN_EMAILS); CSG is read-only"
+  routes:
+    - "PATCH /api/v1/schools/:id(.:format)"
+    - "PUT /api/v1/schools/:id(.:format)"
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "update: School.find_by(id: params[:id])"
+      guard: "require_platform_owner! runs first; only platform owners reach this lookup, and schools are platform records."
 api/v1/search#index:
   scope: legacy_unscoped
   school_path: user

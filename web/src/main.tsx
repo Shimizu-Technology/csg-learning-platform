@@ -7,7 +7,7 @@ import { AppErrorBoundary } from './components/shared/AppErrorBoundary'
 import App from './App'
 import { clerkAppearanceFor, clerkLocalizationFor, useClerkAuthMode } from './lib/clerkAppearance'
 import { initTheme, useTheme } from './lib/theme'
-import { applySchoolBrandHint } from './lib/schoolBrand'
+import { startSchoolBrand } from './lib/schoolBrand'
 import './index.css'
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
@@ -45,8 +45,8 @@ function Root() {
 
 // index.html already set data-theme; this keeps it in step with the OS and other tabs.
 initTheme()
-// A reload on an app page paints the last session's school brand before the session returns.
-applySchoolBrandHint(window.location.pathname, document)
+// A reload on an app page with a remembered school brand stays neutral until we know whose it is.
+startSchoolBrand(window.location.pathname)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -192,10 +192,10 @@ All nullable, on `schools` only; no rows written. Database checks mirror the mod
 | --- | --- | --- |
 | `name` (existing) | Display name, up to 120 characters | — |
 | `short_name` | Up to 60 characters | The name |
-| `logo_url` | `https://` URL or an app path such as `/logos/x.svg` (not `//host`) | A letter tile on the accent |
-| `accent_color` | Lowercase `#rrggbb`, at least 3:1 against white (WCAG non-text contrast). Buttons and link text use `action_color`, the accent darkened until white text reaches 4.5:1 (`#0b98d8` → `#097db1`) | The build palette |
+| `logo_url` | `https://` URL with a host and no user or password, or an app path such as `/logos/x.svg` (not `//host`) | A letter tile on the accent |
+| `accent_color` | Lowercase `#rrggbb`, at least 3:1 against white (WCAG non-text contrast). Email buttons and links use `action_color`, the accent darkened to 5.1:1 on white (`#0b98d8` → `#0874a4`). The app derives its full light and dark palette from the accent (`web/src/lib/schoolPalette.ts`, see below) | The build palette |
 | `support_email` | An email address | `PLATFORM_SUPPORT_EMAIL` (`support@shimizu-technology.com`) |
-| `email_sender_name` | Up to 80 characters; no `<`, `>`, `"`, `@` or line breaks | `<short name> via <platform name>` |
+| `email_sender_name` | Up to 80 characters; no quotes, `<`, `>`, `@`, backslashes, control characters or `=?` (the encoded-word opener) | `<short name> via <platform name>`, with unsafe characters removed; the platform name alone if nothing is left |
 | `time_zone` (existing) | IANA zone | — |
 
 The migration runs in one DDL transaction with `lock_timeout` 5s and
@@ -215,27 +215,56 @@ deployment brand.
   `product_name`, `support_email`, `site_url`, `time_zone` and
   `time_zone_label` (now the resolved school's) for signed iOS builds, and adds
   `school.brand` (source, school id and slug, names, support email, logo,
-  accent, zone, platform name). The sender name stays server-side.
-- **Web, signed in:** the shell's logo and name, tab titles, accent, "Contact …"
-  copy, support links and the time zone used for dates. The last session's
-  brand is kept in `localStorage` (`csg-learn:school-brand`) so a reload paints
-  the school's name and tile before the session returns; it is cleared on
-  sign-out and ignored on public pages.
+  accent, action shade, zone, platform name and byline). The sender name stays
+  server-side.
+- **Web, signed in:** the shell's logo and name, tab titles, tab icon (the
+  logo, or an initial tile), colours, "Contact …" copy, support links, the
+  first-sign-in guidelines page and the time zone used for dates. Client logos
+  sit on a light tile in both themes.
+- **Remembered brand.** The last session's brand is kept in `localStorage`
+  (`csg-learn:school-brand`) with a hash of the Clerk user id, never the id.
+  On a reload the boot shell uses it only when the `__session` token's subject
+  matches; otherwise the boot shell, tab title and app stay neutral until Clerk
+  knows the user, and then use the hint only if it is theirs. `signOutViewer`
+  clears it synchronously before Clerk redirects (and restores it if sign-out
+  fails); an account switch, a failed session and a sign-out in another tab
+  (`storage` event) also clear it. Public pages ignore it.
 - **Web, public:** home, sign-in, sign-up, courses, certificates and legal
   pages always use the build brand (CSG's).
-- **Email:** From stays the deployment mailbox (`RESEND_FROM_EMAIL`); the
-  display name, subject school name, footer, support address and button and
-  link colour (the action shade in place of CSG's ruby) come from the
-  recipient's brand. Cohort-level previews (release communications) and
+- **Email:** CSG keeps its deployment sender exactly. A school's mail goes from
+  `noreply@shimizu-technology.com` only: if `RESEND_FROM_EMAIL`'s mailbox is
+  anything else, school mail is skipped (logged), never sent from another
+  mailbox. The display name is sent as literal text (`"Name" <mailbox>`), and
+  the header is parsed back and checked before sending. The subject school
+  name, footer, support address and button and link colour (the action shade
+  in place of CSG's ruby) come from the recipient's brand, resolved once per
+  delivery; the daily unlock digest batch-loads every recipient's brand. Cohort-level previews (release communications) and
   push-notification fallbacks still use the deployment brand until cohorts
   carry a school.
 - **Staff:** Settings → School identity previews the admin's resolved brand.
-  Below it, admins edit non-CSG schools (`GET /api/v1/schools`,
-  `PATCH /api/v1/schools/:id`). Admins on the deployment brand see every
-  school; an admin whose session resolves to one school sees only that school.
-  The gate is still `users.role` admin.
+  Below it, **platform owners** edit non-CSG schools (`GET /api/v1/schools`,
+  `GET` and `PATCH /api/v1/schools/:id`), with a live preview of the From line,
+  the logo and the computed button colour. A platform owner is an admin whose
+  email is in `OWNER_ADMIN_EMAILS` (`PlatformOwner`); memberships never grant
+  it, so school admins cannot edit brands yet. CSG is read-only. The
+  architecture's separately provisioned platform principal replaces this
+  before a second school goes live.
 - **Native:** not yet. The app uses the session's time zone but its build-time
   brand (Wave 3 native).
+
+### Colours
+
+`web/src/lib/schoolPalette.ts` turns the accent into light and dark tokens
+that `index.css` maps onto the primary roles for that school's signed-in app.
+Light: fills and link ink reach 5.1:1 on white and at least 4.5:1 on every
+light surface, including the tint. Dark: fills sit where white text keeps 4.5:1
+and the button keeps 3:1 against the dark surface; hover lightens and pressed
+darkens inside that band; ink reaches 4.5:1 on every dark surface. Very dark
+accents lighten into the band. `tokens.test.ts` checks these rules for a set of
+borderline, mid and near-black accents, and that the light shade equals the
+Rails `School.action_color` used in mail.
+
+Follow-up: `web/brand-public/offline.html` still shows the build brand.
 
 ### Platform name
 
@@ -283,11 +312,15 @@ An accent below 3:1 against white, or an unusable logo, falls back
 and is listed under `warnings` in the task output. Outside the QA harness,
 nothing serves `/qa-demo-brand/`, so use `DEMO_SCHOOL_LOGO_URL` there.
 It refuses in production, refuses any database whose name is not
-`csg_qa_*` or `hafa_<tag>_*` on a local host, and every apply needs
-`CONFIRM=synthetic-actualize-demo`. The harness adds personas 21 Admin 1 and
+`csg_qa_*` or `hafa_<tag>_*` on a local host, then checks the live connection
+(`current_database()` and `inet_server_addr()`, so an inherited `PGHOST` or
+`PGHOSTADDR` cannot point it elsewhere) before the first write. Every apply
+needs `CONFIRM=synthetic-actualize-demo`. The harness adds personas 21 Admin 1 and
 22 Instructor 1, and fictional learners 23 Wren Demo, 24 Tamsin Demo, 25 Bram
-Demo and 26 Odette Demo (all in QA Program next to persona 3), with active demo
-memberships and `@example.com` addresses. A logo shows on a light tile in both
+Demo and 26 Odette Demo (all in QA Program next to persona 3; Odette has not accepted the
+community guidelines, for the first-sign-in page), with active demo
+memberships and `@example.com` addresses. Start the harness with
+`OWNER_ADMIN_EMAILS=admin@example.invalid` to make persona 1 a platform owner. A logo shows on a light tile in both
 themes, because client marks are drawn for light backgrounds. `QA_DB_TAG` puts the owner's tag
 in the harness database name. The harness strips `VITE_*`, which no longer
 matters: the demo brand comes from the database.

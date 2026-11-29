@@ -1,4 +1,5 @@
 import { brand } from '../../lib/brand'
+import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -52,6 +53,6 @@ export function CourseSupport({ capabilities, cohortId, contextLabel, contextPat
     {active ? <Button variant="secondary" disabled={opening} onClick={() => void openQuestion()}>{opening ? 'Opening conversation…' : buttonLabel}</Button>
       : <p>{capabilities?.support_expires_at ? `${TERMS.helpPeriod} end date: ${formatShortDate(capabilities.support_expires_at)}.` : 'Asking an instructor for help isn’t available for this course.'}</p>}
     {error && <p role="alert" className="text-danger-ink">{error}</p>}
-    {!active || error ? <AnchorButton variant="quiet" size="sm" href={`mailto:${brand.supportEmail}?subject=${brand.schoolAbbreviation}%20Learn%20account%20support`}>{TERMS.contactSchool}</AnchorButton> : null}
+    {!active || error ? <AnchorButton variant="quiet" size="sm" href={mailtoHref(brand.supportEmail, `${brand.productName} account support`)}>{TERMS.contactSchool}</AnchorButton> : null}
   </div>
 }

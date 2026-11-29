@@ -4,7 +4,8 @@ import { Check, Loader2, LogOut, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { PublicHeader } from '../brand/PublicChrome'
 import { Button } from '../ui/Button'
-import { brand } from '../../lib/brand'
+import { useSchoolBrand } from '../../lib/schoolBrand'
+import { SchoolMark } from '../brand/SchoolMark'
 
 interface CommunityStandardsGateProps {
   version: string
@@ -13,7 +14,22 @@ interface CommunityStandardsGateProps {
   onSignOut?: () => Promise<unknown> | void
 }
 
+/** A school's own header on its learners' first sign-in; CSG keeps the public header. */
+function GateHeader() {
+  const brand = useSchoolBrand()
+  if (brand.source !== 'school') return <PublicHeader />
+  return (
+    <header className="border-b border-brand-line bg-brand-cream" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className="safe-px mx-auto flex min-h-[72px] max-w-[1200px] items-center gap-3 py-2 sm:py-0">
+        <SchoolMark size={32} />
+        <span className="truncate text-base font-bold tracking-tight text-ink">{brand.schoolName}</span>
+      </div>
+    </header>
+  )
+}
+
 export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSignOut }: CommunityStandardsGateProps) {
+  const brand = useSchoolBrand()
   const [agree, setAgree] = useState(false)
   const [saving, setSaving] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -49,7 +65,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
 
   return (
     <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
-      <PublicHeader />
+      <GateHeader />
       <main className="safe-px flex flex-1 items-center justify-center py-8 sm:py-12">
         <div className="w-full max-w-xl">
           <section aria-labelledby="community-gate-title" className="w-full overflow-hidden rounded-2xl border border-brand-line bg-surface-raised shadow-raised">

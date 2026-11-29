@@ -1,6 +1,6 @@
 import { brand } from '../lib/brand'
 import { configureSchoolTime } from '../lib/schoolTime'
-import { applySchoolBrand, resetSchoolBrand } from '../lib/schoolBrand'
+import { applySchoolBrand, resetSchoolBrand, resolveSchoolBrandIdentity } from '../lib/schoolBrand'
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useAuth, useUser } from '@clerk/clerk-react'
@@ -71,6 +71,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [accessDenied, setAccessDenied] = useState(false)
   const clerkUserId = clerkUser?.id
   const cacheScopeRef = useRef<string | null>(null)
+  const clerkUserIdRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
   const sessionRequestGenerationRef = useRef(0)
 
@@ -90,8 +91,13 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       clearApiCache(cacheScopeRef.current)
     }
     if (scope !== cacheScopeRef.current) forgetViewerSummaries()
+    // Another account (or none) in this browser: the last one's school brand goes first.
+    if (cacheScopeRef.current && scope !== cacheScopeRef.current) resetSchoolBrand()
     cacheScopeRef.current = scope
+    clerkUserIdRef.current = clerkUserId ?? null
     setApiCacheScope(scope)
+    // Identity known: a remembered brand applies only if it is this user's.
+    if (clerkUserId) resolveSchoolBrandIdentity(clerkUserId)
   }, [clerkUserId])
 
   const syncSession = useCallback(async () => {
@@ -113,7 +119,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         applicationUserIdRef.current = res.data.user.id
         configureSchoolTime(res.data.school)
         // Before the shell renders: this person's school name, logo and accent (or the build brand).
-        applySchoolBrand(res.data.school?.brand)
+        applySchoolBrand(res.data.school?.brand, clerkUserIdRef.current)
         setSchoolFeatures(res.data.school?.features || {})
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)
@@ -136,6 +142,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       const denied = isAccessDeniedResponse(res)
       // Access revoked: no unsaved review stays readable in this browser.
       if (denied) forgetAllGradingDrafts()
+      // No session, no school brand: error and sign-in screens show the build brand.
+      resetSchoolBrand()
       setUser(null)
       setEnrollments([])
       setAccessDenied((wasDenied) => denied || wasDenied)
@@ -146,6 +154,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (requestGeneration !== sessionRequestGenerationRef.current) return false
       console.error('Session sync failed:', err)
+      resetSchoolBrand()
       setUser(null)
       setEnrollments([])
       // Keep any existing accessDenied state/code intact so a transient network
@@ -165,7 +174,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (signedOutUserId && typeof window !== 'undefined') clearComposerStateFromWindow(signedOutUserId, window)
       // Unsaved lesson and grading backups leave with the viewer; pending backup writes are cancelled.
       clearViewerLocalDrafts(signedOutUserId)
-      resetSchoolBrand(document)
+      resetSchoolBrand()
       forgetAllGradingDrafts()
       setUser(null)
       setEnrollments([])

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import { AlertTriangle, Building2, CheckCircle2, Globe, Mail, RefreshCw, Clock, Palette } from 'lucide-react'
 import { api, type SchoolBrandRecord, type SchoolBrandUpdate, type SchoolIdentityResponse } from '../../lib/api'
 import { publicBrand } from '../../lib/brand'
-import { useSchoolBrand } from '../../lib/schoolBrand'
+import { safeLogoUrl, useSchoolBrand } from '../../lib/schoolBrand'
+import { schoolPalette } from '../../lib/schoolPalette'
 import { schoolTimeDescription, schoolTimeZone } from '../../lib/schoolTime'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { SchoolMark } from '../brand/SchoolMark'
@@ -226,11 +227,25 @@ function draftFor(school: SchoolBrandRecord): Record<keyof SchoolBrandUpdate, st
 
 function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSaved: (school: SchoolBrandRecord) => void }) {
   const { syncSession } = useAuthContext()
-  const [draft, setDraft] = useState(() => draftFor(school))
+  const [baseline, setBaseline] = useState(() => draftFor(school))
+  const [draft, setDraft] = useState(baseline)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string } | null>(null)
   const formId = useId()
-  const changed = JSON.stringify(draft) !== JSON.stringify(draftFor(school))
+  const changed = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const accent = /^#[0-9a-fA-F]{6}$/.test(draft.accent_color.trim()) ? draft.accent_color.trim().toLowerCase() : null
+  const action = accent ? schoolPalette(accent).light.action : null
+  const senderName = draft.email_sender_name.trim() || `${(draft.short_name || draft.name).trim()} via ${school.brand.platform_name}`
+  const logo = safeLogoUrl(draft.logo_url.trim())
+
+  // Refresh brings newer saved values in, unless someone is mid-edit.
+  const incoming = JSON.stringify(draftFor(school))
+  const [synced, setSynced] = useState(incoming)
+  if (incoming !== synced) {
+    setSynced(incoming)
+    setBaseline(draftFor(school))
+    if (!changed) setDraft(draftFor(school))
+  }
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -241,6 +256,7 @@ function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSav
     setSaving(false)
     if (response.data && !response.error) {
       onSaved(response.data.school)
+      setBaseline(draftFor(response.data.school))
       setDraft(draftFor(response.data.school))
       setMessage({ tone: 'success', text: 'Saved.' })
       // Staff of this school see their own shell update now.
@@ -253,12 +269,25 @@ function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSav
   return (
     <form onSubmit={(event) => void save(event)} className="space-y-4 rounded-2xl border border-line p-4" aria-labelledby={`${formId}-title`}>
       <div className="flex flex-wrap items-center gap-3">
-        <SchoolBrandSwatch accent={draft.accent_color} name={draft.short_name || draft.name} logo={school.logo_url} />
+        <SchoolBrandSwatch accent={draft.accent_color} name={draft.short_name || draft.name} logo={logo || null} />
         <div className="min-w-0 flex-1">
           <h3 id={`${formId}-title`} className="font-bold text-ink [overflow-wrap:anywhere]">{school.name}</h3>
           <p className="text-xs text-ink-muted">Sender: {school.sender_display_name} · {school.brand.time_zone_label}</p>
         </div>
       </div>
+      <dl className="grid gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-xs sm:grid-cols-[7rem_minmax(0,1fr)]" aria-live="polite">
+        <dt className="font-semibold text-ink-muted">Email from</dt>
+        <dd className="font-mono text-ink [overflow-wrap:anywhere]" data-testid="sender-preview">"{senderName}" &lt;{school.sender_mailbox ?? 'not configured'}&gt;</dd>
+        <dt className="font-semibold text-ink-muted">Colours</dt>
+        <dd className="flex flex-wrap items-center gap-3 text-ink">
+          {accent && action ? (
+            <>
+              <ColorChip color={accent} label="Accent" />
+              <ColorChip color={action} label={action === accent ? 'Buttons (same)' : 'Buttons and links'} />
+            </>
+          ) : <span className="text-ink-muted">Build palette</span>}
+        </dd>
+      </dl>
       <div className="grid gap-3 sm:grid-cols-2">
         {FIELDS.map((field) => (
           <label key={field.key} className="text-sm font-semibold text-ink-secondary">
@@ -283,6 +312,15 @@ function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSav
         )}
       </div>
     </form>
+  )
+}
+
+function ColorChip({ color, label }: { color: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span aria-hidden="true" style={{ backgroundColor: color }} className="h-4 w-4 rounded ring-1 ring-line" />
+      <span>{label} <span className="font-mono">{color}</span></span>
+    </span>
   )
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { contrast as paletteContrast, DARK_BUTTON_SURFACE, DARK_SURFACES, LIGHT_SURFACES, luminance as paletteLuminance, schoolPalette } from '../lib/schoolPalette'
 
 const css = readFileSync(resolve(__dirname, '../index.css'), 'utf8')
 
@@ -224,5 +225,48 @@ describe('motion rules', () => {
       const before = css.slice(Math.max(0, index - 400), index)
       expect(before, selector).toMatch(/@media \(hover: hover\)( and \(pointer: fine\))?\s*\{[^}]*$/)
     }
+  })
+})
+
+// A school's palette (lib/schoolPalette.ts) for accents at the edges: borderline
+// light ones the API only just accepts, saturated mid-tones, and near-black.
+describe('school palette contrast', () => {
+  const ACCENTS = ['#0b98d8', '#949494', '#0f766e', '#9c292b', '#7c3aed', '#2563eb', '#c2410c', '#15803d', '#111111', '#0b0f19', '#1a1a2e', '#3b0764']
+  const min = (hex: string, surfaces: readonly string[]) => Math.min(...surfaces.map((surface) => paletteContrast(hex, surface)))
+
+  it.each(ACCENTS)('%s: light fills and ink read at AA on every light surface', (accent) => {
+    const { light } = schoolPalette(accent)
+    const surfaces = [...LIGHT_SURFACES, light.soft]
+    expect(paletteContrast(light.action, '#ffffff')).toBeGreaterThanOrEqual(5.1)
+    expect(min(light.ink, surfaces)).toBeGreaterThanOrEqual(4.5)
+    for (const fill of [light.action, light.hover, light.pressed]) expect(paletteContrast(fill, '#ffffff')).toBeGreaterThanOrEqual(4.5)
+    expect(paletteContrast(light.softInk, light.soft)).toBeGreaterThanOrEqual(4.5)
+    expect(paletteLuminance(light.hover)).toBeLessThanOrEqual(paletteLuminance(light.action))
+    expect(paletteContrast(light.indicator, '#ffffff')).toBeGreaterThanOrEqual(3)
+  })
+
+  it.each(ACCENTS)('%s: dark fills keep white text at 4.5:1 and stand out 3:1 from the dark surface; hover lightens', (accent) => {
+    const { dark } = schoolPalette(accent)
+    for (const fill of [dark.action, dark.hover, dark.pressed]) {
+      expect(paletteContrast(fill, '#ffffff'), fill).toBeGreaterThanOrEqual(4.5)
+      expect(paletteContrast(fill, DARK_BUTTON_SURFACE), fill).toBeGreaterThanOrEqual(3)
+    }
+    expect(paletteLuminance(dark.hover)).toBeGreaterThanOrEqual(paletteLuminance(dark.action))
+    expect(paletteLuminance(dark.pressed)).toBeLessThanOrEqual(paletteLuminance(dark.action))
+    expect(min(dark.ink, [...DARK_SURFACES, dark.soft])).toBeGreaterThanOrEqual(4.5)
+    expect(paletteContrast(dark.softInk, dark.soft)).toBeGreaterThanOrEqual(4.5)
+    expect(paletteContrast(dark.indicator, DARK_BUTTON_SURFACE)).toBeGreaterThanOrEqual(3)
+  })
+
+  it('matches the Rails action shade used in school email (School.action_color)', () => {
+    expect(schoolPalette('#0b98d8').light.action).toBe('#0874a4')
+    expect(schoolPalette('#0f766e').light.action).toBe('#0f766e')
+  })
+
+  it('school tokens override every primary role in light and both dark blocks', () => {
+    const roles = ['primary', 'primary-hover', 'primary-pressed', 'primary-ink', 'primary-soft', 'primary-soft-line', 'primary-soft-ink', 'surface-selected']
+    const blocks = [...css.matchAll(/:root\[data-school-brand="school"\]\[data-surface="app"\][^{]*\{([^}]*)\}/g)].map((match) => declarations(match[1]))
+    expect(blocks).toHaveLength(3)
+    for (const block of blocks) for (const role of roles) expect(block[`csg-${role}`], role).toMatch(/^var\(--school-(light|dark)-/)
   })
 })

@@ -517,7 +517,7 @@ export function Layout({ children }: LayoutProps) {
           </nav>
           <div className="border-t border-line p-3">
             <AccountMenu name={user?.full_name || user?.email || 'Your account'} role={user?.role} avatarUrl={user?.avatar_url} onNavigate={() => closeMobileSidebar()} />
-            {brand.source === 'school' && brand.platformByline && <p className="pt-2 text-center"><PlatformByline byline={brand.platformByline} url={brand.operatorUrl} /></p>}
+            {brand.source === 'school' && brand.platformByline && <p className="pt-1 text-center"><PlatformByline byline={brand.platformByline} url={brand.operatorUrl} touch /></p>}
           </div>
         </div>
       </div>
@@ -684,10 +684,12 @@ export function Layout({ children }: LayoutProps) {
 }
 
 /** "Hafa Class by Shimizu Technology": the platform credit other schools see; links to the operator when configured. */
-function PlatformByline({ byline, url }: { byline: string; url: string }) {
+function PlatformByline({ byline, url, touch = false }: { byline: string; url: string; touch?: boolean }) {
+  // In the phone drawer the link gets a full 44 px tap target.
+  const size = touch ? 'inline-flex min-h-11 items-center px-2' : 'inline-block py-2'
   return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="inline-block py-2 text-xs text-ink-muted transition-colors hover:text-ink">{byline}</a>
+    <a href={url} target="_blank" rel="noopener noreferrer" className={`${size} text-xs text-ink-muted transition-colors hover:text-ink`}>{byline}</a>
   ) : (
-    <span className="inline-block py-2 text-xs text-ink-muted">{byline}</span>
+    <span className={`${size} text-xs text-ink-muted`}>{byline}</span>
   )
 }

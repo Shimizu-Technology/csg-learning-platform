@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { SchoolMark } from '../../components/brand/SchoolMark'
+import { useSchoolBrand } from '../../lib/schoolBrand'
 import type { CohortStudent, CohortStudentView as CohortStudentViewData, StudentProgressResponse } from '../../types/api'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
@@ -164,6 +165,7 @@ function PreviewShell({
   students: CohortStudent[]
   selectedStudent: CohortStudent | null
 }) {
+  const brand = useSchoolBrand()
   const basePath = cohortStudentViewPath(data.cohort.id)
   const navigate = useNavigate()
   const previewName = selectedStudent?.full_name || selectedStudent?.email || 'View as student'
