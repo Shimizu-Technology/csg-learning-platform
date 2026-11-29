@@ -1,6 +1,6 @@
 class ReadinessController < ActionController::API
   SCHEDULER_HEARTBEAT_TASKS = %w[scheduled_updates expo_push_receipts].freeze
-  SCHEDULER_MAX_AGE = 2.hours
+  SCHEDULER_MAX_AGE = 135.minutes
 
   def show
     checks = { database: database_status }

@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 class HealthTest < ActionDispatch::IntegrationTest
   test "health reports process liveness without touching the database" do
@@ -39,15 +40,19 @@ class HealthTest < ActionDispatch::IntegrationTest
 
   test "a recent failed attempt does not hide a stale success or change readiness" do
     travel_to Time.utc(2026, 11, 29, 4, 17) do
-      ScheduledTaskRun.create!(name: "scheduled_updates", last_succeeded_at: 2.hours.ago,
+      update_run = ScheduledTaskRun.create!(name: "scheduled_updates", last_succeeded_at: 135.minutes.ago + 1.second,
         last_attempted_at: 17.minutes.ago, last_result: { status: "error" })
       ScheduledTaskRun.create!(name: "expo_push_receipts", last_succeeded_at: 17.minutes.ago)
 
       get "/api/v1/ready"
+      assert_response :success
+      assert_equal({ "status" => "ok", "age_seconds" => 8_099 }, response.parsed_body.fetch("scheduler"))
 
+      update_run.update!(last_succeeded_at: 135.minutes.ago)
+      get "/api/v1/ready"
       assert_response :success
       assert_equal "ok", response.parsed_body.fetch("status")
-      assert_equal({ "status" => "stale", "age_seconds" => 7_200 }, response.parsed_body.fetch("scheduler"))
+      assert_equal({ "status" => "stale", "age_seconds" => 8_100 }, response.parsed_body.fetch("scheduler"))
     end
   end
 
@@ -66,19 +71,13 @@ class HealthTest < ActionDispatch::IntegrationTest
   end
 
   test "an unreadable scheduler checkpoint does not change readiness" do
-    original_where = ScheduledTaskRun.method(:where)
-    ScheduledTaskRun.define_singleton_method(:where) do |**_conditions|
-      raise ActiveRecord::StatementInvalid, "sensitive storage details"
-    end
-
-    get "/api/v1/ready"
+    unavailable = ->(**) { raise ActiveRecord::StatementInvalid, "sensitive storage details" }
+    ScheduledTaskRun.stub(:where, unavailable) { get "/api/v1/ready" }
 
     assert_response :success
     assert_equal "ok", response.parsed_body.fetch("status")
     assert_equal({ "status" => "stale", "age_seconds" => nil }, response.parsed_body.fetch("scheduler"))
     assert_not_includes response.body, "sensitive"
-  ensure
-    ScheduledTaskRun.define_singleton_method(:where, original_where)
   end
 
   test "readiness returns service unavailable when the database is unavailable" do

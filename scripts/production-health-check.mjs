@@ -1,10 +1,8 @@
 import { appendFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
-const DEFAULT_WEB_URL = 'https://learn.codeschoolofguam.com/'
-const DEFAULT_HEALTH_URL = 'https://csg-learn-api.onrender.com/health'
-const DEFAULT_READINESS_URL = 'https://csg-learn-api.onrender.com/api/v1/ready'
 const DEFAULT_EXPECTED_QUEUE_STATUS = 'not_required'
+const RETRY_DELAYS_MS = [5_000, 15_000]
 
 function requireObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -52,21 +50,24 @@ function schedulerDetails(payload) {
   if (!Number.isSafeInteger(age) || age < 0) {
     throw new Error('Scheduler returned an invalid checkpoint age')
   }
+  const hours = Math.floor(age / 3_600)
+  const minutes = Math.floor(age / 60) % 60
+  const duration = `${hours}h ${minutes}m (${age}s)`
   if (status === 'stale') {
-    throw new Error(`Oldest scheduler checkpoint is stale (age ${age}s)`)
+    throw new Error(`Oldest scheduler checkpoint is stale at ${duration}`)
   }
   if (status !== 'ok') {
     throw new Error('Scheduler did not report status=ok')
   }
 
-  return `oldest checkpoint age ${age}s`
+  return `oldest checkpoint age ${duration}`
 }
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
-async function withRetry(label, { attempts, timeoutMs }, probe) {
+async function withRetry(label, { attempts, timeoutMs, wait = delay }, probe) {
   let lastError
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -74,20 +75,36 @@ async function withRetry(label, { attempts, timeoutMs }, probe) {
     try {
       return await probe(signal)
     } catch (error) {
-      lastError = signal.aborted ? `timed out after ${timeoutMs}ms` : error.message
-      if (attempt < attempts) await delay(attempt * 1_000)
+      const cause = error.cause?.code || error.cause?.message
+      lastError = [error.message, signal.aborted && `timed out after ${timeoutMs}ms`, cause]
+        .filter(Boolean).join(' · ')
+      if (attempt < attempts) {
+        await wait(RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)])
+      }
     }
   }
 
   throw new Error(`${label} failed after ${attempts} attempt(s): ${lastError}`)
 }
 
+async function readinessFailureDetails(response) {
+  const payload = await response.json().catch((error) => {
+    if (!(error instanceof SyntaxError)) throw error
+    return null
+  })
+  const { database, queue } = payload?.checks ?? {}
+  return [
+    ['ok', 'failed'].includes(database) && `database=${database}`,
+    ['ok', 'failed', 'not_required'].includes(queue) && `queue=${queue}`,
+  ].filter(Boolean).join(', ')
+}
+
 export async function fetchJsonWithRetry(
   url,
   label,
-  { attempts = 3, timeoutMs = 15_000, fetchImpl = fetch } = {},
+  { attempts = 3, timeoutMs = 15_000, fetchImpl = fetch, readiness = false, wait } = {},
 ) {
-  return withRetry(label, { attempts, timeoutMs }, async (signal) => {
+  return withRetry(label, { attempts, timeoutMs, wait }, async (signal) => {
     const response = await fetchImpl(url, {
       headers: { accept: 'application/json' },
       redirect: 'error',
@@ -95,19 +112,25 @@ export async function fetchJsonWithRetry(
     })
 
     if (!response.ok) {
-      await response.body?.cancel()
-      throw new Error(`${label} returned HTTP ${response.status}`)
+      let details = ''
+      if (readiness && response.status === 503 && /^application\/(?:[\w.-]+\+)?json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+        details = await readinessFailureDetails(response)
+      } else {
+        await response.body?.cancel()
+      }
+      throw new Error(`${label} returned HTTP ${response.status}${details ? ` (${details})` : ''}`)
     }
 
     try {
       return await response.json()
-    } catch {
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
       throw new Error(`${label} returned invalid JSON`)
     }
   })
 }
 
-function appEntryPath(html) {
+export function appEntryPath(html) {
   const outagePage = /\busage[\s_-]+exceeded\b|\bsite\s+(?:is\s+|has\s+been\s+)?(?:suspended|not\s+available|paused)\b/i
   if (outagePage.test(html)) {
     throw new Error('Web app returned a hosting outage page')
@@ -132,67 +155,91 @@ async function checkWeb(webUrl, { attempts, timeoutMs, fetchImpl }) {
       await root.body?.cancel()
       throw new Error(`Web root returned HTTP ${root.status}`)
     }
-    const entryPath = appEntryPath(await root.text())
     if (!/^text\/html(?:;|$)/i.test(root.headers.get('content-type') ?? '')) {
+      await root.body?.cancel()
       throw new Error('Web root returned a non-HTML content type')
     }
-
-    const entry = await fetchImpl(new URL(entryPath, webUrl), { redirect: 'error', signal })
-    if (entry.status !== 200) {
-      await entry.body?.cancel()
-      throw new Error(`Web JavaScript entry returned HTTP ${entry.status}`)
-    }
-    if (!/^(?:text|application)\/(?:java|ecma)script(?:;|$)/i.test(entry.headers.get('content-type') ?? '')) {
-      await entry.body?.cancel()
-      throw new Error('Web JavaScript entry returned a non-JavaScript content type')
-    }
-    if ((await entry.arrayBuffer()).byteLength === 0) {
-      throw new Error('Web JavaScript entry was empty')
-    }
+    const entryPath = appEntryPath(await root.text())
+    await checkWebEntry(new URL(entryPath, webUrl), { fetchImpl, signal })
   })
   return 'HTML and JavaScript entry returned HTTP 200'
 }
 
-async function recordProbe(name, probe) {
-  const started = performance.now()
+async function checkWebEntry(url, { fetchImpl, signal }) {
   try {
-    const detail = await probe()
-    return { name, ok: true, detail, durationMs: Math.round(performance.now() - started) }
+    const entry = await fetchImpl(url, { redirect: 'error', signal })
+    if (entry.status !== 200) {
+      await entry.body?.cancel()
+      throw new Error(`returned HTTP ${entry.status}`)
+    }
+    if (!/^(?:text|application)\/(?:java|ecma)script(?:;|$)/i.test(entry.headers.get('content-type') ?? '')) {
+      await entry.body?.cancel()
+      throw new Error('returned a non-JavaScript content type')
+    }
+    if ((await entry.arrayBuffer()).byteLength === 0) {
+      throw new Error('was empty')
+    }
   } catch (error) {
-    return { name, ok: false, detail: error.message, durationMs: Math.round(performance.now() - started) }
+    throw new Error(`Web JavaScript entry ${url.pathname} ${error.message}`, { cause: error.cause })
   }
 }
 
-export async function runProductionHealthCheck({
-  webUrl = DEFAULT_WEB_URL,
-  healthUrl = DEFAULT_HEALTH_URL,
-  readinessUrl = DEFAULT_READINESS_URL,
-  expectedQueueStatus = DEFAULT_EXPECTED_QUEUE_STATUS,
-  attempts = 3,
-  timeoutMs = 15_000,
-  fetchImpl = fetch,
-} = {}) {
-  const options = { attempts, timeoutMs, fetchImpl }
+async function recordProbe(targetName, name, url, probe) {
+  const started = performance.now()
+  try {
+    const detail = await probe()
+    return { targetName, name, url, ok: true, detail, durationMs: Math.round(performance.now() - started) }
+  } catch (error) {
+    return { targetName, name, url, ok: false, detail: error.message, durationMs: Math.round(performance.now() - started) }
+  }
+}
+
+function checkTarget({ name, webUrl, healthUrl, readinessUrl }, options) {
   // Share one database-backed request while evaluating readiness and freshness separately.
-  const readiness = fetchJsonWithRetry(readinessUrl, 'Readiness endpoint', options)
+  const readiness = fetchJsonWithRetry(readinessUrl, 'Readiness endpoint', { ...options, readiness: true })
 
   return Promise.all([
-    recordProbe('Web app', () => checkWeb(webUrl, options)),
-    recordProbe('API liveness', async () => {
+    recordProbe(name, 'Web app', webUrl, () => checkWeb(webUrl, options)),
+    recordProbe(name, 'API liveness', healthUrl, async () => {
       validateHealthPayload(await fetchJsonWithRetry(healthUrl, 'Health endpoint', options))
       return 'status=ok'
     }),
-    recordProbe('API readiness', async () => {
-      const checks = validateReadinessPayload(await readiness, expectedQueueStatus).checks
+    recordProbe(name, 'API readiness', readinessUrl, async () => {
+      const checks = validateReadinessPayload(await readiness, options.expectedQueueStatus).checks
       return `database=${checks.database}, queue=${checks.queue}`
     }),
-    recordProbe('Scheduler freshness', async () => {
+    recordProbe(name, 'Scheduler freshness', readinessUrl, async () => {
       const payload = await readiness.catch(() => {
         throw new Error('Checkpoint could not be read because the readiness request failed')
       })
       return schedulerDetails(payload)
     }),
   ])
+}
+
+function parseTargets(value) {
+  let targets
+  try {
+    targets = JSON.parse(value)
+  } catch {
+    throw new Error('HEALTH_CHECK_TARGETS must be a JSON array of named targets')
+  }
+  if (!Array.isArray(targets) || targets.length === 0) {
+    throw new Error('HEALTH_CHECK_TARGETS must contain at least one target')
+  }
+  for (const [index, target] of targets.entries()) {
+    const label = `HEALTH_CHECK_TARGETS entry ${index + 1}`
+    if (typeof target?.name !== 'string' || !target.name.trim()) {
+      throw new Error(`${label} needs a name`)
+    }
+    for (const field of ['webUrl', 'healthUrl', 'readinessUrl']) {
+      const url = typeof target[field] === 'string' && URL.canParse(target[field]) && new URL(target[field])
+      if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+        throw new Error(`${label} needs a valid HTTP(S) ${field} without credentials`)
+      }
+    }
+  }
+  return targets
 }
 
 function positiveInteger(value, fallback, label) {
@@ -208,16 +255,16 @@ function positiveInteger(value, fallback, label) {
 
 async function main() {
   const env = process.env
-  const results = await runProductionHealthCheck({
-    webUrl: env.WEB_URL || DEFAULT_WEB_URL,
-    healthUrl: env.HEALTH_URL || DEFAULT_HEALTH_URL,
-    readinessUrl: env.READINESS_URL || DEFAULT_READINESS_URL,
+  const targets = parseTargets(env.HEALTH_CHECK_TARGETS)
+  const options = {
     expectedQueueStatus: env.EXPECTED_QUEUE_STATUS || DEFAULT_EXPECTED_QUEUE_STATUS,
     attempts: positiveInteger(env.HEALTH_CHECK_ATTEMPTS, 3, 'HEALTH_CHECK_ATTEMPTS'),
     timeoutMs: positiveInteger(env.HEALTH_CHECK_TIMEOUT_MS, 15_000, 'HEALTH_CHECK_TIMEOUT_MS'),
-  })
-  const lines = results.map(({ name, ok, detail, durationMs }) =>
-    `${name} — ${ok ? 'PASS' : 'FAIL'} (${durationMs}ms) — ${detail}`,
+    fetchImpl: fetch,
+  }
+  const results = (await Promise.all(targets.map((target) => checkTarget(target, options)))).flat()
+  const lines = results.map(({ targetName, name, url, ok, detail, durationMs }) =>
+    `${targetName} · ${name} · ${url} — ${ok ? 'PASS' : 'FAIL'} (${durationMs}ms) — ${detail}`.replace(/[\r\n]+/g, ' '),
   )
   for (const line of lines) console.log(`[production-health] ${line}`)
 
