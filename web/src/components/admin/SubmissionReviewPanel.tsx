@@ -882,91 +882,93 @@ export function SubmissionReviewPanel({
       >
         {/* Feedback is always in view, phones included: no grade is saved without passing it. */}
         <fieldset disabled={locked} className="min-w-0 space-y-1.5 border-0 p-0 sm:space-y-2">
-          {(snippets.length > 0 || feedback.trim() || voice.supported) && (
-            <div
-              id={feedbackToolsId}
-              data-feedback-tools=""
-              className={`${feedbackToolsOpen ? 'flex' : 'hidden sm:flex'} flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2`}
-            >
-              <div
-                role="group"
-                aria-label="Reusable snippets"
-                className={`min-w-0 gap-2 overflow-x-auto [scrollbar-width:none] sm:flex sm:flex-1 ${snippets.length > 0 ? 'flex' : 'hidden'}`}
-              >
-                {snippets.map((snippet) => (
-                  <Button
-                    key={snippet.id}
-                    variant="secondary"
-                    size="sm"
-                    className="shrink-0 whitespace-nowrap"
-                    title={snippet.body}
-                    onClick={() => {
-                      review.setFeedback((current) => appendFeedbackSnippet(current, snippet.body))
-                      void api.useFeedbackSnippet(snippet.id)
-                    }}
-                  >
-                    {snippet.title}
-                  </Button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 sm:contents">
-                <VoiceDraftButton
-                  state={voice.state}
-                  supported={voice.supported}
-                  disabled={locked}
-                  label="Dictate feedback"
-                  showLabel
-                  onClick={() => void voice.start()}
+          <div className="flex flex-col gap-1.5 sm:gap-2">
+            <div className="order-2 flex items-start gap-1.5 sm:block">
+              <div className="min-w-0 flex-1">
+                <label htmlFor={feedbackId} className="sr-only">
+                  Overall feedback
+                </label>
+                <MarkdownEditor
+                  ref={feedbackEditor}
+                  id={feedbackId}
+                  label="Overall feedback"
+                  value={feedback}
+                  onChange={review.setFeedback}
+                  placeholder={`Feedback for ${submission.user_name?.split(' ')[0] || 'the student'}`}
+                  disabled={grading || conflict || isPreviousAttempt(submission)}
+                  minHeight={44}
+                  maxHeight={160}
+                  compactToolbar
                 />
-                {(snippets.length > 0 || feedback.trim()) && (
-                  <Button
-                    variant="quiet"
-                    size="sm"
-                    className="min-w-11 shrink-0"
-                    disabled={!feedback.trim() || savingSnippet}
-                    onClick={() => void saveSnippet()}
-                    title="Save draft as reusable snippet"
-                    aria-label={savingSnippet ? 'Saving snippet' : 'Save snippet'}
-                  >
-                    <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
-                    <span>{savingSnippet ? 'Saving snippet' : 'Save snippet'}</span>
-                  </Button>
-                )}
               </div>
-            </div>
-          )}
-          <div className="flex items-start gap-1.5 sm:block">
-            <div className="min-w-0 flex-1">
-              <label htmlFor={feedbackId} className="sr-only">
-                Overall feedback
-              </label>
-              <MarkdownEditor
-                ref={feedbackEditor}
-                id={feedbackId}
-                label="Overall feedback"
-                value={feedback}
-                onChange={review.setFeedback}
-                placeholder={`Feedback for ${submission.user_name?.split(' ')[0] || 'the student'}`}
-                disabled={grading || conflict || isPreviousAttempt(submission)}
-                minHeight={44}
-                maxHeight={160}
-                compactToolbar
-              />
+              {(snippets.length > 0 || feedback.trim() || voice.supported) && (
+                <Button
+                  variant={feedbackToolsOpen ? 'secondary' : 'quiet'}
+                  size="sm"
+                  className="min-h-11 shrink-0 border border-line-strong px-2.5 sm:hidden"
+                  aria-expanded={feedbackToolsOpen}
+                  aria-controls={feedbackToolsId}
+                  aria-label="Feedback tools"
+                  title="Snippets and voice dictation"
+                  onClick={() => setFeedbackToolsOpen((open) => !open)}
+                >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                  <span aria-hidden="true">Tools</span>
+                </Button>
+              )}
             </div>
             {(snippets.length > 0 || feedback.trim() || voice.supported) && (
-              <Button
-                variant={feedbackToolsOpen ? 'secondary' : 'quiet'}
-                size="sm"
-                className="min-h-11 shrink-0 border border-line-strong px-2.5 sm:hidden"
-                aria-expanded={feedbackToolsOpen}
-                aria-controls={feedbackToolsId}
-                aria-label="Feedback tools"
-                title="Snippets and voice dictation"
-                onClick={() => setFeedbackToolsOpen((open) => !open)}
+              <div
+                id={feedbackToolsId}
+                data-feedback-tools=""
+                className={`order-1 ${feedbackToolsOpen ? 'flex' : 'hidden sm:flex'} flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2`}
               >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                <span aria-hidden="true">Tools</span>
-              </Button>
+                <div
+                  role="group"
+                  aria-label="Reusable snippets"
+                  className={`min-w-0 gap-2 overflow-x-auto [scrollbar-width:none] sm:flex sm:flex-1 ${snippets.length > 0 ? 'flex' : 'hidden'}`}
+                >
+                  {snippets.map((snippet) => (
+                    <Button
+                      key={snippet.id}
+                      variant="secondary"
+                      size="sm"
+                      className="shrink-0 whitespace-nowrap"
+                      title={snippet.body}
+                      onClick={() => {
+                        review.setFeedback((current) => appendFeedbackSnippet(current, snippet.body))
+                        void api.useFeedbackSnippet(snippet.id)
+                      }}
+                    >
+                      {snippet.title}
+                    </Button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 sm:contents">
+                  <VoiceDraftButton
+                    state={voice.state}
+                    supported={voice.supported}
+                    disabled={locked}
+                    label="Dictate feedback"
+                    showLabel
+                    onClick={() => void voice.start()}
+                  />
+                  {(snippets.length > 0 || feedback.trim()) && (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      className="min-w-11 shrink-0"
+                      disabled={!feedback.trim() || savingSnippet}
+                      onClick={() => void saveSnippet()}
+                      title="Save draft as reusable snippet"
+                      aria-label={savingSnippet ? 'Saving snippet' : 'Save snippet'}
+                    >
+                      <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+                      <span>{savingSnippet ? 'Saving snippet' : 'Save snippet'}</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
             )}
           </div>
           <VoiceDraftPanel

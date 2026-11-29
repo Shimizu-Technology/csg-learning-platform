@@ -972,4 +972,35 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
     const nextToggle = container.querySelector<HTMLButtonElement>('[data-grade-bar] button[aria-label="Feedback tools"]')!
     expect(nextToggle.getAttribute('aria-expanded')).toBe('false')
   })
+
+  it('places Feedback tools immediately after its toggle in DOM order so Tab reaches the first tool before Grade A', async () => {
+    await render('/admin/grading?submission=42')
+    const bar = container.querySelector('[data-grade-bar]')!
+    const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
+    const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    const gradeA = [...bar.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'A')!
+
+    expect(toggle.getAttribute('aria-controls')).toBe(tools.id)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    // Collapsed tools are hidden on <sm phones (unfocusable via display: none) while keeping desktop visual order.
+    expect(tools.className).toContain('hidden sm:flex')
+    expect(tools.className).toContain('order-1')
+    expect(toggle.closest('div')?.className).toContain('order-2')
+
+    // DOM order: toggle -> tools region -> grade A.
+    expect(toggle.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(tools.compareDocumentPosition(gradeA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Expand Feedback tools and confirm the very next focusable control after the toggle is the first tool.
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(tools.className).not.toContain('hidden sm:flex')
+    const focusables = [...bar.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
+    const toggleIndex = focusables.indexOf(toggle)
+    const firstTool = tools.querySelector<HTMLElement>('button:not(:disabled)')!
+    const gradeAIndex = focusables.indexOf(gradeA)
+    expect(toggleIndex).toBeGreaterThanOrEqual(0)
+    expect(focusables[toggleIndex + 1]).toBe(firstTool)
+    expect(gradeAIndex).toBeGreaterThan(toggleIndex + 1)
+  })
 })

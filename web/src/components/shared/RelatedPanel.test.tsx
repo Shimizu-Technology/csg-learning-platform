@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { relatedRows, type RecordRelated, type RelatedRowOptions } from '../../lib/recordRelated'
+import { StudentExperienceProvider } from '../../lib/studentExperience'
 import { RelatedPanel } from './RelatedPanel'
 
 const admin = { is_staff: true, is_admin: true }
@@ -131,8 +132,8 @@ describe('RelatedPanel', () => {
     const location = useLocation()
     return <output data-testid="where">{`${location.pathname}${location.search}`}|{JSON.stringify(location.state)}</output>
   }
-  function render(panel: React.ReactNode) {
-    act(() => root.render(<MemoryRouter initialEntries={[here]}><Routes><Route path="*" element={<>{panel}<Where /></>} /></Routes></MemoryRouter>))
+  function render(panel: React.ReactNode, entry = here) {
+    act(() => root.render(<MemoryRouter initialEntries={[entry]}><Routes><Route path="*" element={<>{panel}<Where /></>} /></Routes></MemoryRouter>))
   }
   const related: RecordRelated = { type: 'submission', id: 812, context, items: [item('other_attempts', { count: 0 }), item('help', { count: 2, open_count: 1, cohort_id: 3 }), item('conversation', {}), item('rubric', { count: 2 })] }
 
@@ -172,20 +173,61 @@ describe('RelatedPanel', () => {
     expect(retry).toHaveBeenCalledOnce()
   })
 
-  it('truncates long trailing row values so they cannot clip past the panel', () => {
+  it('truncates long trailing row values on staff surfaces even when the selected cohort is Off', () => {
     const longModule = 'Week 1 - Foundations and Interactive Prework Exercises'
     render(
-      <RelatedPanel
-        rows={relatedRows(
-          { type: 'submission', id: 812, context, items: [item('module_grid', { value: longModule, cohort_id: 3, module_id: 7 })] },
-          options(),
-        )}
-      />,
+      <StudentExperienceProvider v2={false}>
+        <RelatedPanel
+          rows={relatedRows(
+            { type: 'submission', id: 812, context, items: [item('module_grid', { value: longModule, cohort_id: 3, module_id: 7 })] },
+            options(),
+          )}
+        />
+      </StudentExperienceProvider>,
     )
     const moduleRow = container.querySelector('[data-related-row="module_grid:module"]')!
     const valueSpan = moduleRow.querySelector<HTMLSpanElement>(`span[title="${longModule}"]`)!
     expect(valueSpan).toBeTruthy()
     expect(valueSpan.className).toContain('truncate')
     expect(valueSpan.parentElement?.className).toContain('min-w-0')
+  })
+
+  it('keeps Off learner lesson Related rows byte-identical to main and truncates only when v2 is On', () => {
+    const longModule = 'Week 1 - Foundations and Interactive Prework Exercises'
+    const learnerRows = relatedRows(
+      {
+        type: 'lesson',
+        id: 40,
+        view: 'learner',
+        context,
+        items: [
+          item('your_work', { count: 1, value: 'redo_requested', content_block_id: 81, work_count: 1 }),
+          item('module_grid', { value: longModule, cohort_id: 3, module_id: 7 }),
+        ],
+      },
+      options({ viewer: { is_staff: false }, learnerLesson: (id, anchor) => `/lessons/${id}?cohort_id=3#${anchor}` }),
+    )
+
+    render(
+      <StudentExperienceProvider v2={false}>
+        <RelatedPanel rows={learnerRows} />
+      </StudentExperienceProvider>,
+      '/lessons/40?cohort_id=3',
+    )
+    const offTrailing = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] a > span.ml-auto')!
+    expect(offTrailing.className).toBe('ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-ink-muted')
+    const offValue = offTrailing.querySelector<HTMLSpanElement>('span')!
+    expect(offValue.hasAttribute('title')).toBe(false)
+    expect(offValue.className).toBe('text-warning-ink')
+
+    render(
+      <StudentExperienceProvider v2>
+        <RelatedPanel rows={learnerRows} />
+      </StudentExperienceProvider>,
+      '/lessons/40?cohort_id=3',
+    )
+    const onValue = container.querySelector<HTMLSpanElement>(`[data-related-row="module_grid:module"] span[title="${longModule}"]`)!
+    expect(onValue).toBeTruthy()
+    expect(onValue.className).toContain('truncate')
   })
 })
