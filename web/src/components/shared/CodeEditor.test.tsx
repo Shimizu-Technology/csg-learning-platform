@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { act, useEffect, useState } from 'react'
+import { act, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+type Position = { lineNumber: number; column: number }
+type Selection = {
+  selectionStartLineNumber: number
+  selectionStartColumn: number
+  positionLineNumber: number
+  positionColumn: number
+}
 
 const { editorProps, loaderState, mediaState, throwOnMonaco, delayedMonaco } = vi.hoisted(() => ({
   editorProps: [] as Array<Record<string, unknown>>,
@@ -15,7 +23,17 @@ const { editorProps, loaderState, mediaState, throwOnMonaco, delayedMonaco } = v
     phone: false,
   },
   throwOnMonaco: { active: false },
-  delayedMonaco: { active: false, text: '', type: vi.fn<(text: string) => void>() },
+  delayedMonaco: {
+    active: false,
+    mountDelay: 0,
+    text: '',
+    type: vi.fn<(text: string) => void>(),
+    backspace: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    setSelections: vi.fn<(selections: Selection[]) => void>(),
+    setValue: vi.fn<(text: string) => void>(),
+  },
 }))
 
 function DelayedMonaco({ value, defaultValue, onChange, onMount }: {
@@ -24,22 +42,50 @@ function DelayedMonaco({ value, defaultValue, onChange, onMount }: {
   onChange: (text: string) => void
   onMount: (editor: unknown, monaco: unknown) => void
 }) {
+  const onChangeRef = useRef(onChange)
+  useLayoutEffect(() => { onChangeRef.current = onChange }, [onChange])
   const [editor] = useState(() => {
+    const undoStack: string[] = []
+    const redoStack: string[] = []
+    let selections: Selection[] = []
     const replace = (text: string) => {
       delayedMonaco.text = text
-      onChange(text)
+      onChangeRef.current(text)
+    }
+    const edit = (text: string) => {
+      undoStack.push(delayedMonaco.text)
+      redoStack.length = 0
+      replace(text)
+    }
+    const step = (from: string[], to: string[]) => {
+      const text = from.pop()
+      if (text === undefined) return
+      to.push(delayedMonaco.text)
+      replace(text)
     }
     const model = {
       getFullModelRange: () => ({}),
-      pushEditOperations: (_selection: unknown, edits: { text: string }[]) => replace(edits[0].text),
+      pushEditOperations: (_selection: unknown, edits: { text: string }[]) => edit(edits[0].text),
       pushStackElement: () => {},
+      validatePosition: ({ lineNumber, column }: Position) => {
+        const lines = delayedMonaco.text.split('\n')
+        const line = Math.min(lineNumber, lines.length)
+        return { lineNumber: line, column: Math.min(column, lines[line - 1].length + 1) }
+      },
     }
     return {
-      replace,
+      edit,
+      undo: () => step(undoStack, redoStack),
+      redo: () => step(redoStack, undoStack),
       getValue: () => delayedMonaco.text,
-      setValue: replace,
+      setValue: delayedMonaco.setValue.mockImplementation((text) => {
+        undoStack.length = 0
+        redoStack.length = 0
+        replace(text)
+      }),
       getModel: () => model,
-      getSelections: () => null,
+      getSelections: () => selections,
+      setSelections: delayedMonaco.setSelections.mockImplementation((next) => { selections = next }),
       createContextKey: () => ({ set: () => {} }),
       addCommand: () => {},
       onDidDispose: () => {},
@@ -52,8 +98,17 @@ function DelayedMonaco({ value, defaultValue, onChange, onMount }: {
 
   useEffect(() => {
     delayedMonaco.text = initial.text
-    delayedMonaco.type.mockImplementation((text) => editor.replace(delayedMonaco.text + text))
-    initial.mount(editor, { KeyCode: { Escape: 9, Tab: 2 }, KeyMod: { Shift: 1024 } })
+    delayedMonaco.type.mockImplementation((text) => editor.edit(delayedMonaco.text + text))
+    delayedMonaco.backspace.mockImplementation(() => editor.edit(delayedMonaco.text.slice(0, -1)))
+    delayedMonaco.undo.mockImplementation(editor.undo)
+    delayedMonaco.redo.mockImplementation(editor.redo)
+    const mount = () => initial.mount(editor, { KeyCode: { Escape: 9, Tab: 2 }, KeyMod: { Shift: 1024 } })
+    if (!delayedMonaco.mountDelay) {
+      mount()
+      return
+    }
+    const timer = setTimeout(mount, delayedMonaco.mountDelay)
+    return () => clearTimeout(timer)
   }, [editor, initial])
 
   useEffect(() => {
@@ -100,7 +155,10 @@ beforeEach(() => {
   mediaState.phone = false
   throwOnMonaco.active = false
   delayedMonaco.active = false
+  delayedMonaco.mountDelay = 0
   delayedMonaco.type.mockReset()
+  delayedMonaco.setSelections.mockReset()
+  delayedMonaco.setValue.mockReset()
 })
 
 afterEach(() => {
@@ -187,39 +245,125 @@ describe('CodeEditor keyboard escape', () => {
   })
 })
 
-describe('CodeEditor resilience and fallbacks', () => {
-  it('keeps newer Monaco keystrokes when React commits an older echo, then applies external values silently', async () => {
-    vi.useFakeTimers()
-    delayedMonaco.active = true
-    const onChange = vi.fn()
-    const root = createRoot(document.createElement('div'))
-    const render = (value: string, readOnly = false) => act(() => {
-      root.render(<CodeEditor value={value} onChange={onChange} readOnly={readOnly} />)
-    })
-
-    try {
-      await render('starter')
-      await act(() => vi.advanceTimersByTime(10))
-      expect(delayedMonaco.text).toBe('starter')
-      delayedMonaco.type('a')
-      const firstEcho = onChange.mock.lastCall![0] as string
-      delayedMonaco.type('b')
-      await render(firstEcho)
-      await act(() => vi.advanceTimersByTime(10))
-      delayedMonaco.type('c')
-
-      expect(onChange.mock.lastCall).toEqual(['starterabc'])
-      await render('starterabc')
-      await render('restored draft')
-      expect(delayedMonaco.text).toBe('restored draft')
-      await render('starter', true)
-      expect(delayedMonaco.text).toBe('starter')
-      expect(onChange.mock.calls).toEqual([['startera'], ['starterab'], ['starterabc']])
-    } finally {
-      await act(() => root.unmount())
-    }
+describe('CodeEditor Monaco synchronization', () => {
+  let root: ReturnType<typeof createRoot>
+  const onChange = vi.fn<(text: string) => void>()
+  const render = (value: string, { readOnly = false, resetKey }: { readOnly?: boolean; resetKey?: number } = {}) => act(() => {
+    root.render(<CodeEditor value={value} onChange={onChange} readOnly={readOnly} resetKey={resetKey} />)
   })
 
+  beforeEach(() => {
+    vi.useFakeTimers()
+    delayedMonaco.active = true
+    onChange.mockClear()
+    root = createRoot(document.createElement('div'))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it('keeps newer Monaco keystrokes when React commits an older echo, then applies external values silently', async () => {
+    await render('starter')
+    await act(() => vi.advanceTimersByTime(10))
+    expect(delayedMonaco.text).toBe('starter')
+    delayedMonaco.type('a')
+    const firstEcho = onChange.mock.lastCall![0]
+    delayedMonaco.type('b')
+    await render(firstEcho)
+    await act(() => vi.advanceTimersByTime(10))
+    delayedMonaco.type('c')
+
+    expect(onChange.mock.lastCall).toEqual(['starterabc'])
+    await render('starterabc')
+    await render('restored draft')
+    expect(delayedMonaco.text).toBe('restored draft')
+    await render('starter', { readOnly: true })
+    expect(delayedMonaco.text).toBe('starter')
+    expect(delayedMonaco.setValue).toHaveBeenCalledWith('starter')
+    expect(onChange.mock.calls).toEqual([['startera'], ['starterab'], ['starterabc']])
+  })
+
+  it('keeps the full text when duplicate edits arrive as separate echoes', async () => {
+    await render('a')
+    delayedMonaco.type('b')
+    delayedMonaco.backspace()
+    delayedMonaco.type('b')
+    delayedMonaco.type('c')
+    for (const echo of ['ab', 'a', 'ab']) await render(echo)
+    expect(delayedMonaco.text).toBe('abc')
+    expect(onChange.mock.calls).toEqual([['ab'], ['a'], ['ab'], ['abc']])
+  })
+
+  it('preserves the remaining redo after rapid undo and redo with delayed echoes', async () => {
+    await render('a')
+    for (const letter of 'bcd') delayedMonaco.type(letter)
+    await render('abcd')
+    delayedMonaco.undo()
+    delayedMonaco.undo()
+    delayedMonaco.undo()
+    delayedMonaco.redo()
+    delayedMonaco.redo()
+    for (const echo of ['ab', 'a', 'ab']) await render(echo)
+    delayedMonaco.redo()
+    expect(delayedMonaco.text).toBe('abcd')
+    expect(onChange.mock.lastCall).toEqual(['abcd'])
+  })
+
+  it('applies an external value matching an echo skipped by a batched commit', async () => {
+    await render('a')
+    for (const letter of 'bcd') delayedMonaco.type(letter)
+    await render('abc')
+    expect(delayedMonaco.text).toBe('abcd')
+    await render('ab')
+    expect(delayedMonaco.text).toBe('ab')
+  })
+
+  it('forces a reset to the same prop value while Monaco has newer text', async () => {
+    await render('a')
+    delayedMonaco.type('b')
+    await render('a', { resetKey: 1 })
+    expect(delayedMonaco.text).toBe('a')
+    expect(onChange.mock.calls).toEqual([['ab']])
+  })
+
+  it('forces a reset matching a pending echo and clamps the selection', async () => {
+    await render('a\n')
+    delayedMonaco.backspace()
+    delayedMonaco.type('\nlong line')
+    delayedMonaco.setSelections([{
+      selectionStartLineNumber: 1, selectionStartColumn: 1,
+      positionLineNumber: 2, positionColumn: 10,
+    }])
+    await render('a', { resetKey: 1 })
+    expect(delayedMonaco.text).toBe('a')
+    expect(delayedMonaco.setSelections.mock.lastCall).toEqual([[{
+      selectionStartLineNumber: 1, selectionStartColumn: 1,
+      positionLineNumber: 1, positionColumn: 2,
+    }]])
+  })
+
+  it('keeps the latest text through overflow and handles external changes after catch-up', async () => {
+    await render('a')
+    for (let index = 0; index < 201; index++) delayedMonaco.type('b')
+    const latest = delayedMonaco.text
+    await render('ab')
+    expect(delayedMonaco.text).toBe(latest)
+    await render(latest)
+    await render('starter')
+    expect(delayedMonaco.text).toBe('starter')
+  })
+
+  it('applies a prop change before onMount without emitting onChange', async () => {
+    delayedMonaco.mountDelay = 20
+    await render('old')
+    await render('restored')
+    expect(delayedMonaco.text).toBe('old')
+    await act(() => vi.advanceTimersByTime(20))
+    expect(delayedMonaco.text).toBe('restored')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('CodeEditor resilience and fallbacks', () => {
   it('falls back to an accessible textarea when Monaco initialization rejects', async () => {
     loaderState.status = 'idle'
     loaderState.ensureMonacoLoaded.mockRejectedValueOnce(new Error('CDN blocked'))

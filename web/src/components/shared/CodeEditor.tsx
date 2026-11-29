@@ -10,6 +10,8 @@ import { useMediaQuery } from '../../lib/useMediaQuery'
 
 interface CodeEditorProps {
   value: string
+  /** Change alongside an authoritative value, including a reset to the same value. */
+  resetKey?: string | number
   onChange?: (value: string) => void
   language?: string
   readOnly?: boolean
@@ -83,9 +85,11 @@ class MonacoErrorBoundary extends Component<{ onError: () => void; children: Rea
 }
 
 type EditorMode = 'loading' | 'ready' | 'fallback'
+const MAX_PENDING_ECHOES = 200
 
 export function CodeEditor({
   value,
+  resetKey,
   onChange,
   language = 'ruby',
   readOnly = false,
@@ -101,8 +105,10 @@ export function CodeEditor({
   const tabMovesFocusRef = useRef<{ set: (value: boolean) => void } | null>(null)
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
   const latestPropRef = useRef(value)
+  const latestResetKeyRef = useRef(resetKey)
   const latestTextRef = useRef(value)
-  const pendingEchoesRef = useRef(new Set<string>())
+  const pendingEchoesRef = useRef<string[]>([])
+  const echoesOverflowedRef = useRef(false)
   const applyingExternalValueRef = useRef(false)
   const [tabMovesFocus, setTabMovesFocus] = useState(false)
   const coarsePointer = useMediaQuery('(pointer: coarse)')
@@ -126,33 +132,58 @@ export function CodeEditor({
   const showHelp = showKeyboardHelp && editable && !activePreferPlain
 
   useLayoutEffect(() => {
+    const propChanged = value !== latestPropRef.current
+    const reset = resetKey !== latestResetKeyRef.current
     latestPropRef.current = value
+    latestResetKeyRef.current = resetKey
     const editor = editorRef.current
     const model = editor?.getModel()
-    if (!editor || !model) return
+    if (!editor || !model || (!propChanged && !reset)) return
 
     const pendingEchoes = pendingEchoesRef.current
-    if (value === latestTextRef.current) {
-      pendingEchoes.clear()
-      return
+    const caughtUp = value === latestTextRef.current
+    if (!reset && !caughtUp) {
+      // After overflow, keep the live buffer until the parent catches up or
+      // explicitly resets. An intermediate echo may no longer be recorded.
+      if (echoesOverflowedRef.current) return
+      const echoIndex = pendingEchoes.indexOf(value)
+      if (echoIndex !== -1) {
+        pendingEchoes.splice(0, echoIndex + 1)
+        return
+      }
     }
-    // React can commit an earlier edit while Monaco already contains newer input.
-    if (pendingEchoes.delete(value)) return
-    pendingEchoes.clear()
+    pendingEchoes.length = 0
+    echoesOverflowedRef.current = false
+    if (!reset && caughtUp) return
+    if (editor.getValue() === value) return
 
-    const selections = editor.getSelections()
     applyingExternalValueRef.current = true
     try {
-      // Edit the model so resets also work in read-only mode and retain undo history.
-      model.pushStackElement()
-      model.pushEditOperations(selections, [{ range: model.getFullModelRange(), text: value }], () => selections)
-      model.pushStackElement()
-      if (selections) editor.setSelections(selections)
+      if (readOnly) {
+        editor.setValue(value)
+      } else {
+        const selections = editor.getSelections()
+        model.pushStackElement()
+        model.pushEditOperations(selections, [{ range: model.getFullModelRange(), text: value }], () => null)
+        model.pushStackElement()
+        if (selections?.length) {
+          editor.setSelections(selections.map((selection) => {
+            const anchor = model.validatePosition({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn })
+            const cursor = model.validatePosition({ lineNumber: selection.positionLineNumber, column: selection.positionColumn })
+            return {
+              selectionStartLineNumber: anchor.lineNumber,
+              selectionStartColumn: anchor.column,
+              positionLineNumber: cursor.lineNumber,
+              positionColumn: cursor.column,
+            }
+          }))
+        }
+      }
       latestTextRef.current = editor.getValue()
     } finally {
       applyingExternalValueRef.current = false
     }
-  }, [value])
+  }, [value, resetKey, readOnly])
 
   useEffect(() => {
     tabMovesFocusRef.current?.set(tabMovesFocus)
@@ -202,12 +233,21 @@ export function CodeEditor({
   const handleMount: OnMount = (editor, monaco) => {
     // The wrapper creates its model before calling onMount. Catch any prop
     // change that landed in between.
-    if (editor.getValue() !== latestPropRef.current) editor.setValue(latestPropRef.current)
-    latestTextRef.current = editor.getValue()
+    pendingEchoesRef.current.length = 0
+    echoesOverflowedRef.current = false
+    applyingExternalValueRef.current = true
+    try {
+      if (editor.getValue() !== latestPropRef.current) editor.setValue(latestPropRef.current)
+      latestTextRef.current = editor.getValue()
+    } finally {
+      applyingExternalValueRef.current = false
+    }
     editorRef.current = editor
     editor.onDidDispose(() => {
       editorRef.current = null
-      pendingEchoesRef.current.clear()
+      tabMovesFocusRef.current = null
+      pendingEchoesRef.current.length = 0
+      echoesOverflowedRef.current = false
     })
     const tabKey = editor.createContextKey<boolean>('csgTabMovesFocus', false)
     tabMovesFocusRef.current = tabKey
@@ -299,7 +339,12 @@ export function CodeEditor({
                 const text = v ?? ''
                 latestTextRef.current = text
                 if (onChange) {
-                  pendingEchoesRef.current.add(text)
+                  const pendingEchoes = pendingEchoesRef.current
+                  if (pendingEchoes.length === MAX_PENDING_ECHOES) {
+                    pendingEchoes.length = 0
+                    echoesOverflowedRef.current = true
+                  }
+                  if (!echoesOverflowedRef.current) pendingEchoes.push(text)
                   onChange(text)
                 }
               }}
