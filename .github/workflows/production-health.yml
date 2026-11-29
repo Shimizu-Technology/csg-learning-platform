@@ -10,11 +10,12 @@ permissions:
 
 concurrency:
   group: production-health
-  cancel-in-progress: true
+  # A cancelled run sends no failure email, so let runs finish.
+  cancel-in-progress: false
 
 jobs:
   check:
-    name: API health and readiness
+    name: Web, API, and scheduler health
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -33,8 +34,11 @@ jobs:
         run: node --test scripts/production-health-check.test.mjs
 
       - name: Check production
+        if: ${{ !cancelled() }}
         env:
-          HEALTH_URL: https://csg-learn-api.onrender.com/health
-          READINESS_URL: https://csg-learn-api.onrender.com/api/v1/ready
+          HEALTH_CHECK_TARGETS: >-
+            [
+            {"name":"CSG Learn","webUrl":"https://learn.codeschoolofguam.com/","healthUrl":"https://learn-api.codeschoolofguam.com/health","readinessUrl":"https://learn-api.codeschoolofguam.com/api/v1/ready"}
+            ]
           EXPECTED_QUEUE_STATUS: not_required
         run: node scripts/production-health-check.mjs

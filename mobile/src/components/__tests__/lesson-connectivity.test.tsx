@@ -126,15 +126,36 @@ it('stays on the lesson it asked for when nothing moved', async () => {
 });
 
 
-it.each([false, true])('shows the Guam deadline only when the learner payload opts in (%s)', async (visible) => {
-  mockLesson.mockResolvedValue({ lesson: { ...savedLesson, show_personal_deadline: visible,
+it('shows the Guam official deadline without show_personal_deadline, labels extensions, and hides open windows', async () => {
+  mockLesson.mockResolvedValue({ lesson: { ...savedLesson,
     submission_window: { submissions_close_at: '2030-01-15T00:00:00Z', submissions_closed: false } } });
-  const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
-  await waitFor(() => expect(screen.getByText('Connectivity lesson')).toBeTruthy());
-  if (visible) {
-    expect(screen.getByText('Submission deadline: Jan 15, 2030, 10:00 AM ChST')).toBeTruthy();
-    expect(screen.queryByText(/10:00:00/)).toBeNull();
-  } else expect(screen.queryByText(/Submission deadline:/)).toBeNull();
+  const official = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  await waitFor(() => expect(official.getByText('Submission deadline: Jan 15, 2030, 10:00 AM ChST')).toBeTruthy());
+  expect(official.queryByText(/10:00:00/)).toBeNull();
+  expect(official.queryByText(/personal extension/)).toBeNull();
+  official.unmount();
+
+  client.clear();
+  mockLesson.mockResolvedValue({ lesson: { ...savedLesson,
+    submission_window: { submissions_close_at: '2030-01-15T00:00:00Z', submissions_closed: false, extended: true } } });
+  const extended = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  await waitFor(() => expect(extended.getByText('Submission deadline: Jan 15, 2030, 10:00 AM ChST (personal extension)')).toBeTruthy());
+  extended.unmount();
+
+  client.clear();
+  mockLesson.mockResolvedValue({ lesson: { ...savedLesson,
+    submission_window: { submissions_close_at: null, submissions_closed: false } } });
+  const open = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  await waitFor(() => expect(open.getByText('Connectivity lesson')).toBeTruthy());
+  expect(open.queryByText(/Submission deadline:/)).toBeNull();
+  open.unmount();
+
+  client.clear();
+  mockLesson.mockResolvedValue({ lesson: { ...savedLesson,
+    submission_window: { week_number: 1, submissions_close_at: '2026-01-15T00:00:00Z', submissions_closed: true } } });
+  const closed = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  await waitFor(() => expect(closed.getByText('Week 1 submissions are closed · review remains available')).toBeTruthy());
+  expect(closed.queryByText(/Submission deadline:/)).toBeNull();
 });
 
 const readingLesson = {

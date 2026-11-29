@@ -6776,6 +6776,35 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
+      "get": {
+        "summary": "Download a cohort's grades and progress as CSV",
+        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "UTF-8 CSV with headers and a byte order mark",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "text/csv"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/files/export_zip": {
       "get": {
         "summary": "Download a folder as a ZIP",
@@ -9428,7 +9457,7 @@
           },
           "show_personal_deadline": {
             "type": "boolean",
-            "description": "Included only for personal-pace cohorts or learners with an active extension; permits the personal deadline UI without changing Off-cohort lesson views."
+            "description": "Included when the lesson has a finite submission deadline (true while open, false once closed). Retained for backward compatibility with older mobile builds; clients should read submission_window directly."
           },
           "attached_recordings": {
             "type": "array",
@@ -9631,6 +9660,10 @@
               "scheduled",
               "closed"
             ]
+          },
+          "extended": {
+            "type": "boolean",
+            "description": "True when an active personal extension overrides the cohort or plan deadline."
           },
           "starts_on": {
             "type": [
@@ -22960,6 +22993,10 @@
                 },
                 "description": "Feature-switch map; feature names can evolve."
               },
+              "grade_progress_csv_available": {
+                "type": "boolean",
+                "description": "Whether this viewer can download the cohort's grades and progress."
+              },
               "name": {
                 "type": "string"
               },
@@ -28080,6 +28117,9 @@
               }
             ],
             "description": "Included only when the cohort has learner-chosen pace on: the lesson's milestone date."
+          },
+          "submission_window": {
+            "$ref": "#/components/schemas/SubmissionWindowStatus"
           }
         },
         "required": [

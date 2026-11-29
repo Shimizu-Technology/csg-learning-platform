@@ -12,7 +12,12 @@
 |--------|------|------|-------------|
 | `GET` | `/up` | None | Rails health check (200 if app is running) |
 | `GET` | `/health` | None | Database-free process health check used by Render: `{"status":"ok"}` |
-| `GET` | `/api/v1/ready` | None | Manual PostgreSQL and background-worker readiness diagnostic |
+| `GET` | `/api/v1/ready` | None | PostgreSQL and background-worker readiness with scheduler freshness |
+
+On HTTP 200, `scheduler` contains `status` (`ok` or `stale`) and
+`age_seconds` (a nonnegative integer or `null` when a successful checkpoint
+age is unavailable). A stale scheduler leaves the HTTP status and
+`checks.database` and `checks.queue` unchanged.
 
 ---
 
@@ -1048,8 +1053,15 @@ An optional `user_id` filters the projection to one learner and must identify an
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/cohorts/:id/modules/:module_id/submissions` | Staff | All submissions for a module in a cohort (the module grading grid); each exercise and submission carries its `lesson_id`; `github_auto_sync` says whether the hourly GitHub App reconciliation also syncs this cohort. A module id from before the cohort's copy opens the copy's grid |
+| `GET` | `/api/v1/cohorts/:cohort_id/grade_progress.csv` | Admin or assigned instructor | Stream the cohort's grade and progress CSV. Both the school switch and the cohort's own `grade_progress_csv` setting must be On. Cohort detail and update report `grade_progress_csv_available` for the web Learning tab. |
 | `POST` | `/api/v1/cohorts/:id/modules/:module_id/sync_github` | Staff | Sync all students' GitHub repos. Returns `synced`, `students_processed`, `errors` and `failed_students` (`user_id`, `full_name`, `errors`) naming each student the sync could not finish |
 | `POST` | `/api/v1/cohorts/:id/modules/:module_id/sync_github/:user_id` | Staff | Sync one student's GitHub repo |
+
+The CSV has one row per non-archived learner per assigned completion step in published lessons, including manual work and other steps counted toward progress. Learners with no items have one row with blank item fields. Rows sort by learner name and then by module, lesson, and item position. Use `Enrollment ID` and `Item ID` as the item row key. Lesson and course totals repeat across item rows. Take one value per lesson or enrollment when aggregating. Filter by `Counts toward course progress` for courses with personal plans. `Lessons done` counts lessons with all steps handed in, including work waiting for review.
+
+Statuses distinguish open, overdue, and upcoming work, with manual completion states and the latest attempt's review status. Grades, feedback, and grading dates come from the saved learner-visible grade. `Behind` and `Weeks behind` come from the learner's pace and are blank when no pace applies.
+
+The UTF-8 attachment reports spreadsheet-readable local dates in the configured school learning time zone. UTC columns use ISO 8601 to distinguish repeated local times at daylight-saving transitions. Text cells with formula prefixes receive a leading apostrophe. A complete file ends with `Total rows: N`, where N counts learner rows and excludes the header and trailer. Each authorized export request records a `grade_progress_exported` activity event.
 
 ---
 

@@ -1,4 +1,5 @@
 import { StyleSheet } from 'react-native';
+import { configureSchoolTime } from '@/lib/school-time';
 import { CohortSwitcher } from '../cohort-switcher';
 import { PausedLearningCard } from '../paused-learning-card';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -104,4 +105,70 @@ test('the My cohort button can grow to fit its label', () => {
   const style = StyleSheet.flatten(button.props.style);
   expect(style).toMatchObject({ minWidth: 48, paddingHorizontal: 10 });
   expect(style.width).toBeUndefined();
+});
+
+test.each([
+  ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+])('Today shows official and extended submission deadlines in %s across DST', (time_zone, time_zone_label, submissions_close_at, extended, expected) => {
+  configureSchoolTime({ time_zone, time_zone_label });
+  try {
+    const dashboard = {
+      cohort: { id: 3 },
+      student_today: {
+        mode: 'program',
+        next_lesson: {
+          id: 42,
+          title: 'Variables',
+          module_name: 'Foundations',
+          week: 1,
+          status: 'open',
+          submission_window: { week_number: 1, submissions_close_at, submissions_closed: false, status: 'scheduled', ...(extended ? { extended: true } : {}) },
+        },
+        needs_you: { items: [], count: 0 },
+        waiting: { items: [], count: 0 },
+      },
+    } as unknown as StudentDashboard;
+    const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
+    expect(screen.getByText(expected)).toBeTruthy();
+  } finally {
+    configureSchoolTime();
+  }
+});
+
+test('Today hides submission deadline when self-paced lesson has no window or window is closed', () => {
+  const selfPaced = {
+    cohort: { id: 3 },
+    student_today: {
+      mode: 'self_paced',
+      next_lesson: { id: 42, title: 'Variables', module_name: 'Foundations', week: null, status: 'open' },
+      needs_you: { items: [], count: 0 },
+      waiting: { items: [], count: 0 },
+    },
+  } as unknown as StudentDashboard;
+  const openScreen = withQuery(<StudentTodayV2 dashboard={selfPaced} githubApp={false} refresh={jest.fn()} />);
+  expect(openScreen.queryByText(/Submission deadline:/)).toBeNull();
+  openScreen.unmount();
+
+  const closed = {
+    cohort: { id: 3 },
+    student_today: {
+      mode: 'program',
+      next_lesson: {
+        id: 42,
+        title: 'Intro reading',
+        module_name: 'Foundations',
+        week: 1,
+        status: 'open',
+        submission_window: { week_number: 1, submissions_close_at: '2026-11-15T13:59:00Z', submissions_closed: true, status: 'closed' },
+      },
+      needs_you: { items: [], count: 0 },
+      waiting: { items: [], count: 0 },
+    },
+  } as unknown as StudentDashboard;
+  const closedScreen = withQuery(<StudentTodayV2 dashboard={closed} githubApp={false} refresh={jest.fn()} />);
+  expect(closedScreen.queryByText(/Submission deadline:/)).toBeNull();
 });

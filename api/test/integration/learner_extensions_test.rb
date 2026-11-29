@@ -452,9 +452,10 @@ class LearnerExtensionsTest < ActionDispatch::IntegrationTest
     assert_equal "Travel", extension.reason
   end
 
-  test "deleted lesson grants do not enable deadline UI or affect another lesson's window and remain removable" do
+  test "deleted lesson grants do not mark another lesson extended or affect open weeks and remain removable" do
     other = @mod.lessons.create!(title: "Unrelated work", position: 1, release_day: 0)
     block = other.content_blocks.create!(block_type: :exercise, position: 0, title: "Answer", submission_type: :text_submission)
+    open_week_lesson = @mod.lessons.create!(title: "Open week work", position: 2, release_day: 7)
     grant
     extension = @enrollment.learner_extensions.first
     assert extension.effective?
@@ -465,7 +466,11 @@ class LearnerExtensionsTest < ActionDispatch::IntegrationTest
     assert_equal @cohort.cohort_module_submission_windows.first.submissions_close_at, context.close_at(other)
     get "/api/v1/lessons/#{other.id}", params: { cohort_id: @cohort.id }, headers: headers(@student)
     assert_response :success
+    assert_not response.parsed_body.dig("lesson", "submission_window", "extended")
+    get "/api/v1/lessons/#{open_week_lesson.id}", params: { cohort_id: @cohort.id }, headers: headers(@student)
+    assert_response :success
     assert_not response.parsed_body.fetch("lesson").key?("show_personal_deadline")
+    assert_nil response.parsed_body.dig("lesson", "submission_window", "submissions_close_at")
     post "/api/v1/submissions", params: { content_block_id: block.id, cohort_id: @cohort.id, text: "Answer" }, headers: headers(@student), as: :json
     assert_response :forbidden
     Submission.create!(enrollment: @enrollment, user: @student, content_block: block, text: "Earlier work", submission_type: :text_submission)

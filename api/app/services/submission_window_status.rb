@@ -1,12 +1,15 @@
 class SubmissionWindowStatus
   def self.for_lesson(cohort:, lesson:, enrollment: nil, context: nil, at: Time.current)
     week_number = week_number_for_release_day(lesson.release_day)
-    close_at = if enrollment
-      (context || SubmissionWindowContext.new(enrollment)).close_at(lesson)
+    if enrollment
+      resolved = (context || SubmissionWindowContext.new(enrollment)).resolution(lesson)
+      close_at = resolved[:close_at]
+      extended = resolved[:extended]
     else
-      cohort.submission_window_for(module_id: lesson.module_id, week_number: week_number)&.submissions_close_at
+      close_at = cohort.submission_window_for(module_id: lesson.module_id, week_number: week_number)&.submissions_close_at
+      extended = false
     end
-    build_status(week_number: week_number, close_at: close_at, at: at)
+    build_status(week_number: week_number, close_at: close_at, extended: extended, at: at)
   end
 
   def self.for_week(cohort:, curriculum_module:, week_number:, module_start_date: nil, at: Time.current)
@@ -30,7 +33,7 @@ class SubmissionWindowStatus
     (release_day.to_i / 7) + 1
   end
 
-  def self.build_status(week_number:, window: nil, close_at: window&.submissions_close_at, at: Time.current)
+  def self.build_status(week_number:, window: nil, close_at: window&.submissions_close_at, extended: false, at: Time.current)
     closed = close_at.present? && close_at <= at
     status = if close_at.blank?
       "open"
@@ -40,12 +43,14 @@ class SubmissionWindowStatus
       "scheduled"
     end
 
-    {
+    result = {
       week_number: week_number,
       submissions_close_at: close_at,
       submissions_closed: closed,
       status: status
     }
+    result[:extended] = true if extended
+    result
   end
   private_class_method :build_status
 
