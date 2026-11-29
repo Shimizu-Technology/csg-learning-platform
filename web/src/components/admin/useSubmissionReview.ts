@@ -41,19 +41,29 @@ const DRAFT_WRITE_DELAY_MS = 300
  */
 export type StoredReviewDraft =
   | { kind: 'restored'; savedAt: number }
-  | { kind: 'set_aside'; reason: 'changed' | 'previous_attempt' | 'new_attempt'; draft: GradingDraft }
+  /**
+   * `superseded`: the instructor has since edited this same submission, so the stored copy now holds
+   * the new review; the set-aside text stays on screen (in memory) to copy for the rest of this view.
+   */
+  | { kind: 'set_aside'; reason: 'changed' | 'previous_attempt' | 'new_attempt'; draft: GradingDraft; superseded?: boolean }
 
 /** The review a stored draft puts back on this submission: ratings for its current criteria, a grade its scale offers. */
 function draftReview(stored: GradingDraft, submission: Submission) {
   const criteria: CriteriaDraft = Object.fromEntries(
     Object.entries(criteriaFor(submission)).map(([id, value]) => [id, stored.criteria[Number(id)] || value]),
   )
+  // A grade the rubric picked follows the restored ratings on this submission's scale; one chosen
+  // by hand stays only while the scale still offers it.
+  if (stored.gradeSource === 'rubric') {
+    const suggested = gradeFromRubric(submission.grading_scale, (submission.rubric?.criteria || []).map((criterion) => criteria[criterion.id]?.rating))
+    return { feedback: stored.feedback, criteria, selectedGrade: suggested, gradeSource: suggested ? 'rubric' as const : null, overrideReason: stored.overrideReason }
+  }
   const keepsGrade = stored.selectedGrade !== null && gradeChoicesFor(submission.grading_scale).includes(stored.selectedGrade)
   return {
     feedback: stored.feedback,
     criteria,
     selectedGrade: keepsGrade ? stored.selectedGrade : null,
-    gradeSource: keepsGrade ? stored.gradeSource || 'manual' : null,
+    gradeSource: keepsGrade ? 'manual' as const : null,
     overrideReason: stored.overrideReason,
   }
 }
@@ -97,10 +107,9 @@ export function useSubmissionReview(
 ) {
   const confirm = useConfirm()
   const toast = useToast()
-  // Drafts are kept per signed-in staff member; read through a ref so signing in never reloads a review.
+  // Drafts are kept per signed-in staff member. Another account in place reloads the review (the
+  // protected shell also remounts by viewer), so one person's draft never lands under another's key.
   const staffId = useAuthContext().user?.id ?? null
-  const staff = useRef(staffId)
-  staff.current = staffId
   const generation = useRef(0)
   // Independent generation for silent background refreshes so they never invalidate an active grade save.
   const quietGeneration = useRef(0)
@@ -174,7 +183,7 @@ export function useSubmissionReview(
           setSelectedGradeState(null)
           setGradeSource(null)
           setOverrideReason(next.grade_suggestion?.override_reason || '')
-          const stored = storedDraftOnLoad(staff.current, next)
+          const stored = storedDraftOnLoad(staffId, next)
           if (stored.review) applyReview(stored.review)
           setStoredDraft(stored.notice)
         } else {
@@ -202,7 +211,7 @@ export function useSubmissionReview(
         if (!quiet && request === generation.current) setLoading(false)
       }
     },
-    [submissionId, applyReview],
+    [submissionId, applyReview, staffId],
   )
 
   useEffect(() => {
@@ -233,11 +242,9 @@ export function useSubmissionReview(
     // Discarded: the copy in this browser goes too, so a reload doesn't bring it back.
     onDiscard: () => forgetStoredDraft(),
   })
-  const confirmLeave = async () => {
-    const leave = !saving.current && (await guard.confirmLeave())
-    if (leave) forgetStoredDraft()
-    return leave
-  }
+  // A confirmed leave only holds the answer; the stored draft goes in onDiscard, once a leave from a
+  // dirty review actually happens. A clean review (say, one showing a set-aside draft) keeps it.
+  const confirmLeave = async () => !saving.current && (await guard.confirmLeave())
 
   // While the review differs from what is saved, keep a copy in this browser (reload, closed tab,
   // crash). Only the latest attempt is kept: an earlier one can't be graded.
@@ -250,16 +257,31 @@ export function useSubmissionReview(
   /** Drops the stored copy of this review (saved or discarded) and any write still waiting. */
   function forgetStoredDraft() {
     cancelPendingWrite()
-    const userId = staff.current
-    if (userId && submission) clearGradingDraft(userId, submission.id)
+    if (staffId && submission) clearGradingDraft(staffId, submission.id)
   }
-  // A draft set aside on this very submission stays stored until the instructor deals with it.
-  const keepsSetAside = storedDraft?.kind === 'set_aside' && storedDraft.draft.submissionId === submission?.id
+  /** Writes a draft still waiting for typing to settle, before the review stops keeping one. */
+  const flushPendingWrite = useCallback(() => {
+    const pending = pendingWrite.current
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    pending.run()
+  }, [])
+  // A draft set aside on this very submission stays stored until the instructor deals with it, or
+  // until they start a new review here: the first edit supersedes it (the stored copy becomes the
+  // new review), and the set-aside text stays on screen to copy.
+  const setAsideHere = storedDraft?.kind === 'set_aside' && storedDraft.draft.submissionId === submission?.id
+  const keepsSetAside = setAsideHere && !(storedDraft.kind === 'set_aside' && storedDraft.superseded)
   useEffect(() => {
-    const userId = staff.current
-    if (!userId || !submission || loading || submission.id !== submissionId || isPreviousAttempt(submission)) return
+    if (dirty && keepsSetAside) setStoredDraft((current) => (current?.kind === 'set_aside' ? { ...current, superseded: true } : current))
+  }, [dirty, keepsSetAside])
+  // A restored draft that is back to what is saved is no longer a restored draft.
+  useEffect(() => {
+    if (!dirty && !loading) setStoredDraft((current) => (current?.kind === 'restored' ? null : current))
+  }, [dirty, loading])
+  useEffect(() => {
+    if (!staffId || !submission || loading || submission.id !== submissionId || isPreviousAttempt(submission)) return
     if (!dirty) {
-      if (!keepsSetAside) clearGradingDraft(userId, submission.id)
+      if (!keepsSetAside) clearGradingDraft(staffId, submission.id)
       return
     }
     const draftToKeep = {
@@ -277,17 +299,16 @@ export function useSubmissionReview(
     const scheduledIn = gradingDraftGeneration()
     const run = () => {
       pendingWrite.current = null
-      writeGradingDraft(userId, draftToKeep, scheduledIn)
+      writeGradingDraft(staffId, draftToKeep, scheduledIn)
     }
     pendingWrite.current = { timer: window.setTimeout(run, DRAFT_WRITE_DELAY_MS), run }
     return cancelPendingWrite
-  }, [submission, submissionId, loading, dirty, keepsSetAside, feedback, criteria, selectedGrade, gradeSource, overrideReason, persistTick, cancelPendingWrite])
+  }, [staffId, submission, submissionId, loading, dirty, keepsSetAside, feedback, criteria, selectedGrade, gradeSource, overrideReason, persistTick, cancelPendingWrite])
   // Closing or reloading the tab writes a draft still waiting for typing to settle.
   useEffect(() => {
-    const flush = () => pendingWrite.current?.run()
-    window.addEventListener('pagehide', flush)
-    return () => window.removeEventListener('pagehide', flush)
-  }, [])
+    window.addEventListener('pagehide', flushPendingWrite)
+    return () => window.removeEventListener('pagehide', flushPendingWrite)
+  }, [flushPendingWrite])
 
   /** Puts the review back to what is saved, after the usual discard question, and forgets the stored draft. */
   async function discardRestoredDraft() {
@@ -300,11 +321,16 @@ export function useSubmissionReview(
     setOverrideReason(submission.grade_suggestion?.override_reason || '')
     setStoredDraft(null)
   }
-  /** Deletes a set-aside draft from this browser. */
+  /**
+   * Deletes a set-aside draft from this browser. Once a new review here has superseded it, the
+   * stored copy is that new review, so only the notice goes.
+   */
   async function discardSetAsideDraft() {
-    const userId = staff.current
-    if (storedDraft?.kind !== 'set_aside' || !userId || !(await confirm(DISCARD_SET_ASIDE_DRAFT_CONFIRMATION))) return
-    clearGradingDraft(userId, storedDraft.draft.submissionId)
+    if (storedDraft?.kind !== 'set_aside' || !staffId) return
+    if (!storedDraft.superseded) {
+      if (!(await confirm(DISCARD_SET_ASIDE_DRAFT_CONFIRMATION))) return
+      clearGradingDraft(staffId, storedDraft.draft.submissionId)
+    }
     setStoredDraft(null)
   }
   /**
@@ -312,7 +338,8 @@ export function useSubmissionReview(
    * "Reload saved version — keep draft" after a conflict, the instructor has seen the newer work.
    */
   function restoreSetAsideDraft() {
-    if (!submission || storedDraft?.kind !== 'set_aside' || storedDraft.reason !== 'changed' || dirty || saving.current) return
+    if (!submission || storedDraft?.kind !== 'set_aside' || storedDraft.reason !== 'changed' || dirty || saving.current ||
+      conflict || isPreviousAttempt(submission)) return
     applyReview(draftReview(storedDraft.draft, submission))
     setStoredDraft({ kind: 'restored', savedAt: storedDraft.draft.savedAt })
   }
@@ -389,9 +416,11 @@ export function useSubmissionReview(
       if (request !== generation.current) return 'not_saved'
       if (!result.data || result.error) {
         setError(result.error || 'Could not save this grade.')
-        if (result.latestSubmissionId && result.latestSubmissionId !== submission.id)
+        if (result.latestSubmissionId && result.latestSubmissionId !== submission.id) {
+          // This attempt is no longer gradable and stops keeping a draft: write the latest typing first.
+          flushPendingWrite()
           setSubmission({ ...submission, latest_submission_id: result.latestSubmissionId })
-        else if (result.status === 409) setConflict(true)
+        } else if (result.status === 409) setConflict(true)
         return 'not_saved'
       }
       saves.current += 1

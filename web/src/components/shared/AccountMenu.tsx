@@ -5,6 +5,7 @@ import { Check, ChevronUp, LogOut, Settings, UserRound } from 'lucide-react'
 import { Avatar } from '../ui/Avatar'
 import { useTheme } from '../../lib/theme'
 import { THEME_OPTIONS } from './ThemeChoice'
+import { signOutViewer } from '../../lib/signOutViewer'
 
 interface AccountMenuProps {
   name: string
@@ -127,7 +128,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             ))}
           </div>
           <div className="my-1 border-t border-line" role="separator" />
-          <button role="menuitem" type="button" onClick={() => { close(); void signOut({ redirectUrl: '/sign-in' }) }} className={itemClass}>
+          <button role="menuitem" type="button" onClick={() => { close(); void signOutViewer(signOut) }} className={itemClass}>
             <LogOut className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign out
           </button>

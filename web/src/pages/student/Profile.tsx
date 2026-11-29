@@ -27,6 +27,7 @@ import { handleProblem, normalizeHandle } from '../../lib/handles'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useStudentExperience } from '../../lib/studentExperience'
 import { humanize } from '../../lib/glossary'
+import { signOutViewer } from '../../lib/signOutViewer'
 
 
 const ENROLLMENT_TONES: Record<string, BadgeTone> = { active: 'success', completed: 'info' }
@@ -279,7 +280,7 @@ export function Profile() {
               <UserCog className="h-4 w-4" aria-hidden="true" />
               Manage account
             </Button>
-            <Button variant="quiet" onClick={() => void signOut({ redirectUrl: '/sign-in' })}>
+            <Button variant="quiet" onClick={() => void signOutViewer(signOut)}>
               <LogOut className="h-4 w-4" aria-hidden="true" />
               Sign out
             </Button>

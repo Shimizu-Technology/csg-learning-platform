@@ -243,4 +243,97 @@ describe('grading drafts across a reload (GRD-01)', () => {
     await click('Save grade')
     expect(api.gradeSubmission).toHaveBeenCalledWith(42, expect.objectContaining({ grade: 'A', feedback: 'Nice loop. Try an empty list next.' }))
   })
+
+  it('keeps the draft when a save fails for another reason', async () => {
+    vi.mocked(api.gradeSubmission).mockResolvedValueOnce({ data: null, error: 'Server unavailable', status: 503 } as never)
+    await render()
+    await draftAReview()
+    await click('Save grade')
+    expect(container.textContent).toContain('Server unavailable')
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    expect(readGradingDraft(7, 42)).toMatchObject({ feedback: 'Nice loop. Try an empty list next.', selectedGrade: 'A' })
+  })
+
+  it('never writes the draft back after a save that lands before typing settles', async () => {
+    await render()
+    await click('Meets')
+    await type(overall(), 'Quick and done')
+    await click('A')
+    await click('Save grade')
+    expect(api.gradeSubmission).toHaveBeenCalledOnce()
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)))
+    expect(readGradingDraft(7, 42)).toBeNull()
+  })
+
+  it('writes the latest typing before an answer that this attempt was superseded', async () => {
+    vi.mocked(api.gradeSubmission).mockResolvedValueOnce({ data: null, error: 'This is a previous attempt.', status: 409, latestSubmissionId: 43 } as never)
+    await render()
+    await draftAReview()
+    await click('Save grade')
+    expect(readGradingDraft(7, 42)).toMatchObject({ feedback: 'Nice loop. Try an empty list next.', selectedGrade: 'A' })
+  })
+
+  it('keeps a set-aside draft when a clean review is left', async () => {
+    writeGradingDraft(7, { submissionId: 42, baseUpdatedAt: '2026-10-21T00:00:00.000000Z', attemptKey: 'e1:8', attemptNumber: 1, feedback: 'Older review', criteria: {}, selectedGrade: 'B', gradeSource: 'manual', overrideReason: '' })
+    await render()
+    expect(container.querySelector('[data-grading-draft="set-aside"]')?.getAttribute('data-reason')).toBe('changed')
+    // The record's Back link asks the review first (confirmLeave), then leaves.
+    const back = [...container.querySelectorAll('a')].find((link) => link.textContent?.trim().startsWith('Back to'))!
+    expect(back).toBeTruthy()
+    await act(async () => { back.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })) })
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain('Another page')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(readGradingDraft(7, 42)?.feedback).toBe('Older review')
+  })
+
+  it('lets the first edit on the new version supersede a set-aside draft, and undoing it leaves nothing to resurrect', async () => {
+    writeGradingDraft(7, { submissionId: 42, baseUpdatedAt: '2026-10-21T00:00:00.000000Z', attemptKey: 'e1:8', attemptNumber: 1, feedback: 'Older review', criteria: {}, selectedGrade: 'B', gradeSource: 'manual', overrideReason: '' })
+    await render()
+    await type(overall(), 'New thought')
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    expect(readGradingDraft(7, 42)).toMatchObject({ feedback: 'New thought', baseUpdatedAt: first.updated_at })
+    const notice = container.querySelector('[data-grading-draft="set-aside"]')!
+    expect(notice.textContent).toContain('Your new edits now replace it in this browser')
+    expect(notice.textContent).toContain('Older review')
+    // Hiding the notice never deletes the new review.
+    await click('Hide')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(readGradingDraft(7, 42)?.feedback).toBe('New thought')
+    await type(overall(), '')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(readGradingDraft(7, 42)).toBeNull()
+    await reload()
+    expect(overall().value).toBe('')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+  })
+
+  it('keeps a superseded set-aside draft on screen to copy, while undoing the edit clears storage', async () => {
+    writeGradingDraft(7, { submissionId: 42, baseUpdatedAt: '2026-10-21T00:00:00.000000Z', attemptKey: 'e1:8', attemptNumber: 1, feedback: 'Older review', criteria: {}, selectedGrade: 'B', gradeSource: 'manual', overrideReason: '' })
+    await render()
+    await type(overall(), 'x')
+    await type(overall(), '')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(readGradingDraft(7, 42)).toBeNull()
+    expect(container.querySelector('[data-grading-draft="set-aside"]')?.textContent).toContain('Older review')
+  })
+
+  it('lets a rubric-picked grade follow the restored ratings', async () => {
+    writeGradingDraft(7, { submissionId: 42, baseUpdatedAt: first.updated_at, attemptKey: 'e1:8', attemptNumber: 1, feedback: '', criteria: { 10: { rating: 'exceeds', feedback: '' } }, selectedGrade: 'C', gradeSource: 'rubric', overrideReason: '' })
+    await render()
+    expect(pressed('Exceeds')).toBe('true')
+    expect(pressed('C')).toBe('false')
+    expect(pressed('A')).toBe('true')
+  })
+
+  it('drops the restored notice once the review is back to what is saved', async () => {
+    writeGradingDraft(7, { submissionId: 42, baseUpdatedAt: first.updated_at, attemptKey: 'e1:8', attemptNumber: 1, feedback: 'Typed', criteria: {}, selectedGrade: null, gradeSource: null, overrideReason: '' })
+    await render()
+    expect(container.querySelector('[data-grading-draft="restored"]')).not.toBeNull()
+    await type(overall(), '')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+    await type(overall(), 'Typed again')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+  })
 })

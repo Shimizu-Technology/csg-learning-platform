@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
@@ -78,4 +78,28 @@ it('shows No access at the original URL for the wrong role, with Today and Back 
     expect(container.querySelector('button')?.textContent).toBe('Back')
     expect(router.state.location.pathname).toBe('/admin/team')
   } finally { act(() => root.unmount()); container.remove(); auth.isSignedIn = false }
+})
+it('remounts the signed-in pages when another account takes over in place', async () => {
+  const prevUser = auth.user
+  auth.isSignedIn = true
+  auth.user = { ...prevUser!, role: 'instructor', is_staff: true, id: 41 } as never
+  const mounts: number[] = []
+  function Editor() {
+    const [id] = useState(() => {
+      mounts.push(mounts.length + 1)
+      return mounts.length
+    })
+    return <p>Editor {id}</p>
+  }
+  const container = document.createElement('div'); const root = createRoot(container)
+  const router = createMemoryRouter([{ element: <ProtectedRoute />, children: [{ path: '/admin/grading', element: <Editor /> }] }], { initialEntries: ['/admin/grading'] })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    await act(async () => { await router.navigate('/admin/grading?same=1') })
+    expect(mounts).toEqual([1])
+    auth.user = { ...prevUser!, role: 'instructor', is_staff: true, id: 42 } as never
+    await act(async () => { await router.navigate('/admin/grading?same=2') })
+    expect(mounts).toEqual([1, 2])
+    expect(container.textContent).toContain('Editor 2')
+  } finally { act(() => root.unmount()); container.remove(); auth.isSignedIn = false; auth.user = prevUser }
 })

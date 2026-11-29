@@ -5,16 +5,20 @@ import {
   GRADING_DRAFT_MAX_BYTES,
   GRADING_DRAFT_MAX_COUNT,
   clearViewerGradingDrafts,
+  forgetAllGradingDrafts,
   gradingDraftGeneration,
   gradingDraftKey,
   gradingDraftText,
   otherAttemptDrafts,
   readBatchGradingDraft,
   readGradingDraft,
+  resetGradingDraftViewerForTests,
+  setGradingDraftViewer,
   submissionAttemptKey,
   writeBatchGradingDraft,
   writeGradingDraft,
 } from './gradingDrafts'
+import { signOutViewer } from './signOutViewer'
 
 const draft = (submissionId = 42, overrides = {}) => ({
   submissionId,
@@ -30,6 +34,7 @@ const draft = (submissionId = 42, overrides = {}) => ({
 })
 
 afterEach(() => {
+  resetGradingDraftViewerForTests()
   window.localStorage.clear()
   vi.restoreAllMocks()
 })
@@ -117,5 +122,37 @@ describe('grading drafts in this browser', () => {
     expect(gradingDraftText({ ...draft(), savedAt: 0 }, { 10: 'Correctness' })).toBe(
       'Grade: B\n\nCorrectness: meets\nCases pass.\n\nFeedback:\nNice loop.',
     )
+  })
+
+  it('removes the older copy when a newer draft cannot be stored (quota)', () => {
+    writeGradingDraft(7, draft())
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError')
+    })
+    expect(writeGradingDraft(7, draft(42, { feedback: 'Newer text' }))).toBe(false)
+    expect(readGradingDraft(7, 42)).toBeNull()
+  })
+
+  it('writes only for the session\'s staff member, and nobody between sign-out and the next session', () => {
+    writeGradingDraft(7, draft())
+    writeGradingDraft(8, draft())
+    setGradingDraftViewer(8)
+    expect(readGradingDraft(7, 42)).toBeNull()
+    expect(readGradingDraft(8, 42)).not.toBeNull()
+    expect(writeGradingDraft(7, draft(43))).toBe(false)
+    forgetAllGradingDrafts()
+    expect(readGradingDraft(8, 42)).toBeNull()
+    expect(writeGradingDraft(8, draft(43))).toBe(false)
+    setGradingDraftViewer(8)
+    expect(writeGradingDraft(8, draft(43))).toBe(true)
+  })
+
+  it('signs out only after every draft is gone', async () => {
+    writeGradingDraft(7, draft())
+    writeBatchGradingDraft(7, 'scope', { feedback: 'All good', choices: {} })
+    const clerkSignOut = vi.fn(async () => Object.keys(window.localStorage).filter((key) => key.startsWith('csg:grading-draft:')))
+    await signOutViewer(clerkSignOut)
+    expect(clerkSignOut).toHaveBeenCalledWith({ redirectUrl: '/sign-in' })
+    await expect(clerkSignOut.mock.results[0].value).resolves.toEqual([])
   })
 })

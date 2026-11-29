@@ -69,6 +69,7 @@ export function GradingDraftNotice({
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <span className="font-semibold">Review from {savedAt} set aside.</span> {message}
+          {stored.superseded && ' Your new edits now replace it in this browser, so copy anything you still need before leaving.'}
         </p>
       </div>
       <details className="group">
@@ -80,7 +81,7 @@ export function GradingDraftNotice({
           <Button variant="secondary" size="sm" onClick={onRestoreSetAside}>Use my draft on this version</Button>
         )}
         {text && <Button variant="quiet" size="sm" onClick={() => void copy()}>{copied === 'copied' ? 'Copied' : 'Copy text'}</Button>}
-        <Button variant="quiet" size="sm" onClick={onDiscardSetAside}>Delete draft</Button>
+        <Button variant="quiet" size="sm" onClick={onDiscardSetAside}>{stored.superseded ? 'Hide' : 'Delete draft'}</Button>
         {copied === 'failed' && <span role="alert">Copy didn&apos;t work here. Select the text above instead.</span>}
       </div>
     </div>

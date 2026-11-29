@@ -7,7 +7,7 @@ import { api } from '../../lib/api'
 import { summarizeCodeChecks } from '../../lib/codeChecks'
 import type { BatchReview, BatchReviewSubmission } from '../../types/api'
 import { BatchReviewView } from './BatchReviewView'
-import { batchGradingDraftKey, readBatchGradingDraft } from '../../lib/gradingDrafts'
+import { batchGradingDraftKey, readBatchGradingDraft, writeBatchGradingDraft } from '../../lib/gradingDrafts'
 
 const confirm = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
@@ -419,5 +419,91 @@ describe('BatchReviewView drafts across a reload (GRD-01)', () => {
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard the restored batch draft?' }))
     expect((container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement).value).toBe('')
     expect(readBatchGradingDraft(7, scope)).toBeNull()
+  })
+
+  const other = review({ content_block_id: 9, title: 'Count to five' }, [card(4, 'Dee', 'puts 5'), card(5, 'Eli', null)])
+  const feedbackInput = () => container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement
+  async function renderExercises(contentBlockId: number) {
+    vi.spyOn(api, 'getBatchReview').mockImplementation(async (params) => ({ data: params.content_block_id === 9 ? other : review(), error: null }))
+    await act(async () => root.render(view(contentBlockId)))
+    await settle()
+    await settle()
+  }
+  async function showExercise(contentBlockId: number) {
+    await act(async () => root.render(view(contentBlockId)))
+    await settle()
+    await settle()
+  }
+
+  it('keeps the draft when switching to another exercise and back', async () => {
+    await renderExercises(8)
+    await act(async () => (container.querySelector('#batch-select-3') as HTMLInputElement).click())
+    await typeFeedback('Keep me')
+    await showExercise(9)
+    expect(feedbackInput().value).toBe('')
+    await typeFeedback('Other exercise note')
+    await showExercise(8)
+    expect(feedbackInput().value).toBe('Keep me')
+    expect(selectedIds()).toEqual([1, 3])
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)))
+    expect(readBatchGradingDraft(7, scope)?.feedback).toBe('Keep me')
+    expect(readBatchGradingDraft(7, `${JSON.stringify([4, null, null])}:9`)?.feedback).toBe('Other exercise note')
+  })
+
+  it('keeps the feedback and hand-picked cards through Refresh', async () => {
+    await renderView(review())
+    await act(async () => (container.querySelector('#batch-select-3') as HTMLInputElement).click())
+    await typeFeedback('Still here')
+    await act(async () => button('Refresh')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Still here')
+    expect(selectedIds()).toEqual([1, 3])
+    expect(readBatchGradingDraft(7, scope)).toMatchObject({ feedback: 'Still here' })
+  })
+
+  it('keeps the draft when an approval is refused with every card skipped, or fails', async () => {
+    await renderView(review())
+    await typeFeedback('Try again later')
+    vi.spyOn(api, 'batchGradeSubmissions')
+      .mockResolvedValueOnce({ data: null, error: 'Nothing could be approved.', errorSkipped: [{ submission_id: 1, code: 'stale', reason: 'Changed' }] } as never)
+      .mockRejectedValueOnce(new Error('Network down'))
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Try again later')
+    expect(readBatchGradingDraft(7, scope)?.feedback).toBe('Try again later')
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Try again later')
+    expect(readBatchGradingDraft(7, scope)?.feedback).toBe('Try again later')
+  })
+
+  it('clears the approved exercise\'s draft even after switching away while it was saving', async () => {
+    await renderExercises(8)
+    await typeFeedback('Approve these')
+    const pending = deferred<Awaited<ReturnType<typeof api.batchGradeSubmissions>>>()
+    vi.spyOn(api, 'batchGradeSubmissions').mockReturnValue(pending.promise)
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await showExercise(9)
+    await typeFeedback('Other exercise note')
+    await act(async () => {
+      pending.resolve({ data: { graded: [{ submission_id: 1, user_id: 101, user_name: 'Alice', grade: 'P', graded_at: 'x', updated_at: 'y' }], skipped: [] }, error: null } as never)
+      await pending.promise
+    })
+    await settle()
+    expect(readBatchGradingDraft(7, scope)).toBeNull()
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)))
+    expect(readBatchGradingDraft(7, scope)).toBeNull()
+    expect(readBatchGradingDraft(7, `${JSON.stringify([4, null, null])}:9`)?.feedback).toBe('Other exercise note')
+  })
+
+  it('never restores another staff member\'s batch draft', async () => {
+    writeBatchGradingDraft(8, scope, { feedback: 'Someone else', choices: {} })
+    await renderView(review())
+    expect(feedbackInput().value).toBe('')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+    expect(window.localStorage.getItem(batchGradingDraftKey(8, scope))).not.toBeNull()
   })
 })

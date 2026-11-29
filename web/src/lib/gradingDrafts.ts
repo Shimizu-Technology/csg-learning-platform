@@ -65,6 +65,13 @@ export function submissionAttemptKey(submission: { enrollment_id?: number | null
 let generation = 0
 export const gradingDraftGeneration = () => generation
 
+/*
+ * Whose drafts may be written: the signed-in staff member once the session
+ * has loaded, nobody between a sign-out and the next session, and anyone
+ * while no session has reported yet (undefined; component tests).
+ */
+let activeViewer: number | null | undefined
+
 function storage(): Storage | null {
   try {
     return window.localStorage
@@ -139,7 +146,7 @@ export function otherAttemptDrafts(userId: number, attemptKey: string, submissio
 }
 
 function write(key: string, value: object, userId: number, scheduledIn: number) {
-  if (scheduledIn !== generation) return false
+  if (scheduledIn !== generation || (activeViewer !== undefined && activeViewer !== userId)) return false
   const target = storage()
   if (!target) return false
   let serialized: string
@@ -156,7 +163,9 @@ function write(key: string, value: object, userId: number, scheduledIn: number) 
   try {
     target.setItem(key, serialized)
   } catch {
-    // Full or blocked: no backup this time, the review still works.
+    // Full or blocked: no backup this time, the review still works. The older copy goes, so a
+    // reload never restores text the instructor has since changed.
+    clearKey(key)
     return false
   }
   prune(userId, key)
@@ -222,6 +231,28 @@ function prune(userId: number, keep: string, now = Date.now()) {
 export function clearViewerGradingDrafts(userId: number | null) {
   generation += 1
   userKeys(userId).forEach(clearKey)
+}
+
+/**
+ * Before any sign-out (and when access is revoked): every grading draft in this browser goes now,
+ * synchronously, and nothing is written again until a session names the next viewer. A pending
+ * write or a pagehide flush can't race the sign-out redirect.
+ */
+export function forgetAllGradingDrafts() {
+  activeViewer = null
+  clearViewerGradingDrafts(null)
+}
+
+/** A session loaded for this staff member: only their drafts stay in this browser. */
+export function setGradingDraftViewer(userId: number) {
+  activeViewer = userId
+  const own = `${KEY_PREFIX}${userId}:`
+  userKeys(null).filter((key) => !key.startsWith(own)).forEach(clearKey)
+}
+
+/** Tests only: back to "no session reported yet". */
+export function resetGradingDraftViewerForTests() {
+  activeViewer = undefined
 }
 
 /** A draft as plain text, for copying a set-aside review somewhere safe. */

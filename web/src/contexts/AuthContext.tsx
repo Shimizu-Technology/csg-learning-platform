@@ -13,7 +13,8 @@ import { clearRecordSummaryCache } from '../lib/recordSummary'
 import { clearRecordQueueCache } from '../lib/recordQueueCache'
 import { clearRosters } from '../lib/recordQueue'
 import { clearViewerLocalDrafts } from '../pages/admin/lessonEditor/localDraft'
-import { clearViewerGradingDrafts } from '../lib/gradingDrafts'
+import { forgetAllGradingDrafts, setGradingDraftViewer } from '../lib/gradingDrafts'
+import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import type { SessionEnrollment, User } from '../types/api'
 
@@ -102,12 +103,12 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.user) {
         if (applicationUserIdRef.current !== res.data.user.id) {
           forgetViewerSummaries()
-          // Another account took over this browser: the last one's unsaved lesson and grading backups go.
-          if (applicationUserIdRef.current !== null) {
-            clearViewerLocalDrafts(applicationUserIdRef.current)
-            clearViewerGradingDrafts(applicationUserIdRef.current)
-          }
+          // Another account took over this browser: the last one's unsaved lesson backups go.
+          if (applicationUserIdRef.current !== null) clearViewerLocalDrafts(applicationUserIdRef.current)
         }
+        // Only this staff member's grading drafts stay, even when no earlier viewer is known
+        // (a fresh tab after someone else used this browser).
+        setGradingDraftViewer(res.data.user.id)
         applicationUserIdRef.current = res.data.user.id
         configureSchoolTime(res.data.school)
         setSchoolFeatures(res.data.school?.features || {})
@@ -130,6 +131,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       }
 
       const denied = isAccessDeniedResponse(res)
+      // Access revoked: no unsaved review stays readable in this browser.
+      if (denied) forgetAllGradingDrafts()
       setUser(null)
       setEnrollments([])
       setAccessDenied((wasDenied) => denied || wasDenied)
@@ -159,7 +162,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (signedOutUserId && typeof window !== 'undefined') clearComposerStateFromWindow(signedOutUserId, window)
       // Unsaved lesson and grading backups leave with the viewer; pending backup writes are cancelled.
       clearViewerLocalDrafts(signedOutUserId)
-      clearViewerGradingDrafts(signedOutUserId)
+      forgetAllGradingDrafts()
       setUser(null)
       setEnrollments([])
       setSessionError(null)
@@ -176,7 +179,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   }, [isLoaded, isSignedIn, clerkUserId, syncSession])
 
   const signOut = useCallback(async () => {
-    await clerkSignOut?.({ redirectUrl: '/sign-in' })
+    if (clerkSignOut) await signOutViewer(clerkSignOut)
   }, [clerkSignOut])
 
   return (
