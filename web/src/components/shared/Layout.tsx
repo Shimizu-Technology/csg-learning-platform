@@ -58,8 +58,9 @@ export function Layout({ children }: LayoutProps) {
   /** The inbox list itself, which carries its own workspace switcher; a phone conversation view hides that list. */
   const isMessagesListRoute = /^\/messages\/?$/.test(location.pathname)
   const isStaffWorkspaceRoute = /^\/admin\/cohorts\/[1-9]\d*(?:\/|$)/.test(location.pathname)
-  // Messages pins its composer; staff forms hide pinned chrome while iOS pans the visual viewport.
-  useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute)
+  const isStaffGradingRoute = /^\/admin\/(?:grading|submissions)(?:\/|$)/.test(location.pathname)
+  // Messages pins its composer; staff forms and grading bars hide pinned chrome while iOS pans the visual viewport.
+  useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute || isStaffGradingRoute)
   const { user, enrollments, isLoading, schoolFeatures } = useAuthContext()
   const { selectedCohort, cohorts } = useCohortContext()
   const [unreadCount, setUnreadCount] = useState(0)

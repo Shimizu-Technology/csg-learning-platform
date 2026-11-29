@@ -123,12 +123,12 @@ export function OverviewTab({
           />
         </SectionBoundary>
       </div>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.8fr)]">
-        <section className="app-surface p-5 sm:p-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.8fr)]">
+        <section className="app-surface min-w-0 p-5 sm:p-6">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-ink">Learning at a glance</h2>
+            <h2 className="min-w-0 text-lg font-bold text-ink">Learning at a glance</h2>
             <Link
-              className="app-link text-sm"
+              className="app-link inline-flex min-h-11 shrink-0 items-center whitespace-nowrap text-sm"
               to={cohortStudentPath(cohortId, studentId, 'learning')}
               state={returnState}
             >
@@ -140,8 +140,8 @@ export function OverviewTab({
           </div>
           <div className="mt-5 space-y-3">
             {progress.modules.map((mod) => (
-              <div key={mod.id} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_auto] sm:items-center">
-                <p className="truncate text-sm font-semibold text-ink" title={mod.name}>
+              <div key={mod.id} className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_180px_auto] sm:items-center">
+                <p className="min-w-0 truncate text-sm font-semibold text-ink" title={mod.name}>
                   <RecordLink record={{ type: 'module', id: mod.id, cohortId }} variant="plain" touchTarget truncate>
                     {mod.name}
                   </RecordLink>
@@ -152,7 +152,7 @@ export function OverviewTab({
             ))}
           </div>
         </section>
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3">
           {aside}
           {(sections.submissions.status !== 'success' || sections.help.status !== 'success') && (
             <p className="text-sm text-ink-muted">Recent events are incomplete while work or help is unavailable.</p>
@@ -247,30 +247,30 @@ export function ComposedTimeline({
     danger: 'bg-danger-soft text-danger-ink',
   }
   return (
-    <section className="app-surface p-5 sm:p-6">
+    <section className="app-surface min-w-0 p-5 sm:p-6">
       <h2 className="text-lg font-bold text-ink">Connected activity</h2>
       <p className="mt-1 text-xs text-ink-muted">Learning, submissions, and support in one timeline.</p>
       {events.length ? (
         <ol className="mt-4 space-y-1">
           {events.map((event) => (
-            <li key={event.id}>
+            <li key={event.id} className="min-w-0">
               <Link
                 to={event.path}
-                className="group pressable flex min-h-11 gap-3 rounded-xl px-1 py-2 hover:bg-surface-sunken"
+                className="group pressable flex min-h-11 min-w-0 gap-3 rounded-xl px-1 py-2 hover:bg-surface-sunken"
               >
                 <span
                   className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${tones[event.tone]}`}
                 >
                   <event.icon className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p
                     className="truncate text-sm font-semibold text-ink group-hover:underline"
                     title={event.title ?? undefined}
                   >
                     {event.title}
                   </p>
-                  <p className="text-xs tabular-nums text-ink-muted">
+                  <p className="text-xs tabular-nums text-ink-muted [overflow-wrap:anywhere]">
                     {event.detail} · {formatShortDateTime(event.at)}
                   </p>
                 </div>
@@ -316,7 +316,7 @@ export function MetricCard({
     <Link
       to={to}
       state={state}
-      className="app-surface block min-h-11 p-4 hover:border-line-strong hover:bg-surface-hover sm:p-5"
+      className="app-surface block min-h-11 min-w-0 p-4 hover:border-line-strong hover:bg-surface-hover sm:p-5"
     >
       <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${tones[tone]}`}>
         <Icon className="h-5 w-5" aria-hidden="true" />

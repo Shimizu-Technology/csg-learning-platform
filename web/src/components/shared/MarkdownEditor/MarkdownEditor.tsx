@@ -528,7 +528,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         const inCode = selectionInCodeBlock(state)
         const current = propsRef.current
         return {
-          class: `md-editor-surface px-3 py-2.5 text-base leading-6 text-ink outline-none sm:text-sm ${composer ? 'md-editor-surface--composer' : ''}`,
+          class: `md-editor-surface px-3 py-2.5 text-base leading-6 text-ink outline-none sm:text-sm ${composer ? 'md-editor-surface--composer' : compact ? 'md-editor-surface--compact' : ''}`,
           role: 'textbox',
           ...(current.id && modeRef.current === 'rich' ? { id: current.id } : {}),
           'aria-multiline': 'true',
