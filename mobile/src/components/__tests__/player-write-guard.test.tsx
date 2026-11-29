@@ -4,7 +4,7 @@ import { NativeVideoPlayer } from '../native-video-player';
 import { InAppMediaPlayer } from '../in-app-media-player';
 
 const mockListeners: Record<string, (event: never) => void> = {};
-const mockPlayer = { replaceAsync: jest.fn().mockResolvedValue(undefined), pause: jest.fn(), play: jest.fn(), currentTime: 0, playbackRate: 1, playing: false };
+const mockPlayer = { replaceAsync: jest.fn().mockResolvedValue(undefined), pause: jest.fn(), play: jest.fn(), currentTime: 0, playbackRate: 1, playing: false, status: 'readyToPlay' };
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('expo', () => ({ useEventListener: (_player: unknown, name: string, listener: (event: never) => void) => { mockListeners[name] = listener; } }));
 jest.mock('expo-video', () => ({ useVideoPlayer: () => mockPlayer, VideoView: jest.requireActual('react-native').View }));
@@ -14,6 +14,13 @@ jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => n
 jest.mock('@/lib/external-links', () => ({ openExternalPage: jest.fn() }));
 const fetchStream = () => Promise.resolve({ stream_url: 'https://example.com/video.mp4', expires_at: new Date(Date.now() + 3600000).toISOString() });
 
+beforeEach(() => {
+  mockPlayer.playbackRate = 1;
+  mockPlayer.playing = false;
+  mockPlayer.status = 'readyToPlay';
+  mockPlayer.pause.mockClear();
+  mockPlayer.play.mockClear();
+});
 afterEach(cleanup);
 it.each(['native', 'embedded'])('%s player stops cleanup, queued, and later event saves when tracking is disabled', async (kind) => {
   let finishSave!: () => void;
@@ -140,6 +147,8 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   await AsyncStorage.clear();
   const props = { fetchStream, saveProgress: jest.fn().mockResolvedValue(undefined), userId: 42 };
   const first = render(<NativeVideoPlayer title="First lesson" {...props} />);
+  await act(async () => {});
+  act(() => mockListeners.sourceLoad({ duration: 100 } as never));
   const trigger = first.getByRole('button', { name: 'Playback speed, 1 times' });
   await waitFor(() => expect(trigger).toBeEnabled());
   expect(first.queryAllByRole('radio')).toHaveLength(0);
@@ -150,7 +159,8 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   fireEvent.press(first.getByRole('radio', { name: 'Play at 1.1 times speed' }));
   expect(first.getByRole('button', { name: 'Playback speed, 1.1 times' })).toBeVisible();
   expect(first.queryAllByRole('radio')).toHaveLength(0);
-  expect(mockPlayer.pause).toHaveBeenCalled();
+  expect(mockPlayer.pause).toHaveBeenCalledTimes(1);
+  expect(mockPlayer.play).not.toHaveBeenCalled();
   act(() => {
     mockListeners.sourceLoad({ duration: 100 } as never);
     mockPlayer.playbackRate = Math.fround(1.1);
@@ -172,10 +182,56 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   await waitFor(() => expect(other.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
 });
 
+it('leaves playback waiting for the buffer when changing speed', async () => {
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} />);
+  await act(async () => {});
+  act(() => {
+    mockListeners.sourceLoad({ duration: 100 } as never);
+    mockPlayer.playing = true;
+    mockListeners.playingChange({ isPlaying: true } as never);
+  });
+  await act(async () => {
+    mockPlayer.status = 'loading';
+    mockPlayer.playing = false;
+    mockListeners.playingChange({ isPlaying: false } as never);
+  });
+
+  fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
+  fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
+  expect(mockPlayer.playbackRate).toBe(1.5);
+  expect(mockPlayer.pause).not.toHaveBeenCalled();
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+});
+
+it.each(['app picker', 'native controls'])('keeps a newer choice from the %s when a stale saved rate arrives', async (control) => {
+  const key = 'csg:playback-rate:v1:51';
+  let finishRead!: (rate: string) => void;
+  const pendingRead = new Promise<string>((resolve) => { finishRead = resolve; });
+  jest.mocked(AsyncStorage.getItem).mockReturnValueOnce(pendingRead);
+
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} userId={51} />);
+  await act(async () => {});
+  act(() => mockListeners.sourceLoad({ duration: 100 } as never));
+
+  if (control === 'app picker') {
+    fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
+    fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
+  } else {
+    act(() => {
+      mockPlayer.playbackRate = 1.5;
+      mockListeners.playbackRateChange({ playbackRate: 1.5 } as never);
+    });
+  }
+  await act(async () => { finishRead('1.75'); });
+
+  expect(screen.getByRole('button', { name: 'Playback speed, 1.5 times' })).toBeVisible();
+  expect(mockPlayer.playbackRate).toBe(1.5);
+  expect(await AsyncStorage.getItem(key)).toBe('1.5');
+});
+
 it('clamps an external native speed and exposes the checked and selected state', async () => {
   const key = 'csg:playback-rate:v1:48';
   const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} userId={48} />);
-  expect(screen.getByRole('button', { name: 'Playback speed, 1 times' })).toBeDisabled();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
   act(() => {
     mockListeners.sourceLoad({ duration: 100 } as never);

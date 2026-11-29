@@ -10,7 +10,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { AppState, StyleSheet, Text, View } from 'react-native';
 
 import { fonts } from '@/constants/csg-theme';
-import { rememberPlaybackRate, useSavedPlaybackRate } from '@/lib/playback-rate';
+import { readPlaybackRate, rememberPlaybackRate } from '@/lib/playback-rate';
 import { observedSectionSeconds, SeekSettlement, type PlaybackSample } from '@/lib/section-watch';
 import type { VideoProgressInput } from '@/lib/types';
 import { creditedPlaybackSeconds, formatVideoTime, isPlaybackRate, nearestHostedPlaybackRate, normalizedProgress, PLAYBACK_RATES, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
@@ -47,7 +47,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(1);
   const [speedPickerOpen, setSpeedPickerOpen] = useState(false);
-  const savedRate = useSavedPlaybackRate(userId);
   const [completed, setCompleted] = useState(false);
   const initialPositionRef = useRef(initialPosition);
   const totalWatchedRef = useRef(initialTotalWatched);
@@ -56,6 +55,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const playingRef = useRef(false);
   const rateRef = useRef(1);
   const chosenRateRef = useRef(1);
+  const rateSelectionVersionRef = useRef(0);
   const lastTimeRef = useRef(initialPosition);
   const lastTickAtRef = useRef(0);
   const lastSavedAtRef = useRef(0);
@@ -105,15 +105,32 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     rateRef.current = rate;
     setRate(rate);
     if (Math.abs(player.playbackRate - rate) < 0.001) return;
-    const wasPlaying = player.playing;
+    // Expo reports playing as false while waiting for the buffer.
+    const wasPlayingOrBuffering = player.playing || (player.status === 'loading' && pendingRestoreRef.current?.shouldPlay !== false);
     player.playbackRate = rate;
     // Expo's iOS setter can start a paused AVPlayer when assigning its rate.
-    if (!wasPlaying) player.pause();
+    if (!wasPlayingOrBuffering) player.pause();
   }, [player]);
 
   useEffect(() => {
-    if (savedRate !== null) applyRate(nearestHostedPlaybackRate(savedRate));
-  }, [applyRate, savedRate]);
+    if (userId === undefined) {
+      applyRate(1);
+      return;
+    }
+    let current = true;
+    const selectionVersionAtLoad = rateSelectionVersionRef.current;
+    void readPlaybackRate(userId).then((savedRate) => {
+      if (current && rateSelectionVersionRef.current === selectionVersionAtLoad) {
+        applyRate(nearestHostedPlaybackRate(savedRate));
+      }
+    });
+    return () => { current = false; };
+  }, [applyRate, userId]);
+
+  const saveSelectedRate = (rate: number) => {
+    rateSelectionVersionRef.current += 1;
+    rememberPlaybackRate(userId, rate);
+  };
 
   const drainSaves = useCallback(async () => {
     if (savingRef.current) return;
@@ -195,10 +212,10 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   });
 
   useEventListener(player, 'playbackRateChange', ({ playbackRate }) => {
-    if (pendingRestoreRef.current || savedRate === null || !Number.isFinite(playbackRate) || player.playbackRate !== playbackRate) return;
+    if (pendingRestoreRef.current || !Number.isFinite(playbackRate) || player.playbackRate !== playbackRate) return;
     if (playbackRate > 2) {
       applyRate(2);
-      rememberPlaybackRate(userId, 2);
+      saveSelectedRate(2);
       return;
     }
     if (!isPlaybackRate(playbackRate)) return;
@@ -207,7 +224,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     if (!isPlaybackRate(displayedRate) || displayedRate === chosenRateRef.current) return;
     chosenRateRef.current = displayedRate;
     setRate(displayedRate);
-    rememberPlaybackRate(userId, displayedRate);
+    saveSelectedRate(displayedRate);
   });
 
   const observePlayback = (nextTime: number, ended = false) => {
@@ -321,7 +338,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const changeRate = (nextRate: number) => {
     applyRate(nextRate);
     setSpeedPickerOpen(false);
-    rememberPlaybackRate(userId, nextRate);
+    saveSelectedRate(nextRate);
   };
 
   useImperativeHandle(ref, () => ({
@@ -369,7 +386,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     </View>
     <View style={styles.statusRow}><Text style={styles.time}>{formatVideoTime(currentTime)} / {formatVideoTime(duration)}</Text>{!trackProgress ? <Text style={styles.sync}>Preview mode</Text> : (completionSaved ?? completed) ? <View style={styles.synced}><Check color={c.status.success.fg} size={13} /><Text style={styles.completeText}>Watched</Text></View> : <Text style={[styles.sync, syncError && !onPlaybackSample && styles.syncError]}>{syncError && !onPlaybackSample ? 'Progress will retry' : playing ? 'Watching' : onPlaybackSample ? 'Paused' : 'Progress saved'}</Text>}</View>
     <View style={styles.speedControl}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Playback speed, ${rate} times`} accessibilityState={{ expanded: speedPickerOpen, disabled: savedRate === null }} disabled={savedRate === null} onPress={() => setSpeedPickerOpen((open) => !open)} style={[styles.speed, styles.speedTrigger]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Playback speed, ${rate} times`} accessibilityState={{ expanded: speedPickerOpen }} onPress={() => setSpeedPickerOpen((open) => !open)} style={[styles.speed, styles.speedTrigger]}>
         <Text style={styles.speedText}>Playback speed · {rate}×</Text>
         {speedPickerOpen ? <ChevronUp accessible={false} size={14} color={c.text.body} /> : <ChevronDown accessible={false} size={14} color={c.text.body} />}
       </Pressable>

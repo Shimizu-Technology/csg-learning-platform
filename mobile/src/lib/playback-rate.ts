@@ -7,7 +7,7 @@ import { isPlaybackRate } from './video-progress';
 const storageKey = (userId: number) => `csg:playback-rate:v1:${userId}`;
 const pendingWrites = new Map<number, Promise<void>>();
 
-async function readPlaybackRate(userId: number): Promise<number> {
+export async function readPlaybackRate(userId: number): Promise<number> {
   const generation = userStorageGeneration(userId);
   await pendingWrites.get(userId);
   try {
