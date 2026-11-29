@@ -1,7 +1,14 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261129130000_create_schools_and_school_memberships").to_s
+require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
+  setup do
+    # Roll back later references inside the test transaction before exercising
+    # the original migration in isolation. The real rollback follows the same order.
+    ConstrainTeachingSpineOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
+  end
+
   teardown { reset_cache }
 
   test "add, roll back and re-add without touching existing people" do
