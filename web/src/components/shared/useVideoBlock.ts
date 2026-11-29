@@ -127,7 +127,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
 
   const completeLegacyLinkedVideo = useCallback(async () => {
     if (source || completedRef.current || !latestRef.current.canTrack || latestRef.current.assetKey !== assetKey) return
-    const result = await api.updateProgress(block.id, 'completed', cohortId)
+    const result = await api.updateProgress(block.id, 'completed', cohortId, undefined, 'player')
     if (!result.error && latestRef.current.assetKey === assetKey) recordCompletion()
   }, [assetKey, block.id, cohortId, recordCompletion, source])
 

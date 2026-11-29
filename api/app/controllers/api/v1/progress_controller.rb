@@ -63,7 +63,7 @@ module Api
                 actor: current_user,
                 cohort: @learning_write_enrollment&.cohort,
                 record: content_block,
-                evidence: "server_record"
+                evidence: progress_completion_evidence(progress, content_block)
               )
             end
             render json: {
@@ -333,6 +333,12 @@ module Api
       end
 
       private
+
+      def progress_completion_evidence(progress, content_block)
+        return "server_record" unless progress.completed? && params[:completion_source] == "player"
+
+        LessonVideoSections.new(content_block.reload).embeddable_linked_video? ? "player_reported" : "server_record"
+      end
 
       def learner_nudge_history_flag(enrollment)
         cohort = enrollment.cohort

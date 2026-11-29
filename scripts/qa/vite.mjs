@@ -14,14 +14,16 @@ const syntheticVideo = { name: 'synthetic-video-stream', configureServer(server)
       response.setHeader('Content-Type', 'application/json')
       return response.end(JSON.stringify({ stream_url: `/qa-media.mp4?version=${encodeURIComponent(version)}`, expires_at: new Date(Date.now() + 3600000).toISOString(), video_progress: null }))
     }
-    if (url.pathname !== '/qa-media.mp4') return next()
+    if (url.pathname !== '/qa-media.mp4' || url.searchParams.has('clip')) return next()
     const named = fileURLToPath(new URL(`../../.qa-local/synthetic-${(url.searchParams.get('version') || '').replace(/[^\w-]/g, '')}.mp4`, import.meta.url))
     const media = readFileSync(existsSync(named) ? named : fileURLToPath(new URL('../../.qa-local/synthetic.mp4', import.meta.url)))
     sendMedia(request, response, media)
   })
 } }
 const resolveRecordingClipPath = (url) => {
-  const requested = url.searchParams.get('clip') || process.env.QA_RECORDING_CLIP || 'synthetic.mp4'
+  const requested = url.searchParams.has('clip')
+    ? (url.searchParams.get('clip') ?? '')
+    : (process.env.QA_RECORDING_CLIP || 'synthetic.mp4')
   if (!/^[a-z0-9._-]+\.mp4$/i.test(requested)) return null
   return fileURLToPath(new URL(`../../.qa-local/${requested}`, import.meta.url))
 }
@@ -29,9 +31,11 @@ const recordingUpload = { name: 'synthetic-recording-upload', configureServer(se
   server.middlewares.use((request, response, next) => {
     const url = new URL(request.url, 'http://localhost')
     if (url.pathname === '/qa-media.mp4') {
-      const explicitClip = url.searchParams.get('clip') ? resolveRecordingClipPath(url) : null
+      const hasExplicitClip = url.searchParams.has('clip')
       const named = fileURLToPath(new URL(`../../.qa-local/synthetic-${(url.searchParams.get('version') || '').replace(/[^\w-]/g, '')}.mp4`, import.meta.url))
-      const mediaPath = explicitClip ?? (existsSync(named) ? named : resolveRecordingClipPath(url))
+      const mediaPath = hasExplicitClip
+        ? resolveRecordingClipPath(url)
+        : (existsSync(named) ? named : resolveRecordingClipPath(url))
       if (!mediaPath || !existsSync(mediaPath)) {
         response.statusCode = 500
         response.setHeader('Content-Type', 'text/plain; charset=utf-8')

@@ -251,6 +251,71 @@ class LessonVideoSectionsTest < ActionDispatch::IntegrationTest
     assert_equal "server_record", reopened_event.evidence
   end
 
+  test "progress completion evidence honors player only for embeddable YouTube and Vimeo links" do
+    # 1. Legacy YouTube (http://, no playback source) ended -> player_reported
+    @block.update!(s3_video_key: nil, s3_video_duration_seconds: nil, video_url: "http://youtu.be/abcdef12345", metadata: {})
+    assert_empty LessonVideoSections.new(@block).sources
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: @block.id, cohort_id: @cohort.id, status: "completed", completion_source: "player" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    yt_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, event_type: "checkpoint_completed").order(:id).last
+    assert_equal "player_reported", yt_event.evidence
+
+    # Reopening an embeddable video always records server_record, even if completion_source is passed.
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: @block.id, cohort_id: @cohort.id, status: "not_started", completion_source: "player" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    reopen_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, event_type: "checkpoint_reopened").order(:id).last
+    assert_equal "server_record", reopen_event.evidence
+
+    # 2. Manual toggle on an embeddable video (no completion_source) -> server_record
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: @block.id, cohort_id: @cohort.id, status: "completed" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    manual_yt_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, event_type: "checkpoint_completed").order(:id).last
+    assert_equal "server_record", manual_yt_event.evidence
+
+    # Unknown completion_source value is ignored and stays server_record.
+    @enrollment.progresses.find_by!(content_block: @block).update!(status: :not_started)
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: @block.id, cohort_id: @cohort.id, status: "completed", completion_source: "unknown" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    ignored_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, event_type: "checkpoint_completed").order(:id).last
+    assert_equal "server_record", ignored_event.evidence
+
+    # 3. Legacy Vimeo (http://, no playback source) ended -> player_reported
+    vimeo_block = @lesson.content_blocks.create!(block_type: :video, position: 1, title: "Legacy Vimeo", video_url: "http://vimeo.com/123456/98765")
+    assert_empty LessonVideoSections.new(vimeo_block).sources
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: vimeo_block.id, cohort_id: @cohort.id, status: "completed", completion_source: "player" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    vimeo_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: vimeo_block.id, event_type: "checkpoint_completed").sole
+    assert_equal "player_reported", vimeo_event.evidence
+
+    # 4. Forged completion_source: "player" on a Drive block -> server_record
+    drive_block = @lesson.content_blocks.create!(block_type: :recording, position: 2, title: "Drive Replay", video_url: "https://drive.google.com/file/d/1SyntheticHafaW4GDemo/view")
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: drive_block.id, cohort_id: @cohort.id, status: "completed", completion_source: "player" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    drive_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: drive_block.id, event_type: "checkpoint_completed").sole
+    assert_equal "server_record", drive_event.evidence
+
+    # 5. Forged completion_source: "player" on a non-video reading block -> server_record
+    reading_block = @lesson.content_blocks.create!(block_type: :text, position: 3, title: "Reading", body: "Notes")
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: reading_block.id, cohort_id: @cohort.id, status: "completed", completion_source: "player" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    reading_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: reading_block.id, event_type: "checkpoint_completed").sole
+    assert_equal "server_record", reading_event.evidence
+  end
+
   private
 
   def auth_headers

@@ -484,9 +484,22 @@ describe('linked recording compatibility and recovery', () => {
       expect(vimeo.create).toHaveBeenCalledWith('https://vimeo.com/123456/98765')
       await act(async () => emit('ended', 60))
       expect(update).toHaveBeenCalledTimes(readOnly ? 0 : 1)
-      if (!readOnly) expect(update).toHaveBeenCalledWith(block.id, 'completed', 2)
+      if (!readOnly) expect(update).toHaveBeenCalledWith(block.id, 'completed', 2, undefined, 'player')
       expect(refresh).toHaveBeenCalledTimes(readOnly ? 0 : 1)
       expect(save).not.toHaveBeenCalled()
+    } finally { act(() => root.unmount()) }
+  })
+
+  it('does not send completion_source when manually marking a legacy embeddable video complete', async () => {
+    const update = vi.spyOn(api, 'updateProgress').mockResolvedValue({ data: null, error: null })
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={{ ...block, video_url: 'http://vimeo.com/123456/98765' }} cohortId={2} />))
+      const completeButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Mark complete'))
+      expect(completeButton).toBeDefined()
+      await act(async () => completeButton!.click())
+      expect(update).toHaveBeenCalledWith(block.id, 'completed', 2)
     } finally { act(() => root.unmount()) }
   })
 
@@ -511,6 +524,7 @@ describe('linked recording compatibility and recovery', () => {
         deliver('https://www.youtube.com', ended)
       })
       expect(update).toHaveBeenCalledTimes(withSource ? 0 : 1)
+      if (!withSource) expect(update).toHaveBeenCalledWith(block.id, 'completed', 2, undefined, 'player')
       expect(save).toHaveBeenCalledTimes(withSource ? 1 : 0)
       if (withSource) expect(save).toHaveBeenCalledWith(block.id, expect.objectContaining({ video_source: 'source', total_watched_seconds: 0 }), 2)
     } finally {
