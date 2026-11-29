@@ -21,11 +21,32 @@ class PrivateMeetingScheduler
     weekly.map(&:student_change_count).max.to_i < max_student_changes
   end
 
+  def self.cohort_open_for_scheduling?(cohort)
+    cohort.present? && (cohort.upcoming? || cohort.active?)
+  end
+
+  def self.eligible?(enrollment, features: nil)
+    return false unless enrollment&.active?
+
+    cohort = enrollment.cohort
+    return false unless cohort_open_for_scheduling?(cohort)
+
+    switches = features || FeatureSwitches.for(cohort: cohort)
+    switches["private_meetings"] == true && cohort.private_meeting_config&.enabled? == true
+  end
+
+  def self.learner_can_cancel?(enrollment)
+    return false unless enrollment
+    return false if enrollment.dropped?
+    return false if enrollment.access_expires_at.present? && enrollment.access_expires_at <= Time.current
+
+    enrollment.active? || enrollment.paused? || enrollment.completed?
+  end
+
   def self.book!(student:, slot:)
     config = slot.private_meeting_config
-    raise InvalidRequest, "Private meetings are not included with self-paced courses" if config.cohort.self_paced?
     enrollment = student.enrollments.active.find_by(cohort_id: config.cohort_id)
-    raise InvalidRequest, "Private meetings are not available for this class" unless config.enabled? && enrollment
+    raise InvalidRequest, "Private meetings are not available for this class" unless eligible?(enrollment)
 
     booking = nil
     config.instructor.with_lock do
@@ -90,8 +111,8 @@ class PrivateMeetingScheduler
   end
 
   def self.cancel!(booking:, actor:)
-    require_manager_or_student!(booking, actor)
-    config = booking.cohort.private_meeting_config
+    require_manager_or_student!(booking, actor, allow_ineligible_cancel: true)
+    config = booking.cohort.private_meeting_config || booking.private_meeting_slot.private_meeting_config
     config.instructor.with_lock do
       booking.reload.lock!
       raise Conflict, "This meeting was already canceled" unless booking.confirmed?
@@ -104,6 +125,7 @@ class PrivateMeetingScheduler
   end
 
   def self.validate_slot!(slot, config, allow_cutoff: false)
+    raise InvalidRequest, "Private meetings are closed for this class" unless cohort_open_for_scheduling?(config.cohort)
     raise Conflict, "This time is no longer available" unless slot.active? && config.enabled?
     if !allow_cutoff && slot.starts_at < Time.current + config.reschedule_cutoff_hours.hours
       raise InvalidRequest, "This time has already passed the booking cutoff"
@@ -126,9 +148,10 @@ class PrivateMeetingScheduler
     end
   end
 
-  def self.require_manager_or_student!(booking, actor)
+  def self.require_manager_or_student!(booking, actor, allow_ineligible_cancel: false)
     if actor.id == booking.student_id
-      raise InvalidRequest, "Private meetings require an active enrollment" unless booking.enrollment.active?
+      allowed = allow_ineligible_cancel ? learner_can_cancel?(booking.enrollment) : eligible?(booking.enrollment)
+      raise InvalidRequest, "Private meetings are not available for this class" unless allowed
       return
     end
     return if actor.admin? || actor.id == booking.instructor_id

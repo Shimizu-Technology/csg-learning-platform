@@ -11,9 +11,16 @@ export interface PrivateMeetingBooking {
 export interface PrivateMeetingCohort {
   timezone?: string;
   id: number; name: string; start_date: string; end_date: string | null;
-  instructor_id: number; instructor_name: string; weeks: number; duration_minutes?: number;
+  instructor_id: number; instructor_name: string;
+  message_instructor_id?: number | null; message_instructor_name?: string | null;
+  booking_enabled?: boolean;
+  weeks: number; duration_minutes?: number;
   reschedule_cutoff_hours: number; max_student_changes: number; bookable_week_numbers: number[];
   slots: PrivateMeetingSlot[]; bookings: PrivateMeetingBooking[];
+}
+
+export function meetingMessageContactId(cohort: PrivateMeetingCohort): number | null {
+  return cohort.message_instructor_id === undefined ? cohort.instructor_id : cohort.message_instructor_id;
 }
 export interface PrivateMeetingsResponse { cohorts: PrivateMeetingCohort[] }
 const DAY = 86_400_000;
@@ -46,7 +53,7 @@ export function beforeChangeCutoff(cohort: PrivateMeetingCohort, booking: Privat
   return Date.parse(booking.starts_at) > now + cohort.reschedule_cutoff_hours * 3_600_000;
 }
 export function canReschedule(cohort: PrivateMeetingCohort, booking: PrivateMeetingBooking, now = Date.now()) {
-  return beforeChangeCutoff(cohort, booking, now) && booking.reschedule_count < cohort.max_student_changes;
+  return cohort.booking_enabled !== false && beforeChangeCutoff(cohort, booking, now) && booking.reschedule_count < cohort.max_student_changes;
 }
 export function availableSlotsForWeek(cohort: PrivateMeetingCohort, week: number, now = Date.now()) {
   return cohort.slots.filter((s) => s.available && Date.parse(s.starts_at) > now + cohort.reschedule_cutoff_hours * 3_600_000 && courseWeekForSlot(cohort.start_date, s.starts_at, cohort.weeks, cohort.end_date, cohort.timezone) === week).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));

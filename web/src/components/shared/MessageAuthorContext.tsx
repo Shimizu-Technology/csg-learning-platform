@@ -1,5 +1,6 @@
 import { useStudentExperience } from '../../lib/studentExperience'
 import { useCohortContext } from '../../contexts/CohortContext'
+import { cohortOffersMeetings } from '../../lib/shellNavigation'
 import { PersonActions } from '../student/PersonActions'
 import { useCallback, useState } from 'react'
 import type { ReturnContext } from '../../lib/navigationContext'
@@ -37,7 +38,7 @@ function AuthorContext({ author, staff, cohortId, workspaceReturnContext, source
   if (learner && resolved) return <StudentContextDrawer open cohortId={resolved} studentId={author.id} source={source} workspaceReturnContext={workspaceReturnContext} onClose={onClose} />
   return <Modal open onClose={onClose} title={learner ? 'Choose enrollment' : 'Profile'} size="md">
     <div className="mb-4 flex items-center gap-3"><Avatar name={author.full_name} src={author.avatar_url} /><div className="min-w-0"><p className="font-semibold text-ink [overflow-wrap:anywhere]">{author.full_name}</p><p className="text-sm capitalize text-ink-muted">{author.role}</p></div></div>
-    {v2 && !learner && contactAvailable && cohortId && <PersonActions person={author} cohortId={cohortId} meetings={selectedCohort?.id === cohortId && (selectedCohort.capabilities?.features || selectedCohort.features)?.private_meetings === true} onOpen={onClose} />}
+    {v2 && !learner && contactAvailable && cohortId && <PersonActions person={author} cohortId={cohortId} meetings={Boolean(selectedCohort && selectedCohort.id === cohortId && cohortOffersMeetings(selectedCohort))} onOpen={onClose} />}
     {learner && <SectionBoundary section={context} label="Student enrollments">
       {enrollments.length ? <div className="space-y-2"><p className="text-sm text-ink-secondary">Which enrollment would you like to view?</p>{enrollments.map((enrollment) => <Button key={enrollment.id} variant="secondary" fullWidth className="h-auto! min-h-11 justify-start whitespace-normal! text-left" onClick={() => setChosenCohort(enrollment.cohort_id)}>{enrollment.cohort_name} · {enrollment.status}</Button>)}</div> : <p className="text-sm text-ink-muted">No accessible enrollments for this learner.</p>}
     </SectionBoundary>}
