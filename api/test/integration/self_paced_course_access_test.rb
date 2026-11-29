@@ -364,15 +364,103 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  test "self-paced students cannot book even when a meeting configuration exists" do
+  test "self-paced students can see, book, reschedule, and cancel configured eligible meetings" do
     enrollment = Enrollment.create!(user: @student, cohort: @cohort, access_expires_at: 12.months.from_now)
-    config = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @instructor)
-    # Mid-day local time, so the slot never crosses a course-week boundary at midnight.
+    config = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @instructor, duration_minutes: 45, timezone: "America/Chicago", weeks: 4)
+    # Mid-day cohort local time, so slots stay cleanly within their course week.
+    first_start = 2.days.from_now.in_time_zone(config.timezone).change(hour: 10)
+    second_start = first_start + 2.hours
+    first_slot = config.private_meeting_slots.create!(instructor: @instructor, starts_at: first_start, ends_at: first_start + 45.minutes)
+    second_slot = config.private_meeting_slots.create!(instructor: @instructor, starts_at: second_start, ends_at: second_start + 45.minutes)
+
+    as_user(@student) { get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers }
+    assert_response :success
+    assert_equal true, response.parsed_body.dig("dashboard", "private_meetings_enabled")
+
+    as_user(@student) { get "/api/v1/cohorts/accessible", headers: auth_headers }
+    assert_response :success
+    accessible = response.parsed_body.fetch("cohorts").find { |item| item.fetch("id") == @cohort.id }
+    assert_equal true, accessible.fetch("private_meetings_enabled")
+
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_response :success
+    meeting_cohort = response.parsed_body.fetch("cohorts").sole
+    assert_equal @cohort.id, meeting_cohort.fetch("id")
+    assert_equal 45, meeting_cohort.fetch("duration_minutes")
+    assert_equal "America/Chicago", meeting_cohort.fetch("timezone")
+    assert_equal [ first_slot.id, second_slot.id ], meeting_cohort.fetch("slots").map { |s| s.fetch("id") }
+
+    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: first_slot.id }, headers: auth_headers, as: :json }
+    assert_response :created
+    booking_id = response.parsed_body.dig("booking", "id")
+    assert_equal 1, enrollment.private_meeting_bookings.confirmed.count
+
+    as_user(@student) { patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second_slot.id }, headers: auth_headers, as: :json }
+    assert_response :success
+    assert_equal second_slot.id, PrivateMeetingBooking.find(booking_id).private_meeting_slot_id
+
+    as_user(@student) { delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers }
+    assert_response :success
+    assert PrivateMeetingBooking.find(booking_id).canceled?
+    assert_equal 0, enrollment.private_meeting_bookings.confirmed.count
+  end
+
+  test "self-paced meetings stay hidden and blocked when disabled, paused, expired, or from another cohort" do
+    enrollment = Enrollment.create!(user: @student, cohort: @cohort, access_expires_at: 12.months.from_now)
+    config = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @instructor, enabled: false)
     starts_at = 2.days.from_now.in_time_zone(config.timezone).change(hour: 10)
     slot = config.private_meeting_slots.create!(instructor: @instructor, starts_at: starts_at, ends_at: starts_at + 1.hour)
+
+    # Config disabled
+    as_user(@student) { get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers }
+    assert_equal false, response.parsed_body.dig("dashboard", "private_meetings_enabled")
+    as_user(@student) { get "/api/v1/cohorts/accessible", headers: auth_headers }
+    assert_equal false, response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }.fetch("private_meetings_enabled")
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_empty response.parsed_body.fetch("cohorts")
     as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: slot.id }, headers: auth_headers, as: :json }
     assert_response :unprocessable_entity
-    assert_equal 0, enrollment.private_meeting_bookings.count
+
+    # Feature switch disabled
+    config.update!(enabled: true)
+    @cohort.update!(settings: { features: { private_meetings: false } })
+    as_user(@student) { get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers }
+    assert_equal false, response.parsed_body.dig("dashboard", "private_meetings_enabled")
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_empty response.parsed_body.fetch("cohorts")
+    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: slot.id }, headers: auth_headers, as: :json }
+    assert_response :forbidden
+    assert_equal "feature_disabled", response.parsed_body["code"]
+
+    # Paused enrollment
+    @cohort.update!(settings: { features: { private_meetings: true } })
+    enrollment.paused!
+    as_user(@student) { get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers }
+    assert_equal false, response.parsed_body.dig("dashboard", "private_meetings_enabled")
+    as_user(@student) { get "/api/v1/cohorts/accessible", headers: auth_headers }
+    assert_equal false, response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }.fetch("private_meetings_enabled")
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_empty response.parsed_body.fetch("cohorts")
+    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: slot.id }, headers: auth_headers, as: :json }
+    assert_response :unprocessable_entity
+
+    # Expired self-paced access
+    enrollment.update!(status: :active, access_expires_at: 1.minute.ago)
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_empty response.parsed_body.fetch("cohorts")
+    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: slot.id }, headers: auth_headers, as: :json }
+    assert_response :unprocessable_entity
+
+    # Wrong-cohort slot rejected even for an active self-paced learner in another cohort
+    enrollment.update!(access_expires_at: 12.months.from_now)
+    other_cohort = Cohort.create!(curriculum: @curriculum, name: "Other Self-Paced", start_date: Date.current, status: :active, course_delivery: "self_paced")
+    other_cohort.cohort_instructor_assignments.create!(user: @instructor)
+    other_config = PrivateMeetingConfig.create!(cohort: other_cohort, instructor: @instructor)
+    other_start = 3.days.from_now.in_time_zone(other_config.timezone).change(hour: 10)
+    other_slot = other_config.private_meeting_slots.create!(instructor: @instructor, starts_at: other_start, ends_at: other_start + 1.hour)
+    as_user(@student) { post "/api/v1/private_meetings", params: { slot_id: other_slot.id }, headers: auth_headers, as: :json }
+    assert_response :unprocessable_entity
+    assert_equal 0, PrivateMeetingBooking.count
   end
 
   test "dashboard selects among a learner's courses and rejects another course" do

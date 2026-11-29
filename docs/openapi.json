@@ -20232,6 +20232,9 @@
           "curriculum_name": {
             "type": "string"
           },
+          "private_meetings_enabled": {
+            "type": "boolean"
+          },
           "available_features": {
             "type": "object",
             "properties": {

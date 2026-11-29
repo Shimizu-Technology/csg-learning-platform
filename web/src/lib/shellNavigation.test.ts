@@ -70,3 +70,25 @@ it('new nav hides empty features and keeps explicit off navigation identical', (
   const off = { ...empty, features: { student_experience_v2: false }, capabilities: { ...empty.capabilities!, features: { student_experience_v2: false } } }
   expect(shellNavigation({ staff: false, admin: false, cohort: off })).toEqual(shellNavigation({ staff: false, admin: false, cohort: cohort(true, { student_experience_v2: false }) }))
 })
+
+it('shows My meetings for configured self-paced cohorts and hides it when unconfigured or disabled', () => {
+  const selfPacedWithMeetings = { ...cohort(false, { private_meetings: true, student_experience_v2: true }), id: 7, course_delivery: 'self_paced' as const, private_meetings_enabled: true }
+  const selfPacedNav = shellNavigation({ staff: false, admin: false, cohort: selfPacedWithMeetings, cohorts: [selfPacedWithMeetings] })
+  expect(selfPacedNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=7')
+  expect(labels(selfPacedNav)).not.toContain('My cohort')
+
+  const selfPacedWithoutMeetings = { ...selfPacedWithMeetings, id: 8, private_meetings_enabled: false }
+  expect(labels(shellNavigation({ staff: false, admin: false, cohort: selfPacedWithoutMeetings, cohorts: [selfPacedWithoutMeetings] }))).not.toContain('My meetings')
+
+  const liveUnconfigured = { ...cohort(true, { private_meetings: true, student_experience_v2: true }), id: 9, private_meetings_enabled: false }
+  expect(labels(shellNavigation({ staff: false, admin: false, cohort: liveUnconfigured, cohorts: [liveUnconfigured] }))).not.toContain('My meetings')
+
+  // When both the selected self-paced cohort and another live cohort offer meetings, target the selected cohort.
+  const liveConfigured = { ...cohort(true, { private_meetings: true }), id: 10, private_meetings_enabled: true }
+  const multiNav = shellNavigation({ staff: false, admin: false, cohort: selfPacedWithMeetings, cohorts: [liveConfigured, selfPacedWithMeetings] })
+  expect(multiNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=7')
+
+  // When the selected cohort does not offer meetings, fall back to an eligible cohort.
+  const fallbackNav = shellNavigation({ staff: false, admin: false, cohort: liveUnconfigured, cohorts: [liveUnconfigured, selfPacedWithMeetings] })
+  expect(fallbackNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=7')
+})

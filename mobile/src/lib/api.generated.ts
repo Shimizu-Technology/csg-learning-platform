@@ -11231,6 +11231,7 @@ export interface components {
             status?: string;
             cohort_type?: string;
             curriculum_name?: string;
+            private_meetings_enabled?: boolean;
             available_features?: {
                 recordings: boolean;
                 resources: boolean;

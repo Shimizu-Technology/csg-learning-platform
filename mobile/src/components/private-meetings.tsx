@@ -27,7 +27,7 @@ export function MeetingCohort({ cohort, targetBookingId, targetWeek, onTargetLay
     {targetBookingId && !targetBooking && <Text accessibilityRole="alert" style={styles.warning}>This booking is no longer available in this cohort. Any meetings shown below are your current bookings.</Text>}
     <Text accessibilityRole="header" style={styles.cohortTitle}>{cohort.name}</Text>
     <Text style={styles.copy}>One private {cohort.duration_minutes ? `${cohort.duration_minutes}-minute ` : ''}Zoom meeting per course week with {cohort.instructor_name}. All times are {timeZoneDescriptionWithLabel(cohort.timezone)}.</Text>
-    <Text style={styles.copy}>Changes close {cohort.reschedule_cutoff_hours} hours before your meeting. You can change your time {cohort.max_student_changes === 1 ? 'once per week' : `up to ${cohort.max_student_changes} times per week`}.</Text>
+    <Text style={styles.copy}>Changes close {cohort.reschedule_cutoff_hours} {cohort.reschedule_cutoff_hours === 1 ? 'hour' : 'hours'} before your meeting. You can change your time {cohort.max_student_changes === 1 ? 'once per week' : `up to ${cohort.max_student_changes} times per week`}.</Text>
     {weeks.current.length === 0 && <Text style={styles.copy}>All meeting weeks for this course are over.</Text>}
     {weeks.current.map(renderWeek)}
     {weeks.past.length > 0 && <><MeetingButton onPress={() => setShowPast(!showPast)} expanded={showPast} testID={`past-weeks-${cohort.id}`}>{showPast ? 'Hide past weeks' : 'Past weeks'} ({weeks.past.length})</MeetingButton>{showPast && weeks.past.map(renderWeek)}</>}

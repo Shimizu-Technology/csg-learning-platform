@@ -150,4 +150,55 @@ describe('learner meetings week order', () => {
     expect(container.textContent).toContain('1:00 PM ChST')
   })
 
+  it('shows a single useful empty state when no courses offer meetings or a scoped cohort is ineligible', async () => {
+    state.getPrivateMeetings.mockResolvedValue({ data: { cohorts: [] }, error: null })
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings']}><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain('No meetings available')
+    expect(container.textContent).not.toContain('No meetings yet')
+    expect(container.textContent).not.toContain('Need a different time?')
+    expect(container.querySelector('a[href="/messages"]')).toBeTruthy()
+    expect(container.querySelector('a[href="/dashboard"]')).toBeTruthy()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings?cohort_id=99']}><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain("This cohort doesn't offer meetings")
+    expect(container.textContent).not.toContain('No meetings yet')
+    expect(container.textContent).not.toContain('Need a different time?')
+    expect(container.querySelector('[role="alert"]')).toBeTruthy()
+
+    // When another course offers meetings, offer a link to view them.
+    const response = await state.getPrivateMeetings()
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{
+          id: 2, name: 'Eligible Cohort', start_date: '2026-10-10', end_date: null, instructor_id: 3, instructor_name: 'Audit Admin', weeks: 1,
+          reschedule_cutoff_hours: 1, max_student_changes: 1, bookable_week_numbers: [1], slots: [], bookings: [],
+        }],
+      },
+      error: null,
+    })
+    void response
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings?cohort_id=99']}><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain("This cohort doesn't offer meetings")
+    expect(container.querySelector('a[href="/meetings"]')?.textContent).toContain('View meetings for your other courses')
+  })
+
+  it('uses singular grammar for 1-hour cutoff and 1 weekly meeting', async () => {
+    const response = await state.getPrivateMeetings()
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{ ...response.data.cohorts[0], weeks: 1, reschedule_cutoff_hours: 1 }],
+      },
+      error: null,
+    })
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain('1 weekly meeting')
+    expect(container.textContent).not.toContain('1 weekly meetings')
+    expect(container.textContent).toContain('Changes close 1 hour before a meeting.')
+    expect(container.textContent).not.toContain('1 hours')
+  })
+
 })

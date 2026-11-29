@@ -4,11 +4,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarDays, ChevronDown, Clock3, ExternalLink, MessageCircle, RefreshCw, Video, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
-import { cancelConsequence, currentBookingForWeek, formatMeetingTime, meetingDurationMinutes, isWeekBookingClosed, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
+import { cancelConsequence, currentBookingForWeek, formatLocalMeetingHint, formatMeetingTime, meetingDurationMinutes, isWeekBookingClosed, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../../contexts/ConfirmContext'
-import { AnchorButton, Button } from '../../components/ui/Button'
+import { AnchorButton, Button, LinkButton } from '../../components/ui/Button'
 import { TextButton } from '../../components/ui/Choice'
 import { Badge } from '../../components/ui/Badge'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -117,6 +117,7 @@ export function PrivateMeetings() {
   if (loading) return <LoadingSpinner message="Loading your meetings..." />
   if (error && cohorts.length === 0) return <EmptyState headingLevel={1} icon={WifiOff} title="Could not load your meetings" description={error} action={<Button onClick={() => { setLoading(true); void load() }}><RefreshCw className="h-4 w-4" />Try again</Button>} />
 
+  const hasMatchingCohorts = matchingCohorts.length > 0
   const cohortZones = Array.from(new Set(matchingCohorts.map((entry) => resolveTimeZone(entry.timezone))))
   const headerZoneDescription = cohortZones.length === 1
     ? `All times are ${timeZoneDescriptionWithLabel(cohortZones[0])}.`
@@ -129,17 +130,64 @@ export function PrivateMeetings() {
       <PageHeader
         eyebrow="Time just for you"
         title="My meetings"
-        description={`Choose one meeting for each course week. ${headerZoneDescription}`}
-        actions={(!destination.instructorId || matchingCohorts.length > 0) && <Button variant="secondary" onClick={() => void messageInstructor()} disabled={openingMessages}><MessageCircle className="h-4 w-4" aria-hidden="true" />{openingMessages ? 'Opening…' : 'Message your instructor'}</Button>}
+        description={hasMatchingCohorts ? `Choose one meeting for each course week. ${headerZoneDescription}` : 'Weekly one-to-one coaching sessions for eligible courses.'}
+        actions={hasMatchingCohorts && <Button variant="secondary" onClick={() => void messageInstructor()} disabled={openingMessages}><MessageCircle className="h-4 w-4" aria-hidden="true" />{openingMessages ? 'Opening…' : 'Message your instructor'}</Button>}
       />
 
       {choosingInstructor && !destination.cohortId && <div role="group" aria-label="Choose your course instructor" className="flex flex-wrap gap-3">{cohorts.filter((cohort) => cohort.instructor_id).map((cohort) => <Button key={cohort.id} variant="secondary" onClick={() => void messageInstructor(cohort)}>{cohort.name} · {cohort.instructor_name}</Button>)}</div>}
-      {(destination.cohortId || destination.instructorId) && matchingCohorts.length === 0 && <p role="alert" className="text-ink-secondary">{destination.instructorId ? 'This instructor does not offer meetings in this cohort.' : "This cohort doesn't offer meetings."}</p>}
-      {destination.bookingId && !cohorts.some((cohort) => cohort.id === destination.cohortId && cohort.bookings.some((booking) => booking.id === destination.bookingId)) && <p role="alert" className="text-ink-secondary">This booking is no longer available in this cohort.</p>}
+      {hasMatchingCohorts && destination.bookingId && !cohorts.some((cohort) => cohort.id === destination.cohortId && cohort.bookings.some((booking) => booking.id === destination.bookingId)) && <p role="alert" className="text-ink-secondary">This booking is no longer available in this cohort.</p>}
       {error && <p role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">{error}</p>}
 
-      {cohorts.length === 0 ? (
-        <EmptyState icon={CalendarDays} title="No meetings yet" description="When your course is ready for scheduling, its weekly times will appear here." />
+      {!hasMatchingCohorts ? (
+        destination.instructorId ? (
+          <div role="alert">
+            <EmptyState
+              icon={CalendarDays}
+              title="This instructor does not offer meetings in this cohort."
+              description="If you expected one-to-one meetings with this instructor, check Messages or return to Today."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <LinkButton variant="secondary" to="/messages">Open Messages</LinkButton>
+                  <LinkButton variant="quiet" to="/dashboard">Back to Today</LinkButton>
+                </div>
+              }
+            />
+          </div>
+        ) : destination.cohortId ? (
+          <div role="alert">
+            <EmptyState
+              icon={CalendarDays}
+              title="This cohort doesn't offer meetings"
+              description={
+                cohorts.length > 0
+                  ? "One-to-one meetings aren't enabled for this course, or your enrollment isn't active for scheduling. You can still view meetings for your other courses."
+                  : "One-to-one meetings aren't currently enabled for this course. If you expected meetings, message your instructor from Messages."
+              }
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  {cohorts.length > 0 ? (
+                    <LinkButton variant="secondary" to="/meetings">View meetings for your other courses</LinkButton>
+                  ) : (
+                    <LinkButton variant="secondary" to="/messages">Open Messages</LinkButton>
+                  )}
+                  <LinkButton variant="quiet" to="/dashboard">Back to Today</LinkButton>
+                </div>
+              }
+            />
+          </div>
+        ) : (
+          <EmptyState
+            icon={CalendarDays}
+            title="No meetings available"
+            description="None of your active courses currently offer one-to-one meetings. If you expected meetings, check Messages or return to Today."
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <LinkButton variant="secondary" to="/messages">Open Messages</LinkButton>
+                <LinkButton variant="quiet" to="/dashboard">Back to Today</LinkButton>
+              </div>
+            }
+          />
+        )
       ) : matchingCohorts.map((cohort) => (
         <section key={cohort.id} aria-labelledby={`meeting-cohort-${cohort.id}`} className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
@@ -148,13 +196,14 @@ export function PrivateMeetings() {
               <h2 id={`meeting-cohort-${cohort.id}`} className="mt-1 text-xl font-bold tracking-tight text-ink [overflow-wrap:anywhere]"><RecordLink record={{ type: 'cohort', id: cohort.id }} variant="plain" touchTarget className="font-bold">{cohort.name}</RecordLink></h2>
               <p className="mt-1 text-sm text-ink-secondary">{cohort.duration_minutes ? `${cohort.duration_minutes}-minute one-to-one meeting` : 'One-to-one meeting'} with {cohort.instructor_name}{cohortZones.length > 1 ? ` · All times are ${timeZoneDescriptionWithLabel(cohort.timezone)}` : ''}</p>
             </div>
-            <Badge className="tabular-nums">{cohort.weeks} weekly meetings</Badge>
+            <Badge className="tabular-nums">{cohort.weeks} {cohort.weeks === 1 ? 'weekly meeting' : 'weekly meetings'}</Badge>
           </div>
           {(() => {
             const { current, past } = partitionMeetingWeeks(cohort.start_date, cohort.weeks, Date.now(), cohort.timezone)
             const renderWeek = (week: number) => {
               const targetBooking = cohort.bookings.find((item) => item.id === destination.bookingId && item.week_number === week)
               const booking = currentBookingForWeek(cohort.bookings, week)
+              const bookingLocalHint = booking ? formatLocalMeetingHint(booking.starts_at, cohort.timezone) : null
               const cutoff = cohort.reschedule_cutoff_hours * 60 * 60 * 1000
               const available = slotsForWeek(cohort.slots, cohort.start_date, week, cohort.weeks, cohort.timezone).filter((slot) => slot.available && Date.parse(slot.starts_at) > Date.now() + cutoff)
               const changing = booking?.id === changingBookingId
@@ -178,6 +227,7 @@ export function PrivateMeetings() {
                         <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
                         <div className="min-w-0">
                           <p className="font-semibold leading-snug text-ink tabular-nums">{formatMeetingTime(booking.starts_at, cohort.timezone)}</p>
+                          {bookingLocalHint && <p className="mt-0.5 text-xs text-ink-muted tabular-nums">{bookingLocalHint}</p>}
                           <p className="mt-1 text-sm text-ink-secondary">{meetingDurationMinutes(booking)} minutes with {booking.instructor_name}</p>
                         </div>
                       </div>
@@ -196,11 +246,18 @@ export function PrivateMeetings() {
                       <p className="mb-3 text-sm font-semibold text-ink-secondary tabular-nums">{changing ? 'Choose a new time' : weekClosed ? 'Scheduling help' : canBook ? (available.length > 0 ? `${available.length} ${available.length === 1 ? 'time' : 'times'} available` : 'Available times') : 'Scheduling help'}</p>
                       {weekClosed && !changing ? <p className="text-sm leading-relaxed text-ink-secondary">Booking for Week {week} has closed. <TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> if you still need a meeting.</p> : !booking && !canBook ? <p className="text-sm leading-relaxed text-ink-secondary">You have used your schedule change for Week {week}. <TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> to arrange another time.</p> : available.length === 0 ? <p className="text-sm leading-relaxed text-ink-secondary">No times are open for Week {week} yet. <TextButton onClick={() => void messageInstructor(cohort)} disabled={openingMessages}>Message your instructor</TextButton> if you need help.</p> : (
                         <div data-testid="meeting-slot-list" className="space-y-2 lg:max-h-80 lg:overflow-y-auto lg:pr-1">
-                          {available.map((slot) => (
-                            <button key={slot.id} type="button" disabled={busyId !== null} onClick={() => void selectSlot(slot, cohort.timezone, changing ? booking?.id : undefined)} className="pressable flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-left text-sm font-medium text-ink hover:border-line-control hover:bg-surface-raised disabled:opacity-50">
-                              <span className="min-w-0 tabular-nums">{formatMeetingTime(slot.starts_at, cohort.timezone)}</span><span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink-secondary">Book<CalendarDays className="h-4 w-4 text-ink-muted" aria-hidden="true" /></span>
-                            </button>
-                          ))}
+                          {available.map((slot) => {
+                            const localHint = formatLocalMeetingHint(slot.starts_at, cohort.timezone)
+                            return (
+                              <button key={slot.id} type="button" disabled={busyId !== null} onClick={() => void selectSlot(slot, cohort.timezone, changing ? booking?.id : undefined)} className="pressable flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-left text-sm font-medium text-ink hover:border-line-control hover:bg-surface-raised disabled:opacity-50">
+                                <span className="min-w-0 tabular-nums">
+                                  <span className="block">{formatMeetingTime(slot.starts_at, cohort.timezone)}</span>
+                                  {localHint && <span className="block text-xs font-normal text-ink-muted">{localHint}</span>}
+                                </span>
+                                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink-secondary">Book<CalendarDays className="h-4 w-4 text-ink-muted" aria-hidden="true" /></span>
+                              </button>
+                            )
+                          })}
                         </div>
                       )}
                     </div>
@@ -225,10 +282,10 @@ export function PrivateMeetings() {
               </>
             )
           })()}
-          <p className="text-sm leading-relaxed text-ink-secondary">Changes close {cohort.reschedule_cutoff_hours} hours before a meeting. You can reschedule or cancel and rebook up to {cohort.max_student_changes} {cohort.max_student_changes === 1 ? 'time' : 'times'}. You can still cancel after using a change, but ask your instructor to arrange another time.</p>
+          <p className="text-sm leading-relaxed text-ink-secondary">Changes close {cohort.reschedule_cutoff_hours} {cohort.reschedule_cutoff_hours === 1 ? 'hour' : 'hours'} before a meeting. You can reschedule or cancel and rebook up to {cohort.max_student_changes} {cohort.max_student_changes === 1 ? 'time' : 'times'}. You can still cancel after using a change, but ask your instructor to arrange another time.</p>
         </section>
       ))}
-      {(!destination.instructorId || matchingCohorts.length > 0) && <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? <TextButton onClick={() => void messageInstructor()} disabled={openingMessages}>Message your instructor</TextButton>.</p>}
+      {hasMatchingCohorts && <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? <TextButton onClick={() => void messageInstructor()} disabled={openingMessages}>Message your instructor</TextButton>.</p>}
     </div>
   )
 }

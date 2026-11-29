@@ -21,9 +21,16 @@ class PrivateMeetingScheduler
     weekly.map(&:student_change_count).max.to_i < max_student_changes
   end
 
+  def self.eligible?(enrollment, features: nil)
+    return false unless enrollment&.active?
+
+    cohort = enrollment.cohort
+    switches = features || FeatureSwitches.for(cohort: cohort)
+    switches["private_meetings"] == true && cohort.private_meeting_config&.enabled? == true
+  end
+
   def self.book!(student:, slot:)
     config = slot.private_meeting_config
-    raise InvalidRequest, "Private meetings are not included with self-paced courses" if config.cohort.self_paced?
     enrollment = student.enrollments.active.find_by(cohort_id: config.cohort_id)
     raise InvalidRequest, "Private meetings are not available for this class" unless config.enabled? && enrollment
 

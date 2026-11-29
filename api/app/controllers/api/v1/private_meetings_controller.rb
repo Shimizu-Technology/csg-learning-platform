@@ -12,9 +12,8 @@ module Api
         confirmed_bookings = current_user.student_private_meeting_bookings.confirmed.select(:starts_at, :ends_at).to_a
         cohorts = enrollments.filter_map do |enrollment|
           cohort = enrollment.cohort
-          next if cohort.self_paced? || !FeatureSwitches.for(cohort: cohort)["private_meetings"]
+          next unless PrivateMeetingScheduler.eligible?(enrollment)
           config = cohort.private_meeting_config
-          next unless config&.enabled?
 
           slots = config.private_meeting_slots.active.where("starts_at >= ?", Time.current + config.reschedule_cutoff_hours.hours).includes(:instructor).order(:starts_at).to_a
           booked_ids = PrivateMeetingBooking.confirmed.where(private_meeting_slot_id: slots.map(&:id)).pluck(:private_meeting_slot_id)

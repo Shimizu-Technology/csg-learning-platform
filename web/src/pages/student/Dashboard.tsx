@@ -349,7 +349,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
 
       {!paused && weeklyPlan?.enrolled && !courseNotOpen && <WeeklyPlanCard plan={weeklyPlan} hideRedos={showFeedbackCard} />}
 
-      {data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && (
+      {!paused && data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && (
         <Link to={data.cohort?.id ? `/meetings?cohort_id=${data.cohort.id}` : '/meetings'} className="pressable group flex min-h-16 items-center justify-between gap-4 rounded-2xl border border-line bg-surface-raised px-4 py-3 shadow-raised hover:border-line-strong sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" aria-hidden="true" /></span>

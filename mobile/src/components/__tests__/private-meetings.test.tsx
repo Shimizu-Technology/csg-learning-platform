@@ -126,3 +126,10 @@ it('renders slots, bookings, and confirmations in the cohort timezone over oppos
   expect(guamScreen.getByText(/All times are Guam time \(ChST\)\./)).toBeTruthy();
   expect(guamScreen.getByLabelText(/Choose Week 2, Sat, Dec 12, 12:00 PM – 1:00 PM ChST/)).toBeTruthy();
 });
+
+it('uses singular hour wording when the reschedule cutoff is 1 hour', async () => {
+  const screen = show({ ...cohort, reschedule_cutoff_hours: 1 });
+  await settle();
+  expect(screen.getByText(/Changes close 1 hour before your meeting\./)).toBeTruthy();
+  expect(screen.queryByText(/1 hours/)).toBeNull();
+});

@@ -507,6 +507,27 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     assert_equal second.id, PrivateMeetingBooking.find(booking_id).private_meeting_slot_id
   end
 
+  test "accessible cohorts and dashboard report private_meetings_enabled consistently for live and self-paced cohorts" do
+    unconfigured = Cohort.create!(curriculum: @cohort.curriculum, name: "Live without meetings", cohort_type: :workshop, status: :active, start_date: Date.current)
+    Enrollment.create!(user: @student, cohort: unconfigured)
+
+    self_paced = Cohort.create!(curriculum: @cohort.curriculum, name: "Self-paced with meetings", cohort_type: :workshop, status: :active, start_date: @cohort.start_date, end_date: @cohort.end_date, course_delivery: "self_paced")
+    self_paced.cohort_instructor_assignments.create!(user: @instructor)
+    PrivateMeetingConfig.create!(cohort: self_paced, instructor: @instructor, duration_minutes: 45, timezone: "America/Chicago", weeks: 3)
+    Enrollment.create!(user: @student, cohort: self_paced)
+
+    as_user(@student) { get "/api/v1/cohorts/accessible", headers: auth_headers }
+    assert_response :success
+    by_id = response.parsed_body.fetch("cohorts").index_by { |c| c.fetch("id") }
+    assert_equal true, by_id.fetch(@cohort.id).fetch("private_meetings_enabled")
+    assert_equal false, by_id.fetch(unconfigured.id).fetch("private_meetings_enabled")
+    assert_equal true, by_id.fetch(self_paced.id).fetch("private_meetings_enabled")
+
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_response :success
+    assert_equal [ @cohort.id, self_paced.id ].sort, response.parsed_body.fetch("cohorts").map { |c| c.fetch("id") }.sort
+  end
+
   private
 
   def auth_headers

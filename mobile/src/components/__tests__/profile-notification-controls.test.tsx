@@ -357,12 +357,18 @@ describe('ProfileScreen course-specific controls', () => {
     expect(render(<ProfileScreen />).queryAllByText(/GitHub/).length).toBeGreaterThan(0);
   });
 
-  it('opens private meeting booking in the app', () => {
+  it('opens private meeting booking in the app with duration-neutral wording and cohort scope', () => {
     mockDashboard = studentDashboard({ private_meetings_enabled: true });
     const screen = render(<ProfileScreen />);
-    fireEvent.press(screen.getByRole('button', { name: 'Book your weekly private hour' }));
-    expect(mockRouter.push).toHaveBeenCalledWith('/meetings');
+    expect(screen.queryByText(/60-minute|private hour/i)).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: 'Book your weekly meeting' }));
+    expect(mockRouter.push).toHaveBeenCalledWith('/meetings?cohort_id=1');
     expect(mockOpenWebPage).not.toHaveBeenCalled();
+
+    // Paused enrollments hide the meeting entry point even if cached flags are true.
+    mockDashboard = studentDashboard({ private_meetings_enabled: true, enrollment_status: 'paused' });
+    const pausedScreen = render(<ProfileScreen />);
+    expect(pausedScreen.queryByTestId('profile-book-private-hour')).toBeNull();
   });
 });
 

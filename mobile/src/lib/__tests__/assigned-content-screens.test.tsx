@@ -218,3 +218,22 @@ it('preserves the learning path for alumni with an active personal plan', () => 
   expect(screen.getByText('0 of 1 lessons')).toBeTruthy();
   expect(screen.queryByText('Alumni library')).toBeNull();
 });
+
+it('shows duration-neutral meetings entry on Today with cohort scope and hides it when paused or disabled', () => {
+  mockDashboard.private_meetings_enabled = true;
+  const screen = render(<TodayScreen />);
+  expect(screen.queryByText(/60-minute|Zoom hour/i)).toBeNull();
+  fireEvent.press(screen.getByTestId('book-private-hour'));
+  expect(mockPush).toHaveBeenCalledWith(`/meetings?cohort_id=${initialCohort!.id}`);
+  screen.unmount();
+
+  mockDashboard.enrollment_status = 'paused';
+  const pausedScreen = render(<TodayScreen />);
+  expect(pausedScreen.queryByTestId('book-private-hour')).toBeNull();
+  pausedScreen.unmount();
+
+  mockDashboard.enrollment_status = 'active';
+  mockDashboard.private_meetings_enabled = false;
+  const disabledScreen = render(<TodayScreen />);
+  expect(disabledScreen.queryByTestId('book-private-hour')).toBeNull();
+});
