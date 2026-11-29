@@ -6,11 +6,11 @@ import { isAuthoringAdmin, sharedLibraryReadOnlyNotice } from '@/lib/authoring-p
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsRestoring, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNetworkState } from 'expo-network';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { AlertCircle, ArrowRight, BookOpen, ChevronLeft, Eye, Lock, Pencil, Settings2 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -49,6 +49,7 @@ export default function LessonScreen() {
   const focusedBlock = useRef<string | null>(null);
   const router = useRouter();
   const queryClient = useQueryClient();
+  const isRestoring = useIsRestoring();
   const auth = useCsgAuth();
   const network = useNetworkState();
   const { api, user } = useSession();
@@ -73,23 +74,39 @@ export default function LessonScreen() {
   const pastHero = pastHeroFor === id;
   const validId = Number.isInteger(id) && id > 0;
   const cohortId = routedCohortId ?? (isStaff ? null : selectedCohortId);
+  const userId = user?.id || 0;
+  const lessonQueryEnabled = Boolean(user && validId && !unavailableCohort && (!routedCohortId || !cohortLoading) && (isStaff || (!cohortLoading && cohortId != null)));
+  const offline = network.isConnected === false || network.isInternetReachable === false;
   // Cache writes (including late video heartbeats) cannot validate lesson access.
-  const validationKey = JSON.stringify(learningKeys.lesson(user?.id || 0, id, cohortId));
+  const validationKey = JSON.stringify(learningKeys.lesson(userId, id, cohortId));
   const [validationFailures, setValidationFailures] = useState<Record<string, boolean>>({});
-  // Refresh pre-capability snapshots even inside the normal 60-second freshness window.
-  const query = useQuery({ queryKey: learningKeys.lesson(user?.id || 0, id, cohortId), queryFn: async ({ signal }) => {
-    try {
-      const result = auth.demo ? { lesson: demoLessonFor(id) } : await api.lesson(id, signal, cohortId);
-      if (!signal.aborted) setValidationFailures(current => ({ ...current, [validationKey]: false }));
-      return result;
-    } catch (error) {
-      if (!signal.aborted) setValidationFailures(current => ({ ...current, [validationKey]: true }));
-      throw error;
-    }
-  }, enabled: Boolean(user && validId && !unavailableCohort && (!routedCohortId || !cohortLoading) && (isStaff || (!cohortLoading && cohortId != null))), refetchOnMount: (query) => !isStaff && query.state.data && !query.state.data.lesson.capabilities ? 'always' : true });
+  const query = useQuery({
+    queryKey: learningKeys.lesson(userId, id, cohortId),
+    queryFn: async ({ signal }) => {
+      try {
+        const result = auth.demo ? { lesson: demoLessonFor(id) } : await api.lesson(id, signal, cohortId);
+        if (!signal.aborted) setValidationFailures(current => ({ ...current, [validationKey]: false }));
+        return result;
+      } catch (error) {
+        if (!signal.aborted) setValidationFailures(current => ({ ...current, [validationKey]: true }));
+        throw error;
+      }
+    },
+    enabled: lessonQueryEnabled,
+    // Refresh pre-capability snapshots on mount even if the screen is not focused yet.
+    refetchOnMount: (query) => !isStaff && query.state.data && !query.state.data.lesson.capabilities ? 'always' : true,
+  });
+  useFocusEffect(useCallback(() => {
+    if (!lessonQueryEnabled || isStaff || auth.demo || offline || isRestoring) return;
+    // Deadlines and capabilities can change inside the cache's freshness window.
+    void queryClient.refetchQueries(
+      { queryKey: learningKeys.lesson(userId, id, cohortId), exact: true, type: 'active' },
+      { cancelRefetch: false },
+    );
+  }, [auth.demo, cohortId, id, isRestoring, isStaff, lessonQueryEnabled, offline, queryClient, userId]));
   const lesson = query.data?.lesson;
   const lessonValidationFailed = query.isError || validationFailures[validationKey] === true;
-  const writesPaused = lessonValidationFailed || cohortLoading || cohortStale || Boolean(cohortError) || network.isConnected === false || network.isInternetReachable === false;
+  const writesPaused = lessonValidationFailed || cohortLoading || cohortStale || Boolean(cohortError) || offline;
   const curriculumQuery = useQuery({ queryKey: learningKeys.curriculum(user?.id || 0, lesson?.curriculum_id || 0), queryFn: ({ signal }) => auth.demo ? Promise.resolve({ curriculum: demoStaffCurriculum }) : api.curriculum(lesson!.curriculum_id!, signal), enabled: Boolean(isStaff && lesson?.curriculum_id) });
   const curriculumModule = curriculumQuery.data?.curriculum.modules.find((item) => item.id === lesson?.module_id);
   const curriculumUnavailable = curriculumQuery.isError || (!curriculumQuery.isPending && curriculumQuery.data && !curriculumModule);
