@@ -1,0 +1,68 @@
+require "test_helper"
+
+# Bootstrap cases that change the schema inside the test transaction. They live
+# under test/migrations so the pooler suite runs them on a direct connection.
+class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
+  teardown { reset_cache }
+
+  test "a partial schema with schools but no memberships is refused as schema_not_ready" do
+    connection.drop_table :school_memberships
+    reset_cache
+
+    error = assert_raises(CsgSchoolBootstrap::Refused) { CsgSchoolBootstrap.new(apply: true).run }
+
+    assert_equal "schema_not_ready", error.reason
+    assert_includes error.message, "school_memberships"
+    assert_equal 0, School.count, "the transaction is still usable and nothing was written"
+  end
+
+  test "a missing guard constraint is refused as schema_not_ready" do
+    connection.remove_check_constraint :schools, name: CsgSchoolBootstrap::REQUIRED_CONSTRAINT
+
+    error = assert_raises(CsgSchoolBootstrap::Refused) { CsgSchoolBootstrap.new(apply: true).run }
+
+    assert_equal "schema_not_ready", error.reason
+    assert_includes error.message, "guard_constraint"
+    assert_equal 0, School.count
+  end
+
+  test "missing tables are refused as schema_not_ready" do
+    connection.drop_table :school_memberships
+    connection.drop_table :schools
+    reset_cache
+
+    error = assert_raises(CsgSchoolBootstrap::Refused) { CsgSchoolBootstrap.new.run }
+
+    assert_equal "schema_not_ready", error.reason
+    assert_equal 1, connection.select_value("SELECT 1"), "the transaction is still usable"
+  end
+
+  test "another school holding ID 1 or the csg slug is refused when the guard constraint is bypassed" do
+    connection.remove_check_constraint :schools, name: CsgSchoolBootstrap::REQUIRED_CONSTRAINT
+    unchecked = Class.new(CsgSchoolBootstrap) { define_method(:check_schema!) { } }
+    now = Time.current
+
+    School.insert!({ id: 1, name: "Lookalike", slug: "csg-lookalike", time_zone: "Pacific/Guam", created_at: now, updated_at: now })
+    error = assert_raises(CsgSchoolBootstrap::Refused) { unchecked.new(apply: true).run }
+    assert_equal "id_taken", error.reason
+
+    School.where(id: 1).delete_all
+    School.insert!({ id: 9, name: "Lookalike", slug: "csg", time_zone: "Pacific/Guam", created_at: now, updated_at: now })
+    error = assert_raises(CsgSchoolBootstrap::Refused) { unchecked.new(apply: true).run }
+    assert_equal "slug_taken", error.reason
+    assert_equal [ 9 ], School.pluck(:id)
+  end
+
+  private
+
+  def connection
+    ActiveRecord::Base.connection
+  end
+
+  # Dropped tables would otherwise linger in memoized FK and column caches.
+  def reset_cache
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    [ School, SchoolMembership, User ].each(&:reset_column_information)
+    User.instance_variable_set(:@user_foreign_key_references, nil)
+  end
+end

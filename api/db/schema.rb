@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1500,6 +1500,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_010000) do
     t.index ["name"], name: "index_scheduled_task_runs_on_name", unique: true
   end
 
+  create_table "school_memberships", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.string "role", null: false
+    t.string "state", default: "pending", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "state", "role"], name: "index_school_memberships_on_school_id_and_state_and_role"
+    t.index ["school_id", "user_id"], name: "index_school_memberships_on_school_id_and_user_id", unique: true
+    t.index ["user_id"], name: "index_school_memberships_on_user_id"
+    t.check_constraint "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying]::text[])", name: "school_memberships_role_valid"
+    t.check_constraint "state::text = ANY (ARRAY['pending'::character varying, 'active'::character varying, 'paused'::character varying, 'revoked'::character varying]::text[])", name: "school_memberships_state_valid"
+  end
+
   create_table "school_settings", force: :cascade do |t|
     t.jsonb "features", default: {}, null: false
     t.string "public_catalog_mode", default: "automatic", null: false
@@ -1508,6 +1522,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_010000) do
     t.string "review_response_time", default: "usually reviewed within 2 days", null: false
     t.date "review_sla_holidays", default: [], null: false, array: true
     t.check_constraint "id = 1", name: "school_settings_singleton"
+  end
+
+  create_table "schools", force: :cascade do |t|
+    t.string "name", null: false
+    t.string "slug", null: false
+    t.string "time_zone", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["slug"], name: "index_schools_on_slug", unique: true
+    t.check_constraint "(id = 1) = (slug::text = 'csg'::text)", name: "schools_csg_is_id_1"
+    t.check_constraint "btrim(name::text) <> ''::text AND char_length(name::text) <= 120", name: "schools_name_present"
+    t.check_constraint "btrim(time_zone::text) <> ''::text", name: "schools_time_zone_present"
+    t.check_constraint "slug::text ~ '^[a-z0-9]+(-[a-z0-9]+)*$'::text AND char_length(slug::text) >= 2 AND char_length(slug::text) <= 63", name: "schools_slug_format"
   end
 
   create_table "solid_queue_blocked_executions", force: :cascade do |t|
@@ -1989,6 +2016,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_010000) do
   add_foreign_key "rubric_criteria", "learning_objectives"
   add_foreign_key "rubric_criteria", "rubrics"
   add_foreign_key "rubrics", "curricula", column: "curriculum_id"
+  add_foreign_key "school_memberships", "schools"
+  add_foreign_key "school_memberships", "users"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_failed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
@@ -2015,4 +2044,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_010000) do
   add_foreign_key "workspace_memberships", "users"
   add_foreign_key "workspace_memberships", "workspaces"
   add_foreign_key "workspaces", "cohorts"
+
+  # Schools ID 1 is reserved for CSG and assigned explicitly (schools_csg_is_id_1).
+  execute "ALTER SEQUENCE schools_id_seq START WITH 2 RESTART WITH 2"
 end

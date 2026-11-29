@@ -732,6 +732,9 @@ Rules for future migration PRs:
   outside a transaction must be restored in `ensure` on the direct connection.
 - Keep migrations compatible with the previous live release during rollout.
   Do not run seeds, customer-data repairs or destructive backfills automatically.
+- The `schools` / `school_memberships` migration creates empty tables only. The
+  CSG school row comes from the separate `schools:bootstrap_csg` command after
+  Leon's approval; see `docs/SCHOOLS.md`.
 
 
 ### Rails Console (Production)
