@@ -68,24 +68,30 @@ Every lesson starts with YAML frontmatter containing `key`, `title`, `lesson_typ
 
 ### Timestamped recording sections
 
-Under any `video` or `recording` block (multi-block or single-block), authors can list timestamped sections as a plain Markdown bullet list:
+Under any `video` or `recording` block (multi-block or single-block), authors can list timestamped sections as a plain Markdown bullet list, with optional intro or trailing prose in the same block:
 
 ```markdown
 <!-- block key=recording type=recording title="Week 1: Routing" -->
+Watch this session before starting the routing lab.
+
 - 00:00–05:12 Intro to routes
 - 05:12-14:30 Controller actions and params
 - 14:30–21:05 Q&A tangent (optional)
 - 1:02:10–1:15:00 Live debugging demo
+
+After watching, complete the route-table exercise below.
 ```
 
 - Start each line at column 0 with `- `, `* `, or `+ `, followed by `<start>–<end> <label>`.
 - Range separators accept hyphen (`-`), en-dash (`–`), or em-dash (`—`), with or without surrounding spaces.
 - Timestamps accept `mm:ss` (`0:00`, `05:12`, `90:00`) and `h:mm:ss` (`1:02:10`). Seconds (and minutes in `h:mm:ss`) must be two digits `00`–`59`.
 - Sections are Core (`required: true`) by default. Append `(optional)` (case-insensitive) at the end of a line to mark it Optional (`required: false`).
-- Ordinary prose, schedule bullets without a second timestamp (such as `- 10:30 - Lunch` or `- 10:30 — break`), clock ranges with an `am`/`pm` suffix (such as `- 1:00–2:00pm office hours` or `- 1:00–2:00 PM office hours`), and non-timestamp bullets (such as `- Budget and timing` or `10:30 is when we pause.`) stay literal block body text; section parsing starts when a line has a full timestamp range (`<start>–<end>` without an `am`/`pm` suffix). Prose that looks like a section range can be kept as text by putting it in the block's `body:` field.
-- The converter emits `video_segments` in chronological order matching `VideoSegmentSet` v2 (`{ label, start_seconds, end_seconds, required }`) and leaves `body` empty so the list is not duplicated as prose.
-- Validation is strict — no lines are silently dropped. Missing labels, labels over 120 characters, embedded NUL characters, bad timestamps, `end <= start`, more than 40 sections, nested/indented bullets, stray non-section lines inside a section list, or `video_segments` on non-video/recording blocks fail with the lesson file path, line number, and section number.
-- Structured YAML `video_segments:` metadata (`[{ label, start_seconds, end_seconds, required }]`) is also accepted on `video`/`recording` blocks (cannot be combined with an inline section list on the same block). `start_seconds` and `end_seconds` in YAML must be plain non-negative decimal integers (not YAML sexagesimal clock strings like `05:12` or octal literals — use the Markdown bullet list syntax for clock times). Raw media URLs (including protocol-relative `//...`), managed S3 keys, and other `video*` keys remain rejected.
+- Ordinary prose, schedule bullets without a second timestamp (such as `- 10:30 - Lunch` or `- 10:30 — break`), clock ranges with an `am`/`pm` suffix (such as `- 1:00–2:00pm office hours` or `- 1:00–2:00 PM office hours`), non-timestamp bullets (such as `- Budget and timing` or `10:30 is when we pause.`), and fenced code blocks (` ``` ` or `~~~`) stay literal block body text; section parsing starts at the first line outside a code fence with a full timestamp range (`<start>–<end>` without an `am`/`pm` suffix). Prose that looks like a section range can be kept as text by putting it inside a code fence or in the block's `body:` field.
+- Non-range prose, non-range bullets, and fenced code blocks **before** the first section stay as the block's `body` text while the sections import. **After** the section list, any non-range line, non-range bullet, or fenced code block ends the section list and becomes trailing `body` text (separated from intro prose by a blank line when both are present). When a block contains only the section list, `body` stays empty so the list is not duplicated as prose.
+- All sections in a block must stay in one contiguous list: a full timestamp range appearing again **after** trailing prose or a trailing code fence is rejected with the lesson file path, line number, and section number.
+- The converter emits `video_segments` in chronological order matching `VideoSegmentSet` v2 (`{ label, start_seconds, end_seconds, required }`).
+- Validation is strict — no lines are silently dropped. Missing labels, labels over 120 characters, embedded NUL characters, bad timestamps, malformed range bullets inside the section list, `end <= start`, more than 40 sections, nested/indented bullets, sections resumed after trailing prose, or `video_segments` on non-video/recording blocks fail with the lesson file path, line number, and section number.
+- Structured YAML `video_segments:` metadata (`[{ label, start_seconds, end_seconds, required }]`) is also accepted on `video`/`recording` blocks (cannot be combined with an inline section list outside code fences on the same block). `start_seconds` and `end_seconds` in YAML must be plain non-negative decimal integers (not YAML sexagesimal clock strings like `05:12` or octal literals — use the Markdown bullet list syntax for clock times). Raw media URLs (including protocol-relative `//...`), managed S3 keys, and other `video*` keys remain rejected.
 
 ### Private staff solutions
 

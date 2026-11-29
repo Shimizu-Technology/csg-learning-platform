@@ -1340,10 +1340,16 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         'Invalid timestamp "1:60:00" in recording section 1'
       ],
       [
-        "non-numeric timestamp inside section list",
+        "non-numeric start timestamp inside section list",
         "- 00:00–05:00 Intro\n- abc–05:00 Non numeric",
         11,
         'Invalid timestamp "abc" in recording section 2'
+      ],
+      [
+        "non-numeric end timestamp inside section list",
+        "- 00:00–05:00 Intro\n- 05:00–oops Non numeric end",
+        11,
+        'Invalid timestamp "oops" in recording section 2'
       ],
       [
         "missing end timestamp inside section list",
@@ -1370,10 +1376,10 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         "Invalid recording section 1"
       ],
       [
-        "stray prose line inside section list (no silent drop)",
-        "- 00:00–05:00 Intro\nStray line without bullet",
-        11,
-        "Invalid recording section 2"
+        "section resumed after trailing prose line",
+        "- 00:00–05:00 Intro\nTrailing note\n- 05:00–10:00 Resumed",
+        12,
+        "Recording section 2 cannot appear after trailing text"
       ],
       [
         "more than 40 sections",
@@ -1804,6 +1810,258 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
       segments = package.dig("modules", 0, "lessons", 0, "blocks", 0, "video_segments")
       expected_labels = [ "Section 1", "Section 0" ] + (2..16).map { |i| "Section #{i}" }
       assert_equal expected_labels, segments.map { |s| s["label"] }
+    end
+  end
+
+  test "preserves intro and trailing prose around recording sections and rejects sections resumed after trailing prose" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+
+      write_repo_file(dir, "modules/01-core/01-prose-and-sections.md", <<~MD)
+        ---
+        key: prose-and-sections
+        title: Prose and Sections
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=intro-only type=recording -->
+        Watch this session before starting the lab.
+
+        - Clone the starter repo first
+        - 1:00–2:00pm office hours
+
+        - 00:00–05:12 Intro
+        - 05:12–14:30 Walkthrough
+
+        <!-- block key=trailing-only type=video -->
+        - 00:00–03:00 Setup
+        - 03:00–08:00 Demo
+
+        Pause here and run the test suite.
+        - Check the controller logs
+        - 1:00–2:00 PM office hours
+
+        <!-- block key=both-sides type=recording -->
+        Watch this session.
+
+        - 00:00–02:00 Overview
+        - 02:00–06:00 Q&A (optional)
+
+        After watching, open the exercise below.
+      MD
+
+      write_repo_file(dir, "modules/01-core/02-single-block-intro.md", <<~MD)
+        ---
+        key: single-block-intro
+        title: Single Block Intro
+        lesson_type: video
+        release_day: 1
+        required: true
+        ---
+
+        Watch this session.
+
+        - 00:00–04:00 Part one
+        - 04:00–09:00 Part two
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      lessons = package.dig("modules", 0, "lessons")
+      intro_block, trailing_block, both_block = lessons[0].fetch("blocks")
+
+      assert_equal(
+        "Watch this session before starting the lab.\n\n- Clone the starter repo first\n- 1:00–2:00pm office hours",
+        intro_block["body"]
+      )
+      assert_equal [
+        { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 312, "required" => true },
+        { "label" => "Walkthrough", "start_seconds" => 312, "end_seconds" => 870, "required" => true }
+      ], intro_block["video_segments"]
+
+      assert_equal(
+        "Pause here and run the test suite.\n- Check the controller logs\n- 1:00–2:00 PM office hours",
+        trailing_block["body"]
+      )
+      assert_equal [
+        { "label" => "Setup", "start_seconds" => 0, "end_seconds" => 180, "required" => true },
+        { "label" => "Demo", "start_seconds" => 180, "end_seconds" => 480, "required" => true }
+      ], trailing_block["video_segments"]
+
+      assert_equal "Watch this session.\n\nAfter watching, open the exercise below.", both_block["body"]
+      assert_equal [
+        { "label" => "Overview", "start_seconds" => 0, "end_seconds" => 120, "required" => true },
+        { "label" => "Q&A", "start_seconds" => 120, "end_seconds" => 360, "required" => false }
+      ], both_block["video_segments"]
+
+      single_block = lessons[1].dig("blocks", 0)
+      assert_equal "Watch this session.", single_block["body"]
+      assert_equal [
+        { "label" => "Part one", "start_seconds" => 0, "end_seconds" => 240, "required" => true },
+        { "label" => "Part two", "start_seconds" => 240, "end_seconds" => 540, "required" => true }
+      ], single_block["video_segments"]
+
+      assert_equal 2, CoursePackageImporter.new(package).preview[:lessons]
+    end
+
+    # A range bullet appearing again after trailing prose or trailing non-range bullets fails with file, line, and section
+    [
+      [
+        "range after trailing paragraph",
+        <<~MD,
+          Watch this session.
+
+          - 00:00–05:00 Intro
+          - 05:00–10:00 Walkthrough
+
+          Remember to commit your work.
+
+          - 10:00–15:00 Late section
+        MD
+        17,
+        "Recording section 3 cannot appear after trailing text"
+      ],
+      [
+        "range after trailing non-range bullet",
+        <<~MD,
+          - 00:00–05:00 Intro
+          - Remember to commit your work
+          - 05:00–10:00 Late section
+        MD
+        12,
+        "Recording section 2 cannot appear after trailing text"
+      ]
+    ].each do |description, block_body, expected_line, expected_fragment|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-resumed-sections.md", <<~MD)
+          ---
+          key: resumed-sections
+          title: Resumed Sections
+          lesson_type: video
+          release_day: 0
+          required: true
+          ---
+
+          <!-- block key=recording type=recording -->
+          #{block_body.chomp}
+        MD
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error, "Expected failure for #{description}") do
+          CoursePackageMarkdownConverter.new(dir).call
+        end
+        assert_includes error.message, "modules/01-core/01-resumed-sections.md:#{expected_line}", "Wrong line for #{description}: #{error.message}"
+        assert_includes error.message, expected_fragment, "Wrong message for #{description}: #{error.message}"
+      end
+    end
+  end
+
+  test "excludes fenced code blocks from recording section detection and parsing while importing real sections outside fences" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-fenced-sections.md", <<~MD)
+        ---
+        key: fenced-sections
+        title: Fenced Sections
+        lesson_type: video
+        release_day: 0
+        required: true
+        blocks:
+          yaml-plus-fence:
+            video_segments:
+              - label: From YAML
+                start_seconds: 0
+                end_seconds: 60
+        ---
+
+        <!-- block key=backtick-only type=recording -->
+        Example timestamp list:
+
+        ```markdown
+        - 00:00–00:30 Example
+        ```
+
+        <!-- block key=tilde-only type=video -->
+        ~~~markdown
+        - 00:00–00:30 Example inside tildes
+        ~~~
+
+        <!-- block key=fence-before-and-after type=recording -->
+        Format reference:
+
+        ````markdown
+        ```
+        - 00:00–00:30 Example inside four-backtick fence
+        ```
+        ````
+
+        - 00:00–05:00 Real intro
+        - 05:00–12:00 Real demo
+
+        ~~~text
+        - 12:00–15:00 Trailing example inside fence
+        ~~~
+
+        <!-- block key=yaml-plus-fence type=recording -->
+        ```markdown
+        - 00:00–00:30 Example does not conflict with YAML video_segments
+        ```
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      backtick_only, tilde_only, fence_with_real, yaml_plus_fence = package.dig("modules", 0, "lessons", 0, "blocks")
+
+      refute backtick_only.key?("video_segments")
+      assert_equal "Example timestamp list:\n\n```markdown\n- 00:00–00:30 Example\n```", backtick_only["body"]
+
+      refute tilde_only.key?("video_segments")
+      assert_equal "~~~markdown\n- 00:00–00:30 Example inside tildes\n~~~", tilde_only["body"]
+
+      assert_equal [
+        { "label" => "Real intro", "start_seconds" => 0, "end_seconds" => 300, "required" => true },
+        { "label" => "Real demo", "start_seconds" => 300, "end_seconds" => 720, "required" => true }
+      ], fence_with_real["video_segments"]
+      assert_equal(
+        "Format reference:\n\n````markdown\n```\n- 00:00–00:30 Example inside four-backtick fence\n```\n````\n\n~~~text\n- 12:00–15:00 Trailing example inside fence\n~~~",
+        fence_with_real["body"]
+      )
+
+      assert_equal [
+        { "label" => "From YAML", "start_seconds" => 0, "end_seconds" => 60, "required" => true }
+      ], yaml_plus_fence["video_segments"]
+      assert_equal "```markdown\n- 00:00–00:30 Example does not conflict with YAML video_segments\n```", yaml_plus_fence["body"]
+
+      assert_equal 1, CoursePackageImporter.new(package).preview[:lessons]
+    end
+
+    # A real section after a trailing fenced code block is still rejected with file, line, and section
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-section-after-fence.md", <<~MD)
+        ---
+        key: section-after-fence
+        title: Section After Fence
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=recording type=recording -->
+        - 00:00–05:00 Intro
+
+        ```markdown
+        - 00:00–00:30 Example
+        ```
+
+        - 05:00–10:00 Resumed after fence
+      MD
+
+      error = assert_raises(CoursePackageMarkdownConverter::Error) do
+        CoursePackageMarkdownConverter.new(dir).call
+      end
+      assert_includes error.message, "modules/01-core/01-section-after-fence.md:16"
+      assert_includes error.message, "Recording section 2 cannot appear after trailing text"
     end
   end
 

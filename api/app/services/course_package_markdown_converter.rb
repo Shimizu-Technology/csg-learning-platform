@@ -94,6 +94,12 @@ class CoursePackageMarkdownConverter
   SECTION_NESTED_BULLET_LINE = /\A[ \t]+[-*+]/
   SECTION_RANGE_SIGNATURE = /\A[ \t]*(?:[-*+][ \t]+)?\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))(?:\z|[ \t])/
   SECTION_BULLET_INTENT_SIGNATURE = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))/
+  SECTION_CLOCK_AMPM_BULLET = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?(?i:[ \t]*(?:am|pm)\b|[ \t]*[-–—][ \t]*\d+:\d+(?::\d+)?[ \t]*(?:am|pm)\b)/
+  SECTION_MALFORMED_BULLET_PATTERNS = [
+    /\A[ \t]*[-*+][ \t]+\d+:\d{2}(?::\d{2})?(?:\z|[ \t])/,
+    /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—]/,
+    /\A[ \t]*[-*+][ \t]+[^\s\-–—]+[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))(?:\z|[ \t])/
+  ].freeze
   SECTION_RANGE_PATTERN = /\A([^\s\-–—]+)[ \t]*[-–—][ \t]*([^\s]+)(?:[ \t]+(.*))?\z/
   SECTION_TIMESTAMP_PATTERN = /\A(\d+):(\d{2})(?::(\d{2}))?\z/
   OPTIONAL_SUFFIX_PATTERN = /(?:\A|[ \t]+)\(optional\)\z/i
@@ -1409,7 +1415,7 @@ class CoursePackageMarkdownConverter
     if has_attr
       [ validate_yaml_video_segments!(attrs["video_segments"], path: path, line: line), body ]
     elsif has_inline_sections
-      [ parse_markdown_video_segments!(inline_body, path: path, body_start_line: body_start_line), "" ]
+      parse_markdown_video_segments!(inline_body, path: path, body_start_line: body_start_line)
     else
       [ nil, body ]
     end
@@ -1418,60 +1424,151 @@ class CoursePackageMarkdownConverter
   def inline_body_has_sections?(inline_body)
     return false if inline_body.nil? || inline_body.strip.empty?
 
-    inline_body.split("\n", -1).any? do |raw_line|
-      next false if raw_line.strip.empty?
+    each_inline_body_line_with_fence_state(inline_body) do |raw_line, _offset, in_fence|
+      next if in_fence || raw_line.strip.empty?
+      return true if section_intent_line?(raw_line)
+    end
 
-      SECTION_RANGE_SIGNATURE.match?(raw_line) || SECTION_BULLET_INTENT_SIGNATURE.match?(raw_line)
+    false
+  end
+
+  def section_intent_line?(raw_line)
+    SECTION_RANGE_SIGNATURE.match?(raw_line) || SECTION_BULLET_INTENT_SIGNATURE.match?(raw_line)
+  end
+
+  def malformed_section_bullet_in_list?(raw_line)
+    return false if SECTION_CLOCK_AMPM_BULLET.match?(raw_line)
+
+    SECTION_MALFORMED_BULLET_PATTERNS.any? { |pattern| pattern.match?(raw_line) }
+  end
+
+  def each_inline_body_line_with_fence_state(inline_body)
+    fence_char = nil
+    fence_len = 0
+    fence_base_indent = 0
+    list_indents = []
+
+    inline_body.split("\n", -1).each_with_index do |raw_line, offset|
+      if fence_char
+        if closing_fence?(raw_line, fence_char, fence_len, fence_base_indent)
+          fence_char = nil
+          fence_len = 0
+          fence_base_indent = 0
+        end
+        yield raw_line, offset, true
+        next
+      end
+
+      if (fence = update_list_containers_and_detect_fence(raw_line, list_indents))
+        fence_char, fence_len, fence_base_indent = fence
+        yield raw_line, offset, true
+        next
+      end
+
+      yield raw_line, offset, false
     end
   end
 
   def parse_markdown_video_segments!(inline_body, path:, body_start_line:)
     raw_segments = []
     section_lines = []
+    intro_lines = []
+    trailing_lines = []
+    state = :before_sections
 
-    inline_body.split("\n", -1).each_with_index do |raw_line, offset|
+    each_inline_body_line_with_fence_state(inline_body) do |raw_line, offset, in_fence|
       line_no = body_start_line + offset
       section_num = raw_segments.size + 1
-      if raw_line.include?("\u0000")
-        fail_at!("Recording section #{section_num} label cannot contain NUL characters", path: path, line: line_no)
-      end
-      next if raw_line.strip.empty?
 
-      if SECTION_NESTED_BULLET_LINE.match?(raw_line)
-        fail_at!("Nested recording section #{section_num} is not supported (remove leading indentation)", path: path, line: line_no)
-      end
-
-      bullet_match = SECTION_BULLET_LINE.match(raw_line)
-      unless bullet_match
-        fail_at!("Invalid recording section #{section_num} (expected '- MM:SS–MM:SS Label' or '- H:MM:SS–H:MM:SS Label')", path: path, line: line_no)
+      if in_fence
+        if state == :before_sections
+          intro_lines << raw_line
+        else
+          state = :after_sections
+          trailing_lines << raw_line
+        end
+        next
       end
 
-      content = bullet_match[1].to_s.strip
-      range_match = SECTION_RANGE_PATTERN.match(content)
-      unless range_match
-        fail_at!("Invalid recording section #{section_num} (expected '- MM:SS–MM:SS Label' or '- H:MM:SS–H:MM:SS Label')", path: path, line: line_no)
+      case state
+      when :before_sections
+        if !raw_line.strip.empty? && section_intent_line?(raw_line)
+          state = :in_sections
+          raw_segments << parse_section_line!(raw_line, section_num: section_num, path: path, line_no: line_no)
+          section_lines << line_no
+        else
+          intro_lines << raw_line
+        end
+      when :in_sections
+        if raw_line.include?("\u0000")
+          fail_at!("Recording section #{section_num} label cannot contain NUL characters", path: path, line: line_no)
+        end
+        next if raw_line.strip.empty?
+
+        if section_intent_line?(raw_line) || malformed_section_bullet_in_list?(raw_line)
+          raw_segments << parse_section_line!(raw_line, section_num: section_num, path: path, line_no: line_no)
+          section_lines << line_no
+        else
+          state = :after_sections
+          trailing_lines << raw_line
+        end
+      when :after_sections
+        if !raw_line.strip.empty? && section_intent_line?(raw_line)
+          fail_at!(
+            "Recording section #{section_num} cannot appear after trailing text (keep all recording sections in one contiguous list)",
+            path: path,
+            line: line_no
+          )
+        end
+        trailing_lines << raw_line
       end
-
-      start_seconds = parse_section_timestamp!(range_match[1], section_num: section_num, path: path, line: line_no)
-      end_seconds = parse_section_timestamp!(range_match[2], section_num: section_num, path: path, line: line_no)
-
-      raw_label = range_match[3].to_s.strip
-      required = true
-      if OPTIONAL_SUFFIX_PATTERN.match?(raw_label)
-        required = false
-        raw_label = raw_label.sub(OPTIONAL_SUFFIX_PATTERN, "").strip
-      end
-
-      raw_segments << {
-        "label" => raw_label,
-        "start_seconds" => start_seconds,
-        "end_seconds" => end_seconds,
-        "required" => required
-      }
-      section_lines << line_no
     end
 
-    normalize_video_segments!(raw_segments, path: path, default_line: body_start_line, section_lines: section_lines)
+    segments = normalize_video_segments!(raw_segments, path: path, default_line: body_start_line, section_lines: section_lines)
+    remaining_body = [
+      trim_blank_lines(intro_lines.join("\n")),
+      trim_blank_lines(trailing_lines.join("\n"))
+    ].reject(&:empty?).join("\n\n")
+
+    [ segments, remaining_body ]
+  end
+
+  def parse_section_line!(raw_line, section_num:, path:, line_no:)
+    if raw_line.include?("\u0000")
+      fail_at!("Recording section #{section_num} label cannot contain NUL characters", path: path, line: line_no)
+    end
+
+    if SECTION_NESTED_BULLET_LINE.match?(raw_line)
+      fail_at!("Nested recording section #{section_num} is not supported (remove leading indentation)", path: path, line: line_no)
+    end
+
+    bullet_match = SECTION_BULLET_LINE.match(raw_line)
+    unless bullet_match
+      fail_at!("Invalid recording section #{section_num} (expected '- MM:SS–MM:SS Label' or '- H:MM:SS–H:MM:SS Label')", path: path, line: line_no)
+    end
+
+    content = bullet_match[1].to_s.strip
+    range_match = SECTION_RANGE_PATTERN.match(content)
+    unless range_match
+      fail_at!("Invalid recording section #{section_num} (expected '- MM:SS–MM:SS Label' or '- H:MM:SS–H:MM:SS Label')", path: path, line: line_no)
+    end
+
+    start_seconds = parse_section_timestamp!(range_match[1], section_num: section_num, path: path, line: line_no)
+    end_seconds = parse_section_timestamp!(range_match[2], section_num: section_num, path: path, line: line_no)
+
+    raw_label = range_match[3].to_s.strip
+    required = true
+    if OPTIONAL_SUFFIX_PATTERN.match?(raw_label)
+      required = false
+      raw_label = raw_label.sub(OPTIONAL_SUFFIX_PATTERN, "").strip
+    end
+
+    {
+      "label" => raw_label,
+      "start_seconds" => start_seconds,
+      "end_seconds" => end_seconds,
+      "required" => required
+    }
   end
 
   def parse_section_timestamp!(raw, section_num:, path:, line:)
