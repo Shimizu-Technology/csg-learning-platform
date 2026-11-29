@@ -2,8 +2,8 @@ require 'uri'
 ENV['RAILS_ENV'] = 'test'
 url = URI(ENV.fetch('DATABASE_URL'))
 local_host = [ nil, '', 'localhost', '127.0.0.1' ].include?(url.host)
-safe_name = url.path.match?(%r{\A/csg_qa_[a-z0-9_]+\z})
-abort 'QA requires a local csg_qa_ database' unless %w[postgres postgresql].include?(url.scheme) && local_host && safe_name && url.query.nil?
+safe_name = url.path.match?(%r{\A/(?:csg_qa_[a-z0-9_]+|[a-z0-9_]+_qa)\z})
+abort 'QA requires a local csg_qa_ or *_qa database' unless %w[postgres postgresql].include?(url.scheme) && local_host && safe_name && url.query.nil?
 require 'net/http'
 module LocalHTTPOnly
   def connect

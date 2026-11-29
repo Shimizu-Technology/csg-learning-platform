@@ -16,3 +16,10 @@ it('pairs completed section text with the success surface', () => {
   expect(ui.getByText('Section finished')).toHaveStyle({ color: c.status.success.fg, backgroundColor: c.status.success.bg });
   expect(contrastRatio(c.status.success.fg, c.status.success.bg)).toBeGreaterThanOrEqual(4.5);
 });
+it('renders non-interactive reference rows when tracking is unavailable for an external link', () => {
+  const ui = render(<VideoSegmentControls segments={[segment]} activeSegment={segment} interactive={false} onSelect={jest.fn()} />);
+  expect(ui.queryByRole('button')).toBeNull();
+  expect(ui.getByText('Introduction')).toBeTruthy();
+  expect(ui.getByText(/Watch progress and section jumping aren’t available/)).toBeTruthy();
+  expect(ui.queryByText('Playing this section')).toBeNull();
+});

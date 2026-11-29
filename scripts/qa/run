@@ -41,7 +41,7 @@ def stop(clean):
         print('No owned QA state')
         return
     state = json.loads(FILE.read_text())
-    if not re.fullmatch(r'csg_qa_[a-z0-9_]+', state['database']):
+    if not re.fullmatch(r'(?:csg_qa_[a-z0-9_]+|[a-z0-9_]+_qa)', state['database']):
         raise RuntimeError('Invalid database in state')
     for process in state['processes']:
         pid = process['pid']
@@ -73,7 +73,9 @@ def start():
     if FILE.exists():
         raise RuntimeError('Existing QA state: run scripts/qa/run clean first')
     STATE.mkdir(exist_ok=True)
-    database = 'csg_qa_' + str(os.getpid()) + '_' + str(int(time.time()))
+    database = os.environ.get('QA_DATABASE') or ('csg_qa_' + str(os.getpid()) + '_' + str(int(time.time())))
+    if not re.fullmatch(r'(?:csg_qa_[a-z0-9_]+|[a-z0-9_]+_qa)', database):
+        raise RuntimeError(f'Invalid QA_DATABASE: {database}')
     state = {'created': False, 'database': database, 'api_port': port(), 'web_port': port(), 'processes': []}
     while state['web_port'] == state['api_port']:
         state['web_port'] = port()

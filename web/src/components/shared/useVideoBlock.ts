@@ -4,7 +4,7 @@ import Player, { type VimeoUrl } from '@vimeo/player'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { captureProductEvent } from '../../lib/analytics'
 import { api } from '../../lib/api'
-import { normalizeVideoSegments, playbackStart, type VideoSegment } from '../../lib/videoSegments'
+import { activeVideoSegmentAt, normalizeVideoSegments, playbackStart, videoSegmentKey, type VideoSegment } from '../../lib/videoSegments'
 import { observedSectionSeconds, sectionRange, SectionCoverage, SeekSettlement, type PlaybackSample } from '../../lib/sectionWatch'
 import { creditedPlaybackSeconds, normalizedProgress } from '../../lib/playbackCredit'
 import type { ContentBlockRendererProps } from './contentBlockTypes'
@@ -29,7 +29,9 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
   const source = versionId ? block.video_progress_sources?.versions?.[versionId] : block.video_progress_sources?.default
   const scope = `${cohortId ?? ''}:${block.id}`
   const [selection, setSelection] = useState<{ segment: VideoSegment; scope: string; source?: string } | null>(null)
-  const activeVideoSegment = selection?.scope === scope && selection.source === source ? selection.segment : null
+  const [playingSegment, setPlayingSegment] = useState<{ segment: VideoSegment; scope: string; source?: string } | null>(null)
+  const selectedVideoSegment = selection?.scope === scope && selection.source === source ? selection.segment : null
+  const activeVideoSegment = selectedVideoSegment ?? (playingSegment?.scope === scope && playingSegment.source === source ? playingSegment.segment : null)
   const [savedSections, setSavedSections] = useState<{ scope: string; ranges: Record<string, string[]> }>({ scope, ranges: {} })
   const [notices, setNotices] = useState<Record<string, { notice?: SaveNotice; rejected?: boolean }>>({})
   const vimeoContainerRef = useRef<HTMLDivElement>(null)
@@ -47,6 +49,13 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
   const linkedSaveAtRef = useRef(0)
   const saveQueueRef = useRef(Promise.resolve())
   const videoSegments = useMemo(() => normalizeVideoSegments(block.metadata), [block.metadata])
+  const videoSegmentsRef = useRef(videoSegments)
+  useLayoutEffect(() => {
+    videoSegmentsRef.current = videoSegments
+  }, [videoSegments])
+  const isMediaBlock = block.block_type === 'video' || block.block_type === 'recording'
+  const isEmbeddableLink = Boolean(block.video_url && (getYouTubeId(block.video_url) || getVimeoEmbed(block.video_url)))
+  const isExternalVideo = Boolean(isMediaBlock && block.video_url && !block.s3_video_key && !isEmbeddableLink)
   const hasCore = !!source && videoSegments.some((segment) => segment.required)
   const assetKey = JSON.stringify([scope, source ?? block.video_url ?? block.s3_video_key])
   const rangeSignature = JSON.stringify(videoSegments.map(sectionRange))
@@ -83,6 +92,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     s3VideoRef.current?.prepareSourceChange()
     selectionRef.current = null
     setSelection(null)
+    setPlayingSegment(null)
     setSelectedVersion(id)
     try { localStorage.setItem(`video-version:${block.id}`, id) } catch { /* optional storage */ }
   }, [block.id, versionId])
@@ -203,14 +213,39 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     for (const range of report.coverage.observe(from, to, watched)) report.pending.add(range)
   }, [assetKey, report, source])
 
+  const onPlaybackStateChange = useCallback(({ currentTime, playing }: { currentTime: number; playing: boolean }) => {
+    const matched = playing ? activeVideoSegmentAt(videoSegmentsRef.current, currentTime) : null
+    setPlayingSegment((current) => {
+      const currentKey = current?.scope === scope && current.source === source ? videoSegmentKey(current.segment) : null
+      const nextKey = matched ? videoSegmentKey(matched) : null
+      if (currentKey === nextKey) return current
+      return matched ? { segment: matched, scope, source } : null
+    })
+  }, [scope, source])
+
+  const handleUserSeek = useCallback((seconds: number) => {
+    const currentSelection = selectionRef.current
+    if (currentSelection && seconds < currentSelection.segment.start_seconds) {
+      selectionRef.current = null
+      setSelection(null)
+    }
+    setPlayingSegment((current) => {
+      if (!current) return null
+      const matched = activeVideoSegmentAt(videoSegmentsRef.current, seconds)
+      return matched ? { segment: matched, scope, source } : null
+    })
+  }, [scope, source])
+
   const finishActiveVideoSegment = useCallback((progress: VideoProgressData | null) => {
     selectionRef.current = null
     setSelection(null)
+    setPlayingSegment(null)
     if (progress) saveBlockProgress(progress)
   }, [saveBlockProgress])
 
   const sampleLinkedVideo = useCallback((seconds: number, duration: number, playing: boolean, rate: number, pause: () => void, ended = false, seeking = false) => {
     if (latestRef.current.assetKey !== assetKey) return
+    onPlaybackStateChange({ currentTime: seconds, playing: playing && !ended })
     const at = performance.now()
     const last = linkedBaselineRef.current
     linkedBaselineRef.current = { seconds, at }
@@ -248,7 +283,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       linkedSaveAtRef.current = at
       if (source) saveBlockProgress(progress)
     }
-  }, [assetKey, finishActiveVideoSegment, onPlaybackSample, saveBlockProgress, scope, source])
+  }, [assetKey, finishActiveVideoSegment, onPlaybackSample, onPlaybackStateChange, saveBlockProgress, scope, source])
 
   useEffect(() => {
     if (block.s3_video_key || !block.video_url || !vimeoContainerRef.current) return
@@ -364,6 +399,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
   }, [block.id, cohortId, source, versionId])
 
   const handleVideoSegmentSelect = useCallback((segment: VideoSegment) => {
+    if (isExternalVideo) return
     const seconds = segment.start_seconds
     // An explicit seek supersedes the incoming deep link. Let a reload
     // resume the actual saved playhead instead of either section's start.
@@ -392,12 +428,12 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
         if (selectionRef.current === attempt) await player.play()
       }).catch(() => undefined)
     }
-  }, [block.s3_video_key, scope, source])
+  }, [block.s3_video_key, isExternalVideo, scope, source])
 
   return {
-    versions, versionId, source, selectVideoVersion, activeVideoSegment, completedRanges, hasCore,
+    versions, versionId, source, selectVideoVersion, selectedVideoSegment, activeVideoSegment, isExternalVideo, completedRanges, hasCore,
     saveNotice: notices[assetKey]?.notice, rejectedSection: notices[assetKey]?.rejected,
     retryProgress, vimeoContainerRef, ytIframeRef, s3VideoRef,
-    videoSegments, initialVideoPosition, finishActiveVideoSegment, onPlaybackSample, fetchBlockStreamUrl, onSaveProgress, handleVideoSegmentSelect,
+    videoSegments, initialVideoPosition, finishActiveVideoSegment, onPlaybackSample, onPlaybackStateChange, handleUserSeek, fetchBlockStreamUrl, onSaveProgress, handleVideoSegmentSelect,
   }
 }

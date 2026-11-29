@@ -28,4 +28,22 @@ describe('VideoSegmentControls', () => {
     expect(markup).toContain('aria-live="polite"')
     expect(markup).toContain('section finished')
   })
+
+  it('renders non-interactive reference timestamps when tracking is unavailable for an external link', () => {
+    const markup = renderToStaticMarkup(<VideoSegmentControls
+      segments={[
+        { label: 'Setup', start_seconds: 0, end_seconds: 60, required: true },
+        { label: 'Bonus Q&A', start_seconds: 60, end_seconds: 120, required: false },
+      ]}
+      activeSegment={{ label: 'Setup', start_seconds: 0, end_seconds: 60, required: true }}
+      interactive={false}
+      onSelect={vi.fn()}
+    />)
+
+    expect(markup).toContain('Setup')
+    expect(markup).toContain('Start 0:00 · stop 1:00')
+    expect(markup).toContain('Watch progress and section jumping aren’t available for this external link')
+    expect(markup).not.toContain('<button')
+    expect(markup).not.toContain('Playing this section')
+  })
 })

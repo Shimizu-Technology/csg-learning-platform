@@ -14,11 +14,22 @@ vi.mock('./MarkdownRenderer', () => ({ MarkdownRenderer: ({ starterLinks, conten
 vi.mock('./CodeEditor', () => ({ CodeEditor: ({ value, readOnly, busy, onChange }: { value: string; readOnly?: boolean; busy?: boolean; onChange?: (value: string) => void }) => <pre data-editor={readOnly || busy ? 'readonly' : 'editable'} onClick={() => onChange?.(`${value}\n# edited`)}>{value}</pre>, detectLanguage: () => 'python' }))
 vi.mock('./FeedbackBody', () => ({ FeedbackBody: ({ feedback }: { feedback: string }) => <div data-feedback="">{feedback}</div> }))
 vi.mock('./CodeRunner', () => ({ CodeRunner: () => null }))
-vi.mock('./VideoPlayer', () => ({ VideoPlayer: ({ trackProgress, onSaveProgress }: { trackProgress?: boolean; onSaveProgress: (data: object) => void }) => <div data-video="playable" data-tracking={String(trackProgress)}><button onClick={(event) => {
-  const position = Number(event.currentTarget.dataset.position ?? 9) + 1
-  event.currentTarget.dataset.position = String(position)
-  onSaveProgress({ last_position_seconds: position, total_watched_seconds: position, duration_seconds: 20 })
-}}>Simulate video progress</button></div> }))
+const mockedVideoPlayer = vi.hoisted(() => ({
+  lastProps: null as null | {
+    initialPosition?: number
+    onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void
+    onUserSeek?: (seconds: number) => void
+    stopAtSeconds?: number | null
+  },
+}))
+vi.mock('./VideoPlayer', () => ({ VideoPlayer: ({ trackProgress, onSaveProgress, initialPosition, onPlaybackStateChange, onUserSeek, stopAtSeconds }: { trackProgress?: boolean; onSaveProgress: (data: object) => void; initialPosition?: number; onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void; onUserSeek?: (seconds: number) => void; stopAtSeconds?: number | null }) => {
+  mockedVideoPlayer.lastProps = { initialPosition, onPlaybackStateChange, onUserSeek, stopAtSeconds }
+  return <div data-video="playable" data-tracking={String(trackProgress)}><button onClick={(event) => {
+    const position = Number(event.currentTarget.dataset.position ?? 9) + 1
+    event.currentTarget.dataset.position = String(position)
+    onSaveProgress({ last_position_seconds: position, total_watched_seconds: position, duration_seconds: 20 })
+  }}>Simulate video progress</button></div>
+} }))
 vi.mock('./GradeDisplay', () => ({ GradeDisplay: () => null }))
 const vimeo = vi.hoisted(() => ({
   create: vi.fn(),
@@ -706,4 +717,103 @@ it('labels a manual-complete filename as an exercise reference only for On learn
   expect(render(true)).toContain('Work in your own editor. Nothing to upload here.')
   expect(render(false)).not.toContain('Exercise file:')
   expect(render(false)).toContain('practice.rb')
+})
+
+describe('Google Drive and external link recordings (B-P0-1)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const driveBlock = checkpoint({
+    id: 301,
+    block_type: 'recording',
+    title: 'Week 2 Class Replay',
+    submission_type: null,
+    video_url: 'https://drive.google.com/file/d/abc123XYZ/view',
+    metadata: {
+      video_segments: [
+        { label: 'Core walkthrough', start_seconds: 0, end_seconds: 90, required: true },
+        { label: 'Optional Q&A', start_seconds: 90, end_seconds: 150, required: false },
+      ],
+    },
+  })
+
+  it('never renders a blank media box and shows Open recording with non-interactive timestamps', () => {
+    const html = renderToStaticMarkup(<ContentBlockRenderer block={driveBlock} cohortId={2} />)
+    expect(html).not.toContain('bg-media')
+    expect(html).toContain('Open recording')
+    expect(html).toContain('href="https://drive.google.com/file/d/abc123XYZ/view"')
+    expect(html).toContain('Automatic watch progress isn’t tracked for external links')
+    expect(html).toContain('Watch progress and section jumping aren’t available for this external link')
+    expect(html).toContain('Core walkthrough')
+    expect(html).toContain('Start 0:00 · stop 1:30')
+    expect(html).not.toContain('Play Core walkthrough')
+    expect(html).toContain('Mark complete')
+  })
+
+  it('allows manual completion for Drive recordings even when completionInFooter is enabled (v2)', async () => {
+    const update = vi.spyOn(api, 'updateProgress').mockResolvedValue({ data: null, error: null })
+    const refresh = vi.fn()
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={driveBlock} cohortId={2} completionInFooter onProgressUpdate={refresh} />))
+      const completeButton = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Mark complete'))
+      expect(completeButton).toBeDefined()
+      await act(async () => completeButton!.click())
+      expect(update).toHaveBeenCalledWith(301, 'completed', 2)
+      expect(refresh).toHaveBeenCalledOnce()
+    } finally {
+      act(() => root.unmount())
+    }
+  })
+
+  it('shows Open video for external links on video blocks', () => {
+    const html = renderToStaticMarkup(<ContentBlockRenderer block={{ ...driveBlock, block_type: 'video', metadata: {} }} cohortId={2} />)
+    expect(html).not.toContain('bg-media')
+    expect(html).toContain('Open video')
+  })
+})
+
+describe('hosted recording current-section highlight and resume', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('highlights the current section while playing and clears selection on manual seek', async () => {
+    const block = checkpoint({
+      id: 302,
+      block_type: 'recording',
+      submission_type: null,
+      s3_video_key: 'content_videos/synthetic.mp4',
+      video_progress_sources: { default: 'hosted-source' },
+      progress: { status: 'in_progress', completed_at: null, video_last_position: 75, video_total_watched: 20, completed_video_sections: { 'hosted-source': ['0:60'] } },
+      metadata: {
+        video_segments: [
+          { label: 'Setup', start_seconds: 0, end_seconds: 60, required: true },
+          { label: 'Live coding', start_seconds: 60, end_seconds: 120, required: true },
+          { label: 'Optional Q&A', start_seconds: 120, end_seconds: 180, required: false },
+        ],
+      },
+    })
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+      expect(mockedVideoPlayer.lastProps?.initialPosition).toBe(75)
+      expect(container.querySelector('button[aria-label^="Play Setup"]')?.getAttribute('aria-label')).toContain('section finished')
+
+      await act(async () => mockedVideoPlayer.lastProps?.onPlaybackStateChange?.({ currentTime: 80, playing: true }))
+      expect(container.querySelector('button[aria-label^="Play Live coding"]')?.getAttribute('aria-pressed')).toBe('true')
+      expect(mockedVideoPlayer.lastProps?.stopAtSeconds).toBeNull()
+
+      await act(async () => mockedVideoPlayer.lastProps?.onPlaybackStateChange?.({ currentTime: 135, playing: true }))
+      expect(container.querySelector('button[aria-label^="Play Optional Q&A"]')?.getAttribute('aria-pressed')).toBe('true')
+
+      // Selecting a section sets stopAtSeconds; a manual scrub back before it clears selection.
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label^="Play Live coding"]')!.click())
+      expect(mockedVideoPlayer.lastProps?.stopAtSeconds).toBe(120)
+      await act(async () => mockedVideoPlayer.lastProps?.onUserSeek?.(20))
+      expect(mockedVideoPlayer.lastProps?.stopAtSeconds).toBeNull()
+      expect(container.querySelector('button[aria-label^="Play Setup"]')?.getAttribute('aria-pressed')).toBe('true')
+    } finally {
+      act(() => root.unmount())
+    }
+  })
 })

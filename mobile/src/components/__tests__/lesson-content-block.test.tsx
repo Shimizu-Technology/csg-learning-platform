@@ -577,3 +577,58 @@ it('hides completion and submission status in alumni browsing', () => {
   expect(screen.queryByText('Done')).toBeNull();
   expect(screen.queryByTestId('submission-status')).toBeNull();
 });
+
+it('highlights the current section while playing and resumes from saved position on native hosted recordings', async () => {
+  const block = checkpoint({
+    block_type: 'recording',
+    has_s3_video: true,
+    video_progress_sources: { default: 'source' },
+    metadata: {
+      video_segments: [
+        { label: 'Warmup', start_seconds: 0, end_seconds: 60, required: true },
+        { label: 'Core demo', start_seconds: 60, end_seconds: 120, required: true },
+        { label: 'Optional Q&A', start_seconds: 120, end_seconds: 180, required: false },
+      ],
+    },
+    progress: { status: 'in_progress', completed_at: null, video_last_position: 75, video_total_watched: 30, completed_video_sections: { source: ['0:60'] } },
+  });
+  const screen = renderWithQuery(<LessonContentBlockCard block={block} lesson={lesson} />);
+  const player = screen.getByTestId('hosted-video').props;
+  expect(player.initialPosition).toBe(75);
+  expect(screen.getByRole('button', { name: /Warmup.*section finished/ })).toBeTruthy();
+
+  act(() => {
+    player.onPlaybackStateChange({ currentTime: 78, playing: true });
+  });
+  expect(screen.getByRole('button', { name: /Core demo.*playing this section/ }).props.accessibilityState.selected).toBe(true);
+
+  act(() => {
+    player.onPlaybackStateChange({ currentTime: 130, playing: true });
+  });
+  expect(screen.getByRole('button', { name: /Optional Q&A.*playing this section/ }).props.accessibilityState.selected).toBe(true);
+
+  act(() => {
+    player.onPlaybackStateChange({ currentTime: 130, playing: false });
+  });
+  expect(screen.queryByText('Playing this section')).toBeNull();
+});
+
+it('shows non-interactive section timestamps and manual completion for Google Drive recordings', () => {
+  const driveBlock = checkpoint({
+    block_type: 'recording',
+    has_s3_video: false,
+    video_url: 'https://drive.google.com/file/d/drive-id-123/view',
+    metadata: {
+      video_segments: [
+        { label: 'Setup', start_seconds: 0, end_seconds: 60, required: true },
+        { label: 'Q&A', start_seconds: 60, end_seconds: 120, required: false },
+      ],
+    },
+  });
+  const screen = renderWithQuery(<LessonContentBlockCard block={driveBlock} lesson={lesson} />);
+  expect(screen.getByTestId('linked-video').props.kind).toBe('recording');
+  expect(screen.getByText('Setup')).toBeTruthy();
+  expect(screen.getByText(/Watch progress and section jumping aren’t available/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Play Setup/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Mark complete' })).toBeTruthy();
+});

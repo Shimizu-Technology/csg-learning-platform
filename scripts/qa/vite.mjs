@@ -21,16 +21,25 @@ const syntheticVideo = { name: 'synthetic-video-stream', configureServer(server)
   })
 } }
 const recordingUpload = { name: 'synthetic-recording-upload', configureServer(server) {
-  server.middlewares.use('/qa-recording-upload', async (request, response) => {
+  server.middlewares.use((request, response, next) => {
+    const url = new URL(request.url, 'http://localhost')
+    if (url.pathname === '/qa-media.mp4') {
+      const named = fileURLToPath(new URL(`../../.qa-local/synthetic-${(url.searchParams.get('version') || '').replace(/[^\w-]/g, '')}.mp4`, import.meta.url))
+      const media = readFileSync(existsSync(named) ? named : fileURLToPath(new URL('../../.qa-local/synthetic.mp4', import.meta.url)))
+      return sendMedia(request, response, media)
+    }
+    if (url.pathname !== '/qa-recording-upload') return next()
     if (request.method !== 'POST') {
       response.statusCode = 405
       return response.end()
     }
     const chunks = []
-    for await (const chunk of request) chunks.push(chunk)
-    const clip = readFileSync(new URL('../../.qa-local/synthetic.mp4', import.meta.url))
-    response.statusCode = Buffer.concat(chunks).includes(clip) ? 204 : 422
-    response.end()
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('end', () => {
+      const clip = readFileSync(new URL('../../.qa-local/synthetic.mp4', import.meta.url))
+      response.statusCode = Buffer.concat(chunks).includes(clip) ? 204 : 422
+      response.end()
+    })
   })
 } }
 const server = await createServer({
