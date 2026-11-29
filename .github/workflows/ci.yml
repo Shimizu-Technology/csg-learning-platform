@@ -282,6 +282,27 @@ jobs:
             { grep -v 'command issued' /tmp/csg-ci-pgbouncer.log || true; } | tail -n 80
           fi
 
+  # One stable check name for branch protection: a skipped matrix job reports
+  # its unexpanded name, so the matrix legs themselves cannot be required.
+  test_pooler_gate:
+    name: API / transaction pooler
+    needs: [changes, test_pooler]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require both pooler modes to pass when the suite runs
+        env:
+          RUN_FULL: ${{ needs.changes.outputs.run_full }}
+          CHANGES: ${{ needs.changes.result }}
+          POOLER: ${{ needs.test_pooler.result }}
+        working-directory: .
+        run: |
+          echo "changes=$CHANGES run_full=$RUN_FULL test_pooler=$POOLER"
+          if [ "$CHANGES" != "success" ]; then exit 1; fi
+          if [ "$RUN_FULL" = "true" ] && [ "$POOLER" != "success" ]; then exit 1; fi
+          if [ "$RUN_FULL" != "true" ] && [ "$POOLER" != "skipped" ]; then exit 1; fi
+
   frontend:
     timeout-minutes: 15
     needs: changes
