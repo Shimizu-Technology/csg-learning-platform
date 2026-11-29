@@ -7,12 +7,19 @@ import { api } from '../../lib/api'
 import { summarizeCodeChecks } from '../../lib/codeChecks'
 import type { BatchReview, BatchReviewSubmission } from '../../types/api'
 import { BatchReviewView } from './BatchReviewView'
+import { batchGradingDraftKey, readBatchGradingDraft, writeBatchGradingDraft } from '../../lib/gradingDrafts'
 
 const confirm = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const runCodeChecks = vi.hoisted(() => vi.fn())
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => confirm }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => toast }))
+// Batch drafts are kept per signed-in staff member; most tests run without one.
+const auth = vi.hoisted(() => ({ user: null as null | { id: number } }))
+vi.mock('../../contexts/AuthContext', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../contexts/AuthContext')>()
+  return { ...actual, useAuthContext: () => (auth.user ? { ...actual.useAuthContext(), user: auth.user as never } : actual.useAuthContext()) }
+})
 vi.mock('../../lib/codeChecks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/codeChecks')>()),
   runCodeChecks,
@@ -51,6 +58,7 @@ const onChooseExercise = vi.fn()
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)))
 
 beforeEach(() => {
+  auth.user = null
   confirm.mockReset().mockResolvedValue(true)
   toast.success.mockReset()
   toast.error.mockReset()
@@ -354,5 +362,169 @@ describe('BatchReviewView', () => {
     await settle()
     expect(loadSpy).toHaveBeenCalledTimes(2)
     expect([...container.querySelectorAll('[data-batch-submission]')].map((el) => el.getAttribute('data-batch-submission'))).toEqual(['2'])
+  })
+})
+
+describe('BatchReviewView drafts across a reload (GRD-01)', () => {
+  const scope = `${JSON.stringify([4, null, null])}:8`
+  async function typeFeedback(value: string) {
+    const input = container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  async function reloadView(data: BatchReview) {
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+      root.unmount()
+    })
+    root = createRoot(container)
+    await renderView(data)
+  }
+  beforeEach(() => {
+    auth.user = { id: 7 }
+  })
+
+  it('restores the shared feedback and hand-picked cards, then forgets them once approved', async () => {
+    await renderView(review())
+    await act(async () => (container.querySelector('#batch-select-3') as HTMLInputElement).click())
+    await act(async () => (container.querySelector('#batch-select-1') as HTMLInputElement).click())
+    await typeFeedback('Nice work!')
+    await reloadView(review())
+    expect((container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement).value).toBe('Nice work!')
+    // Cara was ticked and Alice unticked by hand; the checks don't override either.
+    expect(selectedIds()).toEqual([3])
+    expect(container.querySelector('[data-grading-draft="restored"]')?.textContent).toContain('Restored your unsaved batch review')
+    const batch = vi.spyOn(api, 'batchGradeSubmissions').mockResolvedValue({
+      data: { graded: [{ submission_id: 3, user_id: 103, user_name: 'Cara', grade: 'P', graded_at: 'x', updated_at: 'y' }], skipped: [] },
+      error: null,
+    })
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await settle()
+    expect(batch).toHaveBeenCalledWith(expect.objectContaining({ feedback: 'Nice work!', items: [expect.objectContaining({ submission_id: 3 })] }))
+    expect(window.localStorage.getItem(batchGradingDraftKey(7, scope))).toBeNull()
+  })
+
+  it('leaves a card that changed since to the checks, and discarding goes back to the automated selection', async () => {
+    await renderView(review())
+    await act(async () => (container.querySelector('#batch-select-3') as HTMLInputElement).click())
+    await typeFeedback('Good start')
+    const changed = review({}, [card(1, 'Alice', 'puts 10'), card(2, 'Bob', 'puts 9'), card(3, 'Cara', null, { updated_at: '2026-11-27T00:00:00.000000Z' })])
+    await reloadView(changed)
+    expect(selectedIds()).toEqual([1])
+    expect((container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement).value).toBe('Good start')
+    await act(async () => button('Discard draft')!.click())
+    await settle()
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard the restored batch draft?' }))
+    expect((container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement).value).toBe('')
+    expect(readBatchGradingDraft(7, scope)).toBeNull()
+  })
+
+  const other = review({ content_block_id: 9, title: 'Count to five' }, [card(4, 'Dee', 'puts 5'), card(5, 'Eli', null)])
+  const feedbackInput = () => container.querySelector('input[placeholder^="Feedback for everyone"]') as HTMLInputElement
+  async function renderExercises(contentBlockId: number) {
+    vi.spyOn(api, 'getBatchReview').mockImplementation(async (params) => ({ data: params.content_block_id === 9 ? other : review(), error: null }))
+    await act(async () => root.render(view(contentBlockId)))
+    await settle()
+    await settle()
+  }
+  async function showExercise(contentBlockId: number) {
+    await act(async () => root.render(view(contentBlockId)))
+    await settle()
+    await settle()
+  }
+
+  it('keeps the draft when switching to another exercise and back', async () => {
+    await renderExercises(8)
+    await act(async () => (container.querySelector('#batch-select-3') as HTMLInputElement).click())
+    await typeFeedback('Keep me')
+    await showExercise(9)
+    expect(feedbackInput().value).toBe('')
+    await typeFeedback('Other exercise note')
+    await showExercise(8)
+    expect(feedbackInput().value).toBe('Keep me')
+    expect(selectedIds()).toEqual([1, 3])
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)))
+    expect(readBatchGradingDraft(7, scope)?.feedback).toBe('Keep me')
+    expect(readBatchGradingDraft(7, `${JSON.stringify([4, null, null])}:9`)?.feedback).toBe('Other exercise note')
+  })
+
+  it('keeps the feedback and hand-picked cards through Refresh', async () => {
+    await renderView(review())
+    await act(async () => (container.querySelector('#batch-select-3') as HTMLInputElement).click())
+    await typeFeedback('Still here')
+    await act(async () => button('Refresh')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Still here')
+    expect(selectedIds()).toEqual([1, 3])
+    expect(readBatchGradingDraft(7, scope)).toMatchObject({ feedback: 'Still here' })
+  })
+
+  it('keeps the draft when an approval is refused with every card skipped, or fails', async () => {
+    await renderView(review())
+    await typeFeedback('Try again later')
+    vi.spyOn(api, 'batchGradeSubmissions')
+      .mockResolvedValueOnce({ data: null, error: 'Nothing could be approved.', errorSkipped: [{ submission_id: 1, code: 'stale', reason: 'Changed' }] } as never)
+      .mockRejectedValueOnce(new Error('Network down'))
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Try again later')
+    expect(readBatchGradingDraft(7, scope)?.feedback).toBe('Try again later')
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Try again later')
+    expect(readBatchGradingDraft(7, scope)?.feedback).toBe('Try again later')
+  })
+
+  it('clears the approved exercise\'s draft even after switching away while it was saving', async () => {
+    await renderExercises(8)
+    await typeFeedback('Approve these')
+    const pending = deferred<Awaited<ReturnType<typeof api.batchGradeSubmissions>>>()
+    vi.spyOn(api, 'batchGradeSubmissions').mockReturnValue(pending.promise)
+    await act(async () => button('Approve selected as Pass (1)')!.click())
+    await showExercise(9)
+    await typeFeedback('Other exercise note')
+    await act(async () => {
+      pending.resolve({ data: { graded: [{ submission_id: 1, user_id: 101, user_name: 'Alice', grade: 'P', graded_at: 'x', updated_at: 'y' }], skipped: [] }, error: null } as never)
+      await pending.promise
+    })
+    await settle()
+    expect(readBatchGradingDraft(7, scope)).toBeNull()
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)))
+    expect(readBatchGradingDraft(7, scope)).toBeNull()
+    expect(readBatchGradingDraft(7, `${JSON.stringify([4, null, null])}:9`)?.feedback).toBe('Other exercise note')
+  })
+
+  it('never restores another staff member\'s batch draft', async () => {
+    writeBatchGradingDraft(8, scope, { feedback: 'Someone else', choices: {} })
+    await renderView(review())
+    expect(feedbackInput().value).toBe('')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+    expect(window.localStorage.getItem(batchGradingDraftKey(8, scope))).not.toBeNull()
+  })
+
+  it('drops the restored notice once the batch review is emptied', async () => {
+    await renderView(review())
+    await typeFeedback('Restore me')
+    await reloadView(review())
+    expect(container.querySelector('[data-grading-draft="restored"]')).not.toBeNull()
+    await typeFeedback('')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+    await typeFeedback('Typed again')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+  })
+
+  it('does not call freshly typed feedback restored after Refresh', async () => {
+    await renderView(review())
+    await typeFeedback('Brand new')
+    await act(async () => button('Refresh')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Brand new')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
   })
 })

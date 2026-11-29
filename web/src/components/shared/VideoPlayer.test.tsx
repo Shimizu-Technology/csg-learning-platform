@@ -144,6 +144,49 @@ describe('VideoPlayer section seeking', () => {
     expect(play).toHaveBeenCalledOnce()
     container.remove()
   })
+
+  it('restores initialPosition on load and reports playback state for section highlighting', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    roots.push(root)
+    const onState = vi.fn()
+    const onUserSeek = vi.fn()
+    await act(async () => root.render(
+      <VideoPlayer
+        title="Resumed"
+        initialPosition={68}
+        fetchStreamUrl={async () => '/synthetic.mp4'}
+        onSaveProgress={vi.fn()}
+        onPlaybackStateChange={onState}
+        onUserSeek={onUserSeek}
+      />,
+    ))
+    const video = container.querySelector('video') as HTMLVideoElement
+    Object.defineProperty(video, 'duration', { configurable: true, value: 240 })
+    let paused = true
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    expect(video.currentTime).toBe(68)
+    expect(onState).toHaveBeenLastCalledWith({ currentTime: 68, playing: false })
+
+    paused = false
+    act(() => video.dispatchEvent(new Event('play')))
+    expect(onState).toHaveBeenLastCalledWith({ currentTime: 68, playing: true })
+
+    video.currentTime = 72
+    act(() => video.dispatchEvent(new Event('timeupdate')))
+    expect(onState).toHaveBeenLastCalledWith({ currentTime: 72, playing: true })
+
+    const slider = container.querySelector('input[type="range"]') as HTMLInputElement
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '130')
+    act(() => slider.dispatchEvent(new Event('input', { bubbles: true })))
+    act(() => slider.dispatchEvent(new Event('change', { bubbles: true })))
+    expect(onUserSeek).toHaveBeenCalledWith(130)
+
+    paused = true
+    act(() => video.dispatchEvent(new Event('pause')))
+    expect(onState).toHaveBeenLastCalledWith({ currentTime: 130, playing: false })
+  })
 })
 
 describe('VideoPlayer full screen', () => {

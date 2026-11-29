@@ -22,6 +22,8 @@ interface InAppMediaPlayerProps {
   stopAtSeconds?: number | null;
   onStopAtReached?: () => void;
   onPlaybackSample?: PlaybackSample;
+  onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void;
+  kind?: 'video' | 'recording';
   title: string;
   completionSaved?: boolean;
   trackProgress?: boolean;
@@ -30,7 +32,7 @@ interface InAppMediaPlayerProps {
 
 export interface InAppMediaPlayerHandle { seekTo: (seconds: number, play?: boolean, stopAtSeconds?: number) => void }
 
-export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPlayerProps>(function InAppMediaPlayer({ initialPosition = 0, initialTotalWatched = 0, saveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, title, completionSaved, trackProgress = false, url }, ref) {
+export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPlayerProps>(function InAppMediaPlayer({ initialPosition = 0, initialTotalWatched = 0, saveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, kind = 'video', title, completionSaved, trackProgress = false, url }, ref) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const source = useMemo(() => resolveMediaSource(url), [url]);
@@ -72,13 +74,15 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
   const stopAtSecondsRef = useRef(stopAtSeconds);
   const onStopAtReachedRef = useRef(onStopAtReached);
   const onPlaybackSampleRef = useRef(onPlaybackSample);
+  const onPlaybackStateChangeRef = useRef(onPlaybackStateChange);
   const openOriginal = useCallback(() => void openExternalPage(source?.originalUrl).catch(() => undefined), [source?.originalUrl]);
 
   useEffect(() => {
     stopAtSecondsRef.current = stopAtSeconds;
     onStopAtReachedRef.current = onStopAtReached;
     onPlaybackSampleRef.current = onPlaybackSample;
-  }, [onPlaybackSample, onStopAtReached, stopAtSeconds]);
+    onPlaybackStateChangeRef.current = onPlaybackStateChange;
+  }, [onPlaybackSample, onPlaybackStateChange, onStopAtReached, stopAtSeconds]);
 
   const drainSaves = useCallback(async () => {
     if (savingRef.current || !saveProgressRef.current) return;
@@ -144,6 +148,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
     lastTimeRef.current = position;
     lastTickAtRef.current = now;
     setPlaying(playing);
+    onPlaybackStateChangeRef.current?.({ currentTime: position, playing: playing && !message.ended });
     const stopAt = stopAtSecondsRef.current;
     if (stopAt !== null && !wait && !message.seeking && position >= stopAt) {
       stopAtSecondsRef.current = null;
@@ -151,6 +156,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
         autoPauseAt.current = now;
         webViewRef.current?.injectJavaScript('window.csgPause && window.csgPause(); true;');
       }
+      onPlaybackStateChangeRef.current?.({ currentTime: position, playing: false });
       onStopAtReachedRef.current?.();
       lastSavedAtRef.current = now;
       enqueueProgress(Boolean(message.ended));
@@ -199,7 +205,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
     },
   }), [source?.type]);
 
-  if (!source) return <UnsupportedMedia title={title} url={url} />;
+  if (!source) return <UnsupportedMedia kind={kind} title={title} url={url} />;
   if (source.type === 'direct' && directPlaybackUrl) {
     return <View style={styles.stack}>
       <NativeVideoPlayer
@@ -211,6 +217,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
         stopAtSeconds={stopAtSeconds}
         onStopAtReached={onStopAtReached}
         onPlaybackSample={onPlaybackSample}
+        onPlaybackStateChange={onPlaybackStateChange}
         title={title}
         completionSaved={completionSaved}
         trackProgress={trackProgress && Boolean(saveProgress)}
@@ -218,7 +225,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
       <OriginalLink label="Open original video" onPress={openOriginal} />
     </View>;
   }
-  if (source.type === 'external' || !source.playbackUrl) return <UnsupportedMedia title={title} url={source.originalUrl} />;
+  if (source.type === 'external' || !source.playbackUrl) return <UnsupportedMedia kind={kind} title={title} url={source.originalUrl} />;
   const supportsProgress = source.provider === 'youtube' || source.provider === 'vimeo';
   const html = embeddedMediaHtml(source, Math.max(initialEmbedPosition, source.startSeconds));
 
@@ -255,12 +262,13 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
   </View>;
 });
 
-function UnsupportedMedia({ title, url }: { title: string; url: string }) {
+function UnsupportedMedia({ kind = 'video', url }: { kind?: 'video' | 'recording'; title: string; url: string }) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const source = resolveMediaSource(url);
   const validUrl = source?.originalUrl;
-  return <View style={styles.unsupported}><AlertCircle color={c.status.warning.fg} size={24} /><View style={styles.unsupportedCopy}><Text style={styles.errorTitle}>In-app playback is not available</Text><Text style={styles.errorCopy}>{validUrl ? 'This host does not provide a supported embedded player yet.' : 'This video link is invalid or does not use a secure connection.'}</Text></View>{validUrl && <OriginalLink label={`Open ${title}`} onPress={() => void openExternalPage(validUrl).catch(() => undefined)} />}</View>;
+  const actionLabel = kind === 'recording' ? 'Open recording' : 'Open video';
+  return <View style={styles.unsupported}><AlertCircle color={c.status.warning.fg} size={24} /><View style={styles.unsupportedCopy}><Text style={validUrl ? styles.unsupportedTitle : styles.errorTitle}>{kind === 'recording' ? 'This recording opens in your browser' : 'This video opens in your browser'}</Text><Text style={validUrl ? styles.unsupportedText : styles.errorCopy}>{validUrl ? 'Automatic watch progress isn’t tracked for external links.' : 'This video link is invalid or does not use a secure connection.'}</Text></View>{validUrl && <OriginalLink label={actionLabel} onPress={() => void openExternalPage(validUrl).catch(() => undefined)} />}</View>;
 }
 
 function OriginalLink({ label, onPress }: { label: string; onPress: () => void }) {
@@ -288,4 +296,6 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   originalText: { color: c.text.body, fontFamily: fonts.bold, fontSize: 12 },
   unsupported: { minHeight: 112, borderRadius: 18, borderWidth: 1, borderColor: c.border.strong, backgroundColor: c.surface.sunken, padding: 14, alignItems: 'center', justifyContent: 'center', gap: 8 },
   unsupportedCopy: { gap: 4 },
+  unsupportedTitle: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 13, textAlign: 'center' },
+  unsupportedText: { color: c.text.body, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, textAlign: 'center' },
 }));

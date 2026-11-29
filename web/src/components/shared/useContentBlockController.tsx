@@ -46,6 +46,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const [isCompleted, setIsCompleted] = useState(block.progress?.status === 'completed')
   const [showSolution, setShowSolution] = useState(false)
   const [submissionText, setSubmissionText] = useState('')
+  const [submissionTextRevision, setSubmissionTextRevision] = useState(0)
   const [repoUrl, setRepoUrl] = useState('')
   const [prUrl, setPrUrl] = useState('')
   const [liveUrl, setLiveUrl] = useState('')
@@ -116,6 +117,8 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
 
   useEffect(() => {
     if (hasEditedSubmissionDraft) return
+    // Pair the revision with the loaded text, including after a discard.
+    setSubmissionTextRevision((revision) => revision + 1)
 
     // A draft kept on this device (after a failed submit, a reload, or leaving
     // the page) wins over the last saved submission.
@@ -218,6 +221,13 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     setRestoredDraftAt(null)
     setSubmissionError(null)
     setHasEditedSubmissionDraft(false)
+  }
+
+  const resetStarterCode = () => {
+    handleDraftChange(() => {
+      setSubmissionText(runnerConfig.starterCode ?? '')
+      setSubmissionTextRevision((revision) => revision + 1)
+    })
   }
 
   const blockIcons: Record<string, React.ReactNode> = {
@@ -421,7 +431,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   return {
     studentExperience, v2, setRevisionOpen, reviewResponseTime, submissions,
     latestSubmission, hasRedoRequest, canEditSubmission, isCompleted, showSolution, setShowSolution,
-    submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl,
+    submissionText, setSubmissionText, submissionTextRevision, resetStarterCode, repoUrl, setRepoUrl, prUrl, setPrUrl,
     liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha,
     submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, hasEditedSubmissionDraft,
     knowledgeCheck, selectedCheckOption, setSelectedCheckOption, checkingAnswer, checkError, setCheckError,

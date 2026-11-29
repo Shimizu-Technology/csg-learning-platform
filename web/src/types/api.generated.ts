@@ -568,7 +568,11 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProgressUpdateInput"];
+                };
+            };
             responses: {
                 /** @description Successful response */
                 200: {
@@ -9475,6 +9479,19 @@ export interface components {
         };
         ProgressListResponse: {
             progress: components["schemas"]["ProgressEntry"][];
+        };
+        ProgressUpdateInput: {
+            content_block_id: number;
+            /** @enum {string} */
+            status: "not_started" | "in_progress" | "completed";
+            cohort_id?: number;
+            /** @description Opaque playback source returned by the lesson. */
+            video_source?: string;
+            /**
+             * @description Set to 'player' only by legacy embed players on playback end. Honored only for embeddable YouTube or Vimeo links; other values are ignored.
+             * @enum {string}
+             */
+            completion_source?: "player";
         };
         ProgressUpdateResponse: {
             progress: components["schemas"]["ProgressEntry"];
