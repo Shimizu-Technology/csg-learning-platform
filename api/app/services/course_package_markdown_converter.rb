@@ -92,8 +92,8 @@ class CoursePackageMarkdownConverter
   MEDIA_BODY_S3_KEY_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_S3_KEY_PATTERN
   SECTION_BULLET_LINE = /\A[-*+](?:[ \t]+(.*)|\z)/
   SECTION_NESTED_BULLET_LINE = /\A[ \t]+[-*+]/
-  SECTION_RANGE_SIGNATURE = /\A[ \t]*(?:[-*+][ \t]+)?\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*\d+:\d+(?::\d+)?(?:\z|[ \t])/
-  SECTION_BULLET_INTENT_SIGNATURE = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—]/
+  SECTION_RANGE_SIGNATURE = /\A[ \t]*(?:[-*+][ \t]+)?\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))(?:\z|[ \t])/
+  SECTION_BULLET_INTENT_SIGNATURE = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))/
   SECTION_RANGE_PATTERN = /\A([^\s\-–—]+)[ \t]*[-–—][ \t]*([^\s]+)(?:[ \t]+(.*))?\z/
   SECTION_TIMESTAMP_PATTERN = /\A(\d+):(\d{2})(?::(\d{2}))?\z/
   OPTIONAL_SUFFIX_PATTERN = /(?:\A|[ \t]+)\(optional\)\z/i

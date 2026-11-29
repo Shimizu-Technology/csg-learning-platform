@@ -1406,22 +1406,10 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         "Media must be attached through the normal upload flow"
       ],
       [
-        "standalone malformed end timestamp on bullet",
-        "- 0:00–oops Demo",
-        10,
-        'Invalid timestamp "oops" in recording section 1'
-      ],
-      [
         "standalone missing space before label on bullet",
         "- 0:00–1:00Intro",
         10,
         'Invalid timestamp "1:00Intro" in recording section 1'
-      ],
-      [
-        "standalone bullet with trailing range separator",
-        "- 0:00–",
-        10,
-        "Invalid recording section 1"
       ],
       [
         "managed S3 key right after File: in section label",
@@ -1552,7 +1540,7 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
     end
   end
 
-  test "keeps ordinary prose and bullet lists in recording blocks as body text and supports CRLF section lists" do
+  test "keeps ordinary prose, schedule bullets, and am/pm ranges in recording blocks as body text and supports CRLF section lists" do
     Dir.mktmpdir do |dir|
       write_minimal_course(dir)
       write_repo_file(dir, "modules/01-core/01-prose-recording.md", <<~MD)
@@ -1562,22 +1550,46 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         lesson_type: video
         release_day: 0
         required: true
+        blocks:
+          literal-range:
+            block_type: recording
+            body: "- 0:00–1:00 Kept as literal body text"
         ---
 
         <!-- block key=agenda type=recording -->
+        - 0:00–oops Demo
+        - 10:30 — break
+        - 10:30 - Lunch
+        - 1:00–2:00pm office hours
+        - 1:00–2:00 PM office hours
         - Budget and timing
-        - Live coding checklist
 
         <!-- block key=note type=video -->
         10:30 is when we pause.
+
+        <!-- block key=valid-range type=recording -->
+        - 0:00–1:00 Intro
+        - 1:00–2:00 Amazon demo
+
+        <!-- block key=literal-range type=recording -->
       MD
 
       package = CoursePackageMarkdownConverter.new(dir).call
-      agenda_block, note_block = package.dig("modules", 0, "lessons", 0, "blocks")
+      agenda_block, note_block, valid_range_block, literal_range_block = package.dig("modules", 0, "lessons", 0, "blocks")
       refute agenda_block.key?("video_segments")
-      assert_equal "- Budget and timing\n- Live coding checklist", agenda_block["body"]
+      assert_equal(
+        "- 0:00–oops Demo\n- 10:30 — break\n- 10:30 - Lunch\n- 1:00–2:00pm office hours\n- 1:00–2:00 PM office hours\n- Budget and timing",
+        agenda_block["body"]
+      )
       refute note_block.key?("video_segments")
       assert_equal "10:30 is when we pause.", note_block["body"]
+      assert_equal "", valid_range_block["body"]
+      assert_equal [
+        { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 60, "required" => true },
+        { "label" => "Amazon demo", "start_seconds" => 60, "end_seconds" => 120, "required" => true }
+      ], valid_range_block["video_segments"]
+      refute literal_range_block.key?("video_segments")
+      assert_equal "- 0:00–1:00 Kept as literal body text", literal_range_block["body"]
       assert_equal 1, CoursePackageImporter.new(package).preview[:lessons]
     end
 
