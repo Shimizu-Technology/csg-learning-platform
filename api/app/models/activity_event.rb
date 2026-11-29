@@ -4,6 +4,7 @@ class ActivityEvent < ApplicationRecord
     video_started video_completed recording_started recording_completed
     submission_created submission_updated submission_graded
     lesson_editing_granted lesson_editing_revoked curriculum_copied grade_progress_exported
+    grade_progress_exported_with_former_learners
   ].freeze
   # Staff audit events about content authoring (W5 PR 5.3 part 2). For grants
   # the actor is the admin and the subject is the instructor; a cohort copy

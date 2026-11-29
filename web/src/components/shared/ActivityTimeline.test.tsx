@@ -36,6 +36,19 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove() })
 
 describe('ActivityTimeline', () => {
+  it('labels both grade export events in account history', async () => {
+    getActivityEvents.mockResolvedValue({ data: {
+      activity_events: ['grade_progress_exported', 'grade_progress_exported_with_former_learners'].map((event_type, index) => ({
+        ...base, id: 14 + index, event_type, record_type: null, record_label: null, record_id: null, destination: null,
+      })),
+      next_before_id: null,
+    } })
+    await act(async () => root.render(<MemoryRouter><ActivityTimeline /></MemoryRouter>))
+    expect([...container.querySelectorAll('li p:first-child')].map((item) => item.textContent)).toEqual([
+      'Exported grades (CSV)', 'Exported grades including former learners (CSV)',
+    ])
+  })
+
   it('scopes every load by enrollment and builds links from each event authorized context', async () => {
     await act(async () => render())
     expect(getActivityEvents).toHaveBeenCalledWith({ user_id: 20, cohort_id: 4, category: undefined, before_id: undefined })

@@ -1,3 +1,4 @@
+import { isPlaybackRate } from './video-progress';
 import { brand } from './brand'
 import { themes } from '@/constants/csg-theme';
 export type MediaProvider = 'youtube' | 'vimeo' | 'loom' | 'direct' | 'external';
@@ -81,7 +82,7 @@ export function isAllowedMediaNavigation(value: string) {
   }
 }
 
-export function embeddedMediaHtml(source: MediaSource, initialPosition = source.startSeconds) {
+export function embeddedMediaHtml(source: MediaSource, initialPosition = source.startSeconds, playbackRate = 1) {
   if (source.type !== 'embed' || !source.playbackUrl) throw new Error('An embeddable media source is required.');
   const playbackUrl = new URL(source.playbackUrl);
   const resumeAt = Math.max(0, Math.floor(initialPosition));
@@ -94,16 +95,17 @@ export function embeddedMediaHtml(source: MediaSource, initialPosition = source.
 
   const frameSource = escapeHtmlAttribute(playbackUrl.toString());
   const title = escapeHtmlAttribute(`${source.providerLabel} video player`);
+  const rate = isPlaybackRate(playbackRate) ? playbackRate : 1;
   const bridge = source.provider === 'youtube'
-    ? youtubeBridge
-    : source.provider === 'vimeo' ? vimeoBridge : '';
+    ? youtubeBridge(rate)
+    : source.provider === 'vimeo' ? vimeoBridge(rate) : '';
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.loom.com; script-src 'nonce-csg-player' https://www.youtube.com https://player.vimeo.com; style-src 'unsafe-inline'"><style>html,body,iframe{width:100%;height:100%;margin:0;padding:0;border:0;background:${themes.light.colors.media.bg};overflow:hidden}</style></head><body><iframe id="player-frame" src="${frameSource}" title="${title}" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>${bridge}</body></html>`;
 }
 
-const youtubeBridge = `
+const youtubeBridge = (savedRate: number) => `
 <script nonce="csg-player" src="https://www.youtube.com/iframe_api"></script>
 <script nonce="csg-player">
-  var timer, player, playerReady, pendingSeek;
+  var timer, player, playerReady, pendingSeek, restoringRate;
   function emit(state) {
     var duration = player.getDuration() || 0;
     var ended = state === YT.PlayerState.ENDED;
@@ -125,7 +127,29 @@ const youtubeBridge = `
   window.csgPause = function() { if (playerReady) player.pauseVideo(); };
   function onYouTubeIframeAPIReady() {
     player = new YT.Player('player-frame', { events: {
-      onReady: function() { playerReady = true; applySeek(); emit(player.getPlayerState()); },
+      onReady: function() {
+        playerReady = true;
+        var availableRates = typeof player.getAvailablePlaybackRates === 'function' ? player.getAvailablePlaybackRates() : null;
+        var rates = Array.isArray(availableRates)
+          ? availableRates.filter(function(rate) { return typeof rate === 'number' && rate >= 0.25 && rate <= 2; })
+          : [];
+        var saved = ${savedRate};
+        var nearest = rates.reduce(function(best, rate) {
+          return Math.abs(rate - saved) < Math.abs(best - saved) ? rate : best;
+        }, rates[0] || 1);
+        if (rates.length && nearest !== player.getPlaybackRate()) {
+          restoringRate = nearest;
+          player.setPlaybackRate(nearest);
+        }
+        applySeek();
+        emit(player.getPlayerState());
+      },
+      onPlaybackRateChange: function(event) {
+        if (playerReady && event.data !== restoringRate) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'playbackratechange', rate: event.data }));
+        }
+        restoringRate = undefined;
+      },
       onStateChange: function(event) {
         emit(event.data);
         clearInterval(timer);
@@ -137,11 +161,11 @@ const youtubeBridge = `
   }
 </script>`;
 
-const vimeoBridge = `
+const vimeoBridge = (savedRate: number) => `
 <script nonce="csg-player" src="https://player.vimeo.com/api/player.js"></script>
 <script nonce="csg-player">
   var player = new Vimeo.Player(document.getElementById('player-frame'));
-  var playerReady, pendingSeek, playing, seeking, buffering, last;
+  var playerReady, pendingSeek, playing, seeking, buffering, last, restoringRate;
   var rate = 1;
   function emit(data, ended, settled) {
     last = data;
@@ -163,13 +187,25 @@ const vimeoBridge = `
   }
   window.csgSeekTo = function(seconds, play) { pendingSeek = { seconds: seconds, play: play }; applySeek(); };
   window.csgPause = function() { if (playerReady) player.pause().catch(function() {}); };
-  player.ready().then(function() { playerReady = true; applySeek(); }).catch(function() {});
+  player.ready().then(function() {
+    playerReady = true;
+    applySeek();
+    if (${savedRate} === rate) return;
+    restoringRate = ${savedRate};
+    return player.setPlaybackRate(restoringRate);
+  }).catch(function() { restoringRate = undefined; });
   player.on('play', function(data) { playing = true; emit(data); });
   player.on('seeking', function(data) { seeking = true; emit(data); });
   player.on('seeked', function(data) { emit(data, false, true); seeking = false; });
   player.on('bufferstart', function() { buffering = true; if (last) emit(last); });
   player.on('bufferend', function() { buffering = false; });
-  player.on('playbackratechange', function(data) { rate = data.playbackRate; });
+  player.on('playbackratechange', function(data) {
+    rate = data.playbackRate;
+    if (playerReady && rate !== restoringRate) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'playbackratechange', rate: rate }));
+    }
+    restoringRate = undefined;
+  });
   player.on('timeupdate', function(data) { emit(data); });
   player.on('pause', function(data) { playing = false; emit(data); });
   player.on('ended', function(data) { playing = false; emit(data, true); });

@@ -28,7 +28,7 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
-async function render(available: boolean | undefined) {
+async function render(available: boolean | undefined, isAdmin = false) {
   const cohort = {
     id: 12,
     curriculum_id: 3,
@@ -38,7 +38,7 @@ async function render(available: boolean | undefined) {
   }
   await act(async () => root.render(
     <MemoryRouter>
-      <ToastProvider><Learning cohort={cohort} canConfigure={false} /></ToastProvider>
+      <ToastProvider><Learning cohort={cohort} isAdmin={isAdmin} /></ToastProvider>
     </MemoryRouter>,
   ))
   return host.querySelector('button')
@@ -49,7 +49,8 @@ function exportResponse(content: string) {
 }
 
 it.each([false, undefined])('hides the download when availability is %s', async (available) => {
-  expect(await render(available)).toBeNull()
+  expect(await render(available, true)).toBeNull()
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull()
 })
 
 it('shows a busy button until the file finishes and announces the download', async () => {
@@ -57,6 +58,7 @@ it('shows a busy button until the file finishes and announces the download', asy
   const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve }))
   vi.stubGlobal('fetch', fetchMock)
   const button = (await render(true))!
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull()
   expect(button.textContent).toBe('Download grades (CSV)')
   await act(async () => button.click())
   expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/cohorts\/12\/grade_progress\.csv$/), expect.any(Object))
@@ -71,6 +73,37 @@ it('shows a busy button until the file finishes and announces the download', asy
   expect(host.querySelector('[role="status"]')?.textContent).toContain('Grades CSV downloaded.')
   expect(button.disabled).toBe(false)
   expect(button.getAttribute('aria-busy')).toBe('false')
+})
+
+it('disables the checked option while downloading and resets it after success', async () => {
+  const content = 'Learner,Grade\r\nSam,B\r\nTotal rows: 1\r\n'
+  let finish!: (response: Response) => void
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(exportResponse(content))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+  vi.stubGlobal('fetch', fetchMock)
+  const button = (await render(true, true))!
+  const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect(checkbox.labels?.[0].textContent).toBe('Include former learners')
+  expect(checkbox.checked).toBe(false)
+  await act(async () => button.click())
+  expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/grade_progress\.csv$/), expect.any(Object))
+
+  await act(async () => checkbox.click())
+  expect(checkbox.checked).toBe(true)
+  await act(async () => button.click())
+  expect(fetchMock).toHaveBeenLastCalledWith(
+    expect.stringMatching(/\/grade_progress\.csv\?include_former_learners=1$/),
+    expect.any(Object),
+  )
+  expect(checkbox.disabled).toBe(true)
+  expect(checkbox.checked).toBe(true)
+  expect(checkbox.labels?.[0].classList).toContain('cursor-not-allowed')
+  await act(async () => finish(exportResponse(content)))
+  expect(checkbox.checked).toBe(false)
+  expect(checkbox.disabled).toBe(false)
+  expect(checkbox.labels?.[0].classList).not.toContain('cursor-not-allowed')
+  expect(saveBlob).toHaveBeenCalledTimes(2)
 })
 
 it('shows the API error and lets staff try again', async () => {
