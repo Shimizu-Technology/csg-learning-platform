@@ -92,8 +92,15 @@ it('shows My meetings for configured self-paced cohorts and hides it when unconf
   const fallbackNav = shellNavigation({ staff: false, admin: false, cohort: liveUnconfigured, cohorts: [liveUnconfigured, selfPacedWithMeetings] })
   expect(fallbackNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=7')
 
-  // An older payload missing private_meetings_enabled never advertises My meetings, even with live_support true.
-  const olderPayload = { ...cohort(true, { private_meetings: true }) }
-  delete olderPayload.private_meetings_enabled
-  expect(labels(shellNavigation({ staff: false, admin: false, cohort: olderPayload, cohorts: [olderPayload] }))).not.toContain('My meetings')
+  // Rollout safety: an older API payload missing private_meetings_enabled falls back
+  // to live_support for live cohorts (so Cohort 3 never loses My meetings), stays off
+  // for self-paced cohorts, and respects an explicit false whenever present.
+  const olderLivePayload = { ...cohort(true, { private_meetings: true }), id: 11 }
+  delete olderLivePayload.private_meetings_enabled
+  const olderLiveNav = shellNavigation({ staff: false, admin: false, cohort: olderLivePayload, cohorts: [olderLivePayload] })
+  expect(olderLiveNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=11')
+
+  const olderSelfPacedPayload = { ...cohort(false, { private_meetings: true }), id: 12, course_delivery: 'self_paced' as const }
+  delete olderSelfPacedPayload.private_meetings_enabled
+  expect(labels(shellNavigation({ staff: false, admin: false, cohort: olderSelfPacedPayload, cohorts: [olderSelfPacedPayload] }))).not.toContain('My meetings')
 })

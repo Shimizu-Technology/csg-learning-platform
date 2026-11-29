@@ -47,7 +47,7 @@ it('offers booking only for instructors and contains preview without writes', as
       <PersonActions person={{ id: 9, full_name: 'Tia Teacher', role: 'instructor' }} cohortId={3} meetings />
     )
     await act(async () => root.render(<MemoryRouter>{content}</MemoryRouter>))
-    expect(host.querySelector('a')?.getAttribute('href')).toBe('/meetings?cohort_id=3&instructor_id=9')
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/meetings?cohort_id=3')
     await act(async () =>
       root.render(
         <MemoryRouter>

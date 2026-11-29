@@ -6,9 +6,13 @@ import { learnerCohortPath } from './routes'
 export interface ShellNavItem { to: string; icon: LucideIcon; label: string; exact?: boolean }
 interface Options { staff: boolean; admin: boolean; cohort: AccessibleCohort | null; cohorts?: AccessibleCohort[]; schoolFeatures?: Record<string, boolean>; loading?: boolean; alumniOnly?: boolean }
 
-function cohortOffersMeetings(item: AccessibleCohort): boolean {
+export function cohortOffersMeetings(item: AccessibleCohort): boolean {
   const itemFeatures = item.capabilities?.features || item.features
-  return itemFeatures?.private_meetings !== false && item.private_meetings_enabled === true
+  if (itemFeatures?.private_meetings === false) return false
+  if (typeof item.private_meetings_enabled === 'boolean') return item.private_meetings_enabled
+  // Rollout fallback while an older API payload omits private_meetings_enabled:
+  // preserve live-cohort navigation so existing cohorts never lose My meetings.
+  return item.capabilities?.live_support === true
 }
 
 /** Staff management is always reachable; learner features follow enrollment capabilities. */

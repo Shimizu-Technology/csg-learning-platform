@@ -232,4 +232,40 @@ describe('learner meetings week order', () => {
     expect(container.textContent).not.toContain('Message your instructor')
   })
 
+  it('keeps existing bookings visible with join link and cancel button when booking_enabled is false, without reschedule or book-more weeks', async () => {
+    const response = await state.getPrivateMeetings()
+    const base = response.data.cohorts[0]
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{
+          ...base,
+          booking_enabled: false,
+          weeks: 3,
+          bookable_week_numbers: [],
+          slots: [],
+          bookings: [{
+            id: 51,
+            cohort_id: base.id,
+            instructor_name: base.instructor_name,
+            starts_at: '2026-10-22T00:00:00Z',
+            ends_at: '2026-10-22T01:00:00Z',
+            zoom_url: 'https://zoom.example.com/j/existing',
+            status: 'confirmed',
+            week_number: 2,
+            reschedule_count: 0,
+          }],
+        }],
+      },
+      error: null,
+    })
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain('Week 2')
+    expect(container.textContent).not.toContain('Week 1')
+    expect(container.textContent).not.toContain('Week 3')
+    expect(container.querySelector('a[href="https://zoom.example.com/j/existing"]')?.textContent).toContain('Join on Zoom')
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Cancel meeting')).toBe(true)
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Reschedule')).toBe(false)
+    expect(container.textContent).toContain('New bookings are currently turned off for this course.')
+  })
+
 })

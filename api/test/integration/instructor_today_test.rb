@@ -149,6 +149,20 @@ class InstructorTodayTest < ActionDispatch::IntegrationTest
     assert_empty fetch_today(@teacher)["upcoming"]
   end
 
+  test "existing confirmed meetings stay visible in instructor today even when private_meetings feature is off" do
+    config = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @teacher, weeks: 100)
+    slot = config.private_meeting_slots.create!(instructor: @teacher, starts_at: 3.days.from_now, ends_at: 3.days.from_now + 1.hour)
+    booking = PrivateMeetingBooking.create!(private_meeting_slot: slot, cohort: @cohort, enrollment: @enrollment, student: @student, instructor: @teacher, starts_at: 1.hour.from_now, ends_at: 2.hours.from_now, week_number: 1)
+
+    @cohort.update!(settings: { "features" => { "private_meetings" => false } })
+    event = fetch_today(@teacher)["upcoming"].sole
+    assert_includes event["title"], @student.full_name
+    assert_equal "/admin/meetings?cohort_id=#{@cohort.id}", event["web_path"]
+
+    booking.update!(status: :canceled)
+    assert_empty fetch_today(@teacher)["upcoming"]
+  end
+
   test "checkins use learning plan switch and setup remains in attention summary" do
     RecoveryPlan.create!(enrollment: @enrollment, owner: @teacher, created_by: @teacher, source: :manual, target_pace: "One step", required_scope: "Loops", check_in_cadence: "Daily", next_check_in_at: 1.day.ago)
     row = fetch_today(@teacher)["items"].find { |entry| entry["kind"] == "follow_up" }

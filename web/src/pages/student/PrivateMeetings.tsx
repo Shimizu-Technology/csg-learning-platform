@@ -99,12 +99,14 @@ export function PrivateMeetings() {
     await load()
   }
 
-  async function cancelBooking(booking: PrivateMeetingBooking, maxChanges: number, timezone?: string | null) {
+  async function cancelBooking(booking: PrivateMeetingBooking, maxChanges: number, timezone?: string | null, bookingEnabled = true) {
     const bookingId = booking.id
     const approved = await confirm({
       title: 'Cancel this meeting?',
       description: `${formatMeetingTime(booking.starts_at, timezone)} will be released for someone else.`,
-      note: cancelConsequence(booking.week_number, booking.reschedule_count, maxChanges),
+      note: bookingEnabled
+        ? cancelConsequence(booking.week_number, booking.reschedule_count, maxChanges)
+        : 'New bookings are currently turned off for this course, so you will not be able to book another time after canceling.',
       confirmLabel: 'Cancel meeting',
       cancelLabel: 'Keep meeting',
       tone: 'danger',
@@ -126,6 +128,7 @@ export function PrivateMeetings() {
   if (error && cohorts.length === 0) return <EmptyState headingLevel={1} icon={WifiOff} title="Could not load your meetings" description={error} action={<Button onClick={() => { setLoading(true); void load() }}><RefreshCw className="h-4 w-4" />Try again</Button>} />
 
   const hasMatchingCohorts = matchingCohorts.length > 0
+  const anyBookingEnabled = matchingCohorts.some((entry) => entry.booking_enabled !== false)
   const cohortZones = Array.from(new Set(matchingCohorts.map((entry) => resolveTimeZone(entry.timezone))))
   const headerZoneDescription = cohortZones.length === 1
     ? `All times are ${timeZoneDescriptionWithLabel(cohortZones[0])}.`
@@ -138,7 +141,7 @@ export function PrivateMeetings() {
       <PageHeader
         eyebrow="Time just for you"
         title="My meetings"
-        description={hasMatchingCohorts ? `Choose one meeting for each course week. ${headerZoneDescription}` : 'Weekly one-to-one coaching sessions for eligible courses.'}
+        description={hasMatchingCohorts ? (anyBookingEnabled ? `Choose one meeting for each course week. ${headerZoneDescription}` : `Your scheduled one-to-one meetings. ${headerZoneDescription}`) : 'Weekly one-to-one coaching sessions for eligible courses.'}
         actions={hasMatchingCohorts && hasMessageableContact && <Button variant="secondary" onClick={() => void messageInstructor()} disabled={openingMessages}><MessageCircle className="h-4 w-4" aria-hidden="true" />{openingMessages ? 'Opening…' : 'Message your instructor'}</Button>}
       />
 
@@ -196,7 +199,10 @@ export function PrivateMeetings() {
             }
           />
         )
-      ) : matchingCohorts.map((cohort) => (
+      ) : matchingCohorts.map((cohort) => {
+        const bookingEnabled = cohort.booking_enabled !== false
+        const confirmedCount = cohort.bookings.filter((item) => !['canceled', 'cancelled'].includes(item.status) && Date.parse(item.ends_at) > Date.now()).length
+        return (
         <section key={cohort.id} aria-labelledby={`meeting-cohort-${cohort.id}`} className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-4">
             <div className="min-w-0">
@@ -204,20 +210,30 @@ export function PrivateMeetings() {
               <h2 id={`meeting-cohort-${cohort.id}`} className="mt-1 text-xl font-bold tracking-tight text-ink [overflow-wrap:anywhere]"><RecordLink record={{ type: 'cohort', id: cohort.id }} variant="plain" touchTarget className="font-bold">{cohort.name}</RecordLink></h2>
               <p className="mt-1 text-sm text-ink-secondary">{cohort.duration_minutes ? `${cohort.duration_minutes}-minute one-to-one meeting` : 'One-to-one meeting'} with {cohort.instructor_name}{cohortZones.length > 1 ? ` · All times are ${timeZoneDescriptionWithLabel(cohort.timezone)}` : ''}</p>
             </div>
-            <Badge className="tabular-nums">{cohort.weeks} {cohort.weeks === 1 ? 'weekly meeting' : 'weekly meetings'}</Badge>
+            <Badge className="tabular-nums">
+              {bookingEnabled
+                ? `${cohort.weeks} ${cohort.weeks === 1 ? 'weekly meeting' : 'weekly meetings'}`
+                : `${confirmedCount === 1 ? 'Existing booking' : 'Existing bookings'}`}
+            </Badge>
           </div>
           {(() => {
-            const { current, past } = partitionMeetingWeeks(cohort.start_date, cohort.weeks, Date.now(), cohort.timezone)
+            const { current: rawCurrent, past: rawPast } = partitionMeetingWeeks(cohort.start_date, cohort.weeks, Date.now(), cohort.timezone)
+            const hasVisibleBooking = (week: number) => Boolean(
+              currentBookingForWeek(cohort.bookings, week) ||
+              cohort.bookings.some((item) => item.id === destination.bookingId && item.week_number === week)
+            )
+            const current = bookingEnabled ? rawCurrent : rawCurrent.filter(hasVisibleBooking)
+            const past = bookingEnabled ? rawPast : rawPast.filter(hasVisibleBooking)
             const renderWeek = (week: number) => {
               const targetBooking = cohort.bookings.find((item) => item.id === destination.bookingId && item.week_number === week)
               const booking = currentBookingForWeek(cohort.bookings, week)
               const bookingLocalHint = booking ? formatLocalMeetingHint(booking.starts_at, cohort.timezone) : null
               const cutoff = cohort.reschedule_cutoff_hours * 60 * 60 * 1000
-              const available = slotsForWeek(cohort.slots, cohort.start_date, week, cohort.weeks, cohort.timezone).filter((slot) => slot.available && Date.parse(slot.starts_at) > Date.now() + cutoff)
-              const changing = booking?.id === changingBookingId
+              const available = bookingEnabled ? slotsForWeek(cohort.slots, cohort.start_date, week, cohort.weeks, cohort.timezone).filter((slot) => slot.available && Date.parse(slot.starts_at) > Date.now() + cutoff) : []
+              const changing = bookingEnabled && booking?.id === changingBookingId
               const beforeCutoff = booking && Date.parse(booking.starts_at) > Date.now() + cutoff
-              const canReschedule = beforeCutoff && booking.reschedule_count < cohort.max_student_changes
-              const canBook = cohort.bookable_week_numbers.includes(week)
+              const canReschedule = bookingEnabled && beforeCutoff && booking.reschedule_count < cohort.max_student_changes
+              const canBook = bookingEnabled && cohort.bookable_week_numbers.includes(week)
               const weekClosed = isWeekBookingClosed(cohort.start_date, week, cohort.reschedule_cutoff_hours, Date.now(), cohort.timezone)
               const canceled = Boolean(booking && ['canceled', 'cancelled'].includes(booking.status))
               const meetingOver = booking ? canceled || Date.parse(booking.ends_at) <= Date.now() : false
@@ -246,12 +262,12 @@ export function PrivateMeetings() {
                       ) : <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning-ink">Your Zoom link is being prepared. It will appear here before the meeting.</p>}
                       <div className="flex flex-wrap gap-2 pt-1">
                         {canReschedule && <Button variant="secondary" disabled={busyId !== null} onClick={() => setChangingBookingId(changing ? null : booking.id)}>{changing ? 'Keep current time' : 'Reschedule'}</Button>}
-                        {beforeCutoff && <Button variant="danger" disabled={busyId !== null} onClick={() => void cancelBooking(booking, cohort.max_student_changes, cohort.timezone)}>Cancel meeting</Button>}
+                        {beforeCutoff && <Button variant="danger" disabled={busyId !== null} onClick={() => void cancelBooking(booking, cohort.max_student_changes, cohort.timezone, bookingEnabled)}>Cancel meeting</Button>}
                       </div>
                     </div>
                   )}
 
-                  {(!booking || changing) && (
+                  {(!booking || changing) && bookingEnabled && (
                     <div className="mt-5">
                       <p className="mb-3 text-sm font-semibold text-ink-secondary tabular-nums">{changing ? 'Choose a new time' : weekClosed ? 'Scheduling help' : canBook ? (available.length > 0 ? `${available.length} ${available.length === 1 ? 'time' : 'times'} available` : 'Available times') : 'Scheduling help'}</p>
                       {weekClosed && !changing ? (
@@ -304,9 +320,14 @@ export function PrivateMeetings() {
               </>
             )
           })()}
-          <p className="text-sm leading-relaxed text-ink-secondary">Changes close {cohort.reschedule_cutoff_hours} {cohort.reschedule_cutoff_hours === 1 ? 'hour' : 'hours'} before a meeting. You can reschedule or cancel and rebook up to {cohort.max_student_changes} {cohort.max_student_changes === 1 ? 'time' : 'times'}. You can still cancel after using a change, but ask your instructor to arrange another time.</p>
+          <p className="text-sm leading-relaxed text-ink-secondary">
+            {bookingEnabled
+              ? `Changes close ${cohort.reschedule_cutoff_hours} ${cohort.reschedule_cutoff_hours === 1 ? 'hour' : 'hours'} before a meeting. You can reschedule or cancel and rebook up to ${cohort.max_student_changes} ${cohort.max_student_changes === 1 ? 'time' : 'times'}. You can still cancel after using a change, but ask your instructor to arrange another time.`
+              : `New bookings are currently turned off for this course. Changes close ${cohort.reschedule_cutoff_hours} ${cohort.reschedule_cutoff_hours === 1 ? 'hour' : 'hours'} before a meeting. You can still join or cancel your scheduled meeting.`}
+          </p>
         </section>
-      ))}
+        )
+      })}
       {hasMatchingCohorts && (
         hasMessageableContact
           ? <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? <TextButton onClick={() => void messageInstructor()} disabled={openingMessages}>Message your instructor</TextButton>.</p>

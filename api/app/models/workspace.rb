@@ -140,7 +140,13 @@ class Workspace < ApplicationRecord
   def available_users_scope(current_user)
     scope =
       if cohort&.self_paced?
-        User.not_archived.where(id: cohort.support_instructor_id || cohort.instructors.not_archived.order(:id).first&.id)
+        if cohort.support_instructor_id.present?
+          User.not_archived.where(role: User.roles[:admin])
+            .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
+            .where(id: cohort.support_instructor_id)
+        else
+          User.not_archived.where(id: cohort.instructors.not_archived.order(:id).first&.id)
+        end
       elsif cohort_id.present?
         student_enrollments = if current_user&.can_teach_cohort?(cohort)
           cohort.enrollments.with_read_access.where(status: %i[active paused])

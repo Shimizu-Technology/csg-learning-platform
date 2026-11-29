@@ -3980,6 +3980,22 @@
         }
       }
     },
+    "/api/v1/private_meetings": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "PrivateMeetingsResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateMeetingsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/staff/private_meetings": {
       "get": {
         "responses": {
@@ -24812,6 +24828,178 @@
           "instructor_id",
           "instructor_name",
           "available"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateMeetingBooking": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "cohort_id": {
+            "type": "integer"
+          },
+          "instructor_name": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "zoom_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "week_number": {
+            "type": "integer"
+          },
+          "reschedule_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "cohort_id",
+          "instructor_name",
+          "starts_at",
+          "ends_at",
+          "zoom_url",
+          "status",
+          "week_number",
+          "reschedule_count"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateMeetingCohort": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "start_date": {
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instructor_id": {
+            "type": "integer"
+          },
+          "instructor_name": {
+            "type": "string"
+          },
+          "message_instructor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Contact the learner is permitted to message for scheduling help, or null when no contact is available."
+          },
+          "message_instructor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display name for message_instructor_id, or null when no contact is available."
+          },
+          "booking_enabled": {
+            "type": "boolean",
+            "description": "False when new bookings and reschedules are unavailable and only existing upcoming bookings remain visible to join or cancel."
+          },
+          "weeks": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "duration_minutes": {
+            "type": "integer"
+          },
+          "reschedule_cutoff_hours": {
+            "type": "integer"
+          },
+          "max_student_changes": {
+            "type": "integer"
+          },
+          "bookable_week_numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateMeetingBooking"
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateMeetingSlot"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "start_date",
+          "end_date",
+          "instructor_id",
+          "instructor_name",
+          "weeks",
+          "timezone",
+          "duration_minutes",
+          "reschedule_cutoff_hours",
+          "max_student_changes",
+          "bookable_week_numbers",
+          "bookings",
+          "slots"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateMeetingsResponse": {
+        "type": "object",
+        "properties": {
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateMeetingCohort"
+            }
+          }
+        },
+        "required": [
+          "cohorts"
         ],
         "additionalProperties": false
       },

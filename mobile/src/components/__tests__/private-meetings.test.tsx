@@ -140,3 +140,29 @@ it('hides dead Message your instructor actions and shows plain guidance when no 
   expect(screen.queryByText('Message your instructor')).toBeNull();
   expect(screen.getByText(/for scheduling help\./)).toBeTruthy();
 });
+
+it('keeps existing upcoming bookings visible and cancelable without reschedule or extra weeks when booking_enabled is false', async () => {
+  const screen = show({
+    ...cohort,
+    booking_enabled: false,
+    bookable_week_numbers: [],
+    slots: [],
+    bookings: [{
+      id: 91,
+      cohort_id: cohort.id,
+      instructor_name: cohort.instructor_name,
+      starts_at: '2026-12-09T03:00:00Z',
+      ends_at: '2026-12-09T04:00:00Z',
+      zoom_url: 'https://zoom.us/j/123',
+      status: 'confirmed',
+      week_number: 2,
+      reschedule_count: 0,
+    }],
+  });
+  await settle();
+  expect(screen.getByText('Week 2')).toBeTruthy();
+  expect(screen.queryByText('Week 1')).toBeNull();
+  expect(screen.getByTestId('cancel-week-2')).toBeTruthy();
+  expect(screen.queryByTestId('reschedule-week-2')).toBeNull();
+  expect(screen.getByText(/New bookings are currently turned off for this course\./)).toBeTruthy();
+});

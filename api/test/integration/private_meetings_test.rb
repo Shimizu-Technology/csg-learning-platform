@@ -531,16 +531,19 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     assert_equal [ @cohort.id, self_paced.id ].sort, response.parsed_body.fetch("cohorts").map { |c| c.fetch("id") }.sort
   end
 
-  test "turning off eligibility denies learner cancel and reschedule, denies wrong owners, and keeps staff cancel working" do
+  test "existing bookings stay visible and cancelable when meetings are switched off while new bookings, reschedules, and withdrawn learners are denied" do
     first = publish_slot(@start_time)
     second = publish_slot(@start_time + 2.hours)
+    third = publish_slot(@start_time + 1.week)
+    enrollment = @student.enrollments.find_by!(cohort: @cohort)
+
     as_user(@student) do
       post "/api/v1/private_meetings", params: { slot_id: first.id }, headers: auth_headers, as: :json
     end
     assert_response :created
     booking_id = response.parsed_body.dig("booking", "id")
     booking = PrivateMeetingBooking.find(booking_id)
-    enrollment = @student.enrollments.find_by!(cohort: @cohort)
+    booking.update!(zoom_url: "https://zoom.example.com/j/existing")
 
     # Wrong-owner student cannot reschedule or cancel via API or scheduler.
     as_user(@other_student) do
@@ -556,56 +559,179 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
       assert_response :forbidden
     end
 
-    # 1. Feature switch disabled
+    # 1. Feature switch disabled: existing booking stays visible (join link + cancel, no slots/bookable weeks),
+    # new booking and reschedule are denied, and learner cancel works with event + staff notice.
     @cohort.update!(settings: { features: { private_meetings: false } })
     as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      cohort_view = response.parsed_body.fetch("cohorts").sole
+      assert_equal false, cohort_view.fetch("booking_enabled")
+      assert_empty cohort_view.fetch("slots")
+      assert_empty cohort_view.fetch("bookable_week_numbers")
+      assert_equal "https://zoom.example.com/j/existing", cohort_view.dig("bookings", 0, "zoom_url")
+
+      post "/api/v1/private_meetings", params: { slot_id: third.id }, headers: auth_headers, as: :json
+      assert_response :forbidden
+      assert_equal "feature_disabled", response.parsed_body["code"]
+
       patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
       assert_response :forbidden
       assert_equal "feature_disabled", response.parsed_body["code"]
-      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
-      assert_response :forbidden
-      assert_equal "feature_disabled", response.parsed_body["code"]
     end
-    assert booking.reload.confirmed?
 
-    # 2. Meeting config disabled
-    @cohort.update!(settings: { features: { private_meetings: true } })
-    @cohort.private_meeting_config.update!(enabled: false)
-    as_user(@student) do
-      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
-      assert_response :unprocessable_entity
-      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
-      assert_response :unprocessable_entity
-    end
-    assert booking.reload.confirmed?
-
-    # 3. Enrollment paused
-    @cohort.private_meeting_config.update!(enabled: true)
-    enrollment.paused!
-    as_user(@student) do
-      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
-      assert_response :unprocessable_entity
-      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
-      assert_response :unprocessable_entity
-    end
-    assert booking.reload.confirmed?
-
-    # 4. Enrollment withdrawn (dropped) + feature/config off
-    enrollment.dropped!
-    @cohort.update!(settings: { features: { private_meetings: false } })
-    @cohort.private_meeting_config.update!(enabled: false)
-    as_user(@student) do
-      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
-      assert_response :forbidden
-    end
-    assert booking.reload.confirmed?
-
-    # Staff cancellation still works even when learner eligibility is off.
     as_user(@instructor) do
-      patch "/api/v1/staff/private_meetings/#{booking_id}", params: { status: "canceled" }, headers: auth_headers, as: :json
+      get "/api/v1/staff/private_meetings", headers: auth_headers
+      assert_response :success
+      assert_includes response.parsed_body.dig("cohorts", 0, "bookings").map { |b| b.fetch("id") }, booking_id
+    end
+
+    prior_notices = Notification.where(user: @instructor, notification_type: :system).count
+    as_user(@student) do
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
     end
     assert_response :success
     assert booking.reload.canceled?
+    assert booking.private_meeting_booking_events.exists?(action: "canceled", actor: @student)
+    assert_equal prior_notices + 1, Notification.where(user: @instructor, notification_type: :system).count
+
+    # After cancellation with feature off, cohort no longer appears in learner index.
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      assert_empty response.parsed_body.fetch("cohorts")
+    end
+
+    # 2. Config disabled: learner still sees and can cancel existing booking, but cannot reschedule.
+    @cohort.update!(settings: { features: { private_meetings: true } })
+    as_user(@student) do
+      post "/api/v1/private_meetings", params: { slot_id: third.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    week2_booking_id = response.parsed_body.dig("booking", "id")
+    week2_alt = publish_slot(@start_time + 1.week + 2.hours)
+    @cohort.private_meeting_config.update!(enabled: false)
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      assert_equal false, response.parsed_body.dig("cohorts", 0, "booking_enabled")
+      assert_empty response.parsed_body.dig("cohorts", 0, "slots")
+
+      patch "/api/v1/private_meetings/#{week2_booking_id}", params: { slot_id: week2_alt.id }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity
+
+      delete "/api/v1/private_meetings/#{week2_booking_id}", headers: auth_headers
+      assert_response :success
+    end
+    assert PrivateMeetingBooking.find(week2_booking_id).canceled?
+
+    # 3. Enrollment paused: existing booking stays visible and cancelable; reschedule is denied.
+    @cohort.private_meeting_config.update!(enabled: true)
+    week3_slot = publish_slot(@start_time + 2.weeks)
+    week3_alt = publish_slot(@start_time + 2.weeks + 2.hours)
+    as_user(@student) do
+      post "/api/v1/private_meetings", params: { slot_id: week3_slot.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    week3_booking_id = response.parsed_body.dig("booking", "id")
+    enrollment.paused!
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      assert_equal false, response.parsed_body.dig("cohorts", 0, "booking_enabled")
+
+      patch "/api/v1/private_meetings/#{week3_booking_id}", params: { slot_id: week3_alt.id }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity
+
+      delete "/api/v1/private_meetings/#{week3_booking_id}", headers: auth_headers
+      assert_response :success
+    end
+    assert PrivateMeetingBooking.find(week3_booking_id).canceled?
+
+    # 4. Isolated withdrawn (dropped) case with feature AND config still ON:
+    # learner cannot see, reschedule, or cancel; staff cancellation still works.
+    enrollment.active!
+    as_user(@student) do
+      post "/api/v1/private_meetings", params: { slot_id: week3_alt.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    dropped_booking_id = response.parsed_body.dig("booking", "id")
+    enrollment.dropped!
+
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      assert_empty response.parsed_body.fetch("cohorts")
+
+      patch "/api/v1/private_meetings/#{dropped_booking_id}", params: { slot_id: week3_slot.id }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity
+
+      delete "/api/v1/private_meetings/#{dropped_booking_id}", headers: auth_headers
+      assert_response :unprocessable_entity
+    end
+    assert PrivateMeetingBooking.find(dropped_booking_id).confirmed?
+
+    as_user(@instructor) do
+      patch "/api/v1/staff/private_meetings/#{dropped_booking_id}", params: { status: "canceled" }, headers: auth_headers, as: :json
+    end
+    assert_response :success
+    assert PrivateMeetingBooking.find(dropped_booking_id).canceled?
+  end
+
+  test "completed and archived cohorts reject setup, slot publishing, and new bookings while keeping existing bookings cancelable" do
+    first = publish_slot(@start_time)
+    second = publish_slot(@start_time + 2.hours)
+    as_user(@student) do
+      post "/api/v1/private_meetings", params: { slot_id: first.id }, headers: auth_headers, as: :json
+    end
+    assert_response :created
+    booking_id = response.parsed_body.dig("booking", "id")
+    closed_admin = user("closed_admin", :admin)
+
+    %i[completed archived].each do |closed_status|
+      closed_cohort = Cohort.create!(
+        curriculum: @cohort.curriculum,
+        name: "Closed #{closed_status}",
+        cohort_type: :workshop,
+        course_delivery: "self_paced",
+        status: closed_status,
+        start_date: @cohort.start_date,
+        end_date: @cohort.end_date
+      )
+      closed_cohort.cohort_instructor_assignments.create!(user: @instructor)
+      as_user(closed_admin) do
+        post "/api/v1/staff/private_meeting_configs", params: { cohort_id: closed_cohort.id, instructor_id: @instructor.id }, headers: auth_headers, as: :json
+      end
+      assert_response :unprocessable_entity
+    end
+
+    @cohort.update!(status: :completed)
+
+    as_user(@instructor) do
+      post "/api/v1/staff/private_meeting_slots", params: { cohort_id: @cohort.id, starts_at: (@start_time + 4.hours).iso8601 }, headers: auth_headers, as: :json
+    end
+    assert_response :unprocessable_entity
+
+    as_user(@other_student) do
+      post "/api/v1/private_meetings", params: { slot_id: second.id }, headers: auth_headers, as: :json
+    end
+    assert_response :unprocessable_entity
+
+    # Existing booking stays visible to its owner (with no new slots) and can be canceled, not rescheduled.
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      cohort_view = response.parsed_body.fetch("cohorts").sole
+      assert_equal false, cohort_view.fetch("booking_enabled")
+      assert_empty cohort_view.fetch("slots")
+
+      patch "/api/v1/private_meetings/#{booking_id}", params: { slot_id: second.id }, headers: auth_headers, as: :json
+      assert_response :unprocessable_entity
+
+      delete "/api/v1/private_meetings/#{booking_id}", headers: auth_headers
+      assert_response :success
+    end
+    assert PrivateMeetingBooking.find(booking_id).canceled?
   end
 
   private

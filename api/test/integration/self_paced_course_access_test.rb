@@ -468,6 +468,32 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_nil response.parsed_body.dig("cohorts", 0, "message_instructor_id")
     assert_nil response.parsed_body.dig("cohorts", 0, "message_instructor_name")
+
+    # Re-enable support, then remove the support instructor's cohort assignment:
+    # support_instructor_id stays set on the cohort row, yet the removed instructor
+    # must no longer be offered as message_instructor_id or accepted for DM creation.
+    enrollment.update!(support_expires_at: 2.weeks.from_now)
+    as_user(admin) do
+      delete "/api/v1/cohorts/#{@cohort.id}/instructor_assignments/#{@instructor.id}", headers: auth_headers
+    end
+    assert_response :no_content
+    assert_equal @instructor.id, @cohort.reload.support_instructor_id
+
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_response :success
+    assert_nil response.parsed_body.dig("cohorts", 0, "message_instructor_id")
+    assert_nil response.parsed_body.dig("cohorts", 0, "message_instructor_name")
+
+    as_user(@student) do
+      get "/api/v1/direct_conversations/available_users", params: { cohort_id: @cohort.id }, headers: auth_headers
+    end
+    assert_response :success
+    assert_empty response.parsed_body.fetch("users")
+
+    as_user(@student) do
+      post "/api/v1/direct_conversations", params: { cohort_id: @cohort.id, user_ids: [ @instructor.id ] }, headers: auth_headers, as: :json
+    end
+    assert_response :not_found
   end
 
   test "self-paced meetings stay hidden and blocked when disabled, paused, expired, or from another cohort" do

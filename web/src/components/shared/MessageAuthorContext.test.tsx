@@ -10,8 +10,8 @@ import type { MessageView as ChannelMessage } from '../../types/api'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const features = vi.hoisted(() => ({ private_meetings: false }))
-const support = vi.hoisted(() => ({ delivery: 'program', mode: 'course_question', help: true, instructorId: 7 as number | null, privateMeetingsEnabled: false as boolean | undefined }))
-vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ selectedCohort: { id: 1, features, course_delivery: support.delivery, private_meetings_enabled: support.privateMeetingsEnabled, capabilities: { support_mode: support.mode, support_instructor_id: support.instructorId, features: { ...features, help_requests: support.help } } } }) }))
+const support = vi.hoisted(() => ({ delivery: 'program', mode: 'course_question', help: true, instructorId: 7 as number | null, privateMeetingsEnabled: false as boolean | undefined, liveSupport: true }))
+vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ selectedCohort: { id: 1, features, course_delivery: support.delivery, private_meetings_enabled: support.privateMeetingsEnabled, capabilities: { live_support: support.liveSupport, support_mode: support.mode, support_instructor_id: support.instructorId, features: { ...features, help_requests: support.help } } } }) }))
 const getUser = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/api', () => ({ api: { getUser, getAvailableDirectUsersForCohort: vi.fn().mockResolvedValue({ data: { users: [{ id: 7 }] } }) } }))
 vi.mock('../admin/StudentContextDrawer', () => ({ StudentContextDrawer: ({ cohortId, studentId, onClose }: { cohortId: number; studentId: number; onClose: () => void }) => <div role="dialog">Student {studentId}, cohort {cohortId}<button onClick={onClose}>Close context</button></div> }))
@@ -63,18 +63,26 @@ it('adds actions only On and requires private_meetings_enabled for Book a meetin
   expect(document.body.textContent).toContain('Message Maya Santos')
   expect(document.body.textContent).not.toContain('Book a meeting')
 
-  // Feature switch true alone (without private_meetings_enabled: true) hides Book a meeting (including older payloads).
+  // Explicit private_meetings_enabled: false is authoritative even when feature switch is true.
   features.private_meetings = true
-  support.privateMeetingsEnabled = undefined
-  await act(async () => root.render(tree(true)))
-  expect(document.body.textContent).not.toContain('Book a meeting')
   support.privateMeetingsEnabled = false
   await act(async () => root.render(tree(true)))
   expect(document.body.textContent).not.toContain('Book a meeting')
 
+  // Rollout safety: when private_meetings_enabled is omitted on an older payload, live_support governs.
+  support.privateMeetingsEnabled = undefined
+  support.liveSupport = false
+  await act(async () => root.render(tree(true)))
+  expect(document.body.textContent).not.toContain('Book a meeting')
+  support.liveSupport = true
+  await act(async () => root.render(tree(true)))
+  expect(document.querySelector('a[href="/meetings?cohort_id=1"]')).not.toBeNull()
+
+  // Links to the cohort schedule (without instructor_id) so a support instructor's profile reaches a separate host's slots.
   support.privateMeetingsEnabled = true
   await act(async () => root.render(tree(true)))
-  expect(document.querySelector('a[href="/meetings?cohort_id=1&instructor_id=7"]')).not.toBeNull()
+  expect(document.querySelector('a[href="/meetings?cohort_id=1"]')).not.toBeNull()
+  expect(document.querySelector('a[href*="instructor_id="]')).toBeNull()
   features.private_meetings = false
   support.privateMeetingsEnabled = false
 })

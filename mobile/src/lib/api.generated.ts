@@ -5048,6 +5048,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/private_meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description PrivateMeetingsResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrivateMeetingsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/private_meetings": {
         parameters: {
             query?: never;
@@ -12192,6 +12227,42 @@ export interface components {
             instructor_id: number;
             instructor_name: string;
             available: boolean;
+        };
+        PrivateMeetingBooking: {
+            id: number;
+            cohort_id: number;
+            instructor_name: string;
+            starts_at: string;
+            ends_at: string;
+            zoom_url: string | null;
+            status: string;
+            week_number: number;
+            reschedule_count: number;
+        };
+        PrivateMeetingCohort: {
+            id: number;
+            name: string;
+            start_date: string;
+            end_date: string | null;
+            instructor_id: number;
+            instructor_name: string;
+            /** @description Contact the learner is permitted to message for scheduling help, or null when no contact is available. */
+            message_instructor_id?: number | null;
+            /** @description Display name for message_instructor_id, or null when no contact is available. */
+            message_instructor_name?: string | null;
+            /** @description False when new bookings and reschedules are unavailable and only existing upcoming bookings remain visible to join or cancel. */
+            booking_enabled?: boolean;
+            weeks: number;
+            timezone: string;
+            duration_minutes: number;
+            reschedule_cutoff_hours: number;
+            max_student_changes: number;
+            bookable_week_numbers: number[];
+            bookings: components["schemas"]["PrivateMeetingBooking"][];
+            slots: components["schemas"]["PrivateMeetingSlot"][];
+        };
+        PrivateMeetingsResponse: {
+            cohorts: components["schemas"]["PrivateMeetingCohort"][];
         };
         StaffPrivateMeetingBooking: {
             id: number;
