@@ -66,7 +66,7 @@ export function VideoSegmentControls({ segments, onSelect, activeSegment = null,
               onClick={() => onSelect(segment)}
               className={`pressable group flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus ${isActive ? 'nav-selected bg-surface-raised' : 'hover:bg-surface-raised'}`}
               aria-label={`Play ${segment.label}, ${formatVideoTimestamp(segment.start_seconds)} to ${formatVideoTimestamp(segment.end_seconds)}${isCompleted ? ', section finished' : isActive ? ', playing this section' : ''}`}
-              aria-pressed={isActive}
+              aria-current={isActive ? 'true' : undefined}
             >
               <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-on-solid ${isCompleted ? 'bg-success-solid' : 'bg-ink'}`}>
                 {isCompleted ? <Check className="h-4 w-4" strokeWidth={3} aria-hidden="true" /> : <Play className="h-4 w-4 translate-x-px" fill="currentColor" aria-hidden="true" />}

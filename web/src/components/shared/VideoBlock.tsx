@@ -67,7 +67,8 @@ export function VideoBlock({ controller, ...props }: ContentBlockRendererProps &
             </div>
           )
         }
-        const safeUrl = sanitizeUrl(block.video_url!)
+        const sanitizedUrl = sanitizeUrl(block.video_url!)
+        const safeUrl = sanitizedUrl !== '#' ? sanitizedUrl : null
         const isRecording = block.block_type === 'recording'
         const externalLabel = isRecording ? 'Open recording' : 'Open video'
         return (
@@ -75,7 +76,9 @@ export function VideoBlock({ controller, ...props }: ContentBlockRendererProps &
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-ink">
-                  {isRecording ? 'This recording opens in a new tab' : 'This video opens in a new tab'}
+                  {safeUrl
+                    ? (isRecording ? 'This recording opens in a new tab' : 'This video opens in a new tab')
+                    : (isRecording ? 'This recording link is unavailable' : 'This video link is unavailable')}
                 </p>
                 <p className="mt-1 text-sm text-ink-secondary">
                   {safeUrl

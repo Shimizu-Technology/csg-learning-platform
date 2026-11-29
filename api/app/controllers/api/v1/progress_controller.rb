@@ -58,13 +58,12 @@ module Api
           if progress.save
             CourseCompletion.evaluate!(@learning_write_enrollment) if progress.completed?
             if previous_status != progress.status && (progress.completed? || previous_status == "completed")
-              video = %w[video recording].include?(content_block.block_type)
               ActivityEvent.record!(
                 event_type: progress.completed? ? "checkpoint_completed" : "checkpoint_reopened",
                 actor: current_user,
                 cohort: @learning_write_enrollment&.cohort,
                 record: content_block,
-                evidence: video ? "player_reported" : "server_record"
+                evidence: "server_record"
               )
             end
             render json: {

@@ -1,6 +1,13 @@
 # Synthetic fixtures for Hafa W4-G (VID-01) lesson recording player QA.
-# Requires a local *_qa database (e.g. hafa_w4g_player_qa) via boot.rb.
+# Requires the exact local csg_qa_* database recorded by scripts/qa/run.
 require_relative "boot"
+require "json"
+
+state_path = Rails.root.join("..", ".qa-local", "state.json")
+abort "QA harness state missing: start scripts/qa/run first" unless state_path.file?
+expected_database = JSON.parse(state_path.read).fetch("database")
+actual_database = ActiveRecord::Base.connection_db_config.database
+abort "Database #{actual_database} does not match active QA harness database #{expected_database}" unless actual_database == expected_database
 
 ids = ActiveRecord::Base.transaction do
   curriculum = Curriculum.create!(name: "Hafa W4-G Player QA Curriculum", status: :active)

@@ -418,7 +418,7 @@ function LessonVideoPlayer({
   const [selection, setSelection] = useState<{ segment: VideoSegment; source?: string } | null>(null);
   const [playingSegment, setPlayingSegment] = useState<{ segment: VideoSegment; source?: string } | null>(null);
   const selectedVideoSegment = selection && selection.source === source ? selection.segment : null;
-  const activeVideoSegment = selectedVideoSegment ?? (playingSegment && playingSegment.source === source ? playingSegment.segment : null);
+  const activeVideoSegment = playingSegment && playingSegment.source === source ? playingSegment.segment : null;
   const resolvedLink = useMemo(() => (!block.has_s3_video && block.video_url ? resolveMediaSource(block.video_url) : null), [block.has_s3_video, block.video_url]);
   const isExternalVideo = !block.has_s3_video && Boolean(block.video_url) && (!resolvedLink || resolvedLink.type === 'external' || !resolvedLink.playbackUrl);
   const pendingRangesRef = useRef(new Set<string>());

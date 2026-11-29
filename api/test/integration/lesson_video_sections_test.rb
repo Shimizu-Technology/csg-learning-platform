@@ -208,6 +208,49 @@ class LessonVideoSectionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "external Drive recording manual completion logs server_record and leaves playback fields untouched" do
+    @block.update!(
+      s3_video_key: nil,
+      s3_video_duration_seconds: nil,
+      video_url: "https://drive.google.com/file/d/1SyntheticHafaW4GDemo/view",
+      metadata: { video_segments: segments }
+    )
+    assert_empty LessonVideoSections.new(@block).sources
+    assert_nil lesson_block["video_progress_sources"]
+    report(source: nil, total: 10, position: 10, duration: 60, expected: :unprocessable_entity)
+
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: @block.id, cohort_id: @cohort.id, status: "completed" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+
+    progress = @enrollment.progresses.find_by!(content_block: @block)
+    assert progress.completed?
+    assert_equal 0, progress.video_total_watched
+    assert_equal 0, progress.video_last_position
+    assert_nil progress.video_duration
+    assert_equal({}, progress.completed_video_sections)
+
+    completed_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, event_type: "checkpoint_completed").sole
+    assert_equal "server_record", completed_event.evidence
+    assert_empty ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, evidence: "player_reported")
+
+    # Even if playback columns already hold prior values, manual status toggles never alter them.
+    progress.update_columns(video_total_watched: 12, video_last_position: 15, completed_video_sections: { "prior" => [ "5:8" ] })
+    as_user(@student) do
+      patch "/api/v1/progress", params: { content_block_id: @block.id, cohort_id: @cohort.id, status: "not_started" }, headers: auth_headers, as: :json
+      assert_response :success
+    end
+    progress.reload
+    assert progress.not_started?
+    assert_equal 12, progress.video_total_watched
+    assert_equal 15, progress.video_last_position
+    assert_equal({ "prior" => [ "5:8" ] }, progress.completed_video_sections)
+
+    reopened_event = ActivityEvent.where(actor: @student, record_type: "ContentBlock", record_id: @block.id, event_type: "checkpoint_reopened").sole
+    assert_equal "server_record", reopened_event.evidence
+  end
+
   private
 
   def auth_headers

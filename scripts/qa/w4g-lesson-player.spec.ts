@@ -6,7 +6,7 @@ import { checkedLifecycle } from './ownership.mjs'
 
 const state = JSON.parse(readFileSync(new URL('../../.qa-local/state.json', import.meta.url), 'utf8'))
 const ids = JSON.parse(readFileSync(new URL('../../.qa-local/w4g-lesson-player.json', import.meta.url), 'utf8'))
-const clipPath = fileURLToPath(new URL('../../.qa-local/synthetic.mp4', import.meta.url))
+const clipPath = fileURLToPath(new URL('../../.qa-local/w4g-sample-4min.mp4', import.meta.url))
 const evidenceDir = fileURLToPath(new URL('../../qa-evidence/w4g-player', import.meta.url))
 const lifecycle = process.env.DEV_LIFECYCLE_SESSION
 
@@ -158,13 +158,23 @@ test('VID-01 hosted lesson player with 4 sections, active highlight, resume, rel
     expect(source).toBeTruthy()
     const savedRanges = async () => (await readBlock(ids.hosted_lesson, ids.hosted_block)).progress?.completed_video_sections?.[source] ?? []
 
-    // 1. Click Section 2 (Core code walkthrough, 1:00-1:05) -> seeks to 60s, highlights while playing, checks off at 65s.
+    // 1. Click Section 2 (Core code walkthrough, 1:00-1:05) -> seeks to 60s, highlights while playing,
+    // clears highlight when paused halfway while keeping stop target, resumes and checks off at 65s.
     await act(sectionBtn('Core code walkthrough'))
     await expect.poll(currentTime).toBeGreaterThanOrEqual(60)
     await expect.poll(paused).toBe(false)
-    await expect(sectionBtn('Core code walkthrough')).toHaveAttribute('aria-pressed', 'true')
+    await expect(sectionBtn('Core code walkthrough')).toHaveAttribute('aria-current', 'true')
     await expect(sectionRegion.getByText('Playing this section')).toBeVisible()
     await page.screenshot({ path: shot('playing-section'), fullPage: true })
+
+    await act(page.getByRole('button', { name: 'Pause', exact: true }))
+    await expect.poll(paused).toBe(true)
+    await expect(sectionBtn('Core code walkthrough')).not.toHaveAttribute('aria-current', 'true')
+    await expect(sectionRegion.getByText('Playing this section')).toHaveCount(0)
+
+    await act(page.getByRole('button', { name: 'Play', exact: true }))
+    await expect.poll(paused).toBe(false)
+    await expect(sectionBtn('Core code walkthrough')).toHaveAttribute('aria-current', 'true')
 
     await expect.poll(currentTime, { timeout: 15_000 }).toBeGreaterThanOrEqual(65)
     await expect.poll(paused).toBe(true)
@@ -179,7 +189,7 @@ test('VID-01 hosted lesson player with 4 sections, active highlight, resume, rel
     await expect.poll(currentTime).toBeLessThan(0.5)
     await act(page.getByRole('button', { name: 'Play', exact: true }))
     await expect.poll(paused).toBe(false)
-    await expect(sectionBtn('Lesson overview and goals')).toHaveAttribute('aria-pressed', 'true')
+    await expect(sectionBtn('Lesson overview and goals')).toHaveAttribute('aria-current', 'true')
     await expect(sectionRegion.getByText('Playing this section')).toBeVisible()
     await expect.poll(currentTime, { timeout: 15_000 }).toBeGreaterThanOrEqual(6.5)
     await act(page.getByRole('button', { name: 'Pause', exact: true }))
@@ -209,7 +219,7 @@ test('VID-01 hosted lesson player with 4 sections, active highlight, resume, rel
     // 4. Complete the final Core section (3:00-3:05) -> block completes even though Optional section is unwatched.
     await act(sectionBtn('Recap and next steps'))
     await expect.poll(currentTime).toBeGreaterThanOrEqual(180)
-    await expect(sectionBtn('Recap and next steps')).toHaveAttribute('aria-pressed', 'true')
+    await expect(sectionBtn('Recap and next steps')).toHaveAttribute('aria-current', 'true')
     await expect.poll(currentTime, { timeout: 15_000 }).toBeGreaterThanOrEqual(185)
     await expect.poll(paused).toBe(true)
     await expect(sectionBtn('Recap and next steps')).toHaveAccessibleName(/section finished/)
@@ -242,6 +252,10 @@ test('VID-01 hosted lesson player with 4 sections, active highlight, resume, rel
 
     await act(page.getByRole('button', { name: 'Mark complete' }))
     await expect.poll(async () => (await readBlock(ids.drive_lesson, ids.drive_block)).progress?.status).toBe('completed')
+    const driveProgress = (await readBlock(ids.drive_lesson, ids.drive_block)).progress
+    expect(driveProgress.video_total_watched ?? 0).toBe(0)
+    expect(driveProgress.video_last_position ?? 0).toBe(0)
+    expect(driveProgress.completed_video_sections ?? {}).toEqual({})
     await page.reload()
     await expect(page.getByRole('button', { name: 'Completed' })).toBeVisible()
   } finally {

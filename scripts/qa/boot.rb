@@ -2,8 +2,8 @@ require 'uri'
 ENV['RAILS_ENV'] = 'test'
 url = URI(ENV.fetch('DATABASE_URL'))
 local_host = [ nil, '', 'localhost', '127.0.0.1' ].include?(url.host)
-safe_name = url.path.match?(%r{\A/(?:csg_qa_[a-z0-9_]+|[a-z0-9_]+_qa)\z})
-abort 'QA requires a local csg_qa_ or *_qa database' unless %w[postgres postgresql].include?(url.scheme) && local_host && safe_name && url.query.nil?
+safe_name = url.path.match?(%r{\A/csg_qa_[a-z0-9_]+\z})
+abort 'QA requires a local csg_qa_ database' unless %w[postgres postgresql].include?(url.scheme) && local_host && safe_name && url.query.nil?
 require 'net/http'
 module LocalHTTPOnly
   def connect
@@ -127,13 +127,24 @@ end
 # AS-7 uses a local video in Chromium. Only storage is simulated; recording
 # persistence, authorization and progress still run through Rails.
 if ENV["QA_LESSON_RECORDINGS"] == "1"
-  clip = Rails.root.join("..", ".qa-local", "synthetic.mp4")
+  clip_name = ENV.fetch("QA_RECORDING_CLIP", "synthetic.mp4")
+  abort "Invalid QA_RECORDING_CLIP" unless clip_name.match?(/\A[a-z0-9._-]+\.mp4\z/i)
+  clip_for = lambda do |key = nil|
+    filename = File.basename(key.to_s)
+    selected = filename.match?(/\Aw4g-[a-z0-9._-]+\.mp4\z/i) ? filename : clip_name
+    Rails.root.join("..", ".qa-local", selected)
+  end
   upload = Struct.new(:url, :fields)
   S3Service.define_singleton_method(:configured?) { true }
   S3Service.define_singleton_method(:generate_presigned_post) do |key, _content_type|
-    upload.new("http://127.0.0.1:#{ENV.fetch('QA_WEB_PORT')}/qa-recording-upload", { "key" => key })
+    selected = File.basename(clip_for.call(key))
+    query = selected == "synthetic.mp4" ? "" : "?clip=#{URI.encode_www_form_component(selected)}"
+    upload.new("http://127.0.0.1:#{ENV.fetch('QA_WEB_PORT')}/qa-recording-upload#{query}", { "key" => key })
   end
-  S3Service.define_singleton_method(:object_metadata) { |_key| { content_length: clip.size, content_type: "video/mp4" } }
-  S3Service.define_singleton_method(:object_exists?) { |_key| clip.file? }
-  S3Service.define_singleton_method(:generate_presigned_url) { |*_, **| "/qa-media.mp4" }
+  S3Service.define_singleton_method(:object_metadata) { |key| { content_length: clip_for.call(key).size, content_type: "video/mp4" } }
+  S3Service.define_singleton_method(:object_exists?) { |key| clip_for.call(key).file? }
+  S3Service.define_singleton_method(:generate_presigned_url) do |key = nil, *_, **|
+    selected = File.basename(clip_for.call(key))
+    selected == "synthetic.mp4" ? "/qa-media.mp4" : "/qa-media.mp4?clip=#{URI.encode_www_form_component(selected)}"
+  end
 end

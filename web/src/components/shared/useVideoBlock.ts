@@ -31,7 +31,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
   const [selection, setSelection] = useState<{ segment: VideoSegment; scope: string; source?: string } | null>(null)
   const [playingSegment, setPlayingSegment] = useState<{ segment: VideoSegment; scope: string; source?: string } | null>(null)
   const selectedVideoSegment = selection?.scope === scope && selection.source === source ? selection.segment : null
-  const activeVideoSegment = selectedVideoSegment ?? (playingSegment?.scope === scope && playingSegment.source === source ? playingSegment.segment : null)
+  const activeVideoSegment = playingSegment?.scope === scope && playingSegment.source === source ? playingSegment.segment : null
   const [savedSections, setSavedSections] = useState<{ scope: string; ranges: Record<string, string[]> }>({ scope, ranges: {} })
   const [notices, setNotices] = useState<Record<string, { notice?: SaveNotice; rejected?: boolean }>>({})
   const vimeoContainerRef = useRef<HTMLDivElement>(null)
@@ -307,6 +307,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       const automatic = linkedPauseAt.current !== null && performance.now() - linkedPauseAt.current < 2000
       if (!automatic) sample(event)
       playing = false
+      onPlaybackStateChange({ currentTime: event.seconds, playing: false })
       const progress = normalizedProgress(event.seconds, linkedTotalRef.current, event.duration)
       if (progress && !automatic && source) saveBlockProgress(progress)
       linkedPauseAt.current = null
@@ -332,7 +333,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       vimeoPlayerRef.current = null
       void player.destroy()
     }
-  }, [block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, sampleLinkedVideo, saveBlockProgress, source])
+  }, [block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source])
 
   useEffect(() => {
     if (block.s3_video_key || !block.video_url || !getYouTubeId(block.video_url)) return
@@ -350,14 +351,18 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       if (next === 0 && (!source || duration > 0) && !finalized) {
         finalized = true
         if (duration > 0) sampleLinkedVideo(duration, duration, false, rate, pause, true)
+        else onPlaybackStateChange({ currentTime: linkedBaselineRef.current?.seconds ?? 0, playing: false })
         if (!source) void completeLegacyLinkedVideo()
-      } else if (next === 2 && wasPlaying && linkedBaselineRef.current) {
-        const automatic = linkedPauseAt.current !== null && performance.now() - linkedPauseAt.current < 2000
-        if (!automatic && source) {
-          const progress = normalizedProgress(linkedBaselineRef.current.seconds, linkedTotalRef.current, duration)
-          if (progress) saveBlockProgress(progress)
+      } else if (next === 2) {
+        onPlaybackStateChange({ currentTime: linkedBaselineRef.current?.seconds ?? 0, playing: false })
+        if (wasPlaying && linkedBaselineRef.current) {
+          const automatic = linkedPauseAt.current !== null && performance.now() - linkedPauseAt.current < 2000
+          if (!automatic && source) {
+            const progress = normalizedProgress(linkedBaselineRef.current.seconds, linkedTotalRef.current, duration)
+            if (progress) saveBlockProgress(progress)
+          }
+          linkedPauseAt.current = null
         }
-        linkedPauseAt.current = null
       } else if (next === 1) finalized = false
     }
     const handleMessage = (event: MessageEvent) => {
@@ -390,7 +395,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       window.removeEventListener('message', handleMessage)
       iframe?.removeEventListener('load', listen)
     }
-  }, [block.id, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, sampleLinkedVideo, saveBlockProgress, source])
+  }, [block.id, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source])
 
   const fetchBlockStreamUrl = useCallback(async () => {
     const res = await api.getContentBlockVideoStream(block.id, cohortId, versionId)

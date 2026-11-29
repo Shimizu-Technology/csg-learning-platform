@@ -20,12 +20,24 @@ const syntheticVideo = { name: 'synthetic-video-stream', configureServer(server)
     sendMedia(request, response, media)
   })
 } }
+const resolveRecordingClipPath = (url) => {
+  const requested = url.searchParams.get('clip') || process.env.QA_RECORDING_CLIP || 'synthetic.mp4'
+  if (!/^[a-z0-9._-]+\.mp4$/i.test(requested)) return null
+  return fileURLToPath(new URL(`../../.qa-local/${requested}`, import.meta.url))
+}
 const recordingUpload = { name: 'synthetic-recording-upload', configureServer(server) {
   server.middlewares.use((request, response, next) => {
     const url = new URL(request.url, 'http://localhost')
     if (url.pathname === '/qa-media.mp4') {
+      const explicitClip = url.searchParams.get('clip') ? resolveRecordingClipPath(url) : null
       const named = fileURLToPath(new URL(`../../.qa-local/synthetic-${(url.searchParams.get('version') || '').replace(/[^\w-]/g, '')}.mp4`, import.meta.url))
-      const media = readFileSync(existsSync(named) ? named : fileURLToPath(new URL('../../.qa-local/synthetic.mp4', import.meta.url)))
+      const mediaPath = explicitClip ?? (existsSync(named) ? named : resolveRecordingClipPath(url))
+      if (!mediaPath || !existsSync(mediaPath)) {
+        response.statusCode = 500
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        return response.end(`Missing QA recording fixture: ${mediaPath ?? 'invalid clip name'}`)
+      }
+      const media = readFileSync(mediaPath)
       return sendMedia(request, response, media)
     }
     if (url.pathname !== '/qa-recording-upload') return next()
@@ -36,7 +48,13 @@ const recordingUpload = { name: 'synthetic-recording-upload', configureServer(se
     const chunks = []
     request.on('data', (chunk) => chunks.push(chunk))
     request.on('end', () => {
-      const clip = readFileSync(new URL('../../.qa-local/synthetic.mp4', import.meta.url))
+      const clipPath = resolveRecordingClipPath(url)
+      if (!clipPath || !existsSync(clipPath)) {
+        response.statusCode = 500
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        return response.end(`Missing QA recording fixture: ${clipPath ?? 'invalid clip name'}`)
+      }
+      const clip = readFileSync(clipPath)
       response.statusCode = Buffer.concat(chunks).includes(clip) ? 204 : 422
       response.end()
     })
