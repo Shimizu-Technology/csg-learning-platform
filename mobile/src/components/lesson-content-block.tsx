@@ -30,8 +30,9 @@ import { MessageCodeBlock } from './message-code-block';
 import { InAppMediaPlayer, type InAppMediaPlayerHandle } from './in-app-media-player';
 import { NativeVideoPlayer, type NativeVideoPlayerHandle } from './native-video-player';
 import { VideoSegmentControls } from './video-segment-controls';
+import { resolveMediaSource } from '@/lib/media-source';
 import { SectionCoverage, type PlaybackSample } from '@/lib/section-watch';
-import { normalizeVideoSegments, segmentPlaybackStart, type VideoSegment } from '@/lib/video-segments';
+import { activeVideoSegmentAt, normalizeVideoSegments, segmentPlaybackStart, videoSegmentKey, type VideoSegment } from '@/lib/video-segments';
 import { videoVersions } from '@/lib/video-versions';
 
 interface LessonContentBlockProps {
@@ -415,7 +416,11 @@ function LessonVideoPlayer({
   const hostedPlayerRef = useRef<NativeVideoPlayerHandle>(null);
   const linkedPlayerRef = useRef<InAppMediaPlayerHandle>(null);
   const [selection, setSelection] = useState<{ segment: VideoSegment; source?: string } | null>(null);
-  const activeVideoSegment = selection && selection.source === source ? selection.segment : null;
+  const [playingSegment, setPlayingSegment] = useState<{ segment: VideoSegment; source?: string } | null>(null);
+  const selectedVideoSegment = selection && selection.source === source ? selection.segment : null;
+  const activeVideoSegment = playingSegment && playingSegment.source === source ? playingSegment.segment : null;
+  const resolvedLink = useMemo(() => (!block.has_s3_video && block.video_url ? resolveMediaSource(block.video_url) : null), [block.has_s3_video, block.video_url]);
+  const isExternalVideo = !block.has_s3_video && Boolean(block.video_url) && (!resolvedLink || resolvedLink.type === 'external' || !resolvedLink.playbackUrl);
   const pendingRangesRef = useRef(new Set<string>());
   const lastOffered = useRef<string | null>(null);
   const lastProgressRef = useRef<VideoProgressInput | null>(null);
@@ -538,16 +543,29 @@ function LessonVideoPlayer({
     if (!source || !trackProgressRef.current) return;
     for (const range of coverage.observe(from, to, watched)) pendingRangesRef.current.add(range);
   }, [coverage, source]);
+  const onPlaybackStateChange = useCallback(({ currentTime, playing }: { currentTime: number; playing: boolean }) => {
+    const matched = playing ? activeVideoSegmentAt(videoSegments, currentTime) : null;
+    setPlayingSegment((current) => {
+      const currentKey = current && current.source === source ? videoSegmentKey(current.segment) : null;
+      const nextKey = matched ? videoSegmentKey(matched) : null;
+      if (currentKey === nextKey) return current;
+      return matched ? { segment: matched, source } : null;
+    });
+  }, [source, videoSegments]);
   const seekToSegment = (segment: VideoSegment) => {
+    if (isExternalVideo) return;
     setSelection({ segment, source });
     hostedPlayerRef.current?.seekTo(segment.start_seconds, true, segment.end_seconds);
     linkedPlayerRef.current?.seekTo(segment.start_seconds, true, segment.end_seconds);
   };
-  const finishSegment = () => setSelection(null);
+  const finishSegment = () => {
+    setSelection(null);
+    setPlayingSegment(null);
+  };
 
   if (block.metadata?.staged_video_upload) return <View style={styles.stagedVideo}><Film color={c.text.body} size={18} /><View style={styles.flex}><Text style={styles.stagedVideoTitle}>Hosted video ready to save</Text><Text style={styles.stagedVideoCopy}>Playback becomes available as soon as this lesson draft is saved.</Text></View></View>;
   const sectionControls = <>
-    <VideoSegmentControls segments={videoSegments} activeSegment={activeVideoSegment} completedRanges={completedRanges} onSelect={seekToSegment} />
+    <VideoSegmentControls segments={videoSegments} activeSegment={activeVideoSegment} completedRanges={completedRanges} onSelect={seekToSegment} interactive={!isExternalVideo} />
     {rejectedSection && <Text accessibilityLiveRegion="polite" style={styles.draftNoticeText}>A section could not be confirmed. Reopen the lesson to check its timestamps.</Text>}
     {saveNotice && <View style={styles.draftNotice}>
       <Text accessibilityLiveRegion="polite" style={styles.draftNoticeText}>{{
@@ -560,12 +578,12 @@ function LessonVideoPlayer({
   </>;
   const tracking = {
     initialPosition, initialTotalWatched: block.progress?.video_total_watched || 0, saveProgress,
-    stopAtSeconds: activeVideoSegment?.end_seconds ?? null, onStopAtReached: finishSegment, onPlaybackSample,
+    stopAtSeconds: selectedVideoSegment?.end_seconds ?? null, onStopAtReached: finishSegment, onPlaybackSample, onPlaybackStateChange,
     title: block.title || lesson.title, trackProgress, completionSaved: block.progress?.status === 'completed',
   };
   if (block.has_s3_video) return <View style={styles.nativeVideo}>{header}<NativeVideoPlayer key={source ?? versionId ?? block.id} ref={hostedPlayerRef} fetchStream={fetchStream} {...tracking} />{sectionControls}</View>;
   if (!block.video_url) return user?.is_staff ? <View style={styles.stagedVideo}><Film color={c.text.muted} size={18} /><View style={styles.flex}><Text style={styles.stagedVideoTitle}>No video source attached</Text><Text style={styles.stagedVideoCopy}>Add a link or hosted file in the editor.</Text></View></View> : null;
-  return <View style={styles.nativeVideo}><InAppMediaPlayer key={source ?? block.video_url} ref={linkedPlayerRef} url={block.video_url} {...tracking} />{sectionControls}</View>;
+  return <View style={styles.nativeVideo}><InAppMediaPlayer key={source ?? block.video_url} ref={linkedPlayerRef} url={block.video_url} kind={block.block_type === 'recording' ? 'recording' : 'video'} {...tracking} />{sectionControls}</View>;
 
 }
 

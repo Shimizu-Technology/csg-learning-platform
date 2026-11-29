@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstRequiredSegmentStart, formatVideoDuration, formatVideoTimestamp, isVideoSegmentSeekPosition, normalizeVideoSegments, playbackStart, totalVideoSegmentSeconds, videoSegmentKey } from './videoSegments'
+import { activeVideoSegmentAt, firstRequiredSegmentStart, formatVideoDuration, formatVideoTimestamp, isVideoSegmentSeekPosition, normalizeVideoSegments, playbackStart, totalVideoSegmentSeconds, videoSegmentKey } from './videoSegments'
 
 describe('video segments', () => {
   const metadata = {
@@ -59,5 +59,21 @@ describe('video segments', () => {
 
     expect(isVideoSegmentSeekPosition(300, earlier)).toBe(false)
     expect(isVideoSegmentSeekPosition(10, earlier)).toBe(true)
+  })
+
+  it('finds the active section for the current playhead position', () => {
+    const segments = [
+      { label: 'Setup', start_seconds: 0, end_seconds: 60, required: true },
+      { label: 'Core walkthrough', start_seconds: 60, end_seconds: 120, required: true },
+      { label: 'Optional Q&A', start_seconds: 150, end_seconds: 210, required: false },
+    ]
+    expect(activeVideoSegmentAt(segments, 0)?.label).toBe('Setup')
+    expect(activeVideoSegmentAt(segments, 59.9)?.label).toBe('Setup')
+    expect(activeVideoSegmentAt(segments, 60)?.label).toBe('Core walkthrough')
+    expect(activeVideoSegmentAt(segments, 130)).toBeNull()
+    expect(activeVideoSegmentAt(segments, 165)?.label).toBe('Optional Q&A')
+    expect(activeVideoSegmentAt(segments, 210)).toBeNull()
+    expect(activeVideoSegmentAt(segments, -5)).toBeNull()
+    expect(activeVideoSegmentAt(segments, Number.NaN)).toBeNull()
   })
 })

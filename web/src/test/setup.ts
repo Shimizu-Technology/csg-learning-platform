@@ -32,3 +32,10 @@ afterEach(() => resetHeldKeys())
 beforeEach(() => {
   installGradingQueueFromSubmissions()
 })
+
+// A grading draft kept in localStorage by one test must not restore into the next (gradingDrafts.ts).
+import { clearViewerGradingDrafts, resetGradingDraftViewerForTests } from '../lib/gradingDrafts'
+afterEach(() => {
+  clearViewerGradingDrafts(null)
+  resetGradingDraftViewerForTests()
+})

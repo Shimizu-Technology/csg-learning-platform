@@ -389,6 +389,16 @@
         }
       },
       "patch": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressUpdateInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -11786,6 +11796,41 @@
         },
         "required": [
           "progress"
+        ],
+        "additionalProperties": false
+      },
+      "ProgressUpdateInput": {
+        "type": "object",
+        "properties": {
+          "content_block_id": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "in_progress",
+              "completed"
+            ]
+          },
+          "cohort_id": {
+            "type": "integer"
+          },
+          "video_source": {
+            "type": "string",
+            "description": "Opaque playback source returned by the lesson."
+          },
+          "completion_source": {
+            "type": "string",
+            "enum": [
+              "player"
+            ],
+            "description": "Set to 'player' only by legacy embed players on playback end. Honored only for embeddable YouTube or Vimeo links; other values are ignored."
+          }
+        },
+        "required": [
+          "content_block_id",
+          "status"
         ],
         "additionalProperties": false
       },

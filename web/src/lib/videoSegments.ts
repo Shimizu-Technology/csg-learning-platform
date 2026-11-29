@@ -39,6 +39,15 @@ export function isVideoSegmentSeekPosition(seconds: number, segment: VideoSegmen
   return seconds >= Math.max(0, segment.start_seconds - 1) && seconds < segment.end_seconds
 }
 
+export function activeVideoSegmentAt(segments: VideoSegment[], seconds: number): VideoSegment | null {
+  if (!Number.isFinite(seconds) || seconds < 0) return null
+  let match: VideoSegment | null = null
+  for (const segment of segments) {
+    if (seconds >= segment.start_seconds && seconds < segment.end_seconds) match = segment
+  }
+  return match
+}
+
 export function totalVideoSegmentSeconds(segments: VideoSegment[], requiredOnly = false) {
   const ranges = segments
     .filter((segment) => !requiredOnly || segment.required)
