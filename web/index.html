@@ -73,6 +73,19 @@
         if (scheme) scheme.setAttribute('content', theme);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', isPublic ? (dark ? '#11100d' : '#faf7f0') : (dark ? '#151a22' : '#ffffff'));
+        // Keep in sync with applySchoolBrandHint() in src/lib/schoolBrand.ts: on app pages, the last
+        // session's school brand names the tab and boot shell, so it never flashes the build brand.
+        if (!isPublic) {
+          try {
+            var hint = JSON.parse(window.localStorage.getItem('csg-learn:school-brand') || 'null');
+            if (hint && typeof hint.name === 'string') {
+              root.setAttribute('data-boot-brand', 'school');
+              document.title = hint.product_name || hint.name;
+              if (/^#[0-9a-f]{6}$/.test(hint.accent_color || '')) root.style.setProperty('--school-accent', hint.accent_color);
+              if (/^#[0-9a-f]{6}$/.test(hint.action_color || '')) root.style.setProperty('--school-action', hint.action_color);
+            }
+          } catch (e) {}
+        }
       })();
     </script>
     <style>
@@ -93,6 +106,8 @@
       html[data-theme="dark"] #boot-shell :is(.boot-sub, .boot-slow) { color: #b4bdca; }
       html[data-theme="dark"] #boot-shell button { background: #b23e40; }
       html[data-theme="dark"] #boot-shell button:focus-visible { outline-color: #6ea8ff; }
+      html[data-boot-brand="school"] #boot-shell:not([data-branded]) :is(img, .boot-name, .boot-sub) { visibility: hidden; }
+      #boot-shell .boot-tile { display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 6px; background: var(--school-action, var(--school-accent, #334155)); color: #fff; font-size: 1.25rem; font-weight: 700; }
     </style>
     <meta name="msapplication-TileColor" content="#9c292b" />
 
@@ -138,6 +153,26 @@
       </div>
     </div>
     <script>
+      (function () {
+        if (document.documentElement.getAttribute('data-boot-brand') !== 'school') return;
+        var shell = document.getElementById('boot-shell');
+        try {
+          var hint = JSON.parse(window.localStorage.getItem('csg-learn:school-brand') || 'null');
+          var logo = shell.querySelector('img');
+          if (/^(https:\/\/\S+|\/[A-Za-z0-9._-][A-Za-z0-9._\/-]*)$/.test(hint.logo_url || '')) {
+            logo.src = hint.logo_url;
+          } else {
+            var tile = document.createElement('span');
+            tile.className = 'boot-tile';
+            tile.setAttribute('aria-hidden', 'true');
+            tile.textContent = (hint.short_name || hint.name).charAt(0).toUpperCase();
+            shell.replaceChild(tile, logo);
+          }
+          shell.querySelector('.boot-name').textContent = hint.product_name || hint.name;
+          shell.querySelector('.boot-sub').textContent = '';
+        } catch (e) {}
+        shell.setAttribute('data-branded', '');
+      })();
       window.setTimeout(function () {
         var slow = document.getElementById('boot-slow');
         if (slow) slow.hidden = false;

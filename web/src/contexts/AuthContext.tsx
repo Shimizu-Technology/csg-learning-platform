@@ -1,5 +1,6 @@
 import { brand } from '../lib/brand'
 import { configureSchoolTime } from '../lib/schoolTime'
+import { applySchoolBrand, resetSchoolBrand } from '../lib/schoolBrand'
 import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useAuth, useUser } from '@clerk/clerk-react'
@@ -106,6 +107,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         }
         applicationUserIdRef.current = res.data.user.id
         configureSchoolTime(res.data.school)
+        // Before the shell renders: this person's school name, logo and accent (or the build brand).
+        applySchoolBrand(res.data.school?.brand)
         setSchoolFeatures(res.data.school?.features || {})
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)
@@ -155,6 +158,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (signedOutUserId && typeof window !== 'undefined') clearComposerStateFromWindow(signedOutUserId, window)
       // Unsaved lesson backups leave with the viewer; pending backup writes are cancelled.
       clearViewerLocalDrafts(signedOutUserId)
+      resetSchoolBrand(document)
       setUser(null)
       setEnrollments([])
       setSessionError(null)

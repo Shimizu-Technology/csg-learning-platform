@@ -7,6 +7,7 @@ import { CohortSettingsEntry } from './pages/admin/CohortSettingsEntry'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createBrowserRouter, RouterProvider, Navigate, Routes, Route, useLocation } from 'react-router-dom'
 import { applySurface, invitationDestination } from './lib/brand'
+import { useSchoolBrand } from './lib/schoolBrand'
 import { documentTitleForPath } from './lib/pageTitles'
 import { useAuthContext } from './contexts/AuthContext'
 import { HomePage } from './pages/Home'
@@ -93,11 +94,13 @@ function SuspendedRoute({ children }: { children: ReactNode }) {
 
 export function RouteTitle() {
   const location = useLocation()
+  // The school brand can arrive after the first render (session sync).
+  const { productName } = useSchoolBrand()
 
   useEffect(() => {
     document.title = documentTitleForPath(location.pathname)
     applySurface(location.pathname)
-  }, [location.pathname])
+  }, [location.pathname, productName])
 
   return null
 }

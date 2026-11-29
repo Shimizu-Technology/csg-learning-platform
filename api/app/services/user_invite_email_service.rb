@@ -6,14 +6,16 @@ class UserInviteEmailService
       return false unless configured?
 
       button_link = invitation_url.presence || frontend_url
+      # The invitee's school brand when one already applies (SchoolBranding).
+      brand = SchoolBranding.for(user)
 
       response = Resend::Emails.send(
         {
-          from: from_email,
+          from: brand.email_sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: subject,
-          html: invite_html(user: user, invited_by: invited_by, button_link: button_link)
+          subject: subject(brand),
+          html: brand.paint_email(invite_html(user: user, invited_by: invited_by, button_link: button_link, brand: brand))
         }
       )
 
@@ -45,8 +47,10 @@ class UserInviteEmailService
 
     private
 
-    def subject
-      "You're invited to #{SchoolBrand.current.product_name} at #{SchoolBrand.current.name}"
+    def subject(brand = SchoolBranding.deployment)
+      return "You're invited to #{brand.name}" if brand.product_name == brand.name
+
+      "You're invited to #{brand.product_name} at #{brand.name}"
     end
 
     def provider_message_id(response)
@@ -80,7 +84,7 @@ class UserInviteEmailService
 
     # Email clients cannot load the app's web fonts; Georgia stands in for the
     # Newsreader headline used on the CSG site and the CSG Learn sign-in pages.
-    def invite_html(user:, invited_by:, button_link:)
+    def invite_html(user:, invited_by:, button_link:, brand: SchoolBranding.deployment)
       inviter = h(invited_by&.full_name.presence || invited_by&.email.presence || "An administrator")
       role = h(user.role.to_s.capitalize)
       course_names = invite_course_names(user)
@@ -90,7 +94,8 @@ class UserInviteEmailService
         ""
       end
       invite_days = User::INVITE_LINK_LIFETIME.in_days.to_i
-      support_email = SchoolBrand.current.support_email
+      support_email = brand.support_email
+      workspace = brand.product_name == brand.name ? h(brand.name) : "#{h(brand.product_name)}, #{h(brand.name)}"
 
       <<~HTML
         <!doctype html>
@@ -98,7 +103,7 @@ class UserInviteEmailService
           <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>#{h(SchoolBrand.current.product_name)} invitation</title>
+            <title>#{h(brand.product_name)} invitation</title>
           </head>
           <body style="margin: 0; padding: 0; background-color: #faf7f0; font-family: Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #faf7f0;">
@@ -110,13 +115,13 @@ class UserInviteEmailService
                     <tr>
                       <td style="padding: 32px 32px 0 32px;">
                         <p style="margin: 0 0 12px 0; color: #842225; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 700;">
-                          #{h(SchoolBrand.current.name)}
+                          #{h(brand.name)}
                         </p>
                         <h1 style="margin: 0; color: #0f172a; font-family: Newsreader, Georgia, 'Times New Roman', serif; font-size: 28px; line-height: 1.2; font-weight: 500;">
-                          You're invited to #{h(SchoolBrand.current.product_name)}
+                          You're invited to #{h(brand.product_name)}
                         </h1>
                         <p style="margin: 16px 0 0 0; font-size: 16px; line-height: 1.6; color: #475569;">
-                          #{inviter} added you as a <strong style="color: #0f172a;">#{role}</strong>#{course_phrase} in #{h(SchoolBrand.current.product_name)}, #{h(SchoolBrand.current.name)}'s learning workspace for lessons, feedback, and messages with your instructor.
+                          #{inviter} added you as a <strong style="color: #0f172a;">#{role}</strong>#{course_phrase} in #{workspace}'s learning workspace for lessons, feedback, and messages with your instructor.
                         </p>
                       </td>
                     </tr>
@@ -171,7 +176,7 @@ class UserInviteEmailService
                         <p style="margin: 16px 0 0 0; font-size: 12px; line-height: 1.6; color: #5f6b7f;">
                           Need help or need a new link? Email <a href="mailto:#{h(support_email)}" style="color: #842225; text-decoration: underline;">#{h(support_email)}</a>.<br>
                           If you were not expecting this invitation, you can ignore this email.<br>
-                          #{h(SchoolBrand.current.product_name)} &middot; #{h(SchoolBrand.current.name)}
+                          #{brand.footer_names.map { |part| h(part) }.join(" &middot; ")}
                         </p>
                       </td>
                     </tr>

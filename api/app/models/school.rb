@@ -3,9 +3,10 @@
 # slug `csg`; the database constraint `schools_csg_is_id_1` holds that pairing,
 # the ID sequence starts at 2, and only CsgSchoolBootstrap creates that row.
 #
-# Not yet read by any request, job or authorization path. Branding, sender
-# and calendar settings stay on SchoolSetting/SchoolBrand/SchoolTime until the
-# later scoped slices move them here.
+# Brand columns (W3-A) give a non-CSG school its own short name, logo, accent,
+# support email and sender display name; SchoolBranding reads them. CSG's
+# brand stays on the deployment settings (SchoolBrand), so its row leaves them
+# null. Nothing here grants access: authorization still uses users.role.
 class School < ApplicationRecord
   CSG_ID = 1
   CSG_SLUG = "csg".freeze
@@ -14,6 +15,18 @@ class School < ApplicationRecord
   SLUG_FORMAT = /\A[a-z0-9]+(-[a-z0-9]+)*\z/
   # Would collide with app, API or platform paths under /s/:slug.
   RESERVED_SLUGS = %w[admin api app auth edit health new www].freeze
+  BRAND_ATTRIBUTES = %i[name short_name logo_url accent_color support_email email_sender_name time_zone].freeze
+  ACCENT_FORMAT = /\A#[0-9a-f]{6}\z/
+  # An absolute HTTPS image URL or a path served by the web app (as CSG's /CSG-Logo.png is).
+  LOGO_FORMAT = %r{\A(?:https://\S+|/[A-Za-z0-9._-][A-Za-z0-9._/-]*)\z}
+  # The brand accent marks tiles, indicators and tints: WCAG 1.4.11 asks 3:1
+  # against white. Fills behind white text and link text use action_color,
+  # the accent darkened to AA for normal text (4.5:1) when it needs it.
+  MIN_ACCENT_CONTRAST = 3.0
+  ACTION_CONTRAST = 4.5
+
+  normalizes :short_name, :logo_url, :support_email, :email_sender_name, with: ->(value) { value.strip.presence }
+  normalizes :accent_color, with: ->(value) { value.strip.downcase.presence }
 
   has_many :school_memberships, dependent: :restrict_with_error
   has_many :members, through: :school_memberships, source: :user
@@ -23,6 +36,13 @@ class School < ApplicationRecord
     exclusion: { in: RESERVED_SLUGS, message: "is reserved" }
   validates :time_zone, presence: true
   validate :time_zone_is_iana
+  validates :short_name, length: { maximum: 60 }, allow_nil: true
+  validates :logo_url, length: { maximum: 500 }, format: { with: LOGO_FORMAT, message: "must be an https:// URL or a path such as /logos/school.svg" }, allow_nil: true
+  validates :accent_color, format: { with: ACCENT_FORMAT, message: "must be a hex color such as #0f766e" }, allow_nil: true
+  validate :accent_is_readable
+  validates :support_email, length: { maximum: 254 }, format: { with: URI::MailTo::EMAIL_REGEXP, message: "must be an email address" }, allow_nil: true
+  # A display name only: no mailbox, quotes or line breaks reach the From header.
+  validates :email_sender_name, length: { maximum: 80 }, format: { without: /[<>"@\r\n]/, message: "can't contain <, >, \", @ or line breaks" }, allow_nil: true
   validate :csg_identity
   validate :slug_unchanged, on: :update
 
@@ -34,7 +54,35 @@ class School < ApplicationRecord
     id == CSG_ID
   end
 
+  # Contrast of white text on the accent (1–21).
+  def self.contrast_on_white(hex)
+    channels = hex.delete_prefix("#").scan(/../).map { |pair| pair.to_i(16) / 255.0 }
+    linear = channels.map { |c| c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055)**2.4 }
+    luminance = (0.2126 * linear[0]) + (0.7152 * linear[1]) + (0.0722 * linear[2])
+    1.05 / (luminance + 0.05)
+  end
+
+  # The accent itself when white text on it passes AA, else the lightest
+  # darker shade that does ("#0b98d8" becomes "#097db1").
+  def self.action_color(hex)
+    return nil unless hex&.match?(ACCENT_FORMAT)
+
+    channels = hex.delete_prefix("#").scan(/../).map { |pair| pair.to_i(16) }
+    (0..50).each do |step|
+      shade = format("#%02x%02x%02x", *channels.map { |c| (c * (1 - (step * 0.02))).round })
+      return shade if contrast_on_white(shade) >= ACTION_CONTRAST
+    end
+    "#000000"
+  end
+
   private
+
+  def accent_is_readable
+    return unless accent_color&.match?(ACCENT_FORMAT)
+    return if self.class.contrast_on_white(accent_color) >= MIN_ACCENT_CONTRAST
+
+    errors.add(:accent_color, "is too light to see on white; choose a darker shade")
+  end
 
   # Rails-only names such as "Eastern Time (US & Canada)" are not IANA zones.
   def time_zone_is_iana

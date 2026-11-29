@@ -43,13 +43,24 @@ export function createBrand(env: Record<string, string | undefined> = {}) {
     areaServed: env.VITE_AREA_SERVED || (isDefaultSchool ? 'Guam' : ''),
   }
 }
-export const brand = createBrand(import.meta.env)
-export const SUPPORT_EMAIL = brand.supportEmail
-export const PRODUCT_NAME = brand.productName
-export const SCHOOL_NAME = brand.schoolName
-export const SCHOOL_SITE_URL = brand.siteUrl
-export const SCHOOL_COURSES_URL = brand.coursesUrl
-export const LOGO_SRC = brand.logoSrc
+export type Brand = ReturnType<typeof createBrand>
+/** The build's brand. Public, sign-in and legal pages always show it (CSG's today). */
+export const publicBrand: Readonly<Brand> = Object.freeze(createBrand(import.meta.env))
+/**
+ * The signed-in app's brand: the build's, replaced in place by the session's
+ * school brand when one applies (lib/schoolBrand.ts). Read it at render time.
+ * `accentColor` null keeps the build palette; `logoSrc` empty draws a letter tile.
+ */
+export const brand: Brand & { source: 'deployment' | 'school'; accentColor: string | null; actionColor: string | null; platformName: string; platformByline: string } = {
+  ...publicBrand, source: 'deployment', accentColor: null, actionColor: null, platformName: '', platformByline: '',
+}
+// Build values, for public pages and build-time templates.
+export const SUPPORT_EMAIL = publicBrand.supportEmail
+export const PRODUCT_NAME = publicBrand.productName
+export const SCHOOL_NAME = publicBrand.schoolName
+export const SCHOOL_SITE_URL = publicBrand.siteUrl
+export const SCHOOL_COURSES_URL = publicBrand.coursesUrl
+export const LOGO_SRC = publicBrand.logoSrc
 
 /** Status-bar / browser-chrome colours per surface and theme (meta theme-color). */
 export const SURFACE_THEME_COLORS = THEME_COLORS

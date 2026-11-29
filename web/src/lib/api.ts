@@ -515,6 +515,8 @@ export type PublicCourse = components['schemas']['PublicCourse'];
 export type FeatureSettingsData = components['schemas']['FeatureSettingsData'];
 export type FeatureSwitchChangesResponse = components['schemas']['FeatureSwitchChangesResponse'];
 export type SchoolIdentityResponse = components['schemas']['SchoolIdentityResponse'];
+export type SchoolBrandRecord = components['schemas']['SchoolBrandRecord'];
+export type SchoolBrandUpdate = components['schemas']['SchoolBrandUpdateRequest']['school'];
 export type CohortGithubSyncHealthResponse = components['schemas']['CohortGithubSyncHealthResponse'];
 export type BulkEnrollmentResult = { row: number; email: string; status: string; user_id?: number; enrollment_id?: number; error?: string; invitation_status?: string | null }
 export type BulkEnrollmentState = { enrolled: number; invited: number; results: BulkEnrollmentResult[] }
@@ -563,6 +565,8 @@ export const api = {
   getFeatureSwitchChanges: (cohortId?: number) => fetchApi<FeatureSwitchChangesResponse>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings/changes` : '/api/v1/feature_settings/changes', { cache: 'no-store' }),
   saveFeatureSettings: (data: { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
   getSchoolIdentity: () => fetchApi<SchoolIdentityResponse>('/api/v1/school_identity', { cache: 'no-store' }),
+  getSchools: () => fetchApi<components['schemas']['SchoolsResponse']>('/api/v1/schools', { cache: 'no-store' }),
+  updateSchoolBrand: (id: number, school: SchoolBrandUpdate) => fetchApi<components['schemas']['SchoolResponse']>(`/api/v1/schools/${id}`, { method: 'PATCH', body: JSON.stringify({ school }) }),
   // Auth
   getCourseOfferings: () =>
     fetchApi<{ public_catalog_mode?: 'automatic' | 'always' | 'hidden'; offerings: PublicCourse[] }>('/api/v1/course_offerings', {}, false),

@@ -29,8 +29,8 @@ class NotificationEmailService
       deliver_daily_unlock(user: enrollment.user, cohort: enrollment.cohort, lessons: lessons, raise_rejection: true)
     end
 
-    def daily_unlock_subject
-      "New content unlocked - #{SchoolBrand.current.name}"
+    def daily_unlock_subject(brand = SchoolBranding.deployment)
+      "New content unlocked - #{brand.name}"
     end
 
     def daily_unlock_lesson_url(lesson, cohort)
@@ -54,13 +54,13 @@ class NotificationEmailService
 
       response = Resend::Emails.send(
         {
-          from: from_email,
+          from: from_email(user),
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: daily_unlock_subject,
-          html: daily_unlock_html(
+          subject: daily_unlock_subject(brand(user)),
+          html: brand(user).paint_email(daily_unlock_html(
             user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size
-          )
+          ))
         }
       )
 
@@ -90,11 +90,11 @@ class NotificationEmailService
 
       Resend::Emails.send(
         {
-          from: from_email,
+          from: from_email(user),
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: "#{title} - #{SchoolBrand.current.name}",
-          html: learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential)
+          subject: "#{title} - #{brand(user).name}",
+          html: brand(user).paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential))
         }
       )
       Rails.logger.info("[LearnerNudgeEmail] delivered recipient_user_id=#{user.id}")
@@ -112,15 +112,15 @@ class NotificationEmailService
 
       Resend::Emails.send(
         {
-          from: from_email,
+          from: from_email(user),
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: "Redo requested: #{content_block.display_title} - #{SchoolBrand.current.name}",
-          html: redo_html(
+          subject: "Redo requested: #{content_block.display_title} - #{brand(user).name}",
+          html: brand(user).paint_email(redo_html(
             user: user, lesson: lesson,
             exercise_title: content_block.display_title,
             feedback: feedback, destination: LearningDestination.submission(submission)
-          )
+          ))
         }
       )
 
@@ -142,11 +142,11 @@ class NotificationEmailService
 
       response = Resend::Emails.send(
         {
-          from: from_email,
+          from: from_email(user),
           **message.provider_application_tags,
           to: user.email,
-          subject: "#{message.author.full_name} mentioned you - #{SchoolBrand.current.name}",
-          html: mention_html(user: user, message: message)
+          subject: "#{message.author.full_name} mentioned you - #{brand(user).name}",
+          html: brand(user).paint_email(mention_html(user: user, message: message))
         },
         options: { idempotency_key: "message-mention/#{message.id}/#{user.id}" }
       )
@@ -170,11 +170,11 @@ class NotificationEmailService
 
       response = Resend::Emails.send(
         {
-          from: from_email,
+          from: from_email(user),
           **notification.provider_application_tags,
           to: user.email,
-          subject: "#{notification.title} - #{SchoolBrand.current.name}",
-          html: message_notification_html(user: user, message: message, notification: notification)
+          subject: "#{notification.title} - #{brand(user).name}",
+          html: brand(user).paint_email(message_notification_html(user: user, message: message, notification: notification))
         },
         options: { idempotency_key: "message-notification/#{notification.id}" }
       )
@@ -239,8 +239,15 @@ class NotificationEmailService
       nil
     end
 
-    def from_email
-      SchoolBrand.email_sender
+    # The recipient's school sender name on the deployment mailbox; with no
+    # recipient (configuration checks), the deployment sender.
+    def from_email(user = nil)
+      user ? brand(user).email_sender : SchoolBrand.email_sender
+    end
+
+    # The school brand for mail to this person (SchoolBranding).
+    def brand(user)
+      SchoolBranding.for(user)
     end
 
     def frontend_url
@@ -305,7 +312,7 @@ class NotificationEmailService
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
                     <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8; text-align: center;">
-                      #{h(SchoolBrand.current.product_name)} &middot; #{h(SchoolBrand.current.name)} &mdash; #{h(cohort.name)}
+                      #{brand(user).footer_names.map { |part| h(part) }.join(" &middot; ")} &mdash; #{h(cohort.name)}
                     </p>
                   </td></tr>
                 </table>
@@ -321,7 +328,7 @@ class NotificationEmailService
       footer = if essential
         "This message about your course access is sent even when reminders are turned off."
       else
-        "You can turn reminders off in your #{h(SchoolBrand.current.product_name)} profile."
+        "You can turn reminders off in your #{h(brand(user).product_name)} profile."
       end
       <<~HTML
         <!doctype html>
@@ -397,7 +404,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{h(SchoolBrand.current.product_name)} &middot; #{h(SchoolBrand.current.name)}</p>
+                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{brand(user).footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -466,7 +473,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{h(SchoolBrand.current.product_name)} &middot; #{h(SchoolBrand.current.name)}</p>
+                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{brand(user).footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -532,7 +539,7 @@ class NotificationEmailService
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
                     <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8; text-align: center;">
-                      You are receiving this because message notifications are enabled in #{h(SchoolBrand.current.product_name)}.
+                      You are receiving this because message notifications are enabled in #{h(brand(user).product_name)}.
                     </p>
                   </td></tr>
                 </table>

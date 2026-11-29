@@ -1,4 +1,4 @@
-import { brand } from '../../lib/brand'
+import { publicBrand as brand } from '../../lib/brand'
 import { Mail, MailOpen } from 'lucide-react'
 import { AnchorButton, LinkButton } from '../ui/Button'
 import { PRODUCT_NAME, SCHOOL_NAME } from '../../lib/brand'

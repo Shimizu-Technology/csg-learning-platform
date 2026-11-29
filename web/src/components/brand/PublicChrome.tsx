@@ -1,4 +1,4 @@
-import { brand } from '../../lib/brand'
+import { publicBrand as brand } from '../../lib/brand'
 import type { ReactNode } from 'react'
 import { ThemeChoice } from '../shared/ThemeChoice'
 import { Link } from 'react-router-dom'

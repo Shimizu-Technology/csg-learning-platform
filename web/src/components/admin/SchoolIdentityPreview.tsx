@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Building2, CheckCircle2, Globe, Mail, RefreshCw, Clock } from 'lucide-react'
-import { api, type SchoolIdentityResponse } from '../../lib/api'
-import { brand } from '../../lib/brand'
+import { useCallback, useEffect, useId, useState } from 'react'
+import { AlertTriangle, Building2, CheckCircle2, Globe, Mail, RefreshCw, Clock, Palette } from 'lucide-react'
+import { api, type SchoolBrandRecord, type SchoolBrandUpdate, type SchoolIdentityResponse } from '../../lib/api'
+import { publicBrand } from '../../lib/brand'
+import { useSchoolBrand } from '../../lib/schoolBrand'
 import { schoolTimeDescription, schoolTimeZone } from '../../lib/schoolTime'
+import { useAuthContext } from '../../contexts/AuthContext'
+import { SchoolMark } from '../brand/SchoolMark'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
+type Identity = SchoolIdentityResponse['school_identity']
+
 export function SchoolIdentityPreview() {
-  const [identity, setIdentity] = useState<SchoolIdentityResponse['school_identity'] | null>(null)
+  const brand = useSchoolBrand()
+  const [identity, setIdentity] = useState<Identity | null>(null)
+  const [schools, setSchools] = useState<SchoolBrandRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -15,12 +22,13 @@ export function SchoolIdentityPreview() {
     setLoading(true)
     setError(null)
     try {
-      const response = await api.getSchoolIdentity()
+      const [response, list] = await Promise.all([api.getSchoolIdentity(), api.getSchools()])
       if (response.data && !response.error && !response.fromCache) {
         setIdentity(response.data.school_identity)
       } else {
         setError(response.error || 'Could not load server branding settings.')
       }
+      if (list.data && !list.error) setSchools(list.data.schools)
     } catch {
       setError('Could not load server branding settings.')
     } finally {
@@ -32,14 +40,16 @@ export function SchoolIdentityPreview() {
     void load()
   }, [load])
 
+  // The build and the API must agree only for the deployment brand; a school's brand lives on its record.
   const mismatches: string[] = []
-  if (identity) {
-    if (identity.name !== brand.schoolName) mismatches.push(`School name (API "${identity.name}" vs Web "${brand.schoolName}")`)
-    if (identity.product_name !== brand.productName) mismatches.push(`Product name (API "${identity.product_name}" vs Web "${brand.productName}")`)
-    if (identity.support_email !== brand.supportEmail) mismatches.push(`Support email (API "${identity.support_email}" vs Web "${brand.supportEmail}")`)
-    if (identity.site_url.replace(/\/$/, '') !== brand.siteUrl.replace(/\/$/, '')) mismatches.push('Public school website URL')
-    if (identity.app_url.replace(/\/$/, '') !== brand.appUrl.replace(/\/$/, '')) mismatches.push('Public app URL')
+  if (identity?.source === 'deployment') {
+    if (identity.name !== publicBrand.schoolName) mismatches.push(`School name (API "${identity.name}" vs Web "${publicBrand.schoolName}")`)
+    if (identity.product_name !== publicBrand.productName) mismatches.push(`Product name (API "${identity.product_name}" vs Web "${publicBrand.productName}")`)
+    if (identity.support_email !== publicBrand.supportEmail) mismatches.push(`Support email (API "${identity.support_email}" vs Web "${publicBrand.supportEmail}")`)
+    if (identity.site_url.replace(/\/$/, '') !== publicBrand.siteUrl.replace(/\/$/, '')) mismatches.push('Public school website URL')
+    if (identity.app_url.replace(/\/$/, '') !== publicBrand.appUrl.replace(/\/$/, '')) mismatches.push('Public app URL')
   }
+  const ownSchool = identity?.source === 'school'
 
   return (
     <div className="space-y-5">
@@ -51,7 +61,9 @@ export function SchoolIdentityPreview() {
               School identity
             </h2>
             <p className="mt-1 text-sm text-ink-secondary">
-              Read-only preview of the branding learners see in the app, public pages, and outgoing emails.
+              {ownSchool
+                ? 'The name, logo, time zone and email sender your school’s learners and staff see.'
+                : 'Read-only preview of the branding learners see in the app, public pages, and outgoing emails.'}
             </p>
           </div>
           <Button variant="secondary" size="sm" disabled={loading} onClick={() => void load()}>
@@ -63,11 +75,7 @@ export function SchoolIdentityPreview() {
         {/* Visual brand header preview */}
         <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-surface-sunken p-4 sm:p-5">
           <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-line bg-surface-raised p-2">
-            <img
-              src={brand.logoSrc}
-              alt={`${brand.schoolName} logo`}
-              className="max-h-full max-w-full object-contain"
-            />
+            <SchoolMark size={48} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -81,7 +89,7 @@ export function SchoolIdentityPreview() {
               Support contact: {brand.supportEmail}
             </p>
           </div>
-          {identity && (
+          {identity && !ownSchool && (
             <Badge tone={mismatches.length ? 'warning' : 'success'}>
               {mismatches.length ? (
                 <span className="inline-flex items-center gap-1">
@@ -123,50 +131,174 @@ export function SchoolIdentityPreview() {
             </h3>
             <dl className="mt-3 space-y-3 text-sm">
               <IdentityRow label="Support email" value={identity?.support_email || brand.supportEmail} />
-              <IdentityRow
-                label="Outgoing email sender"
-                value={identity ? identity.email_sender || 'Not configured on API (using provider default)' : 'Loading…'}
-              />
-              <IdentityRow label="Privacy contact" value={brand.privacyEmail} />
-              <IdentityRow label="Legal operator" value={brand.operatorName} />
+              <IdentityRow label="Email sender name" value={identity ? identity.sender_display_name : 'Loading…'} />
+              {!ownSchool && (
+                <>
+                  <IdentityRow
+                    label="Outgoing email sender"
+                    value={identity ? identity.email_sender || 'Not configured on API (using provider default)' : 'Loading…'}
+                  />
+                  <IdentityRow label="Privacy contact" value={publicBrand.privacyEmail} />
+                  <IdentityRow label="Legal operator" value={publicBrand.operatorName} />
+                </>
+              )}
             </dl>
           </div>
 
           <div className="rounded-2xl border border-line p-4">
             <h3 className="flex items-center gap-2 text-sm font-bold text-ink">
               <Clock className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-              Time zone and URLs
+              {ownSchool ? 'Time zone' : 'Time zone and URLs'}
             </h3>
             <dl className="mt-3 space-y-3 text-sm">
               <IdentityRow
                 label="School time zone"
                 value={identity ? `${identity.time_zone} (${identity.time_zone_label})` : `${schoolTimeZone} (${schoolTimeDescription()})`}
               />
-              <IdentityRow label="Public school website" value={identity?.site_url || brand.siteUrl} />
-              <IdentityRow label="App URL" value={identity?.app_url || brand.appUrl} />
-              <IdentityRow
-                label="Email deep-link origin"
-                value={identity ? identity.frontend_origin || 'Not set' : 'Loading…'}
-              />
+              {!ownSchool && (
+                <>
+                  <IdentityRow label="Public school website" value={identity?.site_url || publicBrand.siteUrl} />
+                  <IdentityRow label="App URL" value={identity?.app_url || publicBrand.appUrl} />
+                  <IdentityRow
+                    label="Email deep-link origin"
+                    value={identity ? identity.frontend_origin || 'Not set' : 'Loading…'}
+                  />
+                </>
+              )}
             </dl>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-line bg-surface-sunken p-4 text-xs leading-5 text-ink-secondary">
+        {!ownSchool && <div className="rounded-2xl border border-line bg-surface-sunken p-4 text-xs leading-5 text-ink-secondary">
           <p className="flex items-center gap-1.5 font-semibold text-ink">
             <Globe className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             How to update school branding
           </p>
           <p className="mt-1">
-            Branding is configured per deployment so public pages, emails, and mobile builds stay consistent without
-            storing secrets in the database. Update API boot environment variables (<code>SCHOOL_NAME</code>,{' '}
+            {publicBrand.schoolName}’s branding is configured per deployment so public pages, emails, and mobile builds stay
+            consistent without storing secrets in the database. Update API boot environment variables (<code>SCHOOL_NAME</code>,{' '}
             <code>SUPPORT_EMAIL</code>, <code>SCHOOL_TIME_ZONE</code>, <code>EMAIL_SENDER_NAME</code>,{' '}
             <code>SCHOOL_SITE_URL</code>, <code>SCHOOL_APP_URL</code>) and rebuild the web client with matching{' '}
-            <code>VITE_*</code> variables.
+            <code>VITE_*</code> variables. Other schools’ branding is edited below.
           </p>
-        </div>
+        </div>}
       </section>
+
+      {schools.some((school) => school.editable) && (
+        <section className="app-surface space-y-4 p-5 sm:p-6" aria-labelledby="school-brands-heading">
+          <div>
+            <h2 id="school-brands-heading" className="flex items-center gap-2 text-lg font-bold text-ink">
+              <Palette className="h-5 w-5 text-ink-muted" aria-hidden="true" />
+              {schools.filter((school) => school.editable).length > 1 ? 'Schools' : 'School branding'}
+            </h2>
+            <p className="mt-1 text-sm text-ink-secondary">
+              Changes show for that school’s learners and staff the next time their app loads, and in new emails.
+            </p>
+          </div>
+          {schools.filter((school) => school.editable).map((school) => (
+            <SchoolBrandForm key={school.id} school={school} onSaved={(saved) => {
+              setSchools((current) => current.map((row) => (row.id === saved.id ? saved : row)))
+              void load()
+            }} />
+          ))}
+        </section>
+      )}
     </div>
+  )
+}
+
+const FIELDS: Array<{ key: keyof SchoolBrandUpdate; label: string; hint?: string; type?: string; placeholder?: string }> = [
+  { key: 'name', label: 'School name' },
+  { key: 'short_name', label: 'Short name', hint: 'Used in “Contact …” links and the letter tile. Defaults to the school name.' },
+  { key: 'logo_url', label: 'Logo', hint: 'An https:// image URL or an app path. Leave empty for a letter tile.', placeholder: 'https://…' },
+  { key: 'accent_color', label: 'Accent color', hint: 'Highlights and the letter tile. Buttons use a darker shade when white text needs it.', placeholder: '#rrggbb' },
+  { key: 'support_email', label: 'Support email', type: 'email' },
+  { key: 'email_sender_name', label: 'Email sender name', hint: 'The name beside our sending address, for example “Your School via Hafa Class”.' },
+  { key: 'time_zone', label: 'Time zone', hint: 'An IANA zone such as America/Chicago. Deadlines and meeting times show in it.' },
+]
+
+function draftFor(school: SchoolBrandRecord): Record<keyof SchoolBrandUpdate, string> {
+  return {
+    name: school.name, short_name: school.short_name ?? '', logo_url: school.logo_url ?? '', accent_color: school.accent_color ?? '',
+    support_email: school.support_email ?? '', email_sender_name: school.email_sender_name ?? '', time_zone: school.time_zone,
+  }
+}
+
+function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSaved: (school: SchoolBrandRecord) => void }) {
+  const { syncSession } = useAuthContext()
+  const [draft, setDraft] = useState(() => draftFor(school))
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string } | null>(null)
+  const formId = useId()
+  const changed = JSON.stringify(draft) !== JSON.stringify(draftFor(school))
+
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    setMessage(null)
+    const update = Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, value.trim() || null])) as SchoolBrandUpdate
+    const response = await api.updateSchoolBrand(school.id, update)
+    setSaving(false)
+    if (response.data && !response.error) {
+      onSaved(response.data.school)
+      setDraft(draftFor(response.data.school))
+      setMessage({ tone: 'success', text: 'Saved.' })
+      // Staff of this school see their own shell update now.
+      void syncSession()
+    } else {
+      setMessage({ tone: 'error', text: response.error || 'Could not save this school’s branding.' })
+    }
+  }
+
+  return (
+    <form onSubmit={(event) => void save(event)} className="space-y-4 rounded-2xl border border-line p-4" aria-labelledby={`${formId}-title`}>
+      <div className="flex flex-wrap items-center gap-3">
+        <SchoolBrandSwatch accent={draft.accent_color} name={draft.short_name || draft.name} logo={school.logo_url} />
+        <div className="min-w-0 flex-1">
+          <h3 id={`${formId}-title`} className="font-bold text-ink [overflow-wrap:anywhere]">{school.name}</h3>
+          <p className="text-xs text-ink-muted">Sender: {school.sender_display_name} · {school.brand.time_zone_label}</p>
+        </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {FIELDS.map((field) => (
+          <label key={field.key} className="text-sm font-semibold text-ink-secondary">
+            {field.label}
+            <input
+              value={draft[field.key]}
+              type={field.type || 'text'}
+              required={field.key === 'name' || field.key === 'time_zone'}
+              placeholder={field.placeholder}
+              onChange={(event) => setDraft({ ...draft, [field.key]: event.target.value })}
+              className="app-control mt-1 w-full font-normal"
+            />
+            {field.hint && <span className="mt-1 block text-xs font-normal text-ink-muted">{field.hint}</span>}
+          </label>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" disabled={saving || !changed}>{saving ? 'Saving…' : 'Save branding'}</Button>
+        {changed && !saving && <Button variant="quiet" onClick={() => { setDraft(draftFor(school)); setMessage(null) }}>Discard changes</Button>}
+        {message && (
+          <p role={message.tone === 'error' ? 'alert' : 'status'} className={`text-sm ${message.tone === 'error' ? 'text-danger-ink' : 'text-success-ink'}`}>{message.text}</p>
+        )}
+      </div>
+    </form>
+  )
+}
+
+function SchoolBrandSwatch({ accent, name, logo }: { accent: string; name: string; logo: string | null }) {
+  const color = /^#[0-9a-fA-F]{6}$/.test(accent.trim()) ? accent.trim() : undefined
+  if (logo) {
+    return (
+      <span aria-hidden="true" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-logo-tile p-1 ring-1 ring-line">
+        <img src={logo} alt="" className="h-full w-full object-contain" />
+      </span>
+    )
+  }
+  return (
+    <span aria-hidden="true" style={color ? { backgroundColor: color } : undefined} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-action-primary text-lg font-bold text-on-action">
+      {name.trim().charAt(0).toUpperCase()}
+    </span>
   )
 }
 

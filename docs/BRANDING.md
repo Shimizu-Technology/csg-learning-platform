@@ -5,7 +5,10 @@ API values load at boot in `lib/school_brand.rb`; restart after changing them.
 Web values load at build time in `web/src/lib/brand.ts`; rebuild and redeploy.
 Mobile values load at build time in `mobile/src/lib/brand.ts`; rebuild the app.
 These values are public configuration, never secrets. Set corresponding values in
-all deployed layers; a session response does not replace public build settings.
+all deployed layers. They are the **deployment brand**: CSG's, and what public
+pages always show. A second school's brand lives on its `schools` row and
+replaces these in the signed-in web app for that school's people (see
+[Schools](SCHOOLS.md#per-school-brand-w3-a)).
 
 | Setting | API ENV | Web ENV | Mobile ENV | Default |
 | --- | --- | --- | --- | --- |
@@ -18,6 +21,9 @@ all deployed layers; a session response does not replace public build settings.
 | Courses URL | — | `VITE_SCHOOL_COURSES_URL` | — | `courses` resolved against school site (`https://codeschoolofguam.com/courses`) |
 | Public app URL | `SCHOOL_APP_URL` | `VITE_APP_URL` | `EXPO_PUBLIC_APP_URL` | `https://learn.codeschoolofguam.com` for policy/client links |
 | Sender display name | `EMAIL_SENDER_NAME` | — | — | No override; existing sender display name is preserved |
+| Platform name | `PLATFORM_NAME` | — | — | `Hafa Class`; never shown to CSG (SCHOOLS.md) |
+| Platform byline | `PLATFORM_BYLINE` | — | — | `<platform name> by Shimizu Technology`; other schools only |
+| Platform support email | `PLATFORM_SUPPORT_EMAIL` | — | — | `support@shimizu-technology.com`, for a school without its own |
 | Sender mailbox | `RESEND_FROM_EMAIL`, then `MAILER_FROM_EMAIL` | — | — | Existing deployment setting, no new fallback mailbox |
 | Legal operator | — | `VITE_OPERATOR_NAME` | — | `Shimizu Technology` |
 | Legal operator URL | — | `VITE_OPERATOR_URL` | — | `https://shimizu-technology.com` when operator is `Shimizu Technology`; omitted for alternate operators unless set |
@@ -40,9 +46,10 @@ as configured unless `EMAIL_SENDER_NAME` is set, which replaces its display name
 and retains its mailbox. Configure a verified sender domain with your provider.
 
 `POST /api/v1/sessions` includes `school.name`, `product_name`, `support_email`,
-and `site_url`, alongside the existing timezone fields. Client types accept these
-fields; public and signed-in display copy uses the build configuration consistently.
-Older cached mobile sessions without branding remain valid.
+and `site_url`, alongside the existing timezone fields, resolved for the signed-in
+person, plus `school.brand` (logo, accent, platform name). Public pages use the
+build configuration; the signed-in web app uses `school.brand` when its source
+is `school`. Older cached mobile sessions without branding remain valid.
 
 ## Web metadata and assets
 

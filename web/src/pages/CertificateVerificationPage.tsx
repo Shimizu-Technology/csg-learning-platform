@@ -5,7 +5,7 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { CertificateLinkActions } from '../components/shared/CertificateLinkActions'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { api } from '../lib/api'
-import { brand, PRODUCT_NAME } from '../lib/brand'
+import { publicBrand as brand, PRODUCT_NAME } from '../lib/brand'
 import { CERTIFICATE_TITLE, type CertificateVerification } from '../lib/certificates'
 import { formatShortDate } from '../lib/format'
 

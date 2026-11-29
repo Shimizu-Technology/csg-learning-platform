@@ -1,4 +1,4 @@
-import { brand } from '../../lib/brand'
+import { publicBrand as brand } from '../../lib/brand'
 import { useEffect, useState } from 'react'
 import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'

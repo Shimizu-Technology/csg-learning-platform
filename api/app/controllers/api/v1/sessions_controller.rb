@@ -8,8 +8,11 @@ module Api
       def create
         record_new_session!
 
+        # The flat fields keep their shape for signed iOS builds; `brand` adds
+        # the resolved school's logo, accent and platform name (SchoolBranding).
+        brand = SchoolBranding.for(current_user)
         render json: {
-          school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: SchoolSetting.current.public_catalog_mode, name: SchoolBrand.current.name, product_name: SchoolBrand.current.product_name, support_email: SchoolBrand.current.support_email, site_url: SchoolBrand.current.site_url, time_zone: Rails.application.config.x.school.time_zone, time_zone_label: Rails.application.config.x.school.time_zone_label },
+          school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: SchoolSetting.current.public_catalog_mode, name: brand.name, product_name: brand.product_name, support_email: brand.support_email, site_url: brand.site_url, time_zone: brand.time_zone, time_zone_label: brand.time_zone_label, brand: brand.as_json },
           user: user_json(current_user),
           enrollments: current_user.enrollments.includes(cohort: { curriculum: :modules }).map { |e|
             {

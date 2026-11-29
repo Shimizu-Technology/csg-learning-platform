@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api } from '../../lib/api'
-import { SUPPORT_EMAIL } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { Button } from '../ui/Button'
 
@@ -20,6 +20,6 @@ export function PurchaseReceipt({ purchaseId }: { purchaseId: number }) {
   }
   return <div className="mt-1">
     {url ? <a href={url} target="_blank" rel="noopener noreferrer" className="app-link inline-flex min-h-11 items-center">Open receipt</a> : <Button variant="quiet" disabled={loading} onClick={() => void load()}>{loading ? 'Loading receipt…' : 'View receipt'}</Button>}
-    {error && <p role="alert" className="text-sm text-danger-ink">{error} <a className="app-link inline-flex min-h-11 items-center" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Receipt for purchase ${purchaseId}`)}`}>Request a copy</a></p>}
+    {error && <p role="alert" className="text-sm text-danger-ink">{error} <a className="app-link inline-flex min-h-11 items-center" href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`Receipt for purchase ${purchaseId}`)}`}>Request a copy</a></p>}
   </div>
 }

@@ -1,6 +1,7 @@
 import { createServer } from '../../web/node_modules/vite/dist/node/index.js'
 import { fileURLToPath } from 'node:url'
 import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { sendMedia } from './media-range.mjs'
 const web = fileURLToPath(new URL('../../web/', import.meta.url))
 const target = `http://127.0.0.1:${process.env.QA_API_PORT}`
@@ -33,9 +34,25 @@ const recordingUpload = { name: 'synthetic-recording-upload', configureServer(se
     response.end()
   })
 } }
+// The demo school's logo stays outside the repository: serve files from a local
+// DEMO_SCHOOL_BRAND_DIR at /qa-demo-brand/<file> (api/app/services/demo_school_seed.rb).
+const demoBrand = { name: 'demo-school-brand', configureServer(server) {
+  server.middlewares.use('/qa-demo-brand', (request, response) => {
+    const file = decodeURIComponent(new URL(request.url, 'http://localhost').pathname.slice(1))
+    const type = { png: 'image/png', svg: 'image/svg+xml', webp: 'image/webp' }[file.split('.').pop().toLowerCase()]
+    const path = join(process.env.DEMO_SCHOOL_BRAND_DIR, file)
+    if (!/^[\w.-]+\.(png|svg|webp)$/i.test(file) || !type || !existsSync(path)) {
+      response.statusCode = 404
+      return response.end()
+    }
+    response.setHeader('Content-Type', type)
+    if (type === 'image/svg+xml') response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
+    response.end(readFileSync(path))
+  })
+} }
 const server = await createServer({
   root: web, envFile: false,
-  plugins: [...(process.env.QA_SYNTHETIC_VIDEO === '1' ? [syntheticVideo] : []), ...(process.env.QA_LESSON_RECORDINGS === '1' ? [recordingUpload] : []), ...(process.env.QA_GITHUB_APP === '1' ? [{ name: 'synthetic-github-authorization', configureServer(server) {
+  plugins: [...(process.env.DEMO_SCHOOL_BRAND_DIR ? [demoBrand] : []), ...(process.env.QA_SYNTHETIC_VIDEO === '1' ? [syntheticVideo] : []), ...(process.env.QA_LESSON_RECORDINGS === '1' ? [recordingUpload] : []), ...(process.env.QA_GITHUB_APP === '1' ? [{ name: 'synthetic-github-authorization', configureServer(server) {
     server.middlewares.use('/qa/github-authorize', (request, response) => {
       const state = new URL(request.url, 'http://localhost').searchParams.get('state') || ''
       const href = '/github-app/authorize?' + new URLSearchParams({ state, code: 'synthetic-code' }).toString()

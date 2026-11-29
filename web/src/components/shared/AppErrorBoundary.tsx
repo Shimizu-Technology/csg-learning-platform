@@ -2,7 +2,7 @@ import { useRouteError } from 'react-router-dom'
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { withPostHog } from '../../lib/posthogClient'
-import { PRODUCT_NAME } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 import { pageTitle } from '../../lib/glossary'
 import { ERROR_PAGE_NAME } from '../../lib/pageTitles'
 import { Button } from '../ui/Button'
@@ -54,14 +54,14 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-warning-soft text-warning-ink">
             <AlertTriangle aria-hidden="true" className="h-6 w-6" />
           </span>
-          <p className="app-eyebrow mt-6">{PRODUCT_NAME}</p>
+          <p className="app-eyebrow mt-6">{brand.productName}</p>
           <h1 id="app-error-title" className="mt-2 text-2xl font-bold tracking-tight">{ERROR_PAGE_NAME}</h1>
           <p className="mt-3 text-sm leading-6 text-ink-secondary">
             Your work is still safe. Reload the app to reconnect and continue.
           </p>
           <Button className="mt-6" fullWidth onClick={this.reload}>
             <RefreshCw aria-hidden="true" className="h-4 w-4" />
-            Reload {PRODUCT_NAME}
+            Reload {brand.productName}
           </Button>
         </section>
       </main>

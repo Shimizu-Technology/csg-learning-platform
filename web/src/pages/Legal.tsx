@@ -1,6 +1,6 @@
 import { useAuthContext } from '../contexts/AuthContext'
 import { useStudentExperience } from '../lib/studentExperience'
-import { brand } from '../lib/brand'
+import { publicBrand as brand } from '../lib/brand'
 import { Link } from 'react-router-dom'
 import { Mail, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'

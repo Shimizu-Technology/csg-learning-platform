@@ -7,7 +7,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DashboardData, WeeklyPlan } from '../../types/api'
-vi.mock('../../lib/brand', async (importOriginal) => ({ ...await importOriginal<typeof import('../../lib/brand')>(), SUPPORT_EMAIL: 'configured-support@example.com' }))
+vi.mock('../../lib/brand', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../lib/brand')>()
+  return { ...original, brand: { ...original.brand, supportEmail: 'configured-support@example.com' } }
+})
 
 import { brand } from '../../lib/brand'
 import { Dashboard } from './Dashboard'

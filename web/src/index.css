@@ -68,6 +68,7 @@
   --color-primary-soft: var(--csg-primary-soft);
   --color-primary-soft-line: var(--csg-primary-soft-line);
   --color-primary-soft-ink: var(--csg-primary-soft-ink);
+  --color-logo-tile: var(--csg-logo-tile);
   --color-on-solid: var(--csg-on-solid);
   --color-success-ink: var(--csg-success-ink);
   --color-success-soft: var(--csg-success-soft);
@@ -144,6 +145,8 @@
   --csg-primary-soft: #fbf4f4;
   --csg-primary-soft-line: #ebc5c6;
   --csg-primary-soft-ink: #842225;
+  /* Behind a school's logo mark in both themes: client marks are drawn for light backgrounds. */
+  --csg-logo-tile: #ffffff;
 
   /* Status: -ink text/icons, -soft tinted fills, -line tinted borders, -solid dots and bars */
   /* Icons and short labels on a -solid status fill */
@@ -242,6 +245,7 @@
     --csg-primary-soft: #2a1a1c;
     --csg-primary-soft-line: #5c2a2c;
     --csg-primary-soft-ink: #f4b9ba;
+    --csg-logo-tile: #ffffff;
     --csg-on-solid: #0c0f14;
   --csg-success-ink: #5fd38d;
     --csg-success-soft: #0f2419;
@@ -307,6 +311,7 @@
   --csg-primary-soft: #2a1a1c;
   --csg-primary-soft-line: #5c2a2c;
   --csg-primary-soft-ink: #f4b9ba;
+  --csg-logo-tile: #ffffff;
   --csg-on-solid: #0c0f14;
   --csg-success-ink: #5fd38d;
   --csg-success-soft: #0f2419;
@@ -343,6 +348,42 @@
   --csg-brand-line-strong: #48423a;
   --csg-shadow-raised: 0 0 0 1px rgb(255 255 255 / 0.02);
   --csg-shadow-overlay: 0 16px 48px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+/* A school's own colours on the signed-in app (lib/schoolBrand.ts sets
+   data-school-brand, --school-accent and --school-action from the session).
+   Public and sign-in pages keep the build palette. The brand accent (at least
+   3:1 on white) marks indicators and tints; --school-action, the accent
+   darkened by the API to 4.5:1 for white text when needed, fills buttons and
+   colours link text. */
+:root[data-school-brand="school"][data-surface="app"] {
+  --csg-primary: var(--school-action, var(--school-accent));
+  --csg-primary-hover: color-mix(in oklab, var(--school-action, var(--school-accent)) 88%, black);
+  --csg-primary-pressed: color-mix(in oklab, var(--school-action, var(--school-accent)) 76%, black);
+  --csg-primary-ink: var(--school-action, var(--school-accent));
+  --brand-ruby: var(--school-accent);
+  --csg-primary-soft: color-mix(in oklab, var(--school-accent) 6%, white);
+  --csg-primary-soft-line: color-mix(in oklab, var(--school-accent) 30%, white);
+  --csg-primary-soft-ink: color-mix(in oklab, var(--school-accent) 80%, black);
+  --csg-surface-selected: var(--csg-primary-soft);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-school-brand="school"][data-surface="app"]:not([data-theme="light"]) {
+    --csg-primary-ink: color-mix(in oklab, var(--school-accent) 45%, white);
+    --csg-primary-soft: color-mix(in oklab, var(--school-accent) 18%, #151a22);
+    --csg-primary-soft-line: color-mix(in oklab, var(--school-accent) 45%, #151a22);
+    --csg-primary-soft-ink: color-mix(in oklab, var(--school-accent) 35%, white);
+    --csg-surface-selected: color-mix(in oklab, var(--school-accent) 14%, #151a22);
+  }
+}
+
+:root[data-school-brand="school"][data-surface="app"][data-theme="dark"] {
+  --csg-primary-ink: color-mix(in oklab, var(--school-accent) 45%, white);
+  --csg-primary-soft: color-mix(in oklab, var(--school-accent) 18%, #151a22);
+  --csg-primary-soft-line: color-mix(in oklab, var(--school-accent) 45%, #151a22);
+  --csg-primary-soft-ink: color-mix(in oklab, var(--school-accent) 35%, white);
+  --csg-surface-selected: color-mix(in oklab, var(--school-accent) 14%, #151a22);
 }
 
 html {

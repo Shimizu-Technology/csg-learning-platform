@@ -4,7 +4,7 @@ import { Check, Loader2, LogOut, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { PublicHeader } from '../brand/PublicChrome'
 import { Button } from '../ui/Button'
-import { brand, PRODUCT_NAME } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 
 interface CommunityStandardsGateProps {
   version: string
@@ -55,7 +55,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
           <section aria-labelledby="community-gate-title" className="w-full overflow-hidden rounded-2xl border border-brand-line bg-surface-raised shadow-raised">
             <div className="border-b border-brand-line bg-brand-cream px-5 py-6 sm:px-8 sm:py-8">
               <span className="hidden h-11 w-11 items-center justify-center rounded-md border border-brand-line bg-surface-raised text-primary-ink sm:flex"><ShieldCheck className="h-5 w-5" aria-hidden="true" /></span>
-              <p className="brand-eyebrow sm:mt-5">Welcome to {PRODUCT_NAME}</p>
+              <p className="brand-eyebrow sm:mt-5">Welcome to {brand.productName}</p>
               <h1 id="community-gate-title" className="mt-3 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
               <p className="mt-3 text-base leading-6 text-ink-secondary sm:leading-7">These apply when you send messages, upload work, ask for help, or share files. You only need to agree once.</p>
             </div>

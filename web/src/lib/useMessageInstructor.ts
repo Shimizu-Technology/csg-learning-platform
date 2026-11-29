@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from './api'
-import { SUPPORT_EMAIL } from './brand'
+import { brand } from './brand'
 import { prefillCourseQuestion } from './courseQuestion'
 import { conversationPath } from './routes'
 import { useAuthContext } from '../contexts/AuthContext'
@@ -39,7 +39,7 @@ export function useMessageInstructor(cohortId: number | null | undefined) {
     if (opening) return
     const requestedFor = context
     const stillCurrent = () => current.current === requestedFor
-    const email = () => { if (stillCurrent()) window.location.href = `mailto:${SUPPORT_EMAIL}` }
+    const email = () => { if (stillCurrent()) window.location.href = `mailto:${brand.supportEmail}` }
     if (!user || !cohortId || !instructorId) { email(); return }
     setOpeningFor(requestedFor)
     try {

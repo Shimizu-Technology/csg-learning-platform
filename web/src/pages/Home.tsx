@@ -1,4 +1,4 @@
-import { brand } from '../lib/brand'
+import { publicBrand as brand } from '../lib/brand'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ArrowUpRight, CalendarDays, Users } from 'lucide-react'
 import { useState } from 'react'

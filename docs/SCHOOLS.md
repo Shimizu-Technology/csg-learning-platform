@@ -2,8 +2,10 @@
 
 This is the first, additive step toward several schools on one deployment
 (see the reviewed multi-school architecture, Nov 29, 2026). It adds two tables
-and a separate bootstrap command. **Nothing reads them yet.** Sign-in,
-`users.role`, invites, cohorts, Clerk and every provider path are unchanged.
+and a separate bootstrap command. Sign-in, `users.role`, invites, cohorts,
+Clerk and every provider path are unchanged. Since W3-A, memberships choose a
+person's **brand** only (see [Per-school brand](#per-school-brand-w3-a)); they
+still grant no access.
 
 ## Tables
 
@@ -162,3 +164,130 @@ A dropped CSG row is recreated with the same bootstrap after re-adding the table
   inventory and are separate approved steps.
 - **Fresh dev and staging databases.** Seeds do not create CSG. Run the
   bootstrap there too.
+
+## Per-school brand (W3-A)
+
+A school's name, logo, accent, support email, email sender name and time zone
+live on its `schools` row. One rule decides whose brand a person sees, in
+`SchoolBranding.school_for` (`api/app/services/school_branding.rb`):
+
+| Person | Brand |
+| --- | --- |
+| Exactly one **active** membership, in a school other than CSG | That school's |
+| No membership; only pending, paused or revoked ones; two or more active | The deployment brand (CSG's today) |
+| An active CSG membership | The deployment brand |
+
+Production has no active memberships, so CSG learners and staff see exactly
+what they see today. CSG's brand stays on the deployment settings
+(`SchoolBrand`, `VITE_*`, `EXPO_PUBLIC_*`; see BRANDING.md); its row leaves the
+brand columns null and the editor will not change it. Later waves extend
+`school_for` (a school chooser for people in several schools, the school that
+owns a cohort) without changing its callers.
+
+### Columns (migration `20261129140000_add_brand_to_schools`)
+
+All nullable, on `schools` only; no rows written. Database checks mirror the model.
+
+| Column | Rule | When null |
+| --- | --- | --- |
+| `name` (existing) | Display name, up to 120 characters | — |
+| `short_name` | Up to 60 characters | The name |
+| `logo_url` | `https://` URL or an app path such as `/logos/x.svg` (not `//host`) | A letter tile on the accent |
+| `accent_color` | Lowercase `#rrggbb`, at least 3:1 against white (WCAG non-text contrast). Buttons and link text use `action_color`, the accent darkened until white text reaches 4.5:1 (`#0b98d8` → `#097db1`) | The build palette |
+| `support_email` | An email address | `PLATFORM_SUPPORT_EMAIL` (`support@shimizu-technology.com`) |
+| `email_sender_name` | Up to 80 characters; no `<`, `>`, `"`, `@` or line breaks | `<short name> via <platform name>` |
+| `time_zone` (existing) | IANA zone | — |
+
+The migration runs in one DDL transaction with `lock_timeout` 5s and
+`statement_timeout` 30s and locks only `schools`. Rollback
+(`db:migrate:down VERSION=20261129140000`) drops the five columns and their
+checks; nothing else reads them, so rolling back the release first is safe.
+**It is a production schema change**, so it joins #385 in Leon's approval batch.
+
+This is the first code that reads `schools` and `school_memberships`. Ship it
+after the CSG bootstrap (runbook step 3). It fails closed regardless: while the
+CSG row is missing, `school_for` ignores memberships and everyone sees the
+deployment brand.
+
+### Where the brand shows
+
+- **Session:** `POST /api/v1/sessions` keeps its flat `school.name`,
+  `product_name`, `support_email`, `site_url`, `time_zone` and
+  `time_zone_label` (now the resolved school's) for signed iOS builds, and adds
+  `school.brand` (source, school id and slug, names, support email, logo,
+  accent, zone, platform name). The sender name stays server-side.
+- **Web, signed in:** the shell's logo and name, tab titles, accent, "Contact …"
+  copy, support links and the time zone used for dates. The last session's
+  brand is kept in `localStorage` (`csg-learn:school-brand`) so a reload paints
+  the school's name and tile before the session returns; it is cleared on
+  sign-out and ignored on public pages.
+- **Web, public:** home, sign-in, sign-up, courses, certificates and legal
+  pages always use the build brand (CSG's).
+- **Email:** From stays the deployment mailbox (`RESEND_FROM_EMAIL`); the
+  display name, subject school name, footer, support address and button and
+  link colour (the action shade in place of CSG's ruby) come from the
+  recipient's brand. Cohort-level previews (release communications) and
+  push-notification fallbacks still use the deployment brand until cohorts
+  carry a school.
+- **Staff:** Settings → School identity previews the admin's resolved brand.
+  Below it, admins edit non-CSG schools (`GET /api/v1/schools`,
+  `PATCH /api/v1/schools/:id`). Admins on the deployment brand see every
+  school; an admin whose session resolves to one school sees only that school.
+  The gate is still `users.role` admin.
+- **Native:** not yet. The app uses the session's time zone but its build-time
+  brand (Wave 3 native).
+
+### Platform name
+
+`PLATFORM_NAME` (default `Hafa Class`) is one API setting, separate from school
+names. `PLATFORM_BYLINE` (default `<platform name> by Shimizu Technology`) is the
+small credit line. CSG never shows either: its sidebar keeps today's "Built by
+Shimizu Technology". Other schools see the platform name in the default sender
+name ("Actualize via Hafa Class") and the byline "Hafa Class by Shimizu
+Technology" in place of that credit, at the foot of the desktop sidebar and the
+phone navigation drawer. Both are in `school.brand` (`platform_name`,
+`platform_byline`).
+
+### Time zone
+
+The session's zone drives how the web app shows dates and the default zone for
+new meetings. Server calendar rules (unlock days, "today", end-of-day due
+times, reminders and scheduled jobs) still use `SCHOOL_TIME_ZONE`, because
+cohorts do not belong to a school yet. A non-CSG school's learners therefore see
+explicit deadline instants in their zone, but date-based rules still follow the
+deployment zone until Wave 2 scopes cohorts by school.
+
+### Synthetic demo school (local only)
+
+```bash
+cd api
+bin/rails schools:seed_actualize_demo                                      # dry run
+APPLY=1 CONFIRM=synthetic-actualize-demo bin/rails schools:seed_actualize_demo
+# Or with the QA harness, from the repository root:
+QA_DEMO_SCHOOL=synthetic-actualize-demo QA_DB_TAG=hafa_w3a DEMO_SCHOOL_ACCENT='#0b98d8' \
+  DEMO_SCHOOL_BRAND_DIR=/path/to/local/brand-assets scripts/qa/run start
+```
+
+It creates `actualize-demo` with Actualize's public name ("Actualize",
+America/Chicago, `support@example.com`, sender "Actualize via Hafa Class"),
+running the CSG bootstrap first so the demo school never takes ID 1. **No
+Actualize asset is committed.** The logo and accent come from:
+
+| Source | Logo | Accent |
+| --- | --- | --- |
+| `DEMO_SCHOOL_LOGO_URL` / `DEMO_SCHOOL_ACCENT` | `https://` URL or app path | `#rrggbb` |
+| `DEMO_SCHOOL_BRAND_DIR` (a local folder) | First `*logo*` file, else `*mark*`/`*icon*` (`.png`, `.svg`, `.webp`), served by the QA web server at `/qa-demo-brand/<file>` | `accent.txt` (first `#rrggbb`) or `brand.json` (`accent_color`) |
+| Neither | Letter tile | `#0f766e` |
+
+An accent below 3:1 against white, or an unusable logo, falls back
+and is listed under `warnings` in the task output. Outside the QA harness,
+nothing serves `/qa-demo-brand/`, so use `DEMO_SCHOOL_LOGO_URL` there.
+It refuses in production, refuses any database whose name is not
+`csg_qa_*` or `hafa_<tag>_*` on a local host, and every apply needs
+`CONFIRM=synthetic-actualize-demo`. The harness adds personas 21 Admin 1 and
+22 Instructor 1, and fictional learners 23 Wren Demo, 24 Tamsin Demo, 25 Bram
+Demo and 26 Odette Demo (all in QA Program next to persona 3), with active demo
+memberships and `@example.com` addresses. A logo shows on a light tile in both
+themes, because client marks are drawn for light backgrounds. `QA_DB_TAG` puts the owner's tag
+in the harness database name. The harness strips `VITE_*`, which no longer
+matters: the demo brand comes from the database.

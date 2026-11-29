@@ -2,7 +2,7 @@ import { FileQuestion, Mail, ShieldAlert } from 'lucide-react'
 import { useId } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuthContext } from '../../contexts/AuthContext'
-import { brand, PRODUCT_NAME } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 import { AnchorButton, Button, LinkButton } from '../ui/Button'
 
 export function StatusPage({ variant }: { variant: 'not-found' | 'no-access' }) {
@@ -24,7 +24,7 @@ export function StatusPage({ variant }: { variant: 'not-found' | 'no-access' }) 
         {canGoBack && <Button variant="secondary" className="min-h-11" onClick={() => navigate(-1)}>Back</Button>}
         {missing && !signedInWithAccess && (
           <AnchorButton
-            href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${PRODUCT_NAME} help`)}`}
+            href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} help`)}`}
             variant="quiet"
             className="min-h-11"
           >
