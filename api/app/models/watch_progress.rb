@@ -1,6 +1,11 @@
 class WatchProgress < ApplicationRecord
+  attr_readonly :school_id
+
+  belongs_to :school, optional: true
   belongs_to :user
   belongs_to :recording
+
+  before_validation :derive_school_ownership
 
   validates :recording_id, uniqueness: { scope: :user_id }
   validates :last_position_seconds, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
@@ -14,6 +19,10 @@ class WatchProgress < ApplicationRecord
   end
 
   private
+
+  def derive_school_ownership
+    self.school_id ||= recording.school_id if recording&.school_id && (new_record? || school_id)
+  end
 
   def check_completion
     return unless duration_seconds&.positive?

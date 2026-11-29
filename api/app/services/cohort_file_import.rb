@@ -27,21 +27,40 @@ class CohortFileImport
   class StorageUnavailable < StandardError; end
 
   class << self
-    def from_curriculum(cohort, actor:)
-      sources = cohort.curriculum ? cohort.curriculum.curriculum_files.ready.order(:folder, :title, :id).to_a : []
-      run(cohort, sources, :source_curriculum_file_id, actor: actor)
+    def from_curriculum(cohort, actor:, context: nil)
+      if context && !(context.owns?(cohort) && context.owns?(cohort.curriculum))
+        raise StorageGrant::Denied.new("Cohort or curriculum does not belong to this school", code: "storage_record_unowned")
+      end
+
+      files = if cohort.curriculum
+        scope = cohort.curriculum.curriculum_files.ready
+        scope = context.scope(scope) if context
+        scope.order(:folder, :title, :id).to_a
+      else
+        []
+      end
+      run(cohort, files, :source_curriculum_file_id, actor: actor, context: context)
     end
 
-    def from_cohort(cohort, source_cohort, actor:)
-      sources = source_cohort.cohort_files.class_files.ready.order(:folder, :title, :id).to_a
-      run(cohort, sources, :source_cohort_file_id, actor: actor)
+    def from_cohort(cohort, source_cohort, actor:, context: nil)
+      if context && !(context.owns?(cohort) && context.owns?(source_cohort))
+        raise StorageGrant::Denied.new("Source cohort does not belong to this school", code: "storage_record_unowned")
+      end
+      if cohort.school_id && source_cohort.school_id != cohort.school_id
+        raise StorageGrant::Denied.new("Cannot copy files across schools", code: "storage_record_unowned")
+      end
+
+      scope = source_cohort.cohort_files.class_files.ready
+      scope = context.scope(scope) if context
+      sources = scope.order(:folder, :title, :id).to_a
+      run(cohort, sources, :source_cohort_file_id, actor: actor, context: context)
     end
 
     # A new cohort's starting files. Never raises: a cohort is never left
     # uncreated because storage is missing or failing; anything skipped can
     # be brought in later with "Import from curriculum".
-    def seed_new_cohort(cohort, actor:)
-      from_curriculum(cohort, actor: actor)
+    def seed_new_cohort(cohort, actor:, context: nil)
+      from_curriculum(cohort, actor: actor, context: context)
     rescue StandardError => error
       Rails.logger.error("[CohortFileImport] seed_failed cohort_id=#{cohort.id} #{error.class}")
       nil
@@ -49,10 +68,16 @@ class CohortFileImport
 
     private
 
-    def run(cohort, sources, link_column, actor:)
-      existing = cohort.cohort_files.class_files.pluck(:source_curriculum_file_id, :source_cohort_file_id)
+    def run(cohort, sources, link_column, actor:, context: nil)
+      existing_scope = context ? context.scope(cohort.cohort_files.class_files) : cohort.cohort_files.class_files
+      existing = existing_scope.pluck(:source_curriculum_file_id, :source_cohort_file_id)
       have = { source_curriculum_file_id: existing.map(&:first).compact.to_set, source_cohort_file_id: existing.map(&:last).compact.to_set }
-      templates = cohort.curriculum ? cohort.curriculum.curriculum_files.pluck(:id).to_set : Set.new
+      templates = if cohort.curriculum
+        template_scope = context ? context.scope(cohort.curriculum.curriculum_files) : cohort.curriculum.curriculum_files
+        template_scope.pluck(:id).to_set
+      else
+        Set.new
+      end
       files = []
       skipped = 0
       failed = 0
@@ -60,7 +85,7 @@ class CohortFileImport
         links = { link_column => source.id }
         template_id = source.try(:source_curriculum_file_id)
         links[:source_curriculum_file_id] = template_id if link_column == :source_cohort_file_id && templates.include?(template_id)
-        file = import_one(cohort, source, links, actor) unless links.any? { |column, id| have.fetch(column).include?(id) }
+        file = import_one(cohort, source, links, actor, context: context) unless links.any? { |column, id| have.fetch(column).include?(id) }
         file ? files << file : skipped += 1
       rescue StandardError => error
         # One item failing to copy (storage unavailable, source removed mid-import, etc.) never stops the rest; it can be imported again.
@@ -68,13 +93,15 @@ class CohortFileImport
         Rails.logger.public_send(level, "[CohortFileImport] item_failed cohort_id=#{cohort.id} #{link_column}=#{source.id} #{error.class}")
         failed += 1
       end
-      Result.new(files: files, skipped: skipped, failed: failed, auto_copied: CohortFileCopy.auto_copy_new_items(files, actor: actor))
+      Result.new(files: files, skipped: skipped, failed: failed, auto_copied: CohortFileCopy.auto_copy_new_items(files, actor: actor, context: context))
     end
 
     # The new class item, or nil when it was already there or the cohort is
     # gone. Raises StorageUnavailable for an upload without storage.
-    def import_one(cohort, source, links, actor)
+    def import_one(cohort, source, links, actor, context: nil)
       attributes = links.merge(
+        school_id: cohort.school_id,
+        curriculum_id: (cohort.curriculum_id if cohort.school_id && links[:source_curriculum_file_id].present?),
         kind: source.kind, student_id: nil, uploaded_by_id: actor&.id || source.uploaded_by_id,
         title: source.title, description: source.description, folder: source.folder, visibility: source.visibility,
         auto_copy_to_students: source.auto_copy_to_students? && !source.staff_only?, ready: true
@@ -84,12 +111,17 @@ class CohortFileImport
       elsif source.doc?
         insert(cohort, links, attributes.merge(doc_content: source.doc_content.to_s, doc_updated_at: Time.current, doc_updated_by_id: actor&.id))
       else
-        import_stored_file(cohort, source, links, attributes)
+        import_stored_file(cohort, source, links, attributes, actor: actor, context: context)
       end
     end
 
-    def import_stored_file(cohort, source, links, attributes)
+    def import_stored_file(cohort, source, links, attributes, actor: nil, context: nil)
       raise StorageUnavailable unless S3Service.configured?
+
+      if context
+        StorageGrant.authorize_read!(context: context, actor: actor, record: source, s3_key: source.s3_key,
+          purpose: "cohort_file_import", require_actor: actor.present?)
+      end
 
       token = SecureRandom.uuid
       key = "cohort_files/cohort_#{cohort.id}/shared/#{token}/#{source.filename}"
@@ -101,10 +133,10 @@ class CohortFileImport
       begin
         S3Service.copy_object(source.s3_key, key)
         file = insert(cohort, links, attributes)
-        remove_copied_object(key) unless file
+        remove_copied_object(key, school_id: cohort.school_id) unless file
         file
       rescue StandardError
-        remove_copied_object(key)
+        remove_copied_object(key, school_id: cohort.school_id)
         raise
       end
     end
@@ -128,8 +160,8 @@ class CohortFileImport
       links.any? { |column, id| CohortFile.exists?(cohort_id: cohort.id, student_id: nil, column => id) }
     end
 
-    def remove_copied_object(key)
-      return unless S3ObjectCleanup.delete_or_enqueue(key, reason: "cohort_file_import_rolled_back") == :failed
+    def remove_copied_object(key, school_id: nil)
+      return unless S3ObjectCleanup.delete_or_enqueue(key, reason: "cohort_file_import_rolled_back", school_id: school_id) == :failed
 
       Rails.logger.error("[CohortFileImport] import_cleanup_queued_for_retry")
     end

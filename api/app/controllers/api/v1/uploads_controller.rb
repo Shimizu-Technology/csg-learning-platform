@@ -6,6 +6,9 @@ module Api
     # calls this from its upload-error path so we don't leak orphaned
     # objects in the bucket.
     class UploadsController < ApplicationController
+      include FileSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -28,6 +31,12 @@ module Api
           return
         end
 
+        grant = nil
+        if current_school_context
+          grant = StorageGrant.abort!(context: current_school_context, actor: current_user, s3_key: key, allow_admin: true)
+          return unless authorize_grant_parent!(grant, allow_missing_for_admin: true)
+        end
+
         # Refuse if the key is still referenced by a live row — that's not an
         # orphan, that's the canonical attachment for some recording or
         # content block, and silently deleting it would break playback.
@@ -36,7 +45,11 @@ module Api
           return
         end
 
-        S3ObjectCleanup.delete_if_unreferenced(key)
+        if current_school_context
+          S3ObjectCleanup.delete_if_unreferenced(key, school_id: current_school_context.school_id, ignore_grant_id: grant&.id)
+        else
+          S3ObjectCleanup.delete_if_unreferenced(key)
+        end
         head :no_content
       end
 
@@ -47,10 +60,18 @@ module Api
         content_type = validated_video_content_type(params[:content_type] || "video/mp4")
         return if content_type.nil?
         return unless validate_multipart_file_size!
-        key = build_multipart_key
+        key, purpose, parent = build_multipart_target
         return if performed?
 
         upload_id = S3Service.create_multipart_upload(key, content_type)
+        begin
+          StorageGrant.issue!(context: current_school_context, actor: current_user, s3_key: key,
+            purpose: purpose, parent: parent, expires_at: Time.current + S3Service::MULTIPART_PRESIGN_EXPIRY,
+            content_type: content_type, max_size: params[:file_size].to_i, multipart_upload_id: upload_id)
+        rescue StandardError
+          S3Service.abort_multipart_upload(key, upload_id)
+          raise
+        end
         render json: { s3_key: key, upload_id: upload_id }
       rescue Aws::S3::Errors::ServiceError => e
         render_s3_error(e, "start multipart upload")
@@ -70,6 +91,12 @@ module Api
         if upload_id.blank?
           render json: { error: "upload_id is required" }, status: :bad_request
           return
+        end
+
+        if current_school_context
+          grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
+            purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id)
+          return unless authorize_grant_parent!(grant)
         end
 
         render json: {
@@ -97,7 +124,18 @@ module Api
           return
         end
 
-        S3Service.complete_multipart_upload(params[:s3_key], upload_id, parts)
+        if current_school_context
+          grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
+            purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id, allow_states: %w[issued uploaded])
+          return unless authorize_grant_parent!(grant)
+
+          StorageGrant.complete_multipart!(context: current_school_context, actor: current_user,
+            s3_key: params[:s3_key], multipart_upload_id: upload_id) do
+            S3Service.complete_multipart_upload(params[:s3_key], upload_id, parts)
+          end
+        else
+          S3Service.complete_multipart_upload(params[:s3_key], upload_id, parts)
+        end
         head :no_content
       rescue Aws::S3::Errors::ServiceError => e
         render_s3_error(e, "complete multipart upload")
@@ -113,7 +151,18 @@ module Api
           return
         end
 
+        if current_school_context
+          grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
+            purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id,
+            allow_states: %w[issued uploaded aborted], require_actor: !current_school_admin?, check_expiry: false)
+          return unless authorize_grant_parent!(grant, allow_missing_for_admin: true)
+        end
+
         if S3Service.abort_multipart_upload(params[:s3_key], upload_id)
+          if current_school_context
+            StorageGrant.abort!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
+              purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id, allow_admin: true)
+          end
           head :no_content
         else
           render json: { error: "Could not abort multipart upload. Please try again." }, status: :bad_gateway
@@ -127,14 +176,36 @@ module Api
           # Lesson media: admins and instructors with lesson editing access.
           return require_lesson_media_upload_access! if params[:cohort_id].blank?
 
-          cohort = Cohort.find(params[:cohort_id])
-          require_cohort_access!(cohort, teacher: true)
-        else
+          @upload_cohort = cohort_scope.find(params[:cohort_id])
+          require_cohort_access!(@upload_cohort, teacher: true)
+        elsif !current_school_context
           key = params[:s3_key].to_s
           return require_lesson_media_upload_access! if key.start_with?("content_videos/")
 
           cohort_id = key.match(%r{\Arecordings/cohort_(\d+)/})&.captures&.first
           require_cohort_access!(Cohort.find(cohort_id), teacher: true) if cohort_id
+        end
+      end
+
+      def authorize_grant_parent!(grant, allow_missing_for_admin: false)
+        parent = StorageGrant.live_parent(grant)
+        if parent.nil?
+          return true if allow_missing_for_admin && current_school_admin?
+
+          raise StorageGrant::Denied.new("Storage grant target is no longer available", code: "storage_grant_parent_missing")
+        end
+
+        case parent
+        when Cohort
+          require_cohort_access!(parent, teacher: true)
+        when ContentBlock
+          require_lesson_edit_access!(parent.lesson.curriculum_module.curriculum)
+          !performed?
+        when School
+          require_lesson_media_upload_access!
+          !performed?
+        else
+          true
         end
       end
 
@@ -157,23 +228,28 @@ module Api
         true
       end
 
-      def build_multipart_key
+      def build_multipart_target
         filename = params[:filename]
         safe_name = filename.to_s.gsub(/[^a-zA-Z0-9._-]/, "_")
         safe_name = "video.mp4" if safe_name.blank?
         timestamp = Time.current.strftime("%Y%m%d%H%M%S")
 
         if params[:cohort_id].present?
-          cohort = Cohort.find(params[:cohort_id])
-          return "recordings/cohort_#{cohort.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}"
+          cohort = @upload_cohort || cohort_scope.find(params[:cohort_id])
+          return [ "recordings/cohort_#{cohort.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}", "recording_multipart_upload", cohort ]
         end
 
         if params[:content_block_id].present?
-          content_block = ContentBlock.find(params[:content_block_id])
-          return "content_videos/block_#{content_block.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}"
+          content_block = (current_school_context ? current_school_context.scope(ContentBlock) : ContentBlock).find(params[:content_block_id])
+          if current_school_context
+            require_lesson_edit_access!(content_block.lesson.curriculum_module.curriculum)
+            return nil if performed?
+          end
+          return [ "content_videos/block_#{content_block.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}", "content_video_multipart_upload", content_block ]
         end
 
-        "content_videos/#{SecureRandom.uuid}/#{safe_name}"
+        school = School.find(current_school_context.school_id) if current_school_context
+        [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "content_video_multipart_upload", school ]
       rescue ActiveRecord::RecordNotFound
         render json: { error: "Upload target not found" }, status: :not_found
         nil

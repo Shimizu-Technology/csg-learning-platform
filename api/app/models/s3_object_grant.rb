@@ -1,0 +1,76 @@
+# Durable, school-bound storage grant for S3 uploads.
+#
+# Issued before signing an upload POST or multipart upload and re-checked on
+# part signing, completion, attachment, abort, and orphan cleanup. Ownership
+# and target binding are immutable after creation so a grant cannot be moved
+# across schools, actors, purposes, or parent records.
+class S3ObjectGrant < ApplicationRecord
+  PURPOSES = %w[
+    cohort_file_upload
+    cohort_file_version_upload
+    curriculum_file_upload
+    curriculum_resource_upload
+    recording_upload
+    recording_multipart_upload
+    content_video_upload
+    content_video_multipart_upload
+    message_attachment_upload
+  ].freeze
+
+  MULTIPART_PURPOSES = %w[
+    recording_multipart_upload
+    content_video_multipart_upload
+  ].freeze
+
+  STATES = %w[issued uploaded completed aborted].freeze
+
+  PARENT_TYPES = %w[
+    Cohort
+    CohortFile
+    CohortFileVersion
+    Curriculum
+    CurriculumFile
+    CurriculumResource
+    ContentBlock
+    Channel
+    DirectConversation
+    School
+  ].freeze
+
+  belongs_to :school
+  belongs_to :actor, class_name: "User"
+
+  attr_readonly :school_id, :actor_id, :s3_key, :purpose, :parent_type, :parent_id, :multipart_upload_id
+
+  validates :s3_key, presence: true, length: { maximum: 1024 }, uniqueness: true
+  validates :purpose, inclusion: { in: PURPOSES }
+  validates :state, inclusion: { in: STATES }
+  validates :parent_type, inclusion: { in: PARENT_TYPES }
+  validates :parent_id, numericality: { only_integer: true, greater_than: 0 }
+  validates :expires_at, presence: true
+  validate :multipart_binding_matches_purpose
+
+  scope :active, ->(now = Time.current) { where(state: %w[issued uploaded]).where("expires_at > ?", now) }
+
+  def issued? = state == "issued"
+  def uploaded? = state == "uploaded"
+  def completed? = state == "completed"
+  def aborted? = state == "aborted"
+  def expired?(now = Time.current) = expires_at <= now
+
+  def matches_parent?(parent)
+    return false unless parent&.persisted?
+
+    parent_type == parent.class.name && parent_id == parent.id
+  end
+
+  private
+
+  def multipart_binding_matches_purpose
+    if MULTIPART_PURPOSES.include?(purpose)
+      errors.add(:multipart_upload_id, "must be present for multipart grants") if multipart_upload_id.blank?
+    elsif multipart_upload_id.present?
+      errors.add(:multipart_upload_id, "must be blank for non-multipart grants")
+    end
+  end
+end

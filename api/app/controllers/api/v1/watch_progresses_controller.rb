@@ -1,16 +1,19 @@
 module Api
   module V1
     class WatchProgressesController < ApplicationController
+      include FileSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_student!, only: [ :update ]
 
       # PATCH /api/v1/watch_progress
       def update
-        recording = Recording.find(params[:recording_id])
+        recording = recording_scope.find(params[:recording_id])
         require_feature!("recordings", recording.cohort)
         return if performed?
-        enrollment = current_user.enrollments.active.find_by(cohort: recording.cohort)
+        enrollment = learner_enrollments.active.find_by(cohort: recording.cohort)
 
         unless enrollment && recording.published?
           render_forbidden("Recording is not available")
@@ -69,15 +72,17 @@ module Api
         require_staff!
         return if performed?
 
-        user = User.find(params[:user_id])
-        progresses = user.watch_progresses.includes(recording: :cohort)
+        user = school_user_scope.find(params[:user_id])
+        user_enrollments = current_school_context ? Enrollment.for_school(context: current_school_context).where(user_id: user.id) : user.enrollments
+        progresses = (current_school_context ? current_school_context.scope(user.watch_progresses) : user.watch_progresses).includes(recording: :cohort)
 
         # Without an explicit cohort, preserve the active-enrollment behavior.
         # A cohort-scoped staff workspace may also inspect historical enrollments.
         cohort_ids = if params[:cohort_id].present?
-          user.enrollments.where(cohort_id: params[:cohort_id]).pluck(:cohort_id)
+          cohort_scope.find(params[:cohort_id]) if current_school_context
+          user_enrollments.where(cohort_id: params[:cohort_id]).pluck(:cohort_id)
         else
-          user.enrollments.where(status: :active).pluck(:cohort_id)
+          user_enrollments.where(status: :active).pluck(:cohort_id)
         end
         cohort_ids &= staff_cohort_scope.visible_cohorts.pluck(:id)
         if params[:cohort_id].present? && cohort_ids.empty?
@@ -85,7 +90,7 @@ module Api
           return
         end
         progresses = progresses.where(recordings: { cohort_id: cohort_ids })
-        all_recordings = Recording.student_visible.where(cohort_id: cohort_ids).includes(:cohort).order(:cohort_id, :position)
+        all_recordings = recording_scope.student_visible.where(cohort_id: cohort_ids).includes(:cohort).order(:cohort_id, :position)
         progress_by_recording = progresses.index_by(&:recording_id)
 
         render json: {
@@ -114,11 +119,13 @@ module Api
         require_staff!
         return if performed?
 
-        user = User.find(params[:user_id])
+        user = school_user_scope.find(params[:user_id])
+        user_enrollments = current_school_context ? Enrollment.for_school(context: current_school_context).where(user_id: user.id) : user.enrollments
         enrollments = if params[:cohort_id].present?
-          user.enrollments.where(cohort_id: params[:cohort_id]).where(cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).includes(:cohort)
+          cohort_scope.find(params[:cohort_id]) if current_school_context
+          user_enrollments.where(cohort_id: params[:cohort_id]).where(cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).includes(:cohort)
         else
-          user.enrollments.where(status: :active, cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).includes(:cohort)
+          user_enrollments.where(status: :active, cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).includes(:cohort)
         end.to_a
         if params[:cohort_id].present? && enrollments.empty?
           render json: { error: "Student is not enrolled in this cohort" }, status: :not_found
@@ -126,7 +133,7 @@ module Api
         end
         learners = LearnerProgress.for_all(enrollments)
         rows = enrollments.flat_map do |enrollment|
-          StudentMediaProgress.lesson_video_blocks(learners.fetch(enrollment.id)).map do |block|
+          StudentMediaProgress.lesson_video_blocks(learners.fetch(enrollment.id), context: current_school_context).map do |block|
             [ block, block.lesson.curriculum_module, block.lesson, enrollment.cohort ]
           end
         end
@@ -171,12 +178,13 @@ module Api
         require_staff!
         return if performed?
 
-        cohort = Cohort.find(params[:cohort_id])
+        cohort = cohort_scope.find(params[:cohort_id])
         return unless require_cohort_access!(cohort, teacher: true)
-        recordings = cohort.recordings.ordered
-        enrollments = cohort.enrollments.active.joins(:user).includes(:user).merge(User.not_archived)
+        recordings = (current_school_context ? current_school_context.scope(cohort.recordings) : cohort.recordings).ordered
+        enrollments = current_school_context ? cohort.roster(context: current_school_context).active.includes(:user) : cohort.enrollments.active.joins(:user).includes(:user).merge(User.not_archived)
 
-        progress_data = WatchProgress
+        watch_base = current_school_context ? current_school_context.scope(WatchProgress) : WatchProgress
+        progress_data = watch_base
           .where(recording: recordings, user: enrollments.map(&:user))
           .index_by { |wp| [ wp.user_id, wp.recording_id ] }
 
@@ -207,19 +215,24 @@ module Api
         require_staff!
         return if performed?
 
-        cohort = Cohort.find(params[:cohort_id])
+        cohort = cohort_scope.find(params[:cohort_id])
         return unless require_cohort_access!(cohort, teacher: true)
-        enrollments = cohort.enrollments.active.joins(:user).includes(:user).merge(User.not_archived)
+        enrollments = current_school_context ? cohort.roster(context: current_school_context).active.includes(:user) : cohort.enrollments.active.joins(:user).includes(:user).merge(User.not_archived)
 
         # Query only the ordered S3-backed video blocks for this cohort's
         # curriculum. The previous implementation eager-loaded the entire
         # curriculum tree and filtered in Ruby, which pulls a lot of irrelevant
         # non-video content into memory on larger cohorts.
-        video_blocks = ContentBlock
+        block_scope = ContentBlock
           .joins(lesson: :curriculum_module)
           .includes(lesson: :curriculum_module)
           .where(modules: { curriculum_id: cohort.curriculum_id }, block_type: %w[video recording])
           .where.not(s3_video_key: [ nil, "" ])
+        if current_school_context
+          block_scope = current_school_context.scope(block_scope)
+            .where(curriculum_id: cohort.curriculum_id, lesson_id: cohort.teaching_lessons(context: current_school_context).select(:id))
+        end
+        video_blocks = block_scope
           .order("modules.position ASC, lessons.position ASC, content_blocks.position ASC")
           .map { |cb| [ cb, cb.lesson.curriculum_module, cb.lesson ] }
 
@@ -264,6 +277,12 @@ module Api
 
       private
 
+      def recording_scope
+        return Recording.all unless current_school_context
+
+        current_school_context.scope(Recording).where(cohort_id: current_school_context.cohorts.select(:id))
+      end
+
       def record_watch_activity!(progress, recording, enrollment)
         event_type = if progress.saved_change_to_completed? && progress.completed?
           "recording_completed"
@@ -288,6 +307,7 @@ module Api
         else
           current_user.watch_progresses.find_or_initialize_by(recording: recording)
         end
+        progress.school_id ||= recording.school_id if recording.school_id
 
         progress.duration_seconds = recording.duration_for_playback(params[:duration_seconds])
         new_position = params[:last_position_seconds].to_i
@@ -303,7 +323,7 @@ module Api
       end
 
       def staff_cohort_scope
-        @staff_cohort_scope ||= StaffCohortScope.new(current_user)
+        @staff_cohort_scope ||= StaffCohortScope.new(current_user, context: current_school_context)
       end
     end
   end

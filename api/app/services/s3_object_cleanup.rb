@@ -10,13 +10,13 @@ class S3ObjectCleanup
   ].freeze
 
   class << self
-    def delete_if_unreferenced(key)
-      delete_unreferenced(key).in?(%i[deleted skipped])
+    def delete_if_unreferenced(key, school_id: nil, ignore_grant_id: nil)
+      delete_unreferenced(key, school_id: school_id, ignore_grant_id: ignore_grant_id).in?(%i[deleted skipped])
     end
 
     # :deleted, :skipped (blank key or no storage configured), :referenced
-    # (still in use), :rejected (not a managed key) or :failed.
-    def delete_unreferenced(key)
+    # (still in use), :rejected (not a managed key or school mismatch) or :failed.
+    def delete_unreferenced(key, school_id: nil, ignore_grant_id: nil)
       return :skipped if key.blank?
       unless managed_key?(key)
         Rails.logger.warn("[S3ObjectCleanup] Rejected unmanaged object key: #{key}")
@@ -25,7 +25,11 @@ class S3ObjectCleanup
       return :skipped unless S3Service.configured?
 
       with_key_lock(key) do
-        next :referenced if referenced?(key)
+        if school_id.present? && !StorageGrant.deletion_allowed_for_school?(key, school_id: school_id)
+          Rails.logger.warn("[S3ObjectCleanup] Rejected cross-school delete for school_id=#{school_id}")
+          next :rejected
+        end
+        next :referenced if referenced?(key, ignore_grant_id: ignore_grant_id)
 
         S3Service.delete_object(key) ? :deleted : :failed
       end
@@ -36,9 +40,9 @@ class S3ObjectCleanup
 
     # Deletes an unreferenced object now, or queues a durable retry when
     # storage fails or is not configured yet. Returns the delete_unreferenced status.
-    def delete_or_enqueue(key, reason:)
-      status = delete_unreferenced(key)
-      PendingS3Deletion.enqueue!(key, reason: reason) if status == :failed || (status == :skipped && key.present?)
+    def delete_or_enqueue(key, reason:, school_id: nil)
+      status = delete_unreferenced(key, school_id: school_id)
+      PendingS3Deletion.enqueue!(key, reason: reason, school_id: school_id) if status == :failed || (status == :skipped && key.present?)
       status
     end
 
@@ -48,10 +52,14 @@ class S3ObjectCleanup
     # concurrent delete_if_unreferenced either finished before this check or
     # waits and then sees the new reference. Returns nil when the key can be
     # attached, or the problem ("was not found in storage").
-    def verify_attachment(key)
+    def verify_attachment(key, context: nil, record: nil)
       key = key.to_s
       return nil if key.blank?
       return "is not a managed video object" unless managed_key?(key)
+      school_id = context&.school_id || record&.try(:school_id)
+      if SchoolContext.enabled? && school_id.present? && !StorageGrant.key_allowed_for_school?(key, school_id: school_id, record: record)
+        return "does not belong to this school"
+      end
       return nil unless S3Service.configured?
       raise ArgumentError, "verify_attachment must run inside the saving transaction" unless ApplicationRecord.connection.transaction_open?
 
@@ -67,12 +75,17 @@ class S3ObjectCleanup
 
     # verified_key: the same key already passed verify_attachment earlier in
     # this transaction, so storage isn't asked again (cheap re-check only).
-    def validate_attachment(record, attribute, verified_key: nil)
+    def validate_attachment(record, attribute, verified_key: nil, context: nil)
       key = record.public_send(attribute).to_s
       return if key.blank?
 
       unless managed_key?(key)
         record.errors.add(attribute, "is not a managed video object")
+        return
+      end
+      school_id = context&.school_id || record.try(:school_id)
+      if SchoolContext.enabled? && school_id.present? && !StorageGrant.key_allowed_for_school?(key, school_id: school_id, record: record)
+        record.errors.add(attribute, "does not belong to this school")
         return
       end
       return unless S3Service.configured?
@@ -104,11 +117,17 @@ class S3ObjectCleanup
 
     private
 
-    def referenced?(key)
+    def referenced?(key, ignore_grant_id: nil)
+      active_grants = S3ObjectGrant.active.where(s3_key: key)
+      active_grants = active_grants.where.not(id: ignore_grant_id) if ignore_grant_id
+
       Recording.exists?(s3_key: key) || ContentBlock.exists?(s3_video_key: key) ||
         CohortFile.exists?(s3_key: key) || CohortFile.exists?(upload_key: key) ||
         CohortFileVersion.exists?(s3_key: key) || CohortFileVersion.exists?(upload_key: key) ||
         CurriculumFile.exists?(s3_key: key) || CurriculumFile.exists?(upload_key: key) ||
+        CurriculumResource.exists?(s3_key: key) || CurriculumResource.exists?(upload_key: key) ||
+        MessageAttachment.exists?(s3_key: key) ||
+        active_grants.exists? ||
         ContentBlock.where("metadata @> ?::jsonb", { video_versions: [ { s3_video_key: key } ] }.to_json).exists?
     end
   end

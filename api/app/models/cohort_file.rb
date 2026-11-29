@@ -115,12 +115,15 @@ class CohortFile < ApplicationRecord
   # Markup a browser would run or render, refused inside text uploads.
   ACTIVE_MARKUP = /<!doctype\s+html|<html|<svg|<script/i
 
+  attr_readonly :school_id
+
+  belongs_to :school, optional: true
   belongs_to :cohort
   belongs_to :student, class_name: "User", optional: true
   belongs_to :uploaded_by, class_name: "User", optional: true
   belongs_to :source_file, class_name: "CohortFile", optional: true
-  # Locks the row, then queues every stored key in the deleting transaction,
-  # before the versions go; the objects are removed after it commits.
+  # Locks the row, clears child references without nullifying school_id, and
+  # queues every stored key in the deleting transaction, before versions go.
   before_destroy :queue_stored_objects, prepend: true
   has_many :versions, class_name: "CohortFileVersion", dependent: :delete_all
   has_many :doc_revisions, class_name: "CohortDocRevision", dependent: :delete_all
@@ -142,6 +145,7 @@ class CohortFile < ApplicationRecord
 
   # Title, folder, kind, type, link and Markdown rules, shared with CurriculumFile.
   include CabinetItem
+  before_validation :derive_school_ownership
   before_save :record_shared_date
   after_destroy_commit :delete_stored_objects
 
@@ -340,7 +344,7 @@ class CohortFile < ApplicationRecord
     saved_at = doc_updated_at || created_at
     return latest if latest && latest.created_at >= saved_at && latest.content == doc_content.to_s && latest.title == title
 
-    doc_revisions.create!(revision_number: (latest&.revision_number || 0) + 1, title: title, content: doc_content.to_s,
+    doc_revisions.create!(school_id: school_id, revision_number: (latest&.revision_number || 0) + 1, title: title, content: doc_content.to_s,
       edited_by_id: doc_updated_by_id, summary: summary, created_at: saved_at)
   end
 
@@ -365,6 +369,7 @@ class CohortFile < ApplicationRecord
   # item, whatever their status (a completed enrollment can still be paused).
   def reader_enrollments
     readers = Enrollment.where(cohort_id: cohort_id)
+    readers = readers.where(school_id: school_id) if school_id
     student_id ? readers.where(user_id: student_id) : readers
   end
 
@@ -373,7 +378,10 @@ class CohortFile < ApplicationRecord
   end
 
   def uploaded_by_student?
-    uploaded_by.present? && uploaded_by.student?
+    return false unless uploaded_by.present?
+    return uploader_school_role == "student" if SchoolContext.enabled? && school_id
+
+    uploaded_by.student?
   end
 
   # Every object this file and its versions point at, staging uploads first
@@ -401,7 +409,7 @@ class CohortFile < ApplicationRecord
       previewable: self.class.previewable_mode?(mode), preview_mode: mode,
       ready: ready?, ready_at: ready_at&.iso8601, created_at: created_at.iso8601,
       uploaded_by_name: uploaded_by&.full_name,
-      uploaded_by_role: uploaded_by && (uploaded_by.student? ? "student" : "staff"),
+      uploaded_by_role: uploaded_by && (uploaded_by_student? ? "student" : "staff"),
       can_manage: can_manage,
       review_status: review.fetch(:status, "none"), reviewed_by_name: review[:by]&.full_name, reviewed_at: review[:at]&.iso8601,
       comment_count: comment_count,
@@ -412,11 +420,27 @@ class CohortFile < ApplicationRecord
 
   private
 
+  def derive_school_ownership
+    if cohort&.school_id && (new_record? || school_id)
+      self.school_id ||= cohort.school_id
+      self.curriculum_id = source_curriculum_file_id.present? ? cohort.curriculum_id : nil
+    elsif source_curriculum_file_id.nil?
+      self.curriculum_id = nil
+    end
+  end
+
+  def uploader_school_role
+    return nil unless uploaded_by_id && school_id
+
+    SchoolMembership.where(school_id: school_id, user_id: uploaded_by_id).pick(:role)
+  end
+
   # A paused learner who can read this doc paused after its last save.
   def paused_since_last_doc_save?
     return false if doc_updated_at.nil?
 
     readers = Enrollment.where(cohort_id: cohort_id, status: Enrollment.statuses.fetch("paused"))
+    readers = readers.where(school_id: school_id) if school_id
     readers = readers.where(user_id: student_id) if student_id
     readers.where("COALESCE(enrollments.paused_at, enrollments.read_cutoff_at) >= ?", doc_updated_at).exists?
   end
@@ -436,24 +460,32 @@ class CohortFile < ApplicationRecord
   # durable queue rows commit (or roll back) with the deletion itself.
   def queue_stored_objects
     locked = self.class.lock.find_by(id: id)
+    self.class.where(source_file_id: id).update_all(source_file_id: nil)
+    self.class.where(source_cohort_file_id: id).update_all(source_cohort_file_id: nil)
     @stored_keys_to_delete = (locked || self).stored_keys
-    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "cohort_file_destroyed")
+    if @stored_keys_to_delete.any?
+      now = Time.current
+      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued uploaded]).update_all(state: "aborted", aborted_at: now, updated_at: now)
+    end
+    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "cohort_file_destroyed", school_id: school_id)
   end
 
   # Runs after the deletion commits: tries each queued key now and clears
   # its queue row; a failed delete stays queued for ScheduledTick to retry.
   def delete_stored_objects
-    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete))
+    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete), school_id: school_id)
   end
 
   def student_enrolled_in_cohort
     return if student_id.nil? || cohort_id.nil?
 
-    errors.add(:student, "is not enrolled in this cohort") unless Enrollment.exists?(cohort_id: cohort_id, user_id: student_id)
+    scope = Enrollment.where(cohort_id: cohort_id, user_id: student_id)
+    scope = scope.where(school_id: school_id) if school_id
+    errors.add(:student, "is not enrolled in this cohort") unless scope.exists?
   end
 
   def students_cannot_stage_files
-    errors.add(:visibility, "must be visible to students for student uploads") if uploaded_by&.student? && visibility != "students"
+    errors.add(:visibility, "must be visible to students for student uploads") if uploaded_by_student? && visibility != "students"
   end
 
   # A student's folder item is already theirs; only class items are copied out.

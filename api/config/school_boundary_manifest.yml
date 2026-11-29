@@ -266,397 +266,229 @@ api/v1/channels#update:
     - lookup: "set_channel: Channel.includes(workspace: :cohort).find(params[:id])"
       guard: "require_staff! + authorize_channel_teacher!"
 api/v1/cohort_files#comments:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/comments(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#complete:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/:id/complete(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#complete_version:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
-  reason: "A learner review request can notify all admins through the staff recipient scope."
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/:id/versions/:version_id/complete(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#copy_from_cohort:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + require_staff!"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/copy_from_cohort(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "copy_from_cohort: Cohort.find_by(id: params[:source_cohort_id])"
-      guard: "current_user.can_access_cohort? gates the source. authorize_cohort! and require_staff! gate the destination."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! and require_staff! gate the destination cohort."
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#copy_to_students:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + require_staff!"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/:id/copy_to_students(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + require_staff!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#create_comment:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
-  reason: "A learner comment can notify all admins through the staff recipient scope."
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/:id/comments(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#create_version:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/:id/versions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "DELETE /api/v1/cohorts/:cohort_id/files/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#destroy_comment:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "DELETE /api/v1/cohorts/:cohort_id/files/:id/comments/:comment_id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#doc:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/doc(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#download:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/download(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#export_zip:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/export_zip(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#import_curriculum:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + require_staff!"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/import_curriculum(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + require_staff!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "comment_counts: CohortFileComment.where(cohort_file_id: ids)"
-      guard: "authorize_cohort! gates the cohort. Counts are for files already selected for the response."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#preview:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/preview(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#rename_folder:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + require_staff!"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/files/rename_folder(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + require_staff!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#restore_revision:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/files/:id/revisions/:revision_id/restore(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#review:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
-  reason: "A learner review request can notify all admins through the staff recipient scope."
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/files/:id/review(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#revision:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/revisions/:revision_id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#revisions:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/revisions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/files/:id(.:format)"
     - "PUT /api/v1/cohorts/:cohort_id/files/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#update_doc:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/files/:id/doc(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#versions:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort! + manageable_files / student_can_write?"
+  policy: "authorize_school_request! (required) + context.cohorts + cohort/student file ownership + StorageGrant upload/read checks + DriveNotificationDispatch seam"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/files/:id/versions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort! + manageable_files / student_can_write?"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_grading#export_csv:
   scope: cohort_gated
   school_path: cohort
@@ -1396,248 +1228,146 @@ api/v1/curriculum_copies#show:
     - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
       guard: "require_cohort_access! + CurriculumCopyForCohort"
 api/v1/curriculum_files#complete:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/files/:id/complete(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "complete: CurriculumFile.lock.find_by(id: file.id)"
-      guard: "authorize_curriculum! and require_editable_curriculum! gate the file's curriculum. The lock reloads the selected file."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/files(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#create_doc:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/files/docs(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#create_link:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/files/links(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "DELETE /api/v1/curricula/:curricula_id/files/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#doc:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "GET /api/v1/curricula/:curricula_id/files/:id/doc(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#download:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "GET /api/v1/curricula/:curricula_id/files/:id/download(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "GET /api/v1/curricula/:curricula_id/files(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#preview:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "GET /api/v1/curricula/:curricula_id/files/:id/preview(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor + StorageGrant upload/read checks"
   routes:
     - "PATCH /api/v1/curricula/:curricula_id/files/:id(.:format)"
     - "PUT /api/v1/curricula/:curricula_id/files/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_resources#complete:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor/enrolled learner + StorageGrant upload/read/cleanup checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/resources/:id/complete(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_resources#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor/enrolled learner + StorageGrant upload/read/cleanup checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/resources(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_resources#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor/enrolled learner + StorageGrant upload/read/cleanup checks"
   routes:
     - "DELETE /api/v1/curricula/:curricula_id/resources/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "require_admin! + authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_resources#download:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor/enrolled learner + StorageGrant upload/read/cleanup checks"
   routes:
     - "POST /api/v1/curricula/:curricula_id/resources/:id/download(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_resources#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_curriculum!"
+  policy: "authorize_school_request! (required) + context.scope(Curriculum) + school admin/assigned instructor/enrolled learner + StorageGrant upload/read/cleanup checks"
   routes:
     - "GET /api/v1/curricula/:curricula_id/resources(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id])"
-      guard: "authorize_curriculum!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/dashboard#dismiss_start_here:
   scope: platform_global
   school_path: cohort
@@ -3615,162 +3345,91 @@ api/v1/record_summaries#usage:
     - "GET /api/v1/records/:type/:id/usage(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_access!"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/recordings(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "attachable_lessons: CurriculumModule.where(curriculum_id: cohort.curriculum_id)"
-      guard: "Uses only the curriculum of the cohort checked by authorize_cohort_access!."
-    - lookup: "attachable_lessons: Lesson.active.where(module_id: CurriculumModule.where(curriculum_id: cohort.curriculum_id).select(:id))"
-      guard: "Uses only the curriculum of the cohort checked by authorize_cohort_access!."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_cohort_access!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_access!"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "DELETE /api/v1/cohorts/:cohort_id/recordings/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_cohort_access!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_access! + recording availability"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/recordings(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_access! + recording availability"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#lesson_options:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_access!"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/recordings/lesson_options(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "attachable_lessons: CurriculumModule.where(curriculum_id: cohort.curriculum_id)"
-      guard: "Uses only the curriculum of the cohort checked by authorize_cohort_access!."
-    - lookup: "attachable_lessons: Lesson.active.where(module_id: CurriculumModule.where(curriculum_id: cohort.curriculum_id).select(:id))"
-      guard: "Uses only the curriculum of the cohort checked by authorize_cohort_access!."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_cohort_access!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#presign:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_access!"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/recordings_presign(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_cohort_access!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#reorder:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_access!"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/recordings_reorder(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_cohort_access!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_access! + recording availability"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/recordings/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_access! + recording availability"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#stream_url:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_access! + recording availability"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/recordings/:id/stream_url(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_access! + recording availability"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_access!"
+  policy: "authorize_school_request! (required) + context.cohorts + school feature gate + StorageGrant upload/stream checks + same-curriculum lesson_recordings"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/recordings/:id(.:format)"
     - "PUT /api/v1/cohorts/:cohort_id/recordings/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "attachable_lessons: CurriculumModule.where(curriculum_id: cohort.curriculum_id)"
-      guard: "Uses only the curriculum of the cohort checked by authorize_cohort_access!."
-    - lookup: "attachable_lessons: Lesson.active.where(module_id: CurriculumModule.where(curriculum_id: cohort.curriculum_id).select(:id))"
-      guard: "Uses only the curriculum of the cohort checked by authorize_cohort_access!."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_cohort_access!"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recovery_plan_check_ins#create:
   scope: cohort_gated
   school_path: enrollment
@@ -3849,11 +3508,14 @@ api/v1/recovery_plans#update:
     - lookup: "set_plan: RecoveryPlan.includes(enrollment: [ :user, :cohort ], check_ins: :author)\n          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).find(params[:id])"
       guard: "require_staff! + set_plan / require_cohort_access!"
 api/v1/resources#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "User#accessible_cohorts + enrollment read access"
+  policy: "authorize_school_request! (required) + current_user.accessible_cohorts(context:) + scoped curriculum_resources"
   routes:
     - "GET /api/v1/resources(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/rubrics#create:
   scope: cohort_gated
@@ -4106,23 +3768,15 @@ api/v1/student_communications#show:
     - lookup: "show: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id))\n          .find_by!(user_id: params[:user_id], cohort_id: params.require(:cohort_id))"
       guard: "require_staff! + StaffCohortScope#visible_cohorts"
 api/v1/student_recordings#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "User#accessible_cohorts + enrollment recording availability"
+  policy: "authorize_school_request! (required) + current_user.accessible_cohorts(context:) + school feature switches + context.scope(Recording/WatchProgress)"
   routes:
     - "GET /api/v1/recordings(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Recording.where(cohort_id: cohorts.map(&:id))"
-      guard: "Recording lookup uses cohort IDs from current_user.accessible_cohorts."
-    - lookup: "index: Recording.where(cohort_id: cohorts.map(&:id))"
-      guard: "Recording lookup uses cohort IDs from current_user.accessible_cohorts."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_audits#index:
   scope: legacy_unscoped
   school_path: curriculum
@@ -4411,99 +4065,96 @@ api/v1/transcriptions#create:
     - "POST /api/v1/transcriptions(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/uploads#abandon:
-  scope: legacy_unscoped
-  school_path: curriculum
-  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock + StorageGrant multipart/abandon binding and school deletion gate"
   routes:
     - "DELETE /api/v1/uploads/abandon(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
-    - lookup: "authorize_curriculum_upload!: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
+      guard: "Flag-off CSG compatibility branch only; activated requests resolve and verify the school-bound S3ObjectGrant and live parent."
 api/v1/uploads#multipart_abort:
-  scope: legacy_unscoped
-  school_path: curriculum
-  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock + StorageGrant multipart/abandon binding and school deletion gate"
   routes:
     - "DELETE /api/v1/uploads/multipart/abort(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
-    - lookup: "authorize_curriculum_upload!: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
+      guard: "Flag-off CSG compatibility branch only; activated requests verify the school-bound S3ObjectGrant, multipart_upload_id, and live parent."
 api/v1/uploads#multipart_complete:
-  scope: legacy_unscoped
-  school_path: curriculum
-  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock + StorageGrant multipart/abandon binding and school deletion gate"
   routes:
     - "POST /api/v1/uploads/multipart/complete(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
-    - lookup: "authorize_curriculum_upload!: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
+      guard: "Flag-off CSG compatibility branch only; activated requests verify and complete the school-bound S3ObjectGrant and live parent."
 api/v1/uploads#multipart_initiate:
-  scope: legacy_unscoped
-  school_path: curriculum
-  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock + StorageGrant multipart/abandon binding and school deletion gate"
   routes:
     - "POST /api/v1/uploads/multipart/initiate(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
-    - lookup: "authorize_curriculum_upload!: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
-    - lookup: "build_multipart_key: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + authorize_curriculum_upload! + S3 key checks"
-    - lookup: "build_multipart_key: ContentBlock.find(params[:content_block_id])"
-      guard: "require_staff! + authorize_curriculum_upload! + S3 key checks"
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
+      guard: "Flag-off CSG compatibility branch only; activated requests scope cohort_id through cohort_scope and bind the new S3ObjectGrant to school and actor."
 api/v1/uploads#multipart_part_url:
-  scope: legacy_unscoped
-  school_path: curriculum
-  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock + StorageGrant multipart/abandon binding and school deletion gate"
   routes:
     - "POST /api/v1/uploads/multipart/part_url(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
-    - lookup: "authorize_curriculum_upload!: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! checks teaching access to the recording cohort. Lesson media uses require_lesson_media_upload_access!."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
+      guard: "Flag-off CSG compatibility branch only; activated requests verify the school-bound S3ObjectGrant, actor, multipart_upload_id, and live parent."
 api/v1/user_blocks#create:
   scope: legacy_unscoped
   school_path: user
@@ -4638,46 +4289,43 @@ api/v1/users#update:
     - lookup: "set_user: User.find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/watch_progresses#cohort_lesson_video_progress:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_cohort_access!"
+  policy: "authorize_school_request! (required) + school-scoped user/cohort/recording/enrollment relations even without cohort_id"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/lesson_video_progress(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "cohort_lesson_video_progress: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access!"
-    - lookup: "cohort_lesson_video_progress: Progress\n          .where(content_block_id: block_ids, enrollment_id: enrollments.map(&:id))"
-      guard: "require_cohort_access!(cohort, teacher: true) gates the cohort before collecting active enrollments and video blocks."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "cohort_lesson_video_progress: Progress\n          .where(content_block_id: block_ids, enrollment_id: enrollments.map(&:id))"
+      guard: "Scoped to enrollments from cohort.roster(context:) and S3 video blocks owned by the authorized cohort school and curriculum."
 api/v1/watch_progresses#cohort_progress:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_cohort_access!"
+  policy: "authorize_school_request! (required) + school-scoped user/cohort/recording/enrollment relations even without cohort_id"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/watch_progress(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "cohort_progress: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access!"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/watch_progresses#student_lesson_video_progress:
-  scope: legacy_unscoped
-  school_path: enrollment
-  policy: "require_staff! + StaffCohortScope#visible_cohorts"
-  reason: "With no cohort filter, admins can aggregate a learner's videos across active enrollments."
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school-scoped user/cohort/recording/enrollment relations even without cohort_id"
   routes:
     - "GET /api/v1/watch_progress/student/:user_id/lesson_videos(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -4686,15 +4334,17 @@ api/v1/watch_progresses#student_lesson_video_progress:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "student_lesson_video_progress: User.find(params[:user_id])"
-      guard: "require_staff! + StaffCohortScope#visible_cohorts"
+    - lookup: "student_lesson_video_progress: Enrollment.for_school(context: current_school_context).where(user_id: user.id)"
+      guard: "require_staff! + school_user_scope + Enrollment.for_school(context:) intersected with StaffCohortScope#visible_cohorts."
 api/v1/watch_progresses#student_progress:
-  scope: legacy_unscoped
-  school_path: enrollment
-  policy: "require_staff! + StaffCohortScope#visible_cohorts"
-  reason: "With no cohort filter, admins can aggregate a learner's recordings across active enrollments."
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school-scoped user/cohort/recording/enrollment relations even without cohort_id"
   routes:
     - "GET /api/v1/watch_progress/student/:user_id(.:format)"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -4703,26 +4353,18 @@ api/v1/watch_progresses#student_progress:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "student_progress: Recording.student_visible.where(cohort_id: cohort_ids)"
-      guard: "Cohort IDs intersect the student's enrollments with StaffCohortScope#visible_cohorts."
-    - lookup: "student_progress: User.find(params[:user_id])"
-      guard: "require_staff! + StaffCohortScope#visible_cohorts"
+    - lookup: "student_progress: Enrollment.for_school(context: current_school_context).where(user_id: user.id)"
+      guard: "require_staff! + school_user_scope + Enrollment.for_school(context:) intersected with StaffCohortScope#visible_cohorts."
 api/v1/watch_progresses#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + enrollment recording availability"
+  policy: "authorize_school_request! (required) + school-scoped user/cohort/recording/enrollment relations even without cohort_id"
   routes:
     - "PATCH /api/v1/watch_progress(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "update: Recording.find(params[:recording_id])"
-      guard: "require_student! + enrollment recording availability"
+  tests:
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/web_handoffs#create:
   scope: school_scoped
   school_path: membership
