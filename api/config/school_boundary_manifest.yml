@@ -1,0 +1,1022 @@
+# Rails controller_path#action keys. Rack endpoints use the names documented in
+# docs/SCHOOL_BOUNDARY_INVENTORY.md. See that inventory for scope definitions.
+action_cable/connection#connect:
+  scope: platform_global
+  policy: "ApplicationCable::Connection#verified_user + channel subscription policies"
+api/v1/activity_events#index:
+  scope: legacy_unscoped
+  policy: "authorized_activity_scope"
+api/v1/agent/messages#create:
+  scope: school_scoped
+  policy: "authenticate_agent_token! + require_community_terms! + destination.can_post?"
+api/v1/agent_posting_tokens#create:
+  scope: platform_global
+  policy: "require_admin! + current_user.agent_posting_tokens"
+api/v1/agent_posting_tokens#index:
+  scope: platform_global
+  policy: "require_admin! + current_user.agent_posting_tokens"
+api/v1/agent_posting_tokens#revoke:
+  scope: platform_global
+  policy: "require_admin! + current_user.agent_posting_tokens"
+api/v1/announcements#create:
+  scope: legacy_unscoped
+  policy: "authorize_announcement_management! + can_manage? + Announcement#editable_by?"
+api/v1/announcements#destroy:
+  scope: legacy_unscoped
+  policy: "authorize_announcement_management! + can_manage? + Announcement#editable_by?"
+api/v1/announcements#index:
+  scope: legacy_unscoped
+  policy: "base_announcements_scope / can_view? / can_manage_view?"
+api/v1/announcements#show:
+  scope: legacy_unscoped
+  policy: "base_announcements_scope / can_view? / can_manage_view?"
+api/v1/announcements#update:
+  scope: legacy_unscoped
+  policy: "authorize_announcement_management! + can_manage? + Announcement#editable_by?"
+api/v1/authoring_clones#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cable_tokens#create:
+  scope: platform_global
+  policy: "authenticate_user! + CableToken.issue"
+api/v1/certificates#show:
+  scope: public
+  policy: "Certificate::CODE_FORMAT + Certificate#verification_json"
+api/v1/channels#create:
+  scope: school_scoped
+  policy: "require_staff! + workspace_for_mutation!"
+api/v1/channels#destroy:
+  scope: school_scoped
+  policy: "require_staff! + authorize_channel_teacher!"
+api/v1/channels#index:
+  scope: legacy_unscoped
+  policy: "Channel.visible_for + Workspace.visible_for"
+api/v1/channels#mark_read:
+  scope: school_scoped
+  policy: "Channel#visible_to?"
+api/v1/channels#show:
+  scope: school_scoped
+  policy: "Channel#visible_to?"
+api/v1/channels#update:
+  scope: school_scoped
+  policy: "require_staff! + authorize_channel_teacher!"
+api/v1/cohort_files#comments:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#complete:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#complete_version:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#copy_from_cohort:
+  scope: school_scoped
+  policy: "authorize_cohort! + require_staff!"
+api/v1/cohort_files#copy_to_students:
+  scope: school_scoped
+  policy: "authorize_cohort! + require_staff!"
+api/v1/cohort_files#create:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#create_comment:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#create_version:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#destroy:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#destroy_comment:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#doc:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#download:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#export_zip:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#import_curriculum:
+  scope: school_scoped
+  policy: "authorize_cohort! + require_staff!"
+api/v1/cohort_files#index:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#preview:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#rename_folder:
+  scope: school_scoped
+  policy: "authorize_cohort! + require_staff!"
+api/v1/cohort_files#restore_revision:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#review:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#revision:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#revisions:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#update:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#update_doc:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_files#versions:
+  scope: school_scoped
+  policy: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_grading#index:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_teacher!"
+api/v1/cohort_grading#sync_all:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_teacher!"
+api/v1/cohort_grading#sync_student:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_teacher!"
+api/v1/cohort_instructor_assignments#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_cohort"
+api/v1/cohort_instructor_assignments#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_cohort"
+api/v1/cohort_instructor_assignments#index:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_cohort"
+api/v1/cohort_instructor_assignments#lesson_editing:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_cohort"
+api/v1/cohort_learning_insights#show:
+  scope: school_scoped
+  policy: "require_staff! + require_cohort_access!"
+api/v1/cohort_module_submission_windows#update:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_module"
+api/v1/cohort_release_communications#show:
+  scope: school_scoped
+  policy: "require_staff! + StaffCohortScope#visible?"
+api/v1/cohorts#accessible:
+  scope: legacy_unscoped
+  policy: "User#accessible_cohorts"
+api/v1/cohorts#announcements:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#class_resources:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#github_access:
+  scope: school_scoped
+  policy: "require_staff! + authorize_staff_cohort!"
+api/v1/cohorts#github_sync_health:
+  scope: school_scoped
+  policy: "require_staff! + authorize_staff_cohort!"
+api/v1/cohorts#home:
+  scope: school_scoped
+  policy: "User#can_access_cohort?"
+api/v1/cohorts#index:
+  scope: legacy_unscoped
+  policy: "User#accessible_cohorts"
+api/v1/cohorts#module_access:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#setup_readiness:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#show:
+  scope: school_scoped
+  policy: "require_staff! + authorize_staff_cohort!"
+api/v1/cohorts#student_view:
+  scope: school_scoped
+  policy: "require_staff! + authorize_staff_cohort!"
+api/v1/cohorts#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/cohorts#verify_offering_price:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/community_policies#accept:
+  scope: legacy_unscoped
+  policy: "authenticate_user! + CommunityPolicy"
+api/v1/community_policies#show:
+  scope: legacy_unscoped
+  policy: "authenticate_user! + CommunityPolicy"
+api/v1/content_blocks#create:
+  scope: school_scoped
+  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+api/v1/content_blocks#destroy:
+  scope: school_scoped
+  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+api/v1/content_blocks#generic_video_presign:
+  scope: legacy_unscoped
+  policy: "require_lesson_media_upload_access!"
+api/v1/content_blocks#index:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/content_blocks#show:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/content_blocks#update:
+  scope: school_scoped
+  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+api/v1/content_blocks#video_presign:
+  scope: school_scoped
+  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+api/v1/content_blocks#video_progress:
+  scope: school_scoped
+  policy: "require_student! + authorize_video_progress!"
+api/v1/content_blocks#video_stream:
+  scope: legacy_unscoped
+  policy: "authorize_video_access!"
+api/v1/content_reports#create:
+  scope: legacy_unscoped
+  policy: "shares_visible_workspace? + destination.visible_to?"
+api/v1/content_reports#index:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/content_reports#show:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/content_reports#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/course_checkout_webhooks#create:
+  scope: webhook
+  policy: "Stripe::Webhook.construct_event"
+api/v1/course_checkouts#create:
+  scope: school_scoped
+  policy: "require_student! + require_community_terms! + CourseCheckout"
+api/v1/course_checkouts#index:
+  scope: school_scoped
+  policy: "require_student! + current_user.course_purchases"
+api/v1/course_checkouts#receipt:
+  scope: school_scoped
+  policy: "require_student! + current_user.course_purchases"
+api/v1/course_checkouts#status:
+  scope: school_scoped
+  policy: "require_student! + current_user.course_purchases"
+api/v1/course_offerings#index:
+  scope: public
+  policy: "offerings + Cohort#published_selected_content?"
+api/v1/course_offerings#show:
+  scope: public
+  policy: "offerings + Cohort#published_selected_content?"
+api/v1/course_outlines#show:
+  scope: school_scoped
+  policy: "User#can_access_cohort? + staff_enrollment / learner_enrollment"
+api/v1/course_packages#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + CoursePackageImporter"
+api/v1/course_packages#preview:
+  scope: legacy_unscoped
+  policy: "require_admin! + CoursePackageImporter"
+api/v1/curricula#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/curricula#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/curricula#index:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/curricula#show:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/curricula#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/curriculum_copies#create:
+  scope: school_scoped
+  policy: "require_cohort_access! + CurriculumCopyForCohort"
+api/v1/curriculum_copies#show:
+  scope: school_scoped
+  policy: "require_cohort_access! + CurriculumCopyForCohort"
+api/v1/curriculum_files#complete:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+api/v1/curriculum_files#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+api/v1/curriculum_files#create_doc:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+api/v1/curriculum_files#create_link:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+api/v1/curriculum_files#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+api/v1/curriculum_files#doc:
+  scope: school_scoped
+  policy: "authorize_curriculum!"
+api/v1/curriculum_files#download:
+  scope: school_scoped
+  policy: "authorize_curriculum!"
+api/v1/curriculum_files#index:
+  scope: school_scoped
+  policy: "authorize_curriculum!"
+api/v1/curriculum_files#preview:
+  scope: school_scoped
+  policy: "authorize_curriculum!"
+api/v1/curriculum_files#update:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum! + require_editable_curriculum!"
+api/v1/curriculum_resources#complete:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum!"
+api/v1/curriculum_resources#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum!"
+api/v1/curriculum_resources#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin! + authorize_curriculum!"
+api/v1/curriculum_resources#download:
+  scope: school_scoped
+  policy: "authorize_curriculum!"
+api/v1/curriculum_resources#index:
+  scope: school_scoped
+  policy: "authorize_curriculum!"
+api/v1/dashboard#dismiss_start_here:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/dashboard#show:
+  scope: legacy_unscoped
+  policy: "User#can_access_cohort? + accessible_cohorts / current_user.enrollments"
+api/v1/data_deletion_requests#create:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/data_deletion_requests#index:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/data_deletion_requests#show:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/data_deletion_requests#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/direct_conversations#available_users:
+  scope: school_scoped
+  policy: "Workspace#visible_to? + Workspace#messageable_users_for"
+api/v1/direct_conversations#create:
+  scope: school_scoped
+  policy: "Workspace#visible_to? + Workspace#messageable_users_for"
+api/v1/direct_conversations#index:
+  scope: school_scoped
+  policy: "DirectConversation.visible_for / DirectConversation#visible_to?"
+api/v1/direct_conversations#mark_read:
+  scope: school_scoped
+  policy: "DirectConversation.visible_for / DirectConversation#visible_to?"
+api/v1/direct_conversations#show:
+  scope: school_scoped
+  policy: "DirectConversation.visible_for / DirectConversation#visible_to?"
+api/v1/editor_preferences#update:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/enrollment_certificates#reissue:
+  scope: school_scoped
+  policy: "require_staff! + set_staff_enrollment"
+api/v1/enrollment_certificates#revoke:
+  scope: school_scoped
+  policy: "require_staff! + set_staff_enrollment"
+api/v1/enrollment_certificates#show:
+  scope: school_scoped
+  policy: "set_owned_enrollment"
+api/v1/enrollment_certificates#update:
+  scope: school_scoped
+  policy: "set_owned_enrollment"
+api/v1/enrollment_restarts#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + EnrollmentRestartService"
+api/v1/enrollments#bulk:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/enrollments#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/enrollments#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/enrollments#index:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/enrollments#show:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/enrollments#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/exercise_check_policies#destroy:
+  scope: school_scoped
+  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+api/v1/exercise_check_policies#show:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/exercise_check_policies#update:
+  scope: school_scoped
+  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+api/v1/feature_settings#changes:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/feature_settings#show:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/feature_settings#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/feedback_snippets#create:
+  scope: legacy_unscoped
+  policy: "require_staff! + set_active_snippet for use"
+api/v1/feedback_snippets#destroy:
+  scope: legacy_unscoped
+  policy: "require_staff! + require_owner_or_admin!"
+api/v1/feedback_snippets#index:
+  scope: legacy_unscoped
+  policy: "require_staff! + set_active_snippet for use"
+api/v1/feedback_snippets#update:
+  scope: legacy_unscoped
+  policy: "require_staff! + require_owner_or_admin!"
+api/v1/feedback_snippets#use:
+  scope: legacy_unscoped
+  policy: "require_staff! + set_active_snippet for use"
+api/v1/github_app_installations#callback:
+  scope: legacy_unscoped
+  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+api/v1/github_app_installations#create:
+  scope: legacy_unscoped
+  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+api/v1/github_app_installations#index:
+  scope: legacy_unscoped
+  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+api/v1/github_app_installations#prepare:
+  scope: legacy_unscoped
+  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+api/v1/github_identities#callback:
+  scope: school_scoped
+  policy: "GithubIdentityAuthorization.connect"
+api/v1/github_identities#prepare:
+  scope: school_scoped
+  policy: "current_user.enrollments + GithubIdentityAuthorization.prepare"
+api/v1/github_repository_bindings#create:
+  scope: school_scoped
+  policy: "set_enrollment! + available_installations"
+api/v1/github_repository_bindings#index:
+  scope: school_scoped
+  policy: "set_enrollment! + available_installations"
+api/v1/github_repository_bindings#verify:
+  scope: school_scoped
+  policy: "set_enrollment! + available_installations"
+api/v1/grading_queue#index:
+  scope: legacy_unscoped
+  policy: "require_staff! + require_cohort_access! + GradingQueue"
+api/v1/help_request_replies#create:
+  scope: school_scoped
+  policy: "current_user.help_requests or accessible_cohorts + learner_can_follow_up?"
+api/v1/help_requests#create:
+  scope: school_scoped
+  policy: "current_user.enrollments + HelpRequestContext"
+api/v1/help_requests#index:
+  scope: school_scoped
+  policy: "current_user.help_requests or accessible_cohorts + set_help_request"
+api/v1/help_requests#show:
+  scope: school_scoped
+  policy: "current_user.help_requests or accessible_cohorts + set_help_request"
+api/v1/help_requests#update:
+  scope: school_scoped
+  policy: "current_user.help_requests or accessible_cohorts + set_help_request"
+api/v1/home_base/digests#show:
+  scope: legacy_unscoped
+  policy: "HomeBaseToken.authenticate + HomeBaseDigest"
+api/v1/intervention_notes#create:
+  scope: school_scoped
+  policy: "require_staff! + require_cohort_access!"
+api/v1/interventions#create:
+  scope: school_scoped
+  policy: "require_staff! + set_intervention / require_cohort_access!"
+api/v1/interventions#index:
+  scope: school_scoped
+  policy: "require_staff! + set_intervention / require_cohort_access!"
+api/v1/interventions#show:
+  scope: school_scoped
+  policy: "require_staff! + set_intervention / require_cohort_access!"
+api/v1/interventions#update:
+  scope: school_scoped
+  policy: "require_staff! + set_intervention / require_cohort_access!"
+api/v1/knowledge_check_attempts#create:
+  scope: school_scoped
+  policy: "authorize_content_block_write! + require_feature!"
+api/v1/learner_extensions#create:
+  scope: school_scoped
+  policy: "set_enrollment + StaffCohortScope"
+api/v1/learner_extensions#destroy:
+  scope: school_scoped
+  policy: "set_enrollment + StaffCohortScope"
+api/v1/learner_extensions#index:
+  scope: school_scoped
+  policy: "set_enrollment + StaffCohortScope"
+api/v1/learner_extensions#update:
+  scope: school_scoped
+  policy: "set_enrollment + StaffCohortScope"
+api/v1/learner_nudges#index:
+  scope: school_scoped
+  policy: "StaffCohortScope#visible_cohorts + LearnerNudges"
+api/v1/learning_objectives#create:
+  scope: school_scoped
+  policy: "require_lesson_edit_access!"
+api/v1/learning_objectives#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/learning_objectives#index:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/learning_objectives#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/learning_plans#show:
+  scope: school_scoped
+  policy: "require_staff! + set_enrollment + require_cohort_access!"
+api/v1/learning_plans#update:
+  scope: school_scoped
+  policy: "require_staff! + set_enrollment + require_cohort_access!"
+api/v1/lesson_assignments#create:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/lesson_assignments#destroy:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/lesson_assignments#index:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/lesson_assignments#show:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/lesson_assignments#update:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/lesson_block_editors#show:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/lesson_block_editors#update:
+  scope: school_scoped
+  policy: "require_staff! + require_lesson_edit_access!"
+api/v1/lessons#archive:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#create_exercise:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#duplicate:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#index:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/lessons#move:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#restore:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#show:
+  scope: legacy_unscoped
+  policy: "authorize_lesson_read! + LessonReadAccess"
+api/v1/lessons#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/lessons#update_editor:
+  scope: school_scoped
+  policy: "require_staff! + require_lesson_edit_access!"
+api/v1/message_attachments#presign:
+  scope: school_scoped
+  policy: "require_community_terms! + destination.can_post?"
+api/v1/message_preferences#update:
+  scope: school_scoped
+  policy: "target.visible_to? + current_user.message_preferences"
+api/v1/messages#create:
+  scope: school_scoped
+  policy: "require_community_terms! + destination.can_post?"
+api/v1/messages#create_direct:
+  scope: school_scoped
+  policy: "require_community_terms! + destination.can_post?"
+api/v1/messages#destination:
+  scope: school_scoped
+  policy: "set_available_message"
+api/v1/messages#destroy:
+  scope: school_scoped
+  policy: "message_channel_editable? + Message#editable_by?"
+api/v1/messages#pin:
+  scope: school_scoped
+  policy: "message_channel_editable? + User#staff?"
+api/v1/messages#react:
+  scope: school_scoped
+  policy: "message_channel_writable? + require_community_terms!"
+api/v1/messages#thread:
+  scope: school_scoped
+  policy: "set_available_message"
+api/v1/messages#unpin:
+  scope: school_scoped
+  policy: "message_channel_editable? + User#staff?"
+api/v1/messages#unreact:
+  scope: school_scoped
+  policy: "message_channel_editable?"
+api/v1/messages#update:
+  scope: school_scoped
+  policy: "message_channel_writable? + Message#editable_by?"
+api/v1/messages_search#index:
+  scope: school_scoped
+  policy: "Channel.visible_for + DirectConversation.visible_for"
+api/v1/mobile_push_tokens#create:
+  scope: platform_global
+  policy: "authenticate_user! + current_user device preferences"
+api/v1/mobile_push_tokens#destroy:
+  scope: platform_global
+  policy: "authenticate_user! + current_user device preferences"
+api/v1/mobile_push_tokens#show_config:
+  scope: platform_global
+  policy: "authenticate_user! + current_user device preferences"
+api/v1/mobile_push_tokens#update_preferences:
+  scope: platform_global
+  policy: "authenticate_user! + current_user device preferences"
+api/v1/module_assignments#create:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/module_assignments#destroy:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/module_assignments#index:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/module_assignments#show:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/module_assignments#update:
+  scope: school_scoped
+  policy: "require_staff! + authorize_enrollment_cohort!"
+api/v1/modules#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/modules#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/modules#index:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/modules#reorder:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/modules#show:
+  scope: legacy_unscoped
+  policy: "authorize_module_read!"
+api/v1/modules#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/my_works#show:
+  scope: school_scoped
+  policy: "User#can_access_cohort? + MyWork"
+api/v1/notifications#index:
+  scope: platform_global
+  policy: "current_user.notifications"
+api/v1/notifications#mark_all_read:
+  scope: platform_global
+  policy: "current_user.notifications"
+api/v1/notifications#mark_read:
+  scope: platform_global
+  policy: "current_user.notifications"
+api/v1/nudge_preferences#show:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/nudge_preferences#update:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/objective_alignments#update:
+  scope: school_scoped
+  policy: "require_staff! + require_lesson_edit_access!"
+api/v1/office_hours#create:
+  scope: school_scoped
+  policy: "authorize_cohort_teacher! + require_feature!"
+api/v1/office_hours#destroy:
+  scope: school_scoped
+  policy: "authorize_cohort_teacher! + require_feature!"
+api/v1/office_hours#index:
+  scope: school_scoped
+  policy: "authorize_cohort_read! + require_feature!"
+api/v1/office_hours#update:
+  scope: school_scoped
+  policy: "authorize_cohort_teacher! + require_feature!"
+api/v1/personal_paces#show:
+  scope: school_scoped
+  policy: "set_enrollment + require_cohort_access!"
+api/v1/personal_paces#update:
+  scope: school_scoped
+  policy: "set_enrollment + staff check"
+api/v1/presence#create:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/private_meetings#create:
+  scope: school_scoped
+  policy: "require_student! + PrivateMeetingScheduler"
+api/v1/private_meetings#destroy:
+  scope: school_scoped
+  policy: "require_student! + PrivateMeetingScheduler"
+api/v1/private_meetings#index:
+  scope: school_scoped
+  policy: "require_student! + PrivateMeetingScheduler"
+api/v1/private_meetings#update:
+  scope: school_scoped
+  policy: "require_student! + PrivateMeetingScheduler"
+api/v1/profile#show:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/profile#update:
+  scope: platform_global
+  policy: "authenticate_user! + current_user"
+api/v1/progress#index:
+  scope: school_scoped
+  policy: "current_user.progresses + require_cohort_access!"
+api/v1/progress#student:
+  scope: school_scoped
+  policy: "require_staff! + require_cohort_access! + StaffCohortScope"
+api/v1/progress#update:
+  scope: school_scoped
+  policy: "require_student! + authorize_content_block_write!"
+api/v1/push_subscriptions#config:
+  scope: platform_global
+  policy: "authenticate_user! + current_user.push_subscriptions"
+api/v1/push_subscriptions#create:
+  scope: platform_global
+  policy: "authenticate_user! + current_user.push_subscriptions"
+api/v1/push_subscriptions#destroy:
+  scope: platform_global
+  policy: "authenticate_user! + current_user.push_subscriptions"
+api/v1/push_subscriptions#update_preferences:
+  scope: platform_global
+  policy: "authenticate_user! + current_user.push_subscriptions"
+api/v1/push_subscriptions#update_web_preferences:
+  scope: platform_global
+  policy: "authenticate_user! + current_user.push_subscriptions"
+api/v1/record_summaries#detail:
+  scope: legacy_unscoped
+  policy: "RecordDetail.for"
+api/v1/record_summaries#related:
+  scope: legacy_unscoped
+  policy: "RecordRelated.for"
+api/v1/record_summaries#show:
+  scope: legacy_unscoped
+  policy: "RecordSummary.for"
+api/v1/record_summaries#usage:
+  scope: legacy_unscoped
+  policy: "RecordUsage.for"
+api/v1/recordings#create:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_access!"
+api/v1/recordings#destroy:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_access!"
+api/v1/recordings#index:
+  scope: school_scoped
+  policy: "authorize_cohort_access! + recording availability"
+api/v1/recordings#lesson_options:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_access!"
+api/v1/recordings#presign:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_access!"
+api/v1/recordings#reorder:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_access!"
+api/v1/recordings#show:
+  scope: school_scoped
+  policy: "authorize_cohort_access! + recording availability"
+api/v1/recordings#stream_url:
+  scope: school_scoped
+  policy: "authorize_cohort_access! + recording availability"
+api/v1/recordings#update:
+  scope: school_scoped
+  policy: "require_staff! + authorize_cohort_access!"
+api/v1/recovery_plan_check_ins#create:
+  scope: school_scoped
+  policy: "require_staff! + require_cohort_access!"
+api/v1/recovery_plans#create:
+  scope: school_scoped
+  policy: "require_staff! + set_plan / require_cohort_access!"
+api/v1/recovery_plans#index:
+  scope: school_scoped
+  policy: "require_staff! + set_plan / require_cohort_access!"
+api/v1/recovery_plans#show:
+  scope: school_scoped
+  policy: "require_staff! + set_plan / require_cohort_access!"
+api/v1/recovery_plans#update:
+  scope: school_scoped
+  policy: "require_staff! + set_plan / require_cohort_access!"
+api/v1/resources#index:
+  scope: legacy_unscoped
+  policy: "User#accessible_cohorts + enrollment read access"
+api/v1/rubrics#create:
+  scope: school_scoped
+  policy: "require_lesson_edit_access!"
+api/v1/rubrics#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/rubrics#index:
+  scope: legacy_unscoped
+  policy: "require_staff!"
+api/v1/rubrics#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/safety_user_blocks#index:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/school_identities#show:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/search#index:
+  scope: legacy_unscoped
+  policy: "RecordSearch#call"
+api/v1/sessions#create:
+  scope: legacy_unscoped
+  policy: "authenticate_user! + current_user.enrollments"
+api/v1/staff_private_meeting_configs#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + instructor.can_teach_cohort?"
+api/v1/staff_private_meeting_slots#create:
+  scope: school_scoped
+  policy: "require_staff! + can_manage?"
+api/v1/staff_private_meeting_slots#destroy:
+  scope: school_scoped
+  policy: "require_staff! + can_manage?"
+api/v1/staff_private_meetings#index:
+  scope: legacy_unscoped
+  policy: "require_staff! + instructor ownership for non-admin"
+api/v1/staff_private_meetings#update:
+  scope: legacy_unscoped
+  policy: "require_staff! + instructor ownership for non-admin"
+api/v1/student_communications#show:
+  scope: school_scoped
+  policy: "require_staff! + StaffCohortScope#visible_cohorts"
+api/v1/student_recordings#index:
+  scope: legacy_unscoped
+  policy: "User#accessible_cohorts + enrollment recording availability"
+api/v1/submission_audits#index:
+  scope: legacy_unscoped
+  policy: "require_admin! + SubmissionAudit.candidate? on update"
+api/v1/submission_audits#update:
+  scope: legacy_unscoped
+  policy: "require_admin! + SubmissionAudit.candidate? on update"
+api/v1/submission_batches#create:
+  scope: legacy_unscoped
+  policy: "require_staff! + StaffCohortScope / SubmissionBatchGrade"
+api/v1/submission_batches#show:
+  scope: legacy_unscoped
+  policy: "require_staff! + StaffCohortScope / SubmissionBatchGrade"
+api/v1/submission_github_checks#create:
+  scope: school_scoped
+  policy: "authorize_read! + User#can_teach_cohort?"
+api/v1/submission_github_checks#show:
+  scope: school_scoped
+  policy: "authorize_read! + require_feature!"
+api/v1/submissions#create:
+  scope: school_scoped
+  policy: "require_student! / submission owner + enrollment/lesson checks"
+api/v1/submissions#evaluate_grade_suggestion:
+  scope: school_scoped
+  policy: "require_staff! + StaffCohortScope#visible?"
+api/v1/submissions#github_issue:
+  scope: school_scoped
+  policy: "require_staff! + authorize_submission_cohort!"
+api/v1/submissions#grade:
+  scope: school_scoped
+  policy: "require_staff! + authorize_submission_cohort!"
+api/v1/submissions#index:
+  scope: legacy_unscoped
+  policy: "User#accessible_cohorts + require_cohort_access!"
+api/v1/submissions#retry_github_issue:
+  scope: school_scoped
+  policy: "require_staff! + StaffCohortScope#visible?"
+api/v1/submissions#show:
+  scope: school_scoped
+  policy: "authorize_submission_read!"
+api/v1/submissions#update:
+  scope: school_scoped
+  policy: "require_student! / submission owner + enrollment/lesson checks"
+api/v1/support_queue#show:
+  scope: legacy_unscoped
+  policy: "User#staff? + require_cohort_access! + SupportQueueProjection"
+api/v1/team_members#show:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/transcriptions#create:
+  scope: platform_global
+  policy: "authenticate_user! + VoiceTranscriptionRateLimiter"
+api/v1/uploads#abandon:
+  scope: legacy_unscoped
+  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+api/v1/uploads#multipart_abort:
+  scope: legacy_unscoped
+  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+api/v1/uploads#multipart_complete:
+  scope: legacy_unscoped
+  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+api/v1/uploads#multipart_initiate:
+  scope: legacy_unscoped
+  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+api/v1/uploads#multipart_part_url:
+  scope: legacy_unscoped
+  policy: "require_staff! + authorize_curriculum_upload! + S3 key checks"
+api/v1/user_blocks#create:
+  scope: legacy_unscoped
+  policy: "visible_to_current_user? (staff bypass)"
+api/v1/user_blocks#destroy:
+  scope: platform_global
+  policy: "current_user.user_blocks"
+api/v1/user_blocks#index:
+  scope: platform_global
+  policy: "current_user.user_blocks"
+api/v1/users#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/users#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/users#index:
+  scope: legacy_unscoped
+  policy: "require_staff! + instructor cohort/peer filter"
+api/v1/users#resend_invite:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/users#show:
+  scope: legacy_unscoped
+  policy: "require_staff! + instructor cohort/peer filter"
+api/v1/users#unarchive:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/users#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/watch_progresses#cohort_lesson_video_progress:
+  scope: school_scoped
+  policy: "require_cohort_access!"
+api/v1/watch_progresses#cohort_progress:
+  scope: school_scoped
+  policy: "require_cohort_access!"
+api/v1/watch_progresses#student_lesson_video_progress:
+  scope: school_scoped
+  policy: "require_staff! + StaffCohortScope#visible_cohorts"
+api/v1/watch_progresses#student_progress:
+  scope: school_scoped
+  policy: "require_staff! + StaffCohortScope#visible_cohorts"
+api/v1/watch_progresses#update:
+  scope: school_scoped
+  policy: "require_student! + enrollment recording availability"
+api/v1/web_handoffs#create:
+  scope: platform_global
+  policy: "WebHandoffDestination.supported? + User#admin? / User#staff?"
+api/v1/weekly_plans#show:
+  scope: school_scoped
+  policy: "User#can_access_cohort? + WeeklyPlanProjection"
+api/v1/workspace_memberships#create:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_workspace"
+api/v1/workspace_memberships#destroy:
+  scope: legacy_unscoped
+  policy: "require_admin! + set_workspace"
+api/v1/workspaces#create:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+api/v1/workspaces#index:
+  scope: legacy_unscoped
+  policy: "Workspace.visible_for"
+api/v1/workspaces#show:
+  scope: school_scoped
+  policy: "Workspace#visible_to?"
+api/v1/workspaces#update:
+  scope: legacy_unscoped
+  policy: "require_admin!"
+github_webhook_endpoint#call:
+  scope: webhook
+  policy: "GithubWebhookReceiver#valid_signature?"
+health#show:
+  scope: public
+  policy: "none (liveness)"
+rails/health#show:
+  scope: public
+  policy: "Rails boot health"
+readiness#show:
+  scope: public
+  policy: "none (readiness)"
