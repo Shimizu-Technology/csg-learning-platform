@@ -6825,7 +6825,14 @@
             }
           },
           "422": {
-            "$ref": "#/components/responses/422"
+            "description": "The former learners parameter has an invalid value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRequestError"
+                }
+              }
+            }
           }
         }
       }
@@ -7331,25 +7338,22 @@
                 "statuses_without_attempt": {
                   "type": "object",
                   "additionalProperties": {
-                    "$ref": "#/components/schemas/GradeProgressStatusWithoutAttempt"
+                    "type": "string",
+                    "enum": [
+                      "Marked complete (no submission)",
+                      "Completed (no submission needed)",
+                      "In progress",
+                      "Upcoming",
+                      "Not done yet",
+                      "Missed (submissions closed)",
+                      "Not submitted"
+                    ]
                   }
                 }
               }
             }
           }
         }
-      },
-      "GradeProgressStatusWithoutAttempt": {
-        "type": "string",
-        "enum": [
-          "Marked complete (no submission)",
-          "Completed (no submission needed)",
-          "In progress",
-          "Upcoming",
-          "Not done yet",
-          "Missed (submissions closed)",
-          "Not submitted"
-        ]
       },
       "CohortFile": {
         "type": "object",

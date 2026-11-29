@@ -66,7 +66,8 @@ const CELL_TONES = {
 
 /** Grid cells use Lucide icons, never glyphs (T-13); letter grades stay letters, Pass is a badge check. */
 type LegendItem = { tone: keyof typeof CELL_TONES; icon?: LucideIcon; text?: string; label: string }
-type StatusWithoutAttempt = components['schemas']['GradeProgressStatusWithoutAttempt']
+type GradebookStudent = components['schemas']['CohortModuleGradebook']['students'][number]
+type StatusWithoutAttempt = GradebookStudent['statuses_without_attempt'][string]
 const MARKED_COMPLETE = 'Marked complete (no submission)'
 const MISSED = 'Missed (submissions closed)'
 const MANUAL_COMPLETE = 'Completed (no submission needed)'

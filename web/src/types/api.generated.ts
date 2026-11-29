@@ -7897,7 +7897,15 @@ export interface paths {
                         "text/csv": string;
                     };
                 };
-                422: components["responses"]["422"];
+                /** @description The former learners parameter has an invalid value. */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRequestError"];
+                    };
+                };
             };
         };
         put?: never;
@@ -8452,12 +8460,10 @@ export interface components {
             students: {
                 user_id: number;
                 statuses_without_attempt: {
-                    [key: string]: components["schemas"]["GradeProgressStatusWithoutAttempt"];
+                    [key: string]: "Marked complete (no submission)" | "Completed (no submission needed)" | "In progress" | "Upcoming" | "Not done yet" | "Missed (submissions closed)" | "Not submitted";
                 };
             }[];
         };
-        /** @enum {string} */
-        GradeProgressStatusWithoutAttempt: "Marked complete (no submission)" | "Completed (no submission needed)" | "In progress" | "Upcoming" | "Not done yet" | "Missed (submissions closed)" | "Not submitted";
         CohortFile: {
             id: number;
             cohort_id: number;
