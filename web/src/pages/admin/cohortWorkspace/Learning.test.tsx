@@ -73,7 +73,8 @@ it('shows a busy button until the file finishes and announces the download', asy
 })
 
 it('shows the API error and lets staff try again', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: 'Grade CSV downloads are disabled for this cohort' }), { status: 403 })))
+  const denied = JSON.stringify({ error: 'Grade CSV downloads are disabled for this cohort' })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(denied, { status: 403 })))
   const button = (await render(true))!
   await act(async () => button.click())
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Grade CSV downloads are disabled for this cohort')
