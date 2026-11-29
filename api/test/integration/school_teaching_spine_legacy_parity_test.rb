@@ -15,13 +15,12 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
-  test "flag-off response bytes ignore school selectors and membership role and state" do
+  test "flag-off CSG bytes survive equivalent memberships, other-school roles and stale selectors" do
     travel_to Time.utc(2026, 11, 29, 10) do
       school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
       admin = User.create!(email: "admin@example.test", clerk_id: "parity-admin", role: :admin)
       student = User.create!(email: "student@example.test", clerk_id: "parity-student", role: :student)
       teacher = User.create!(email: "teacher@example.test", clerk_id: "parity-teacher", role: :instructor)
-      memberships = [ admin, student, teacher ].map { |user| school.school_memberships.create!(user: user, role: user.role, state: :active) }
       curriculum = Curriculum.create!(name: "Self-paced curriculum")
       mod = curriculum.modules.create!(name: "Week one")
       lesson = mod.lessons.create!(title: "First lesson")
@@ -60,7 +59,12 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
 
       baseline = legacy_responses(requests)
       assert_equal "self_paced", JSON.parse(baseline[14][1]).dig("outline", "mode")
-      memberships.each { |membership| membership.update!(role: :student, state: :revoked) }
+      other = School.create!(name: "Other school", slug: "other", time_zone: "UTC")
+      [ admin, student, teacher ].each do |user|
+        school.school_memberships.create!(user: user, role: user.role, state: :active)
+      end
+      other.school_memberships.create!(user: admin, role: :student, state: :revoked)
+      other.school_memberships.create!(user: student, role: :admin, state: :active)
       assert_equal baseline, legacy_responses(requests, selector: "stale-school")
     end
   end
