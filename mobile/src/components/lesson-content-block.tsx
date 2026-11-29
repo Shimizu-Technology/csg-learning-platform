@@ -577,7 +577,7 @@ function LessonVideoPlayer({
     </View>}
   </>;
   const tracking = {
-    initialPosition, initialTotalWatched: block.progress?.video_total_watched || 0, saveProgress,
+    userId: user?.id, initialPosition, initialTotalWatched: block.progress?.video_total_watched || 0, saveProgress,
     stopAtSeconds: selectedVideoSegment?.end_seconds ?? null, onStopAtReached: finishSegment, onPlaybackSample, onPlaybackStateChange,
     title: block.title || lesson.title, trackProgress, completionSaved: block.progress?.status === 'completed',
   };

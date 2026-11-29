@@ -14,6 +14,7 @@ import { clearRecordSummaryCache } from '../lib/recordSummary'
 import { clearRecordQueueCache } from '../lib/recordQueueCache'
 import { clearRosters } from '../lib/recordQueue'
 import { clearViewerLocalDrafts } from '../pages/admin/lessonEditor/localDraft'
+import { clearPlaybackRate } from '../lib/playbackRate'
 import { forgetAllGradingDrafts, setGradingDraftViewer } from '../lib/gradingDrafts'
 import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
@@ -108,10 +109,14 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       const res = await api.createSession({ forceTokenRefresh })
       if (requestGeneration !== sessionRequestGenerationRef.current) return false
       if (res.data?.user) {
-        if (applicationUserIdRef.current !== res.data.user.id) {
+        const previousUserId = applicationUserIdRef.current
+        if (previousUserId !== res.data.user.id) {
           forgetViewerSummaries()
           // Another account took over this browser: the last one's unsaved lesson backups go.
-          if (applicationUserIdRef.current !== null) clearViewerLocalDrafts(applicationUserIdRef.current)
+          if (previousUserId !== null) {
+            clearViewerLocalDrafts(previousUserId)
+            clearPlaybackRate(previousUserId)
+          }
         }
         // Only this staff member's grading drafts stay, even when no earlier viewer is known
         // (a fresh tab after someone else used this browser).
@@ -141,8 +146,11 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
       const denied = isAccessDeniedResponse(res)
       // Access revoked: no unsaved review stays readable in this browser.
-      if (denied) forgetAllGradingDrafts()
-      // No session, no school brand: error and sign-in screens show the build brand.
+      if (denied) {
+        forgetAllGradingDrafts()
+        clearPlaybackRate(null)
+      }
+      // Error and sign-in screens show the build brand after a session failure.
       resetSchoolBrand()
       setUser(null)
       setEnrollments([])
@@ -176,6 +184,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (signedOutUserId && typeof window !== 'undefined') clearComposerStateFromWindow(signedOutUserId, window)
       // Unsaved lesson and grading backups leave with the viewer; pending backup writes are cancelled.
       clearViewerLocalDrafts(signedOutUserId)
+      clearPlaybackRate(signedOutUserId)
       resetSchoolBrand()
       forgetAllGradingDrafts()
       setUser(null)

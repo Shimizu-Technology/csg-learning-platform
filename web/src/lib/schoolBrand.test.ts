@@ -11,6 +11,7 @@ import {
   awaitSchoolBrandSession, safeLogoUrl, SCHOOL_BRAND_HINT_KEY, startSchoolBrand, type SessionSchoolBrand,
 } from './schoolBrand'
 import { signOutViewer } from './signOutViewer'
+import { readPlaybackRate, rememberPlaybackRate } from './playbackRate'
 
 const demo: SessionSchoolBrand = {
   source: 'school', school_id: 2, slug: 'actualize-demo', name: 'Actualize', product_name: 'Actualize',
@@ -87,9 +88,15 @@ describe('school brand', () => {
     expect(seen).toEqual(['Code School of Guam', 'null'])
 
     applySchoolBrand(demo, 'user_wren')
-    await expect(signOutViewer(async () => { throw new Error('offline') })).rejects.toThrow('offline')
+    rememberPlaybackRate(17, 1.5)
+    await expect(signOutViewer(async () => {
+      expect(readPlaybackRate(17)).toBe(1)
+      rememberPlaybackRate(17, 1.25)
+      throw new Error('offline')
+    })).rejects.toThrow('offline')
     expect(brand.schoolName).toBe('Actualize')
     expect(hint()?.subject).toBe(identityTag('user_wren'))
+    expect(readPlaybackRate(17)).toBe(1)
 
     const undo = beginSchoolBrandSignOut()
     expect(brand.source).toBe('deployment')
