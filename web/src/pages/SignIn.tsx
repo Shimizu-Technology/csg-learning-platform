@@ -13,6 +13,7 @@ import { AuthWidgetStatus } from '../components/auth/AuthWidgetStatus'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib/courseIntent'
 import { hasInvitationTicket, PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
+import { signOutViewer } from '../lib/signOutViewer'
 
 const SUPPORT_EMAIL = `${brand.supportEmail}`
 
@@ -79,8 +80,9 @@ function RedirectIfSignedIn({ children }: { children: ReactNode }) {
 }
 
 function AccessDeniedCard() {
+  const { signOut } = useClerk()
   const { user } = useUser()
-  const { sessionError, sessionErrorCode, syncSession, signOut } = useAuthContext()
+  const { sessionError, sessionErrorCode, syncSession } = useAuthContext()
   const [signingOut, setSigningOut] = useState(false)
   const [checking, setChecking] = useState(false)
   const email = user?.primaryEmailAddress?.emailAddress
@@ -104,7 +106,7 @@ function AccessDeniedCard() {
   const handleSignOut = async () => {
     setSigningOut(true)
     try {
-      await signOut?.()
+      await signOutViewer(signOut)
     } finally {
       setSigningOut(false)
     }

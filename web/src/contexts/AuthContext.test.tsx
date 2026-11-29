@@ -5,11 +5,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuthContext } from './AuthContext'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
+import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
 
 const authState = vi.hoisted(() => ({
   isLoaded: true,
   isSignedIn: true,
   clerkUserId: 'clerk-user',
+  signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
 const createSession = vi.hoisted(() => vi.fn())
 
@@ -18,6 +20,7 @@ vi.mock('@clerk/clerk-react', () => ({
     getToken: vi.fn().mockResolvedValue('token'),
     isLoaded: authState.isLoaded,
     isSignedIn: authState.isSignedIn,
+    signOut: authState.signOut,
   }),
   useUser: () => ({ user: authState.clerkUserId ? { id: authState.clerkUserId } : null }),
 }))
@@ -401,5 +404,99 @@ describe('AuthProvider lesson editor backups', () => {
     expect(window.localStorage.getItem(localDraftKey(41, 2))).toBeNull()
     writeLocalDraft(localDraftKey(42, 2), backup)
     expect(window.localStorage.getItem(localDraftKey(42, 2))).not.toBeNull()
+  })
+})
+
+describe('AuthProvider grading drafts', () => {
+  const draft = (submissionId: number) => ({
+    submissionId, baseUpdatedAt: '2026-11-16T00:00:00.000000Z', attemptKey: 'e1:8', attemptNumber: 1,
+    feedback: 'Private review', criteria: {}, selectedGrade: 'B' as const, gradeSource: 'manual' as const, overrideReason: '',
+  })
+  const gradingKeys = () => Object.keys(window.localStorage).filter((key) => key.startsWith('csg:grading-draft:') && key !== GRADING_DRAFT_VIEWER_KEY)
+  let signOutProbe: (() => Promise<void>) | undefined
+  function SignOutProbe() {
+    const { signOut } = useAuthContext()
+    useEffect(() => { signOutProbe = signOut }, [signOut])
+    return null
+  }
+  const render = async () => {
+    await act(async () => {
+      root?.render(<AuthProvider><SessionProbe onUser={() => undefined} /><SignOutProbe /></AuthProvider>)
+    })
+  }
+  const session = (id: number) => ({ data: { user: { id, role: 'instructor' }, enrollments: [] }, error: null })
+
+  afterEach(() => {
+    window.localStorage.clear()
+    authState.signOut = undefined
+    signOutProbe = undefined
+  })
+
+  it('removes every grading draft before Clerk signs out, and drops writes still waiting', async () => {
+    createSession.mockResolvedValue(session(41))
+    container = document.createElement('div')
+    root = createRoot(container)
+    await render()
+    writeGradingDraft(41, draft(2))
+    writeGradingDraft(77, draft(3))
+    const scheduledIn = gradingDraftGeneration()
+    let keysWhenClerkRan: string[] | null = null
+    authState.signOut = vi.fn(async () => { keysWhenClerkRan = gradingKeys() })
+    await render()
+    await act(async () => { await signOutProbe?.() })
+    expect(authState.signOut).toHaveBeenCalledWith({ redirectUrl: '/sign-in' })
+    expect(keysWhenClerkRan).toEqual([])
+    // A pagehide flush scheduled earlier, or a review still on screen, writes nothing until the next session.
+    expect(writeGradingDraft(41, draft(2), scheduledIn)).toBe(false)
+    expect(writeGradingDraft(41, draft(4))).toBe(false)
+    expect(gradingKeys()).toEqual([])
+  })
+
+  it('removes every grading draft when Clerk is signed out before a session loads', async () => {
+    writeGradingDraft(41, draft(2))
+    writeGradingDraft(77, draft(3))
+    authState.isSignedIn = false
+    authState.clerkUserId = ''
+    container = document.createElement('div')
+    root = createRoot(container)
+    await render()
+    expect(gradingKeys()).toEqual([])
+  })
+
+  it('keeps only the signed-in staff member\'s drafts in a fresh tab', async () => {
+    writeGradingDraft(41, draft(2))
+    writeGradingDraft(77, draft(3))
+    createSession.mockResolvedValue(session(77))
+    container = document.createElement('div')
+    root = createRoot(container)
+    await render()
+    expect(gradingKeys()).toEqual([gradingDraftKey(77, 3)])
+    expect(writeGradingDraft(41, draft(5))).toBe(false)
+    expect(writeGradingDraft(77, draft(5))).toBe(true)
+  })
+
+  it('removes the previous staff member\'s drafts when another account signs in place', async () => {
+    createSession.mockResolvedValueOnce(session(41))
+    container = document.createElement('div')
+    root = createRoot(container)
+    await render()
+    writeGradingDraft(41, draft(2))
+    authState.clerkUserId = 'other-clerk-user'
+    createSession.mockResolvedValueOnce(session(42))
+    await render()
+    expect(gradingKeys()).toEqual([])
+    expect(writeGradingDraft(41, draft(2))).toBe(false)
+    expect(writeGradingDraft(42, draft(2))).toBe(true)
+  })
+
+  it('removes every grading draft when access is denied', async () => {
+    writeGradingDraft(41, draft(2))
+    writeGradingDraft(77, draft(3))
+    createSession.mockResolvedValue({ data: null, error: 'No access', status: 403, errorCode: 'account_not_authorized' })
+    container = document.createElement('div')
+    root = createRoot(container)
+    await render()
+    expect(gradingKeys()).toEqual([])
+    expect(writeGradingDraft(41, draft(2))).toBe(false)
   })
 })

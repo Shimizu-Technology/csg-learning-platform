@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useAuthContext } from '../../contexts/AuthContext'
 import { useClerk, useUser } from '@clerk/clerk-react'
 import { Check, ChevronUp, LogOut, Settings, UserRound } from 'lucide-react'
 import { Avatar } from '../ui/Avatar'
 import { useTheme } from '../../lib/theme'
 import { THEME_OPTIONS } from './ThemeChoice'
+import { signOutViewer } from '../../lib/signOutViewer'
+import { useToast } from '../../contexts/ToastContext'
 
 interface AccountMenuProps {
   name: string
@@ -27,8 +28,8 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
-  const { openUserProfile } = useClerk()
-  const { signOut } = useAuthContext()
+  const { signOut, openUserProfile } = useClerk()
+  const toast = useToast()
   const { user: clerkUser } = useUser()
   const photo = avatarUrl || (clerkUser?.hasImage ? clerkUser.imageUrl : null)
   const { preference, setPreference } = useTheme()
@@ -129,7 +130,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             ))}
           </div>
           <div className="my-1 border-t border-line" role="separator" />
-          <button role="menuitem" type="button" onClick={() => { close(); void signOut?.() }} className={itemClass}>
+          <button role="menuitem" type="button" onClick={() => { close(); signOutViewer(signOut).catch(() => toast.error('Could not sign out. Try again.')) }} className={itemClass}>
             <LogOut className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign out
           </button>

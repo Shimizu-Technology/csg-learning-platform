@@ -27,6 +27,7 @@ import { handleProblem, normalizeHandle } from '../../lib/handles'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useStudentExperience } from '../../lib/studentExperience'
 import { humanize } from '../../lib/glossary'
+import { signOutViewer } from '../../lib/signOutViewer'
 
 
 const ENROLLMENT_TONES: Record<string, BadgeTone> = { active: 'success', completed: 'info' }
@@ -38,8 +39,8 @@ export function Profile() {
   const { v2 } = useStudentExperience()
   const toast = useToast()
   const confirmAction = useConfirm()
-  const { user: sessionUser, signOut } = useAuthContext()
-  const { openUserProfile } = useClerk()
+  const { user: sessionUser } = useAuthContext()
+  const { openUserProfile, signOut } = useClerk()
   const [data, setData] = useState<ProfileData | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -279,7 +280,7 @@ export function Profile() {
               <UserCog className="h-4 w-4" aria-hidden="true" />
               Manage account
             </Button>
-            <Button variant="quiet" onClick={() => void signOut?.()}>
+            <Button variant="quiet" onClick={() => { signOutViewer(signOut).catch(() => toast.error('Could not sign out. Try again.')) }}>
               <LogOut className="h-4 w-4" aria-hidden="true" />
               Sign out
             </Button>

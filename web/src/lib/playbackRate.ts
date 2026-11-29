@@ -31,10 +31,19 @@ export function rememberPlaybackRate(userId: number | undefined, rate: number) {
   }
 }
 
+/** Removes one viewer's saved speed, or every viewer's when `userId` is null (sign-out on a shared browser). */
 export function clearPlaybackRate(userId: number | null) {
-  if (userId === null) return
   try {
-    localStorage.removeItem(storageKey(userId))
+    if (userId !== null) {
+      localStorage.removeItem(storageKey(userId))
+      return
+    }
+    const keys: string[] = []
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (key?.startsWith('csg:playback-rate:v1:')) keys.push(key)
+    }
+    keys.forEach((key) => localStorage.removeItem(key))
   } catch {
     // Storage availability must not prevent sign-out.
   }

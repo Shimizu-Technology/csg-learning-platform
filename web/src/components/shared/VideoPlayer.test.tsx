@@ -3,7 +3,7 @@
 import { act, createRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { clearPlaybackRate, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import { signOutViewer } from '../../lib/signOutViewer'
 import { VideoPlayer, type VideoPlayerHandle } from './VideoPlayer'
 
@@ -72,15 +72,24 @@ describe('VideoPlayer section seeking', () => {
     }
   })
 
-  it('clears only the signing-out viewer’s playback rate', async () => {
+  it('sign-out clears saved playback rates before and after Clerk runs', async () => {
     rememberPlaybackRate(17, 1.75)
     rememberPlaybackRate(18, 0.9)
     const signOut = vi.fn(async () => {
       expect(readPlaybackRate(17)).toBe(1)
+      // An embedded player can report a final change mid sign-out.
       rememberPlaybackRate(17, 2)
     })
-    await signOutViewer(17, signOut)
+    await signOutViewer(signOut)
     expect(signOut).toHaveBeenCalledOnce()
+    expect(readPlaybackRate(17)).toBe(1)
+    expect(readPlaybackRate(18)).toBe(1)
+  })
+
+  it('clears one viewer’s playback rate without touching another’s', () => {
+    rememberPlaybackRate(17, 1.75)
+    rememberPlaybackRate(18, 0.9)
+    clearPlaybackRate(17)
     expect(readPlaybackRate(17)).toBe(1)
     expect(readPlaybackRate(18)).toBe(0.9)
   })
