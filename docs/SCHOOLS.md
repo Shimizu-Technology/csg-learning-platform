@@ -68,8 +68,11 @@ After the deploy, check:
 
 ### 2. Preview
 
+Every command sets all three flags, so nothing left over in the shell can turn a
+preview into a write or an apply into a preview.
+
 ```bash
-bundle exec rails schools:bootstrap_csg
+APPLY=0 DRY_RUN=1 CONFIRM= bundle exec rails schools:bootstrap_csg
 ```
 
 Expected JSON: `"status": "would_create"`, `"applied": false`, `"school": null`,
@@ -78,7 +81,7 @@ Expected JSON: `"status": "would_create"`, `"applied": false`, `"school": null`,
 ### 3. Apply
 
 ```bash
-APPLY=1 CONFIRM=csg-school-1 bundle exec rails schools:bootstrap_csg
+APPLY=1 DRY_RUN=0 CONFIRM=csg-school-1 bundle exec rails schools:bootstrap_csg
 ```
 
 Expected: `"status": "created"`, `"applied": true`,
@@ -88,7 +91,7 @@ Expected: `"status": "created"`, `"applied": true`,
 ### 4. Verify
 
 ```bash
-bundle exec rails schools:bootstrap_csg
+APPLY=0 DRY_RUN=1 CONFIRM= bundle exec rails schools:bootstrap_csg
 ```
 
 Expected: `"status": "already_present"`, `"applied": false`, the same `school`,
@@ -137,9 +140,12 @@ production it needs:
 - A maintenance window: dropping the `users` foreign key takes `ACCESS EXCLUSIVE`
   on `users` (its foreign-key triggers), which blocks every read and write on
   users while it waits and runs.
-- An immediate API restart afterwards: `User.user_foreign_key_references` is
-  memoized per process, so running processes would keep probing the dropped
-  table when an admin removes a pending invite.
+- A release from before this PR serving traffic afterwards. Restarting this
+  release is not enough: `User` declares `has_many :school_memberships`, so
+  removing a pending invite would query the dropped table and return a 500.
+  Drain traffic, run `down` from a checkout that contains the migration, then
+  resume only with fresh processes on the pre-#385 release. Check that
+  pending-invite removal works on that release and schema in staging first.
 
 A dropped CSG row is recreated with the same bootstrap after re-adding the tables.
 
