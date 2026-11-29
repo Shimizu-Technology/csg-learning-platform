@@ -72,6 +72,22 @@ it('shows the school name in the narrow header for the branded experience and pr
   }
 })
 
+it('keeps a real route title that happens to match the school name', async () => {
+  fixture.features = { student_experience_v2: true }
+  try {
+    await act(async () => applySchoolBrand({
+      source: 'school', school_id: 2, slug: 'meetings', name: 'Meetings', product_name: 'Meetings',
+      short_name: 'Meetings', abbreviation: 'M', support_email: 'support@example.com', logo_url: '/school.png',
+      accent_color: null, action_color: null, time_zone: 'America/Chicago', time_zone_label: 'Central',
+      platform_name: 'Fixture Platform', platform_byline: '',
+    }))
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings']}><Layout /></MemoryRouter>))
+    expect(container.querySelector('header [data-mobile-route-title]')?.textContent).toBe('Meetings')
+  } finally {
+    await act(async () => resetSchoolBrand())
+  }
+})
+
 it('ignores both notification and message counts from an older overlapping refresh', async () => {
   let finishNotifications!: (value: typeof fixture.notifications extends Promise<infer T> ? T : never) => void
   let finishChannels!: (value: typeof fixture.channels extends Promise<infer T> ? T : never) => void

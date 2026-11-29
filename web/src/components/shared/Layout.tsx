@@ -27,7 +27,7 @@ import { IconButton } from '../ui/Button'
 import { useKeyboardAwareViewport } from '../../lib/visualViewport'
 import { shellNavigation } from '../../lib/shellNavigation'
 
-function mobileHeaderTitle(pathname: string, search: string, productName: string): string {
+function mobileHeaderTitle(pathname: string, search: string): string | null {
   const normalized = pathname.replace(/\/+$/, '') || '/'
   if (normalized === '/resources') return 'Resources'
   if (normalized === '/my-work') return 'My work'
@@ -36,7 +36,7 @@ function mobileHeaderTitle(pathname: string, search: string, productName: string
   if (normalized === '/admin/settings') return 'Settings'
   if (normalized === '/admin/content/submission-audit') return 'Submission audit'
   if (/^\/messages\/dm\/\d+$/.test(normalized)) return 'Messages'
-  return originLabel(`${pathname}${search}`) || productName
+  return originLabel(`${pathname}${search}`) || null
 }
 
 interface LayoutProps {
@@ -376,7 +376,8 @@ export function Layout({ children }: LayoutProps) {
   })
   const bottomNav = navItems.filter((item) => (isStaff ? ['/admin', '/admin/grading', '/admin/support', '/messages'] : ['/dashboard', '/materials', '/my-work', '/messages']).includes(item.to.split('?')[0]))
   const showsMobileCohortSwitcher = !isStaff && !isMessagesListRoute && (cohorts?.length ?? 0) > 1
-  const mobileRouteTitle = mobileHeaderTitle(location.pathname, location.search, brand.productName)
+  const routeTitle = mobileHeaderTitle(location.pathname, location.search)
+  const mobileRouteTitle = routeTitle ?? brand.productName
   const pageContentClassName = isMessagesRoute
     ? 'h-full p-0 lg:p-4'
     : 'py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:py-6 sm:pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] lg:p-8'
@@ -480,7 +481,7 @@ export function Layout({ children }: LayoutProps) {
         {!isStaff && !isMessagesListRoute && <CohortSwitcher compact />}
         {/* A fallback route titles itself with the product name, which is the school name on a branded school:
             the logo link already shows it, so the title would repeat it. */}
-        {!showsMobileCohortSwitcher && !(showMobileSchoolName && mobileRouteTitle === brand.schoolName) && (
+        {!showsMobileCohortSwitcher && !(showMobileSchoolName && routeTitle === null) && (
           <span data-mobile-route-title className="min-w-0 truncate text-sm font-bold tracking-tight text-ink sm:hidden">
             {mobileRouteTitle}
           </span>
