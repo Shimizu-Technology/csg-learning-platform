@@ -1331,7 +1331,6 @@ function GradeSuggestionCard({
   )
 }
 
-/** The one way to bring GitHub up to date here: fetch the commit's checks and score the suggestion again. */
 function isGithubRepositoryLink(value: string | null): boolean {
   if (!value) return false
   try {
@@ -1342,6 +1341,7 @@ function isGithubRepositoryLink(value: string | null): boolean {
   }
 }
 
+/** The one way to bring GitHub up to date here: fetch the commit's checks and score the suggestion again. */
 function CheckGithubButton({ checking, disabled = false, onClick }: { checking: boolean; disabled?: boolean; onClick: () => void }) {
   return (
     <Button variant="secondary" size="md" className="w-full sm:w-auto" disabled={checking || disabled} onClick={onClick}>

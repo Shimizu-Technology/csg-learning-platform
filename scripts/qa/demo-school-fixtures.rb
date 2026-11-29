@@ -2,6 +2,9 @@
 # The school logo and accent come from local environment or asset directory settings.
 require_relative "boot"
 
+# Nothing is written until the live connection passes the demo target check.
+DemoSchoolSeed.check_target!
+
 central = ActiveSupport::TimeZone["America/Chicago"]
 today = central.today
 out = {}

@@ -478,7 +478,9 @@ export function Layout({ children }: LayoutProps) {
         {/* The Messages list has its own workspace switcher in its header: one switcher per screen (U-4.11).
             A phone conversation view hides that list, so the top bar keeps its switcher there. */}
         {!isStaff && !isMessagesListRoute && <CohortSwitcher compact />}
-        {!showsMobileCohortSwitcher && (
+        {/* A fallback route titles itself with the product name, which is the school name on a branded school:
+            the logo link already shows it, so the title would repeat it. */}
+        {!showsMobileCohortSwitcher && !(showMobileSchoolName && mobileRouteTitle === brand.schoolName) && (
           <span data-mobile-route-title className="min-w-0 truncate text-sm font-bold tracking-tight text-ink sm:hidden">
             {mobileRouteTitle}
           </span>
