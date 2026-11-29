@@ -17,8 +17,8 @@ the admin branch of `LessonEditAccess`, and `Workspace.visible_for`.
 
 | Manifest scope | Meaning at this baseline | Entries |
 | --- | --- | ---: |
-| `cohort_gated` | A record-level gate restricts the applicable instructors or learners through a cohort, enrollment, curriculum, workspace or record participation, with admin bypass where applicable. | 135 |
-| `legacy_unscoped` | A route can reach shared school records, aggregate across unrestricted cohorts or workspaces, operate on cohort-less community records, or expose data to a shared recipient or stream. | 170 |
+| `cohort_gated` | A record-level gate restricts the applicable instructors or learners through a cohort, enrollment, curriculum, workspace or record participation, with admin bypass where applicable. | 134 |
+| `legacy_unscoped` | A route can reach shared school records, aggregate across unrestricted cohorts or workspaces, operate on cohort-less community records, or expose data to a shared recipient or stream. | 171 |
 | `platform_global` | Account-owned identity, device or preference operation, or platform connection configuration. | 27 |
 | `public` | No login required. Public offering and certificate data still need an explicit school selection contract. | 6 |
 | `webhook` | Provider signature and event identity are the entry gates. Provider/account routing must resolve the school. | 2 |
@@ -105,18 +105,25 @@ the existing API `bin/rails test` commands in [CI](../.github/workflows/ci.yml).
 It checks every booted action and its exact verb/path signatures, including
 Rack endpoints and aliases. It rejects duplicate entries, unknown scopes or
 ownership paths, blank policies, and new `legacy_unscoped` classifications
-without a `reason`.
+without a `reason`. The [frozen legacy baseline](../api/config/school_boundary_legacy_baseline.yml)
+records the original exceptions. The CI `test` job prints any manifest diff
+against the PR base in its job summary.
 
 Prism scans each action, reachable local helpers (including `private def`),
-and applicable named or inline `before_action` and `prepend_before_action`
-callbacks. It tracks constant-rooted `find`, `find_by`, `find_by!` and
-`where(id: ...)` calls with inline request-derived arguments through common
-relation chains. Each action records its existing call sites in
-`reviewed_lookups`, including loaders checked after the fetch, queries scoped
-before the fetch and legacy uses with role-only access or shared side effects.
-Any added, removed or changed call requires updating that action's list,
-including for `legacy_unscoped` entries. Review data flow, authorization
-order, services, inherited callbacks and relation variables separately.
+and applicable named or inline `before_action`, `prepend_before_action`,
+`append_before_action` and `around_action` callbacks, including symbol
+conditions. It reads `ApplicationController` and statically included concerns
+under `app/controllers/concerns`. It tracks `find`, `find_by`, `find_by!` and
+`where` with `id` or `*_id` keys through any call chain rooted at a constant.
+Calls to `params` or `*_params` and locals assigned from them count as
+request-derived. Method parameters count too, including when their callers
+pass records already checked for access.
+
+Each action lists its call sites in `reviewed_lookups`. Each lookup requires a
+`guard` note naming the existing check and any access it leaves open. Shared
+Clerk checks reuse YAML aliases. Update the list when a matching call is added,
+removed or changed in any scope. Review authorization order, dynamic callbacks,
+service calls, and queries through relation variables separately.
 
 ## Route inventory
 
@@ -214,7 +221,7 @@ instructor assignment. That bypass must become school-aware.
 | `content_reports#show` | `GET content_reports/:id` | admin | `require_admin!` | School-wide report queue, reported people, messages and moderation | `legacy_unscoped` |
 | `content_reports#update` | `PATCH/PUT content_reports/:id` | admin | `require_admin!` | School-wide report queue, reported people, messages and moderation | `legacy_unscoped` |
 | `course_checkout_webhooks#create` | `POST course_checkout_webhooks` | Stripe signature | `Stripe::Webhook.construct_event` | Purchase by Stripe session or payment intent, fulfillment changes enrollment | `webhook` |
-| `course_checkouts#create` | `POST course_checkouts` | student | `require_student! + require_community_terms! + CourseCheckout` | Own purchase for a publicly enabled cohort | `cohort_gated` |
+| `course_checkouts#create` | `POST course_checkouts` | student | `require_student! + require_community_terms! + CourseCheckout` | Any purchase-ready cohort in the shared public catalog. Fulfillment alerts every admin. | `legacy_unscoped` |
 | `course_checkouts#index` | `GET course_checkouts` | student | `require_student! + current_user.course_purchases` | Own purchase, cohort and enrollment | `cohort_gated` |
 | `course_checkouts#receipt` | `GET course_checkouts/:id/receipt` | student | `require_student! + current_user.course_purchases` | Own purchase, cohort and enrollment | `cohort_gated` |
 | `course_checkouts#status` | `GET course_checkouts/:id/status` | student | `require_student! + current_user.course_purchases` | Own purchase, cohort and enrollment | `cohort_gated` |

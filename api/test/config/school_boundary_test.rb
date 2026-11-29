@@ -7,154 +7,23 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
   SCOPES = %w[cohort_gated platform_global public webhook legacy_unscoped].freeze
   SCHOOL_PATHS = %w[cohort enrollment curriculum workspace user].freeze
   MANIFEST_PATH = Rails.root.join("config/school_boundary_manifest.yml")
-  RELATION_METHODS = %i[all includes preload eager_load joins left_joins left_outer_joins lock where not order reorder select distinct].freeze
-  CALLBACK_METHODS = %i[before_action prepend_before_action].freeze
+  BASELINE_LEGACY_ACTIONS = YAML.safe_load_file(
+    Rails.root.join("config/school_boundary_legacy_baseline.yml"), freeze: true
+  ).to_set.freeze
+  CALLBACK_METHODS = %i[before_action prepend_before_action append_before_action around_action].freeze
+  PARAMETER_NODES = [
+    Prism::RequiredParameterNode, Prism::OptionalParameterNode, Prism::RestParameterNode,
+    Prism::RequiredKeywordParameterNode, Prism::OptionalKeywordParameterNode,
+    Prism::KeywordRestParameterNode, Prism::BlockParameterNode
+  ].freeze
+  LOCAL_WRITE_NODES = [
+    Prism::LocalVariableWriteNode, Prism::LocalVariableOrWriteNode,
+    Prism::LocalVariableAndWriteNode, Prism::LocalVariableOperatorWriteNode, Prism::MultiWriteNode
+  ].freeze
   RACK_KEYS = {
     "/cable" => "action_cable/connection#connect",
     "/api/v1/webhooks/github" => "github_webhook_endpoint#call"
   }.freeze
-
-
-  # Legacy actions from Wave 0-A before the fix pass. A new legacy
-  # classification must document what makes school ownership ambiguous.
-  BASELINE_LEGACY_ACTIONS = %w[
-    activity_events#index
-    announcements#create
-    announcements#destroy
-    announcements#index
-    announcements#show
-    announcements#update
-    authoring_clones#create
-    channels#index
-    cohort_instructor_assignments#create
-    cohort_instructor_assignments#destroy
-    cohort_instructor_assignments#index
-    cohort_instructor_assignments#lesson_editing
-    cohort_module_submission_windows#update
-    cohorts#accessible
-    cohorts#announcements
-    cohorts#class_resources
-    cohorts#create
-    cohorts#destroy
-    cohorts#index
-    cohorts#module_access
-    cohorts#setup_readiness
-    cohorts#update
-    cohorts#verify_offering_price
-    community_policies#accept
-    community_policies#show
-    content_blocks#generic_video_presign
-    content_blocks#index
-    content_blocks#show
-    content_blocks#video_stream
-    content_reports#create
-    content_reports#index
-    content_reports#show
-    content_reports#update
-    course_packages#create
-    course_packages#preview
-    curricula#create
-    curricula#destroy
-    curricula#index
-    curricula#show
-    curricula#update
-    curriculum_files#complete
-    curriculum_files#create
-    curriculum_files#create_doc
-    curriculum_files#create_link
-    curriculum_files#destroy
-    curriculum_files#update
-    curriculum_resources#complete
-    curriculum_resources#create
-    curriculum_resources#destroy
-    dashboard#show
-    data_deletion_requests#index
-    data_deletion_requests#show
-    data_deletion_requests#update
-    enrollment_restarts#create
-    enrollments#bulk
-    enrollments#create
-    enrollments#destroy
-    enrollments#index
-    enrollments#show
-    enrollments#update
-    exercise_check_policies#show
-    feature_settings#changes
-    feature_settings#show
-    feature_settings#update
-    feedback_snippets#create
-    feedback_snippets#destroy
-    feedback_snippets#index
-    feedback_snippets#update
-    feedback_snippets#use
-    github_app_installations#callback
-    github_app_installations#create
-    github_app_installations#index
-    github_app_installations#prepare
-    grading_queue#index
-    home_base/digests#show
-    learning_objectives#destroy
-    learning_objectives#index
-    learning_objectives#update
-    lesson_block_editors#show
-    lessons#archive
-    lessons#create
-    lessons#create_exercise
-    lessons#destroy
-    lessons#duplicate
-    lessons#index
-    lessons#move
-    lessons#restore
-    lessons#show
-    lessons#update
-    modules#create
-    modules#destroy
-    modules#index
-    modules#reorder
-    modules#show
-    modules#update
-    record_summaries#detail
-    record_summaries#related
-    record_summaries#show
-    record_summaries#usage
-    resources#index
-    rubrics#destroy
-    rubrics#index
-    rubrics#update
-    safety_user_blocks#index
-    school_identities#show
-    search#index
-    sessions#create
-    staff_private_meeting_configs#create
-    staff_private_meetings#index
-    staff_private_meetings#update
-    student_recordings#index
-    submission_audits#index
-    submission_audits#update
-    submission_batches#create
-    submission_batches#show
-    submissions#index
-    support_queue#show
-    team_members#show
-    uploads#abandon
-    uploads#multipart_abort
-    uploads#multipart_complete
-    uploads#multipart_initiate
-    uploads#multipart_part_url
-    user_blocks#create
-    users#create
-    users#destroy
-    users#index
-    users#resend_invite
-    users#show
-    users#unarchive
-    users#update
-    workspace_memberships#create
-    workspace_memberships#destroy
-    workspaces#create
-    workspaces#index
-    workspaces#update
-  ].map { |key| "api/v1/#{key}" }.to_set.freeze
 
   test "every routed endpoint has a valid boundary entry" do
     parsed = YAML.parse_file(MANIFEST_PATH)
@@ -181,8 +50,13 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
   test "request-derived model lookups match the reviewed inventory" do
     lookups = controller_lookups
     manifest.each do |key, entry|
+      reviewed = entry.fetch("reviewed_lookups")
+      reviewed.each do |lookup|
+        assert_kind_of Hash, lookup, "Invalid reviewed lookup for #{key}"
+        assert_present_string lookup["guard"], "Missing guard note for #{key}: #{lookup['lookup']}"
+      end
       assert_inventory_matches "reviewed lookups for #{key}",
-        lookups.fetch(key, []), entry.fetch("reviewed_lookups")
+        lookups.fetch(key, []), reviewed.pluck("lookup")
     end
   end
 
@@ -204,7 +78,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
   end
 
   def manifest
-    @manifest ||= YAML.safe_load_file(MANIFEST_PATH)
+    @manifest ||= YAML.safe_load_file(MANIFEST_PATH, aliases: true, freeze: true)
   end
 
   def routes
@@ -212,7 +86,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
   end
 
   def route_signatures
-    routes.group_by do |route|
+    @route_signatures ||= routes.group_by do |route|
       controller, action = route.defaults.values_at(:controller, :action)
       next "#{controller}##{action}" if controller && action
 
@@ -233,14 +107,13 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       path = Rails.root.join("app/controllers/#{controller}_controller.rb")
       next unless path.file?
 
-      syntax = Prism.parse_file(path.to_s)
-      assert syntax.success?, "Could not parse #{path.relative_path_from(Rails.root)}"
-      klass = syntax.value.breadth_first_search { |node| node.is_a?(Prism::ClassNode) }
-      statements = klass.body&.body || []
-      definitions = statements.grep(Prism::DefNode)
+      statements = scan_statements(path)
       calls = statements.grep(Prism::CallNode)
-      calls.select { |call| %i[private protected public].include?(call.name) }.each do |call|
-        definitions.concat(arguments(call).grep(Prism::DefNode))
+      definitions = statements.flat_map do |statement|
+        next [ statement ] if statement.is_a?(Prism::DefNode)
+        next [] unless statement.is_a?(Prism::CallNode) && %i[private protected public].include?(statement.name)
+
+        arguments(statement).grep(Prism::DefNode)
       end
       methods = definitions.reject(&:receiver).index_by(&:name)
       callbacks = calls.select { |call| CALLBACK_METHODS.include?(call.name) }
@@ -248,11 +121,39 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       pairs.each do |_, action|
         roots = [ methods[action.to_sym], *callback_roots(callbacks, methods, action) ].compact
         inventory["#{controller}##{action}"] = reachable_nodes(methods, roots).flat_map do |node|
-          call_nodes(node).select { |call| request_model_lookup?(call) }.map do |call|
-            "#{node.name}: #{call.slice}"
+          locals = request_locals(node)
+          call_nodes(node).filter_map do |call|
+            "#{node.name}: #{call.slice}" if request_model_lookup?(call, locals)
           end
         end.sort
       end
+    end
+  end
+
+  def scan_statements(path, kind = Prism::ClassNode)
+    @scan_statements ||= {}
+    @scan_statements[path] ||= begin
+      syntax = Prism.parse_file(path.to_s)
+      assert syntax.success?, "Could not parse #{path.relative_path_from(Rails.root)}"
+      container = syntax.value.breadth_first_search { |node| node.is_a?(kind) }
+      statements = container.body&.body || []
+      calls = statements.grep(Prism::CallNode)
+      inherited = if container.is_a?(Prism::ClassNode) && container.superclass&.slice == "ApplicationController"
+        scan_statements(Rails.root.join("app/controllers/application_controller.rb"))
+      else
+        []
+      end
+      concerns = calls.select { |call| local_call?(call) && call.name == :include }.flat_map do |call|
+        arguments(call).filter_map do |argument|
+          next unless constant?(argument)
+
+          concern = Rails.root.join("app/controllers/concerns/#{argument.slice.underscore}.rb")
+          scan_statements(concern, Prism::ModuleNode) if concern.file?
+        end.flatten
+      end
+      included = calls.select { |call| call.name == :included && call.block.is_a?(Prism::BlockNode) }
+        .flat_map { |call| call.block.body&.body || [] }
+      inherited + concerns + statements + included
     end
   end
 
@@ -273,8 +174,14 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       next [] if filters.key?("only") && !filters["only"].include?(action)
       next [] if filters.fetch("except", []).include?(action)
 
-      methods.values_at(*args.grep(Prism::SymbolNode).map { |symbol| symbol.unescaped.to_sym }).compact +
-        [ callback ]
+      conditions = options.flat_map do |option|
+        next [] unless option.is_a?(Prism::AssocNode) && option.key.is_a?(Prism::SymbolNode)
+        next [] unless %w[if unless].include?(option.key.unescaped)
+
+        symbol_nodes(option.value)
+      end
+      names = (args.grep(Prism::SymbolNode) + conditions).map { |symbol| symbol.unescaped.to_sym }
+      methods.values_at(*names).compact + [ callback ]
     end
   end
 
@@ -295,15 +202,24 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     visited
   end
 
-  def call_nodes(node)
+  def descendants(node)
     nodes = node.compact_child_nodes
-    calls = []
+    result = []
     until nodes.empty?
       child = nodes.pop
-      calls << child if child.is_a?(Prism::CallNode)
+      result << child
       nodes.concat(child.compact_child_nodes)
     end
-    calls
+    result
+  end
+
+  def call_nodes(node)
+    descendants(node).grep(Prism::CallNode)
+  end
+
+  def symbol_nodes(node)
+    elements = node.is_a?(Prism::ArrayNode) ? node.elements : [ node ]
+    elements.grep(Prism::SymbolNode)
   end
 
   def arguments(call)
@@ -314,7 +230,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     call.receiver.nil? || call.receiver.is_a?(Prism::SelfNode)
   end
 
-  def request_model_lookup?(call)
+  def request_model_lookup?(call, locals)
     values = case call.name
     when :find, :find_by, :find_by!
       arguments(call)
@@ -323,30 +239,55 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
         next unless element.is_a?(Prism::AssocNode)
         next unless element.key.is_a?(Prism::SymbolNode) || element.key.is_a?(Prism::StringNode)
 
-        element.value if element.key.unescaped == "id"
+        element.value if element.key.unescaped.match?(/\A(?:id|.+_id)\z/)
       end
     else
       return false
     end
 
     receiver = call.receiver
-    while receiver.is_a?(Prism::CallNode) && RELATION_METHODS.include?(receiver.name)
-      receiver = receiver.receiver
-    end
-    return false unless receiver.is_a?(Prism::ConstantReadNode) || receiver.is_a?(Prism::ConstantPathNode)
-
-    values.any? { |value| request_derived?(value) }
+    receiver = receiver.receiver while receiver.is_a?(Prism::CallNode)
+    constant?(receiver) && values.any? { |value| request_derived?(value, locals) }
   end
 
-  def request_derived?(value)
-    ([ value ] + call_nodes(value)).grep(Prism::CallNode).any? do |call|
-      source = call.receiver
-      next false unless source.is_a?(Prism::CallNode) && local_call?(source)
+  def constant?(node)
+    node.is_a?(Prism::ConstantReadNode) || node.is_a?(Prism::ConstantPathNode)
+  end
 
-      if source.name == :params
-        %i[[] require dig fetch].include?(call.name)
-      else
-        call.name == :[] && source.name.to_s.end_with?("_params")
+  def request_locals(node)
+    locals = Set.new
+    if node.is_a?(Prism::DefNode) && node.parameters
+      descendants(node.parameters).each do |parameter|
+        next unless PARAMETER_NODES.include?(parameter.class)
+
+        locals.add(parameter.name)
+      end
+    end
+
+    writes = descendants(node).select { |child| LOCAL_WRITE_NODES.include?(child.class) }
+    loop do
+      size = locals.size
+      writes.each do |write|
+        next unless request_derived?(write.value, locals)
+
+        if write.is_a?(Prism::MultiWriteNode)
+          targets = write.compact_child_nodes.reject { |child| child.equal?(write.value) }
+          locals.merge(targets.flat_map { |target| [ target, *descendants(target) ] }.grep(Prism::LocalVariableTargetNode).map(&:name))
+        else
+          locals.add(write.name)
+        end
+      end
+      return locals if locals.size == size
+    end
+  end
+
+  def request_derived?(value, locals)
+    ([ value ] + descendants(value)).any? do |node|
+      case node
+      when Prism::CallNode
+        local_call?(node) && (node.name == :params || node.name.to_s.end_with?("_params"))
+      when Prism::LocalVariableReadNode
+        locals.include?(node.name)
       end
     end
   end
