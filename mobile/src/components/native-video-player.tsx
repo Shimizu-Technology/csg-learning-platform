@@ -53,9 +53,9 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const currentTimeRef = useRef(initialPosition);
   const durationRef = useRef(0);
   const playingRef = useRef(false);
-  const playIntentRef = useRef(false);
   const rateRef = useRef(1);
   const chosenRateRef = useRef(1);
+  const rateDeferred = useRef(false);
   const rateSelectionVersionRef = useRef(0);
   const lastTimeRef = useRef(initialPosition);
   const lastTickAtRef = useRef(0);
@@ -101,36 +101,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     instance.showNowPlayingNotification = true;
   });
 
-  const applyRate = useCallback((rate: number) => {
-    chosenRateRef.current = rate;
-    rateRef.current = rate;
-    setRate(rate);
-    if (Math.abs(player.playbackRate - rate) < 0.001) return;
-    player.playbackRate = rate;
-    // Expo's iOS setter can start a paused AVPlayer when assigning its rate.
-    if (!playIntentRef.current) player.pause();
-  }, [player]);
-
-  useEffect(() => {
-    if (userId === undefined) {
-      applyRate(1);
-      return;
-    }
-    let current = true;
-    const selectionVersionAtLoad = rateSelectionVersionRef.current;
-    void readPlaybackRate(userId).then((savedRate) => {
-      if (current && rateSelectionVersionRef.current === selectionVersionAtLoad) {
-        applyRate(nearestHostedPlaybackRate(savedRate));
-      }
-    });
-    return () => { current = false; };
-  }, [applyRate, userId]);
-
-  const saveSelectedRate = (rate: number) => {
-    rateSelectionVersionRef.current += 1;
-    rememberPlaybackRate(userId, rate);
-  };
-
   const drainSaves = useCallback(async () => {
     if (savingRef.current) return;
     savingRef.current = true;
@@ -164,10 +134,104 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     void drainSaves();
   }, [drainSaves]);
 
+  const observePlayback = useCallback((nextTime: number, ended = false, wasPlaying = playingRef.current) => {
+    const now = Date.now();
+    const wait = pendingSectionSeek.current?.sample(nextTime, now);
+    if (wait === 'landed' || wait === 'expired') pendingSectionSeek.current = null;
+    if (wait === 'expired') {
+      stopAtSecondsRef.current = null;
+      player.timeUpdateEventInterval = 1;
+      onStopAtReachedRef.current?.();
+    }
+    const elapsed = Math.max(0, (now - lastTickAtRef.current) / 1000);
+    const canCredit = !wait && (wasPlaying || ended);
+    // Keep the credit baseline when two events share a timestamp. Paused
+    // updates at the same position must leave that span for the next play tick.
+    const deferSample = !wait && nextTime > lastTimeRef.current &&
+      (canCredit ? elapsed === 0 : nextTime === currentTimeRef.current);
+    if (!deferSample) {
+      const observed = creditedPlaybackSeconds({
+        previousTime: lastTimeRef.current,
+        currentTime: nextTime,
+        elapsedWallSeconds: elapsed,
+        playbackRate: rateRef.current,
+        playing: canCredit,
+      });
+      const watched = observedSectionSeconds(observed, elapsed, rateRef.current);
+      totalWatchedRef.current += onPlaybackSampleRef.current ? watched : observed;
+      onPlaybackSampleRef.current?.(lastTimeRef.current, nextTime, watched);
+      lastTimeRef.current = nextTime;
+      lastTickAtRef.current = now;
+    }
+    currentTimeRef.current = nextTime;
+    setCurrentTime(nextTime);
+    onPlaybackStateChangeRef.current?.({ currentTime: nextTime, playing: !ended && playingRef.current });
+    if (deferSample) return;
+    const stopAt = stopAtSecondsRef.current;
+    if (!wait && stopAt !== null && nextTime >= stopAt) {
+      stopAtSecondsRef.current = null;
+      player.timeUpdateEventInterval = 1;
+      onPlaybackStateChangeRef.current?.({ currentTime: nextTime, playing: false });
+      onStopAtReachedRef.current?.();
+      if (!ended && playingRef.current) {
+        skipPauseSave.current = true;
+        player.pause();
+      }
+      enqueueProgress(ended);
+      return true;
+    }
+    if (!ended && !wait && playingRef.current && now - lastSavedAtRef.current >= PROGRESS_SAVE_INTERVAL_MS) {
+      lastSavedAtRef.current = now;
+      enqueueProgress(false);
+    }
+  }, [enqueueProgress, player]);
+
+  const updateObservedRate = useCallback((nextRate: number) => {
+    if (nextRate === rateRef.current) return;
+    // Attribute the time before the rate change to the rate it was played at.
+    const stopped = playingRef.current && !pendingRestoreRef.current && observePlayback(player.currentTime, false, true);
+    rateRef.current = nextRate;
+    return stopped;
+  }, [observePlayback, player]);
+
+  const applyRate = useCallback((rate: number) => {
+    chosenRateRef.current = rate;
+    setRate(rate);
+    const isPlaying = player.playing;
+    // Expo reports both buffering and a native pause during buffering as not
+    // playing. Defer the AVPlayer rate write until playback actually resumes.
+    rateDeferred.current = !isPlaying && player.status === 'loading';
+    if (rateDeferred.current) return;
+    const stopped = updateObservedRate(rate);
+    if (Math.abs(player.playbackRate - rate) < 0.001) return;
+    player.playbackRate = rate;
+    // Expo's iOS setter can start a paused AVPlayer when assigning its rate.
+    if (!isPlaying || stopped) player.pause();
+  }, [player, updateObservedRate]);
+
+  useEffect(() => {
+    if (userId === undefined) {
+      applyRate(1);
+      return;
+    }
+    let current = true;
+    const selectionVersionAtLoad = rateSelectionVersionRef.current;
+    void readPlaybackRate(userId).then((savedRate) => {
+      if (current && rateSelectionVersionRef.current === selectionVersionAtLoad) {
+        applyRate(nearestHostedPlaybackRate(savedRate));
+      }
+    });
+    return () => { current = false; };
+  }, [applyRate, userId]);
+
+  const saveSelectedRate = (rate: number) => {
+    rateSelectionVersionRef.current += 1;
+    rememberPlaybackRate(userId, rate);
+  };
+
   const loadSource = useCallback(async (options?: { position?: number; shouldPlay?: boolean }) => {
     const position = options?.position ?? (durationRef.current > 0 ? currentTimeRef.current : initialPositionRef.current);
     const shouldPlay = options?.shouldPlay ?? playingRef.current;
-    playIntentRef.current = false;
     pendingRestoreRef.current = { position, shouldPlay };
     setLoading(true);
     setError(null);
@@ -209,7 +273,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     pendingSeekRef.current = null;
     onPlaybackStateChangeRef.current?.({ currentTime: position, playing: Boolean(restore?.shouldPlay) });
     if (restore?.shouldPlay) {
-      playIntentRef.current = true;
       player.play();
     }
   });
@@ -222,78 +285,40 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       return;
     }
     if (!isPlaybackRate(playbackRate)) return;
-    rateRef.current = playbackRate;
+    updateObservedRate(playbackRate);
     const displayedRate = Number(playbackRate.toFixed(2));
     if (!isPlaybackRate(displayedRate) || displayedRate === chosenRateRef.current) return;
+    rateDeferred.current = false;
     chosenRateRef.current = displayedRate;
     setRate(displayedRate);
     saveSelectedRate(displayedRate);
   });
 
-  const observePlayback = (nextTime: number, ended = false) => {
-    const now = Date.now();
-    const wait = pendingSectionSeek.current?.sample(nextTime, now);
-    if (wait === 'landed' || wait === 'expired') pendingSectionSeek.current = null;
-    if (wait === 'expired') {
-      stopAtSecondsRef.current = null;
-      player.timeUpdateEventInterval = 1;
-      onStopAtReachedRef.current?.();
-    }
-    const elapsed = Math.max(0, (now - lastTickAtRef.current) / 1000);
-    const observed = creditedPlaybackSeconds({
-      previousTime: lastTimeRef.current,
-      currentTime: nextTime,
-      elapsedWallSeconds: elapsed,
-      playbackRate: rateRef.current,
-      playing: !wait && (playingRef.current || ended),
-    });
-    const watched = observedSectionSeconds(observed, elapsed, rateRef.current);
-    totalWatchedRef.current += onPlaybackSampleRef.current ? watched : observed;
-    onPlaybackSampleRef.current?.(lastTimeRef.current, nextTime, watched);
-    lastTimeRef.current = nextTime;
-    currentTimeRef.current = nextTime;
-    lastTickAtRef.current = now;
-    setCurrentTime(nextTime);
-    onPlaybackStateChangeRef.current?.({ currentTime: nextTime, playing: !ended && playingRef.current });
-    const stopAt = stopAtSecondsRef.current;
-    if (!wait && stopAt !== null && nextTime >= stopAt) {
-      stopAtSecondsRef.current = null;
-      player.timeUpdateEventInterval = 1;
-      onPlaybackStateChangeRef.current?.({ currentTime: nextTime, playing: false });
-      onStopAtReachedRef.current?.();
-      if (!ended && playingRef.current) {
-        skipPauseSave.current = true;
-        playIntentRef.current = false;
-        player.pause();
-      }
-      enqueueProgress(ended);
-      return true;
-    }
-    if (!ended && !wait && playingRef.current && now - lastSavedAtRef.current >= PROGRESS_SAVE_INTERVAL_MS) {
-      lastSavedAtRef.current = now;
-      enqueueProgress(false);
-    }
-  };
-
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
+    const wasPlaying = playingRef.current;
     setPlaying(isPlaying);
     playingRef.current = isPlaying;
-    // Expo reports playing as false while waiting for the buffer.
-    if (isPlaying || player.status !== 'loading') playIntentRef.current = isPlaying;
     onPlaybackStateChangeRef.current?.({ currentTime: player.currentTime ?? currentTimeRef.current, playing: isPlaying });
     if (isPlaying) {
       lastPlayingAtRef.current = Date.now();
       skipPauseSave.current = false;
-      lastTimeRef.current = player.currentTime;
+      const position = player.currentTime;
+      // A seek while paused invalidates any uncredited tail at the old position.
+      if (position !== currentTimeRef.current) lastTimeRef.current = position;
       if (onPlaybackSampleRef.current && !anchored.current && durationRef.current > 0) {
         anchored.current = true;
         lastSavedAtRef.current = Date.now();
         enqueueProgress(false);
       }
       lastTickAtRef.current = Date.now();
+      if (rateDeferred.current) applyRate(chosenRateRef.current);
     }
     if (!isPlaying && skipPauseSave.current) skipPauseSave.current = false;
-    else if (!isPlaying) enqueueProgress(false);
+    else if (!isPlaying) {
+      // Credit the movement since the last tick before a resume rebases it.
+      const saved = wasPlaying && observePlayback(player.currentTime, false, true);
+      if (!saved) enqueueProgress(false);
+    }
   });
 
   useEventListener(player, 'timeUpdate', ({ currentTime: nextTime }) => observePlayback(nextTime));
@@ -326,7 +351,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
         return;
       }
       if (!pipActiveRef.current && playingRef.current) {
-        playIntentRef.current = false;
         player.pause();
       }
       enqueueProgress(false);
@@ -371,7 +395,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       lastTickAtRef.current = Date.now();
       setCurrentTime(target);
       if (shouldPlay) {
-        playIntentRef.current = true;
         player.play();
       }
     },

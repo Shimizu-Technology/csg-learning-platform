@@ -49,6 +49,12 @@ export default function TodayScreen() {
     enabled: Boolean(user),
   });
   const dashboard = query.data?.dashboard;
+  const hasUpcomingMeeting = Boolean(dashboard && isStudentDashboard(dashboard) && dashboard.has_upcoming_private_meeting);
+  const meetingsQuery = useQuery({
+    queryKey: learningKeys.privateMeetings(user?.id || 0),
+    queryFn: ({ signal }) => api.privateMeetings(signal),
+    enabled: Boolean(user && !user.is_staff && !auth.demo && hasUpcomingMeeting),
+  });
   const weeklyQuery = useQuery({
     queryKey: learningKeys.weeklyPlan(user?.id || 0, selectedCohortId),
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ weekly_plan: demoWeeklyPlan }) : api.weeklyPlan(signal, selectedCohortId),
@@ -56,7 +62,10 @@ export default function TodayScreen() {
   });
   const weeklyPlan = weeklyQuery.data?.weekly_plan;
 
-  const refresh = () => void Promise.all([refreshCohorts(), query.refetch(), user?.is_staff ? Promise.resolve() : weeklyQuery.refetch()]);
+  const refresh = () => void Promise.all([
+    refreshCohorts(), query.refetch(), user?.is_staff ? Promise.resolve() : weeklyQuery.refetch(),
+    hasUpcomingMeeting && !auth.demo ? meetingsQuery.refetch() : Promise.resolve(),
+  ]);
 
   if (query.isPending && !dashboard) return <SafeAreaView style={styles.safe}><LoadingState variant="skeleton" label="Loading today" /></SafeAreaView>;
   if (query.error && !dashboard) return <SafeAreaView style={styles.safe}><ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /></SafeAreaView>;
@@ -212,11 +221,17 @@ export default function TodayScreen() {
         {library && <View style={styles.section}><SectionHeading title="Recently added" /><View style={styles.stack}>{dashboard.modules?.flatMap((mod) => mod.lessons).filter((lesson) => lesson.available).sort((a, b) => Date.parse(b.added_at || '') - Date.parse(a.added_at || '')).slice(0, 5).map((lesson) => <LearningCard key={lesson.id} onPress={() => router.push(`/lesson/${lesson.id}`)}><Text style={styles.cardTitle}>{lesson.title}</Text></LearningCard>)}</View></View>}
         {(() => {
           const canBookMeetings = !paused && !library && dashboard.capabilities?.features?.private_meetings !== false && Boolean(dashboard.private_meetings_enabled);
-          if (!canBookMeetings && !dashboard.has_upcoming_private_meeting) return null;
-          const title = canBookMeetings ? 'Book your weekly meeting' : 'Your scheduled meeting';
-          const copy = canBookMeetings ? 'Choose or change your weekly one-to-one meeting.' : 'View, join, or cancel your upcoming one-to-one meeting.';
-          const hint = canBookMeetings ? 'Choose or change your weekly meeting in the app' : 'View, join, or cancel your scheduled meeting in the app';
-          return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} onPress={() => router.push((dashboard.cohort?.id ? `/meetings?cohort_id=${dashboard.cohort.id}` : '/meetings') as Href)} style={({ pressed }) => [styles.meetings, pressed && styles.pressed]} testID="book-private-hour"><View style={styles.meetingsIcon}><CalendarCheck color={c.text.onAction} size={20} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{title}</Text><Text style={styles.cardMeta}>{copy}</Text></View><ArrowRight color={c.text.body} size={18} /></Pressable>;
+          if (!canBookMeetings && !hasUpcomingMeeting) return null;
+          const now = Date.now();
+          const meetingCohort = hasUpcomingMeeting ? meetingsQuery.data?.cohorts.find((cohort) => cohort.id === dashboard.cohort?.id) : undefined;
+          const booking = meetingCohort?.bookings.filter((item) => item.status === 'confirmed' && Date.parse(item.ends_at) > now)
+            .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0];
+          const scheduledTime = booking ? formatCourseDateTime(booking.starts_at, { weekday: true, fallback: '', timeZone: meetingCohort?.timezone }) : '';
+          const title = hasUpcomingMeeting ? 'Your scheduled meeting' : 'Book your weekly meeting';
+          const copy = hasUpcomingMeeting ? scheduledTime || 'View, join, or cancel your upcoming one-to-one meeting.' : 'Choose a time for your weekly one-to-one meeting.';
+          const hint = hasUpcomingMeeting ? 'View your scheduled meeting in the app' : 'Choose your weekly meeting in the app';
+          const path = dashboard.cohort?.id ? `/meetings?cohort_id=${dashboard.cohort.id}` : '/meetings';
+          return <Pressable accessibilityRole="button" accessibilityLabel={scheduledTime ? `${title}, ${scheduledTime}` : title} accessibilityHint={hint} onPress={() => router.push(path as Href)} style={({ pressed }) => [styles.meetings, pressed && styles.pressed]} testID="book-private-hour"><View style={styles.meetingsIcon}><CalendarCheck color={c.text.onAction} size={20} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{title}</Text><Text style={styles.cardMeta}>{copy}</Text></View><ArrowRight color={c.text.body} size={18} /></Pressable>;
         })()}
 
         {!dashboard.student_today && !paused && !library && !courseNotOpen && dashboard.continue_lesson && <ClosedWorkRecovery dashboard={dashboard} />}

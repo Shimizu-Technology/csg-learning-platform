@@ -12,6 +12,7 @@ import { PrivateMeetingsPreview } from '@/components/private-meetings-preview';
 import { StaffPrivateMeetings } from '@/components/staff-private-meetings';
 import { openAuthenticatedWebPage } from '@/lib/external-links';
 import { focusScrollTarget } from '@/lib/focus-scroll-target';
+import { learningKeys } from '@/lib/learning';
 import { useCohort } from '@/providers/cohort-provider';
 import { ApiError } from '@/lib/api';
 import { availableSlotsForWeek, beforeChangeCutoff, canReschedule, currentBookingForWeek, isWeekBookingClosed, meetingMessageContactId, type PrivateMeetingCohort, type PrivateMeetingsResponse } from '@/lib/private-meetings';
@@ -32,7 +33,7 @@ export default function MeetingsScreen() {
   const client = useQueryClient();
   const network = useNetworkState();
   const connected = network.isConnected === true && network.isInternetReachable !== false;
-  const key = ['learning', user?.id || 0, 'private-meetings'];
+  const key = learningKeys.privateMeetings(user?.id || 0);
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => api.privateMeetings(signal), enabled: Boolean(user && !user.is_staff && !demo && connected), retry: false });
   const [now, setNow] = useState(() => Date.now());
   const [action, setAction] = useState<MeetingAction | null>(null);
@@ -85,7 +86,10 @@ export default function MeetingsScreen() {
       client.setQueryData<PrivateMeetingsResponse>(key, (old) => old && ({ cohorts: old.cohorts.map((c) => c.id !== action.cohort.id ? c : { ...c, bookings: [...c.bookings.filter((b) => b.id !== response.booking.id), response.booking] }) }));
       const success = action.kind === 'cancel' ? 'Your meeting was cancelled.' : action.kind === 'reschedule' ? 'Your meeting was moved.' : 'Your meeting is booked.';
       setAction(null);
-      await query.refetch();
+      await Promise.all([
+        query.refetch(),
+        client.invalidateQueries({ queryKey: learningKeys.dashboards(user?.id || 0) }),
+      ]);
       setNotice(success);
       if (action.kind !== 'cancel') haptic('success');
     } catch (error) {
