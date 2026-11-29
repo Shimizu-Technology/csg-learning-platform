@@ -20,7 +20,11 @@ class User < ApplicationRecord
 
   enum :role, { student: 0, instructor: 1, admin: 2 }
 
-  scope :not_archived, -> { where(archived_at: nil) }
+  # Shared legacy roster callers also exclude accounts outside CSG.
+  scope :not_archived, -> {
+    people = where(archived_at: nil)
+    SchoolContext.enabled? ? people : LegacyCsgMembership.roster(people)
+  }
   scope :archived, -> { where.not(archived_at: nil) }
 
   has_many :enrollments, dependent: :destroy
@@ -56,9 +60,9 @@ class User < ApplicationRecord
   has_many :direct_conversations, through: :direct_conversation_members
   has_many :workspace_memberships, dependent: :destroy
   has_many :workspaces, through: :workspace_memberships
-  # Per-school roles (wave 1). Not yet read for authorization; `role` above
-  # stays the live CSG role. A membership blocks hard deletion of the person.
+  # A school membership blocks hard deletion of the platform account.
   has_many :school_memberships, dependent: :restrict_with_error
+  has_one :csg_membership, -> { where(school_id: School::CSG_ID) }, class_name: "SchoolMembership"
   has_many :message_attachments, foreign_key: :uploaded_by_id, dependent: :restrict_with_exception
   has_many :message_reactions, dependent: :destroy
   has_many :message_preferences, dependent: :destroy
@@ -291,6 +295,22 @@ class User < ApplicationRecord
   def staff?
     admin? || instructor?
   end
+
+  # Set on a verified legacy principal. Keep the stored role and its dirty
+  # tracking intact when the principal saves profile or activity changes.
+  attr_accessor :legacy_csg_role_ceiling
+
+  def role
+    ceiling = legacy_csg_role_ceiling
+    stored_role = super
+    return stored_role unless ceiling && self.class.roles.fetch(ceiling) < self.class.roles.fetch(stored_role)
+
+    ceiling
+  end
+
+  def admin? = role == "admin"
+  def instructor? = role == "instructor"
+  def student? = role == "student"
 
   def accessible_cohorts(context: SchoolContext.current)
     return context ? context.accessible_cohorts(self) : Cohort.none if SchoolContext.enabled?

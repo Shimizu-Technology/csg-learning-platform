@@ -53,6 +53,7 @@ it('shows role, the cohorts they teach with read-only editing access, and their 
   await mount({ pathname: '/admin/team/7', state: { returnTo: '/admin/cohorts/4?tab=team', returnLabel: 'Teaching team' } })
   expect(container.querySelector('h1')?.textContent).toBe('Ina Teacher')
   expect(container.textContent).toContain('Team member · Instructor')
+  expect(container.textContent).toContain('Last signed in')
   expect(container.querySelector('a[href="/admin/cohorts/4?tab=team"]')?.textContent).toContain('Back to Teaching team')
   expect(container.querySelector('a[data-record-link="cohort"][href="/admin/cohorts/4"]')?.textContent).toBe('Cohort Teal')
   expect(container.textContent).toContain('Can edit lessons')
@@ -73,6 +74,17 @@ it('shows role, the cohorts they teach with read-only editing access, and their 
   const related = container.querySelector('[data-related-panel]')!
   expect(related.querySelector('[data-related-row="grading"]')?.textContent).toContain('Grading load3')
   expect(related.querySelector('[data-related-row="follow_ups"]')?.textContent).toContain('1')
+})
+
+it.each([
+  { visibility: { sign_in_visible: false }, label: 'Sign-in information unavailable' },
+  { visibility: {}, label: 'Hasn’t signed in yet' },
+])('renders $label when the sign-in timestamp is absent', async ({ visibility, label }) => {
+  mocks.getTeamMember.mockResolvedValueOnce({ data: { team_member: { ...member, ...visibility, last_sign_in_at: null } } })
+  await mount()
+  expect(container.querySelector('h1')?.textContent).toBe('Ina Teacher')
+  expect(container.textContent).toContain(label)
+  expect(container.textContent).not.toContain('Last signed in')
 })
 
 it('messages them through the cohort the API picked, under the existing messaging rules', async () => {

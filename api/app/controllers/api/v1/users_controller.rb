@@ -95,6 +95,10 @@ module Api
 
         user = User.where("LOWER(email) = ?", email).first || User.new(email: email)
         is_new = user.new_record?
+        if !is_new && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
+          return render json: { error: "Account is unavailable", code: "account_not_authorized" }, status: :conflict
+        end
+
         requested_role = params[:role].to_s.strip.downcase.presence || "student"
         if !is_new && user.role != requested_role
           message = if requested_role == "student" && user.staff?
@@ -244,14 +248,17 @@ module Api
           @membership = scope.find_by!(user_id: params[:id])
           @user = @membership.user
         else
-          @user = User.find(params[:id])
+          @user = LegacyCsgMembership.csg_people(User.all).find(params[:id])
         end
       end
 
       def directory = SchoolDirectory.new(current_school_context)
 
       def directory_users(include_archived)
-        return include_archived ? User.all : User.not_archived unless current_school_context
+        unless current_school_context
+          people = include_archived ? LegacyCsgMembership.csg_people(User.all) : User.not_archived
+          return people.includes(:csg_membership)
+        end
 
         states = if include_archived
           SchoolMembership::STATES
@@ -264,13 +271,13 @@ module Api
       end
 
       def directory_role(user)
-        return user.role unless current_school_context
+        return LegacyCsgMembership.role_for(user) unless current_school_context
 
         user == @user ? @membership.role : user.school_role
       end
 
       def filter_directory_role(users, role)
-        return users.where(role: role) unless current_school_context
+        return LegacyCsgMembership.with_role(users, role) unless current_school_context
 
         users.where(school_memberships: { role: role })
       end
@@ -293,6 +300,10 @@ module Api
       def create_school_member(email)
         role = params[:role].to_s.strip.downcase.presence || "student"
         membership = directory.invite(email: email, role: role)
+        if membership.nil? || membership.pending?
+          return render json: { message: "School invitation request received" }, status: :accepted
+        end
+
         render json: { user: user_json(membership.user, membership: membership) }, status: :created
       rescue SchoolDirectory::RoleConflict => error
         render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict
@@ -374,7 +385,7 @@ module Api
           first_name: user.first_name,
           last_name: user.last_name,
           full_name: user.full_name,
-          role: user.role,
+          role: current_school_context ? user.role : LegacyCsgMembership.role_for(user),
           github_username: user.github_username,
           avatar_url: user.avatar_url,
           handle: user.handle,

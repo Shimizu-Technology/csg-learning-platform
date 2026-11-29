@@ -2,8 +2,8 @@
 # most one membership per school, and may hold different roles in different
 # schools. Check constraints hold role and state to the values below.
 #
-# SchoolContext authorizes active memberships in activated schools. Before
-# activation, legacy CSG requests still use users.role.
+# SchoolContext authorizes active memberships in activated schools. The legacy
+# CSG path uses an existing membership to limit the account's role and access.
 class SchoolMembership < ApplicationRecord
   ROLES = %w[student instructor admin].freeze
   STATES = %w[pending active paused revoked].freeze

@@ -141,7 +141,11 @@ function TeamMemberRecord({ memberId }: { memberId: number }) {
       context={<>
         <span className="inline-flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]"><Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{member.email}</span>
         <span aria-hidden="true">·</span>
-        <span className="tabular-nums">{member.last_sign_in_at ? `Last signed in ${formatShortDateTime(member.last_sign_in_at)}` : 'Hasn’t signed in yet'}</span>
+        <span className="tabular-nums">
+          {member.sign_in_visible === false
+            ? 'Sign-in information unavailable'
+            : member.last_sign_in_at ? `Last signed in ${formatShortDateTime(member.last_sign_in_at)}` : 'Hasn’t signed in yet'}
+        </span>
       </>}
       actions={member.message_cohort_id ? <Button variant="secondary" size="sm" onClick={() => void openMessage()} disabled={messaging}><MessageSquareText className="h-4 w-4" aria-hidden="true" />{messaging ? 'Opening…' : `Message ${firstName}`}</Button> : null}
     />

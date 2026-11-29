@@ -17,11 +17,17 @@ class SchoolDirectory
 
   def invite(email:, role:)
     email = email.to_s.strip.downcase
+    role = role.to_s
     with_admin do
+      raise InvalidChange, "Role is not included in the list" unless SchoolMembership::ROLES.include?(role)
+
       user = User.where("LOWER(email) = ?", email).first ||
         User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
       user.lock!
-      raise InvalidChange, "This account is archived. A platform owner must restore it first." if user.archived?
+      if user.archived?
+        Rails.logger.info("[SchoolDirectory] invitation suppressed for archived account user_id=#{user.id} school_id=#{@context.school_id} actor_id=#{@context.user_id}")
+        next
+      end
 
       membership = @context.memberships.find_or_initialize_by(user: user)
       if membership.new_record?

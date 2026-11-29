@@ -91,6 +91,17 @@ describe('Team invite status', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 
+  it('shows the neutral response when the school accepts an invite request', async () => {
+    state.getUsers.mockResolvedValue(ok([]))
+    state.createUser.mockResolvedValue({ data: { message: 'School invitation request received' }, error: null, status: 202 })
+    await act(async () => root.render(<TestRouter initialEntries={['/admin/team']}><TeamManagement /></TestRouter>)); await flush()
+    await act(async () => button('Add team memberAdd').click())
+    await change('input[id$="add-email"]', 'staff@example.com')
+    await act(async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+    expect(state.createUser).toHaveBeenCalledWith(expect.objectContaining({ email: 'staff@example.com', role: 'instructor' }))
+    expect(state.success).toHaveBeenCalledWith('School invitation request received')
+  })
+
   it('requires confirmation before changing an existing role and cancellation writes nothing', async () => {
     state.getUsers.mockImplementation(({ role }: { role?: string }) => Promise.resolve(ok(role === 'admin' ? [] : [member({ invite_pending: false })])))
     state.updateUser.mockResolvedValue({ data: { user: member({ role: 'admin' }) }, error: null })

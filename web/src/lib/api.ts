@@ -1208,7 +1208,7 @@ export const api = {
     return fetchApi<UsersListResponse>(`/api/v1/users${query}`);
   },
   createUser: (data: { email: string; role?: string; github_username?: string; skip_invite?: boolean }) =>
-    fetchApi<UserUpdateResponse>('/api/v1/users', {
+    fetchApi<UserUpdateResponse | (components['schemas']['SchoolInviteAcceptedResponse'] & { user?: never; warnings?: never })>('/api/v1/users', {
       method: 'POST',
       body: JSON.stringify(data),
     }),

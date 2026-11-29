@@ -216,7 +216,10 @@ module ClerkAuthenticatable
       return nil
     end
 
-    user
+    return user if LegacyCsgMembership.authorize(user)
+
+    @authentication_denial_reason = "account_not_authorized"
+    nil
   end
 
   # Runs on every authenticated request. Save only real profile changes (an
@@ -225,7 +228,7 @@ module ClerkAuthenticatable
   def update_authenticated_user(user, decoded)
     user.first_name = decoded["first_name"] if decoded["first_name"].present?
     user.last_name = decoded["last_name"] if decoded["last_name"].present?
-    user.role = :admin if owner_admin_email?(user.email) && !user.admin?
+    user.role = :admin if legacy_owner_promotion?(user, user.email) && !user.admin?
     user.save if user.changed?
     @last_seen_recorded = user.record_seen!
   end
@@ -237,7 +240,7 @@ module ClerkAuthenticatable
       last_sign_in_at: Time.current,
       last_seen_at: Time.current
     }
-    updates[:role] = :admin if owner_admin_email?(profile[:email])
+    updates[:role] = :admin if legacy_owner_promotion?(user, profile[:email])
     user.update!(updates)
   end
 
@@ -315,6 +318,10 @@ module ClerkAuthenticatable
 
   def owner_admin_email?(email)
     !SchoolContext.enabled? && PlatformOwner.email?(email)
+  end
+
+  def legacy_owner_promotion?(user, email)
+    owner_admin_email?(email) && [ nil, "admin" ].include?(user.legacy_csg_role_ceiling)
   end
 
   def allow_open_signup?
