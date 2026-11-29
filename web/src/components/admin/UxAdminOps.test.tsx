@@ -404,7 +404,6 @@ describe('UX Wave D admin ops components', () => {
           short_name: 'Pacific Dev',
           support_email: 'help@pacific.example',
           email_sender: 'Pacific Dev <help@pacific.example>',
-          sender_name_override: 'Pacific Dev',
           time_zone: 'Pacific/Guam',
           time_zone_label: 'Guam (ChST, UTC+10)',
           site_url: 'https://pacific.example/',

@@ -5,8 +5,9 @@ module Api
       include AuthenticatedRateLimits
       before_action :require_admin!
 
-      # The brand this admin's session resolves to (SchoolBranding), so a
-      # school's staff preview their own school and CSG staff see deployment values.
+      # Admins may preview the brand resolved from their own session. This
+      # endpoint takes no school selector and shows only brand fields and the
+      # recipient-visible From line. The platform owner API handles school edits.
       def show
         brand = SchoolBranding.for(current_user)
         render json: {
@@ -17,7 +18,6 @@ module Api
             short_name: brand.short_name,
             support_email: brand.support_email,
             email_sender: brand.email_sender,
-            sender_name_override: brand.sender_name,
             sender_display_name: brand.sender_display_name,
             time_zone: brand.time_zone,
             time_zone_label: brand.time_zone_label,

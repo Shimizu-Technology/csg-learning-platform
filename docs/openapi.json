@@ -5820,6 +5820,7 @@
     },
     "/api/v1/school_identity": {
       "get": {
+        "description": "Previews the school resolved for the requesting admin, including the From line recipients see.",
         "responses": {
           "200": {
             "description": "SchoolIdentityResponse",
@@ -34047,12 +34048,6 @@
               "null"
             ]
           },
-          "sender_name_override": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "time_zone": {
             "type": "string"
           },
@@ -34116,7 +34111,6 @@
           "short_name",
           "support_email",
           "email_sender",
-          "sender_name_override",
           "time_zone",
           "time_zone_label",
           "site_url",

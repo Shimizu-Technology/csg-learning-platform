@@ -4092,7 +4092,7 @@ api/v1/safety_user_blocks#index:
 api/v1/school_identities#show:
   scope: legacy_unscoped
   school_path: user
-  policy: "require_admin!"
+  policy: "require_admin! previews the caller's resolved school only, with no school selector and only brand fields and the recipient-visible From line."
   routes:
     - "GET /api/v1/school_identity(.:format)"
   reviewed_lookups: *clerk_authentication_lookups

@@ -43,15 +43,35 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "Code School of Guam"
   end
 
-  test "identity preview shows the admin's resolved school" do
-    as_user(@demo_admin) { get "/api/v1/school_identity", headers: auth_headers }
+  test "regular admins can preview only their resolved school regardless of selector params" do
+    other = School.create!(name: "Other School", slug: "other-school", time_zone: "UTC")
+    other.school_memberships.create!(user: @demo_admin, role: "admin", state: "paused")
+    School.csg.school_memberships.create!(user: @csg_admin, role: "admin", state: "active")
+    original_sender = ENV["RESEND_FROM_EMAIL"]
+    ENV["RESEND_FROM_EMAIL"] = "CSG <#{SchoolBranding::SCHOOL_FROM_MAILBOX}>"
+
+    as_user(@demo_admin) do
+      get "/api/v1/school_identity", params: { school_id: other.id, slug: other.slug }, headers: auth_headers
+    end
     assert_response :success
     identity = response.parsed_body.fetch("school_identity")
-    assert_equal [ "Synthetic demo", "America/Chicago", "Synthetic demo via Hafa Class", "school" ],
-                 identity.values_at("name", "time_zone", "sender_display_name", "source")
+    assert_equal [ @demo.id, "Synthetic demo", "America/Chicago", "Synthetic demo via Hafa Class", "school" ],
+                 identity.values_at("school_id", "name", "time_zone", "sender_display_name", "source")
+    assert_equal %("Synthetic demo via Hafa Class" <#{SchoolBranding::SCHOOL_FROM_MAILBOX}>), identity.fetch("email_sender")
+    assert_equal %w[abbreviation accent_color app_url email_sender frontend_origin logo_url name platform_name product_name
+                    school_id sender_display_name short_name site_url slug source support_email time_zone time_zone_label].sort, identity.keys.sort
 
-    as_user(@csg_admin) { get "/api/v1/school_identity", headers: auth_headers }
-    assert_equal [ "Code School of Guam", "deployment" ], response.parsed_body.fetch("school_identity").values_at("name", "source")
+    as_user(@csg_admin) do
+      get "/api/v1/school_identity", params: { school_id: @demo.id, slug: @demo.slug }, headers: auth_headers
+    end
+    assert_response :success
+    assert_equal [ School::CSG_ID, "Code School of Guam", "deployment", SchoolBrand.email_sender ],
+                 response.parsed_body.fetch("school_identity").values_at("school_id", "name", "source", "email_sender")
+
+    as_user(@demo_student) { get "/api/v1/school_identity", headers: auth_headers }
+    assert_response :forbidden
+  ensure
+    ENV["RESEND_FROM_EMAIL"] = original_sender
   end
 
   test "a platform owner edits a school's brand with validation; CSG is read-only" do

@@ -6881,6 +6881,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Previews the school resolved for the requesting admin, including the From line recipients see. */
         get: {
             parameters: {
                 query?: never;
@@ -14424,7 +14425,6 @@ export interface components {
             short_name: string;
             support_email: string;
             email_sender: string | null;
-            sender_name_override: string | null;
             time_zone: string;
             time_zone_label: string;
             site_url: string;
