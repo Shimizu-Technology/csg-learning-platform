@@ -47,7 +47,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it('shows the school name in the narrow header for the branded experience and preserves the legacy header', async () => {
   fixture.features = { student_experience_v2: true }
   await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
-  const label = () => container.querySelector('header a[aria-label="Go to Today"] span:last-child')
+  const label = () => container.querySelector('header a[aria-label$="Go to Today" i] span:last-child')
   const routeTitle = () => container.querySelector('header [data-mobile-route-title]')
   expect(label()?.className).toBe('hidden truncate font-bold tracking-tight text-ink sm:inline')
   expect(routeTitle()).not.toBeNull()
@@ -63,6 +63,7 @@ it('shows the school name in the narrow header for the branded experience and pr
     // The fallback route title would be the school name again, so the header shows it once.
     expect(routeTitle()).toBeNull()
     expect(container.querySelector('header')?.textContent?.match(/Fixture School/g)).toHaveLength(1)
+    expect(container.querySelector('header a[aria-label="Fixture School, go to Today"]')).not.toBeNull()
 
     fixture.features = { student_experience_v2: false }
     await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))

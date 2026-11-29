@@ -470,7 +470,7 @@ export function Layout({ children }: LayoutProps) {
       {/* Mobile header */}
       <header aria-hidden={sidebarOpen || undefined} inert={sidebarOpen} className="hide-with-keyboard sticky top-0 z-40 flex h-14 items-center gap-2 overflow-x-clip border-b border-line bg-surface-raised pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] lg:hidden">
         {/* The bottom bar's More is the one way into the drawer on phones and tablets. */}
-        <Link to={homePath} className={`pressable flex min-h-11 min-w-11 ${showMobileSchoolName ? 'max-w-[55%] sm:max-w-none' : 'shrink-0'} items-center justify-center gap-2 rounded-xl px-1 sm:justify-start`} aria-label="Go to Today">
+        <Link to={homePath} className={`pressable flex min-h-11 min-w-11 ${showMobileSchoolName ? 'max-w-[55%] sm:max-w-none' : 'shrink-0'} items-center justify-center gap-2 rounded-xl px-1 sm:justify-start`} aria-label={showMobileSchoolName ? `${brand.schoolName}, go to Today` : 'Go to Today'}>
           <SchoolMark size={32} />
           {showMobileSchoolName
             ? <span className="min-w-0 truncate text-sm font-bold tracking-tight text-ink sm:text-base">{brand.schoolName}</span>
