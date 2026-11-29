@@ -1,4 +1,7 @@
 class Enrollment < ApplicationRecord
+  include TeachingSpineOwnership
+  teaching_spine_parent :cohort
+
   has_many :learner_extensions, dependent: :destroy
   has_many :learner_nudges, dependent: :destroy
   has_many :github_repository_bindings, dependent: :destroy
@@ -33,6 +36,37 @@ class Enrollment < ApplicationRecord
   # library/cutoff check. Writes continue to require active access separately.
   def module_reachable_for_read?(assignment, on: LearningCalendar.today)
     paused? ? assignment.present? : assignment&.accessible?(cohort, on: on)
+  end
+
+  def self.for_school(context:)
+    return none unless context
+
+    context.scope(self).where(cohort_id: context.cohorts.select(:id))
+  end
+
+  # Active and pending learners may appear on a roster. Revoked and paused
+  # memberships remain in storage for historical foreign keys.
+  def self.roster_for_school(context:)
+    return none unless context
+
+    learners = context.memberships.student.where(state: %w[active pending])
+    for_school(context: context).where(user_id: User.not_archived.where(id: learners.select(:user_id)).select(:id))
+  end
+
+  def teaching_assignment_scope(model, context:)
+    return model.where(enrollment_id: id) unless context
+
+    context.scope(model).where(enrollment_id: id, curriculum_id: curriculum_id)
+  end
+
+  def checked_teaching_assignments(assignments, context:)
+    return assignments unless context
+
+    assignments.select { |assignment| context.owns?(assignment) && assignment.curriculum_id == curriculum_id }
+  end
+
+  def teaching_assignment_keys
+    school_id ? { school_id: school_id, curriculum_id: curriculum_id } : {}
   end
 
   def self.capture_missing_paused_libraries!(scope = all)
@@ -342,7 +376,7 @@ class Enrollment < ApplicationRecord
   def ensure_alumni_curriculum_modules!
     return unless active? && cohort.alumni?
 
-    cohort.curriculum.modules.find_each do |curriculum_module|
+    cohort.teaching_modules(context: SchoolContext.current).find_each do |curriculum_module|
       assignment = module_assignments.find_or_initialize_by(curriculum_module: curriculum_module)
       assignment.unlocked = true
       assignment.unlock_date_override = nil
@@ -353,7 +387,7 @@ class Enrollment < ApplicationRecord
   def assign_cohort_content_defaults!
     cohort.with_lock do
       cohort.initialize_content_defaults!
-      cohort.curriculum.modules.each do |mod|
+      cohort.teaching_modules(context: SchoolContext.current).each do |mod|
         defaults = cohort.content_defaults[mod.id.to_s]
         next unless defaults && defaults["assigned"]
 
@@ -475,6 +509,6 @@ class Enrollment < ApplicationRecord
   end
 
   def copy_auto_copy_files
-    CohortFileCopy.auto_copy_for_enrollment(self)
+    CohortFileCopy.auto_copy_for_enrollment(self) unless school_id && SchoolContext.enabled?
   end
 end

@@ -91,15 +91,14 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
     record&.has_attribute?(:school_id) && record[:school_id] == school_id
   end
 
-  def cohorts = scope(Cohort)
+  def cohorts = scope(Cohort).where(curriculum_id: scope(Curriculum).select(:id))
 
   def enrollments_for(user)
-    school_cohorts = cohorts.where(curriculum_id: scope(Curriculum).select(:id))
-    user.enrollments.where(cohort_id: school_cohorts.select(:id))
+    Enrollment.for_school(context: self).where(user_id: user.id)
   end
 
   def assignments_for(user)
-    user.cohort_instructor_assignments.where(cohort_id: cohorts.select(:id))
+    scope(CohortInstructorAssignment).where(user_id: user.id, cohort_id: cohorts.select(:id))
   end
 
   def accessible_cohorts(user)
@@ -112,8 +111,6 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
 
   def can_access_cohort?(user, cohort)
     return false unless for_user?(user) && owns?(cohort)
-    return true if admin?
-
     accessible_cohorts(user).exists?(cohort.id)
   end
 end

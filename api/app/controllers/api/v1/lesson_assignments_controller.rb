@@ -1,6 +1,9 @@
 module Api
   module V1
     class LessonAssignmentsController < ApplicationController
+      include CohortSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -9,7 +12,7 @@ module Api
       before_action :authorize_enrollment_cohort!
 
       def index
-        assignments = @enrollment.lesson_assignments.includes(:lesson)
+        assignments = @enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context).includes(:lesson)
         render json: {
           lesson_assignments: assignments.map { |assignment| lesson_assignment_json(assignment) }
         }
@@ -51,11 +54,12 @@ module Api
       private
 
       def set_enrollment
-        @enrollment = Enrollment.find(params[:enrollment_id])
+        @enrollment = enrollment_scope.find(params[:enrollment_id])
       end
 
       def set_lesson_assignment
-        @lesson_assignment = LessonAssignment.find(params[:id])
+        assignments = current_school_context ? current_school_context.scope(LessonAssignment).where(enrollment_id: enrollment_scope.select(:id)) : LessonAssignment.all
+        @lesson_assignment = assignments.find(params[:id])
       end
 
       def authorize_enrollment_cohort!
@@ -72,7 +76,12 @@ module Api
         permitted = lesson_assignment_params
         return permitted unless permitted.key?(:lesson_id)
 
-        permitted.merge(lesson_id: MovedContent.id_for(current_user, "Lesson", permitted[:lesson_id], cohort_id: enrollment.cohort_id))
+        id = if current_school_context
+          scoped_assignment_target(enrollment, Lesson, permitted[:lesson_id], :teaching_lessons)
+        else
+          MovedContent.id_for(current_user, "Lesson", permitted[:lesson_id], cohort_id: enrollment.cohort_id)
+        end
+        permitted.merge(lesson_id: id)
       end
 
       def lesson_assignment_json(assignment)

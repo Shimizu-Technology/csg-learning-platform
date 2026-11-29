@@ -3,6 +3,9 @@ module Api
     class CohortModuleSubmissionWindowsController < ApplicationController
       class InvalidSubmissionWindow < StandardError; end
 
+      include CohortSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
@@ -66,11 +69,11 @@ module Api
       private
 
       def set_cohort
-        @cohort = Cohort.includes(:cohort_module_schedules, :cohort_module_submission_windows).find(params[:cohort_id])
+        @cohort = cohort_scope.includes(:cohort_module_schedules, :cohort_module_submission_windows).find(params[:cohort_id])
       end
 
       def set_module
-        @curriculum_module = @cohort.curriculum.modules.includes(:lessons).find(params[:module_id])
+        @curriculum_module = @cohort.teaching_modules(context: current_school_context).includes(:lessons).find(params[:module_id])
       end
 
       def window_param_to_hash(raw_window)

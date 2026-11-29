@@ -457,7 +457,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   test "unreviewed authenticated action fails closed during activation" do
-    get "/api/v1/cohorts/accessible", headers: auth(@admin, "csg")
+    get "/api/v1/dashboard", headers: auth(@admin, "csg")
     assert_response :forbidden
     assert_equal "school_action_unavailable", body["code"]
   end

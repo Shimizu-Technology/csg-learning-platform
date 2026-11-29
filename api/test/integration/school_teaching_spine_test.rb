@@ -1,0 +1,311 @@
+require "test_helper"
+
+class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
+  setup do
+    @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @other = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    @admin = member(@csg, :admin)
+    @other.school_memberships.create!(user: @admin, role: :student, state: :active)
+    @teacher = member(@csg, :instructor)
+    @student = member(@csg, :student, platform_role: :admin)
+    @other_student = member(@other, :student)
+    @other_teacher = member(@other, :instructor)
+    @cohort, @mod, @lesson = course(@csg, "CSG")
+    @foreign, @foreign_mod, @foreign_lesson = course(@other, "Foreign")
+    @same_school, @different_mod, @different_lesson = course(@csg, "Another curriculum")
+    @enrollment = enroll(@cohort, @student, @mod)
+    @foreign_enrollment = enroll(@foreign, @other_student, @foreign_mod)
+    @cohort.cohort_instructor_assignments.create!(user: @teacher)
+    @foreign.cohort_instructor_assignments.create!(user: @other_teacher)
+    @verify = ClerkAuth.method(:verify)
+    ClerkAuth.define_singleton_method(:verify) do |token|
+      user = User.find_by!(clerk_id: token)
+      { "sub" => token, "email" => user.email, "iss" => "https://test.clerk.invalid" }
+    end
+  end
+
+  teardown do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
+    ClerkAuth.define_singleton_method(:verify, @verify) if @verify
+  end
+
+  test "cohort lists, home, staff detail and preview are owned and retain within-school roles" do
+    @cohort.enrollments.create!(user: member(@csg, :student, state: :revoked))
+    get "/api/v1/cohorts", headers: auth(@teacher)
+    assert_response :ok
+    assert_equal [ @cohort.id ], response.parsed_body.fetch("cohorts").pluck("id")
+
+    get "/api/v1/cohorts/accessible", headers: auth(@student)
+    assert_response :ok
+    assert_equal [ @cohort.id ], response.parsed_body.fetch("cohorts").pluck("id")
+    assert_equal "active", response.parsed_body.dig("cohorts", 0, "enrollment_status")
+
+    get "#{path(@cohort)}/home", headers: auth(@student)
+    assert_response :ok
+    assert_equal false, response.parsed_body.dig("home", "permissions", "can_manage_roster")
+    refute_nil @enrollment.reload.joined_at
+
+    get "#{path(@cohort)}/home", headers: auth(@admin)
+    assert_response :ok
+    assert_equal true, response.parsed_body.dig("home", "permissions", "can_manage_roster")
+    assert_equal [ @student.id ], response.parsed_body.dig("home", "students").pluck("user_id")
+
+    get path(@cohort), headers: auth(@teacher)
+    assert_response :ok
+    assert_equal [ @student.id ], response.parsed_body.dig("cohort", "students").pluck("user_id")
+    get "#{path(@cohort)}/student_view", headers: auth(@teacher)
+    assert_response :ok
+    assert_equal [ @mod.id ], response.parsed_body.dig("student_view", "modules").pluck("id")
+    assert_equal 1, response.parsed_body.dig("student_view", "cohort", "active_count")
+    get path(@same_school), headers: auth(@teacher)
+    assert_response :forbidden
+    get path(@foreign), headers: auth(@admin, "actualize")
+    assert_response :forbidden
+  end
+
+  test "all id-bearing cohort actions refuse foreign and unowned roots before providers or writes" do
+    unowned = Cohort.create!(name: "Unowned", curriculum: Curriculum.create!(name: "Unowned"), start_date: Date.current)
+    [ @foreign, unowned ].each do |cohort|
+      [
+        [ :get, "" ], [ :get, "/home" ], [ :get, "/student_view" ],
+        [ :get, "/github_access" ], [ :get, "/github_sync_health" ], [ :post, "/setup_readiness" ],
+        [ :post, "/verify_offering_price" ], [ :patch, "" ], [ :delete, "" ],
+        [ :patch, "/module_access" ], [ :patch, "/announcements" ], [ :patch, "/class_resources" ]
+      ].each do |method, suffix|
+        public_send(method, "#{path(cohort)}#{suffix}", headers: auth(@admin), as: :json)
+        assert_response :not_found, "#{method} #{suffix}"
+      end
+    end
+
+    [ [ :get, "github_access" ], [ :get, "github_sync_health" ], [ :post, "verify_offering_price" ] ].each do |method, action|
+      public_send(method, "#{path(@cohort)}/#{action}", headers: auth(@admin))
+      assert_response :forbidden
+      assert_equal "school_integration_unavailable", response.parsed_body["code"]
+    end
+  end
+
+  test "new cohorts and readiness refuse foreign body IDs and another school has no CSG alumni default" do
+    input = { name: "New alumni", cohort_type: :alumni, start_date: Date.current, curriculum_id: @cohort.curriculum_id }
+    post "/api/v1/cohorts", params: input.merge(curriculum_id: @foreign.curriculum_id), headers: auth(@admin), as: :json
+    assert_response :not_found
+    post "/api/v1/cohorts", params: input.merge(support_instructor_id: @other_teacher.id), headers: auth(@admin), as: :json
+    assert_response :not_found
+
+    %i[patch post].each do |method|
+      suffix = method == :post ? "/setup_readiness" : ""
+      [ { curriculum_id: @foreign.curriculum_id }, { support_instructor_id: @other_teacher.id } ].each do |params|
+        public_send(method, "#{path(@cohort)}#{suffix}", params: params, headers: auth(@admin), as: :json)
+        assert_response :not_found
+      end
+    end
+
+    post "#{path(@cohort)}/setup_readiness", params: { support_instructor_id: @teacher.id }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert_equal true, response.parsed_body.dig("readiness", "support_instructor_set")
+
+    post "/api/v1/cohorts", params: input, headers: auth(@admin), as: :json
+    assert_response :created
+    assert_equal Cohort::CSG_ALUMNI_GITHUB_ORGANIZATION, response.parsed_body.dig("cohort", "github_organization_name")
+    assert_equal @csg.id, Cohort.find(response.parsed_body.dig("cohort", "id")).school_id
+
+    other_admin = member(@other, :admin)
+    post "/api/v1/cohorts", params: input.merge(curriculum_id: @foreign.curriculum_id), headers: auth(other_admin, "actualize"), as: :json
+    assert_response :created
+    assert_nil response.parsed_body.dig("cohort", "github_organization_name")
+  end
+
+  test "single and bulk enroll only same-school learners and reject mixed identifiers atomically" do
+    a = member(@csg, :student)
+    b = member(@csg, :student)
+    pending = member(@csg, :student, state: :pending)
+    [ @other_student, pending ].each do |user|
+      post "#{path(@cohort)}/enrollments", params: { user_id: user.id }, headers: auth(@admin), as: :json
+      assert_response :not_found
+    end
+
+    post "#{path(@cohort)}/enrollments", params: { user_id: a.id }, headers: auth(@admin), as: :json
+    assert_response :created
+    enrollment = @cohort.enrollments.find_by!(user: a)
+    assert_equal [ @csg.id, @cohort.curriculum_id ], enrollment.teaching_assignment_keys.values
+    assert_equal [ @csg.id ], enrollment.module_assignments.distinct.pluck(:school_id)
+
+    url = "#{path(@cohort)}/enrollments/bulk"
+    same = { email: b.email, user_id: b.id }
+    [ { email: @other_student.email }, { email: a.email, user_id: @other_student.id } ].each do |foreign|
+      assert_no_difference [ "Enrollment.count", "ModuleAssignment.count", "Notification.count", "User.count" ] do
+        post url, params: { rows: [ same, foreign ] }, headers: auth(@admin), as: :json
+        assert_response :not_found
+      end
+    end
+    assert_difference "Enrollment.count", 1 do
+      post url, params: { rows: [ same, { email: a.email } ] }, headers: auth(@admin), as: :json
+      assert_response :ok
+      assert_equal %w[enrolled already_enrolled], response.parsed_body.fetch("results").pluck("status")
+    end
+    assert_equal [ @csg.id ], @cohort.enrollments.find_by!(user: b).module_assignments.distinct.pluck(:school_id)
+
+    get "#{path(@cohort)}/enrollments", headers: auth(@admin)
+    assert_response :ok
+    assert_equal [ @student.id, a.id, b.id ].sort, response.parsed_body.fetch("enrollments").pluck("user_id").sort
+    [ :get, :patch, :delete ].each do |method|
+      public_send(method, "/api/v1/enrollments/#{@foreign_enrollment.id}", headers: auth(@admin), as: :json)
+      assert_response :not_found
+    end
+    [ :get, :post ].each do |method|
+      public_send(method, "#{path(@foreign)}/enrollments", headers: auth(@admin), as: :json)
+      assert_response :not_found
+    end
+    post "#{path(@foreign)}/enrollments/bulk", headers: auth(@admin), as: :json
+    assert_response :not_found
+  end
+
+  test "staff grants use active local roles for both the recipient and acting admin" do
+    url = "#{path(@cohort)}/instructor_assignments"
+    inactive = member(@csg, :instructor, state: :paused, platform_role: :instructor)
+    [ inactive, @other_teacher, @student ].each do |user|
+      post url, params: { user_id: user.id }, headers: auth(@admin), as: :json
+      assert_response :not_found
+    end
+
+    teacher = member(@csg, :instructor)
+    post url, params: { user_id: teacher.id }, headers: auth(@admin), as: :json
+    assert_response :created
+    patch "#{url}/#{teacher.id}/lesson_editing", params: { can_edit_lessons: true }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert_equal @admin.id, response.parsed_body.dig("instructor", "edit_granted_by", "id")
+    patch "#{url}/#{@other_teacher.id}/lesson_editing", params: { can_edit_lessons: true }, headers: auth(@admin), as: :json
+    assert_response :not_found
+    delete "#{url}/#{@other_teacher.id}", headers: auth(@admin)
+    assert_response :not_found
+    delete "#{url}/#{teacher.id}", headers: auth(@admin)
+    assert_response :no_content
+
+    @csg.school_memberships.find_by!(user: @teacher).update!(state: :revoked)
+    get url, headers: auth(@admin)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("instructors")
+    patch "#{url}/#{@teacher.id}/lesson_editing", params: { can_edit_lessons: true }, headers: auth(@admin), as: :json
+    assert_response :not_found
+    get path(@cohort), headers: auth(@teacher)
+    assert_response :forbidden
+    foreign_url = "#{path(@foreign)}/instructor_assignments"
+    get foreign_url, headers: auth(@admin)
+    assert_response :not_found
+    post foreign_url, params: { user_id: @teacher.id }, headers: auth(@admin), as: :json
+    assert_response :not_found
+    patch "#{foreign_url}/#{@other_teacher.id}/lesson_editing", params: { can_edit_lessons: true }, headers: auth(@admin), as: :json
+    assert_response :not_found
+    delete "#{foreign_url}/#{@other_teacher.id}", headers: auth(@admin)
+    assert_response :not_found
+  end
+
+  test "module and lesson assignments reject foreign paths and foreign or wrong-curriculum bodies" do
+    @foreign_enrollment.lesson_assignments.create!(lesson: @foreign_lesson, unlocked: true)
+    [
+      [ :module, @mod, @foreign_mod, @different_mod ],
+      [ :lesson, @lesson, @foreign_lesson, @different_lesson ]
+    ].each do |kind, target, foreign, different|
+      collection = "#{kind}_assignments"
+      parent = "/api/v1/enrollments/#{@enrollment.id}/#{collection}"
+      foreign_parent = "/api/v1/enrollments/#{@foreign_enrollment.id}/#{collection}"
+      foreign_assignment = @foreign_enrollment.public_send(collection).first
+      key = :"#{kind}_id"
+
+      get foreign_parent, headers: auth(@teacher)
+      assert_response :not_found
+      post foreign_parent, params: { key => foreign.id }, headers: auth(@teacher), as: :json
+      assert_response :not_found
+      [ :get, :patch, :delete ].each do |method|
+        public_send(method, "/api/v1/#{collection}/#{foreign_assignment.id}", headers: auth(@teacher), as: :json)
+        assert_response :not_found
+      end
+
+      post parent, params: { key => target.id, unlocked: true }, headers: auth(@teacher), as: :json
+      assert_response :created
+      assignment = @enrollment.public_send(collection).find_by!(key => target.id)
+      record_url = "/api/v1/#{collection}/#{assignment.id}"
+      [ foreign, different ].each do |record|
+        post parent, params: { key => record.id }, headers: auth(@teacher), as: :json
+        assert_response :not_found
+        patch record_url, params: { key => record.id }, headers: auth(@teacher), as: :json
+        assert_response :not_found
+        assert_equal target.id, assignment.reload.public_send(key)
+      end
+      patch record_url, params: { unlocked: false }, headers: auth(@teacher), as: :json
+      assert_response :ok
+      get record_url, headers: auth(@teacher)
+      assert_response :ok
+      get parent, headers: auth(@teacher)
+      assert_response :ok
+      assert_equal [ assignment.id ], response.parsed_body.fetch(collection).pluck("id")
+      delete record_url, headers: auth(@teacher)
+      assert_response :no_content
+    end
+  end
+
+  test "course outlines and windows join the exact cohort and curriculum" do
+    get "/api/v1/course_outline", headers: auth(@student)
+    assert_response :ok
+    assert_equal @cohort.id, response.parsed_body.dig("outline", "cohort", "id")
+    assert_equal [ @mod.id ], response.parsed_body.dig("outline", "modules").pluck("id")
+
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: auth(@teacher)
+    assert_response :ok
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @other_student.id }, headers: auth(@teacher)
+    assert_response :not_found
+    get "/api/v1/course_outline", params: { cohort_id: @foreign.id, student_id: @other_student.id }, headers: auth(@admin)
+    assert_response :not_found
+
+    windows = { windows: [ { week_number: 1, submissions_close_at: "2026-12-04T15:00:00Z" } ] }
+    [ [ @foreign, @foreign_mod ], [ @cohort, @foreign_mod ], [ @cohort, @different_mod ], [ @foreign, @mod ] ].each do |cohort, mod|
+      patch "#{path(cohort)}/modules/#{mod.id}/submission_windows", params: windows, headers: auth(@admin), as: :json
+      assert_response :not_found
+    end
+    patch "#{path(@cohort)}/modules/#{@mod.id}/submission_windows", params: windows, headers: auth(@admin), as: :json
+    assert_response :ok
+    window = @cohort.cohort_module_submission_windows.sole
+    assert_equal [ @csg.id, @cohort.curriculum_id, @admin.id ], window.values_at(:school_id, :curriculum_id, :created_by_id)
+
+    [ @foreign_mod, @different_mod ].each do |mod|
+      patch "#{path(@cohort)}/module_access", params: { module_id: mod.id, assigned: true }, headers: auth(@admin), as: :json
+      assert_response :not_found
+    end
+    patch "#{path(@cohort)}/module_access", params: { module_id: @mod.id, assigned: true }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert_equal @csg.id, @cohort.cohort_module_schedules.sole.school_id
+  end
+
+  private
+
+  def member(school, role, state: :active, platform_role: :student)
+    key = SecureRandom.hex(6)
+    User.create!(email: "#{key}@example.test", clerk_id: "user_#{key}", role: platform_role).tap do |user|
+      school.school_memberships.create!(user: user, role: role, state: state)
+    end
+  end
+
+  def course(school, name)
+    curriculum = Curriculum.create!(name: name, school_id: school.id)
+    mod = curriculum.modules.create!(name: "Module #{name}", school_id: school.id)
+    lesson = mod.lessons.create!(title: "Lesson #{name}", school_id: school.id, curriculum_id: curriculum.id)
+    lesson.content_blocks.create!(block_type: :text, title: "Step", school_id: school.id, curriculum_id: curriculum.id)
+    cohort = Cohort.create!(name: name, curriculum: curriculum, school_id: school.id, start_date: Date.current - 7)
+    [ cohort, mod, lesson ]
+  end
+
+  def enroll(cohort, user, mod)
+    cohort.enrollments.create!(user: user).tap do |enrollment|
+      enrollment.module_assignments.create!(curriculum_module: mod, unlocked: true)
+    end
+  end
+
+  def auth(user, slug = "csg")
+    { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => slug }
+  end
+
+  def path(cohort)
+    "/api/v1/cohorts/#{cohort.id}"
+  end
+end

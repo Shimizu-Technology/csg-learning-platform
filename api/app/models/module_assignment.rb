@@ -1,4 +1,7 @@
 class ModuleAssignment < ApplicationRecord
+  include TeachingSpineOwnership
+  teaching_spine_parent :enrollment
+
   before_update :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries

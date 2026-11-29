@@ -9,7 +9,7 @@ class Cohort < ApplicationRecord
   end
 
   has_many :feature_switch_changes, dependent: :nullify
-  ALUMNI_GITHUB_ORGANIZATION = "Code-School-of-Guam-Alumni".freeze
+  CSG_ALUMNI_GITHUB_ORGANIZATION = "Code-School-of-Guam-Alumni".freeze
   # A staff save that named one of this cohort's modules (or lessons) refused
   # because "Make a copy for this cohort" moved the cohort to its own copy
   # while the save waited (ApplicationController#lock_cohort_for_module_write!).
@@ -33,6 +33,8 @@ class Cohort < ApplicationRecord
     @explicit_status = true
     super
   end
+
+  attr_readonly :school_id
 
   belongs_to :curriculum
   belongs_to :support_instructor, class_name: "User", optional: true
@@ -100,6 +102,7 @@ class Cohort < ApplicationRecord
   # it), and the copy remaps content_defaults itself. Not a permitted param.
   attr_accessor :moving_to_copy_of
 
+  validate :curriculum_belongs_to_school
   validate :curriculum_change_allowed
   before_save :reset_content_defaults_for_curriculum
   validate :guided_access_dates_are_valid
@@ -165,10 +168,10 @@ class Cohort < ApplicationRecord
     errors.add(:public_slug, "cannot change") if persisted? && public_slug_in_database.present? && will_save_change_to_public_slug?
   end
 
-  def setup_readiness
+  def setup_readiness(context: nil)
     offering_readiness.merge(
       catalog_copy: public_title.present? && public_description.present? && public_image_url.present?,
-      school_checkout_enabled: CourseCheckout.enabled?
+      school_checkout_enabled: !context && CourseCheckout.enabled?
     )
   end
 
@@ -218,7 +221,7 @@ class Cohort < ApplicationRecord
   def initialize_content_defaults!
     return if content_defaults.present? || content_defaults == {}
 
-    update!(content_defaults: curriculum.modules.to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] })
+    update!(content_defaults: teaching_modules(context: SchoolContext.current).to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] })
   end
 
   def module_schedule_for(curriculum_module)
@@ -303,9 +306,36 @@ class Cohort < ApplicationRecord
     readiness.values.all?
   end
 
-  def occupied_enrollment_user_ids(at: Time.current)
-    enrollments.where(status: %i[active paused completed]).unexpired(at: at)
-      .joins(:user).merge(User.not_archived)
+  def roster(context:)
+    return enrollments.joins(:user).merge(User.not_archived) unless context
+    return Enrollment.none unless context.owns?(self)
+
+    Enrollment.roster_for_school(context: context).where(cohort_id: id)
+  end
+
+  def current_instructor_assignments(context:)
+    return cohort_instructor_assignments.joins(:user).merge(User.not_archived.instructor) unless context
+    return CohortInstructorAssignment.none unless context.owns?(self)
+
+    context.scope(cohort_instructor_assignments).where(user_id: active_school_instructors.select(:id))
+  end
+
+  def school_workspace(context:)
+    record = workspace
+    record if context.nil? || context.owns?(record)
+  end
+
+  def teaching_modules(context:)
+    context ? context.scope(curriculum.modules) : curriculum.modules
+  end
+
+  def teaching_lessons(context:)
+    scope = Lesson.where(module_id: teaching_modules(context: context).reorder(nil).select(:id))
+    context ? context.scope(scope).where(curriculum_id: curriculum_id) : scope
+  end
+
+  def occupied_enrollment_user_ids(at: Time.current, context: nil)
+    roster(context: context).where(status: %i[active paused completed]).unexpired(at: at)
       .distinct.pluck(:user_id)
   end
 
@@ -333,9 +363,10 @@ class Cohort < ApplicationRecord
     seat_limit.present? && seats_taken(at: at, excluding_user_id: user.id) >= seat_limit
   end
 
-  def seat_capacity(at: Time.current, include_taken_when_unlimited: true, include_breakdown: false)
-    occupied_ids = occupied_enrollment_user_ids(at: at)
-    pending_ids = active_pending_purchase_user_ids(at: at)
+  def seat_capacity(at: Time.current, include_taken_when_unlimited: true, include_breakdown: false, context: nil)
+    occupied_ids = occupied_enrollment_user_ids(at: at, context: context)
+    # Provider seat holds are wired to school-bound purchases in Wave 2 slice 9.
+    pending_ids = context ? [] : active_pending_purchase_user_ids(at: at)
     taken = (occupied_ids | pending_ids).size
     breakdown = include_breakdown ? { occupied_enrollments_count: occupied_ids.size, pending_checkouts_count: pending_ids.size } : {}
     if seat_limit.nil?
@@ -389,6 +420,13 @@ class Cohort < ApplicationRecord
   end
 
   def valid_support_instructor?
+    if SchoolContext.enabled?
+      return false unless school_id && support_instructor_id
+
+      return active_school_instructors.where(id: support_instructor_id)
+        .where(id: cohort_instructor_assignments.where(school_id: school_id).select(:user_id)).exists?
+    end
+
     support_instructor.present? && support_instructor.instructor? && !support_instructor.archived? && instructors.exists?(id: support_instructor_id)
   end
 
@@ -454,11 +492,26 @@ class Cohort < ApplicationRecord
     self.settings = settings.to_h.except("offering_price_verified")
   end
 
+  def active_school_instructors
+    members = SchoolMembership.where(school_id: school_id).active.instructor
+    User.not_archived.where(id: members.select(:user_id))
+  end
+
+  def curriculum_belongs_to_school
+    return unless school_id
+    return if curriculum&.school_id == school_id
+
+    errors.add(:curriculum, "must belong to the same school")
+  end
+
   def curriculum_change_allowed
     return unless persisted? && will_save_change_to_curriculum_id?
     return if moving_to_own_copy?
 
     errors.add(:curriculum, "cannot change while students are enrolled") if enrollments.exists?
+    if school_id && (cohort_module_schedules.exists? || cohort_module_submission_windows.exists?)
+      errors.add(:curriculum, "cannot change while modules are scheduled")
+    end
     if LessonRecording.where(recording_id: recordings.select(:id)).exists?
       errors.add(:curriculum, "cannot change while recordings are attached to lessons")
     end
@@ -468,7 +521,7 @@ class Cohort < ApplicationRecord
     return unless persisted? && will_save_change_to_curriculum_id?
     return if moving_to_own_copy?
 
-    self.content_defaults = curriculum.modules.to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] }
+    self.content_defaults = teaching_modules(context: SchoolContext.current).to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] }
   end
 
   def moving_to_own_copy?
@@ -529,10 +582,14 @@ class Cohort < ApplicationRecord
   end
 
   def default_alumni_github_organization
-    self.github_organization_name = ALUMNI_GITHUB_ORGANIZATION if alumni? && github_organization_name.blank?
+    return if SchoolContext.enabled? && school_id != School::CSG_ID
+
+    self.github_organization_name = CSG_ALUMNI_GITHUB_ORGANIZATION if alumni? && github_organization_name.blank?
   end
 
   def provision_workspace
+    return if school_id && SchoolContext.enabled?
+
     Workspace.find_or_create_for_cohort!(self)
   end
 

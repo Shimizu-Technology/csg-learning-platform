@@ -30,11 +30,12 @@ class AttentionProjection
 
   # `learner_progress` (enrollment id => LearnerProgress) lets a caller that
   # already built one, such as the student page, reuse it.
-  def initialize(now: Time.current, cohort_ids: nil, enrollment_scope: nil, learner_progress: {})
+  def initialize(now: Time.current, cohort_ids: nil, enrollment_scope: nil, learner_progress: {}, context: nil)
     @now = now
     @cohort_ids = cohort_ids
     @enrollment_scope = enrollment_scope
     @given_progress = learner_progress
+    @context = context
   end
 
   def call
@@ -58,6 +59,7 @@ class AttentionProjection
     @requests = requests.group_by { |request| [ request.student_id, request.cohort_id ] }
     # The one "last active" (LearnerActivity): learning activity in this enrollment only.
     @last_active = LearnerActivity.for_all(enrollments)
+    @pending_user_ids = @context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))&.pluck(:user_id)&.to_set
     rows = enrollments.map { |enrollment| row_for(enrollment) }
       .sort_by { |row| [ row[:priority], row[:urgent_help_count].positive? ? 0 : 1, row[:reasons].first&.fetch(:since) || @now, row[:enrollment_id] ] }
     attention = rows.select { |row| row[:needs_attention] }
@@ -95,7 +97,9 @@ class AttentionProjection
     plans = @plans[enrollment.id] || []
     due_plans = plans.select { |plan| plan.next_check_in_at <= @now }
     last_activity = @last_active[enrollment.id]
-    joined = enrollment.joined_at.present? && !user.invite_pending?
+    pending = @context ? @pending_user_ids.include?(user.id) : user.invite_pending?
+    invite_state = @context ? (pending ? "not_sent" : "accepted") : user.invite_state(now: @now)
+    joined = enrollment.joined_at.present? && !pending
     learning_start = [ enrollment.joined_at, enrollment.enrolled_at, enrollment.cohort.start_date&.in_time_zone(LearningCalendar::TIMEZONE) ].compact.max
     inactive = joined && unfinished.positive? && [ last_activity, learning_start ].compact.max <= @now - INACTIVE_AFTER
     context = "cohort_id=#{enrollment.cohort_id}&student_id=#{user.id}&enrollment_id=#{enrollment.id}"
@@ -130,7 +134,7 @@ class AttentionProjection
       add.call("setup", "No assigned learning · admin setup needed", "Enrollment", [ enrollment ], enrollment.enrolled_at, "Open learning setup", AttentionDestinations.learning_setup(enrollment), native, true)
     end
     unless joined
-      state = user.invite_state(now: @now)
+      state = invite_state
       invited_at = enrollment.invited_at || enrollment.created_at
       if state == "failed" || state == "expired" || invited_at <= @now - INVITE_GRACE
         label = { "failed" => "Account invitation delivery failed", "expired" => "Account invitation expired" }.fetch(state, "Not joined · invited 7+ days ago")
@@ -151,7 +155,7 @@ class AttentionProjection
       completed_lessons: overall[:completed_lessons], total_lessons: overall[:total_lessons],
       released_blocks: released[:total], released_unfinished_blocks: unfinished,
       last_activity_at: last_activity, invited_at: enrollment.invited_at, joined_at: enrollment.joined_at,
-      invite_state: user.invite_state(now: @now), invite_delivery_status: user.invite_delivery_status,
+      invite_state: invite_state, invite_delivery_status: @context ? invite_state : user.invite_delivery_status,
       help_request_count: requests.size, urgent_help_count: requests.count(&:urgency_urgent?),
       redo_count: redos.size, ungraded_count: ungraded.size, inactive: inactive,
       next_review_submission_id: ungraded.first&.id,
@@ -159,7 +163,7 @@ class AttentionProjection
       active_intervention_id: (due.first || interventions.first)&.id, intervention_status: (due.first || interventions.first)&.status,
       follow_up_due: due.any?, recovery_plan_id: (due_plans.first || plans.first)&.id, recovery_check_in_due: due_plans.any?,
       status: enrollment.status, enrollment_status: enrollment.status,
-      assigned_module_count: content.modules.size, last_sign_in_at: user.last_sign_in_at, last_seen_at: user.last_seen_at,
+      assigned_module_count: content.modules.size, last_sign_in_at: @context ? nil : user.last_sign_in_at, last_seen_at: @context ? nil : user.last_seen_at,
       github_username: user.github_username,
       blocks_this_week: learner.steps_completed_since(@now - 7.days),
       submissions_this_week: submissions.count { |item| item.created_at >= @now - 7.days }
