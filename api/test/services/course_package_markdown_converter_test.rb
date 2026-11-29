@@ -2065,6 +2065,224 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
     end
   end
 
+  test "supports blank lines between sections, wrapped labels, intro bullet fences, opposite fence markers, and prose homework ranges" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-section-edge-cases.md", <<~MD)
+        ---
+        key: section-edge-cases
+        title: Section Edge Cases
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=blank-lines-and-homework type=recording -->
+        Watch the walkthrough carefully.
+
+        - 00:00–05:00 Intro
+
+        - 05:00–10:00 Walkthrough
+
+
+        - 10:00–15:00 Wrap-up (optional)
+
+        - Rewatch 00:30–01:00 and write down the command.
+
+        <!-- block key=wrapped-labels type=video -->
+        Overview notes.
+
+        - 00:00–05:00 Intro to routes
+          and controller actions
+        - 05:00–10:00 Live debugging
+          with Q&A (optional)
+
+        Open the lab when done.
+
+        <!-- block key=intro-bullet-fence type=recording -->
+        - Setup checklist:
+
+          ```markdown
+          - 00:00–00:30 Example inside intro bullet
+          ```
+
+        - 00:00–05:00 Real intro
+        - 05:00–10:00 Real demo
+
+        <!-- block key=opposite-fences type=recording -->
+        Backtick fence containing tildes:
+
+        ```markdown
+        ~~~
+        - 00:00–00:30 Fake inside backtick fence
+        ~~~
+        ```
+
+        - 00:00–05:00 First real section
+        - 05:00–10:00 Second real section
+
+        ~~~markdown
+        ```
+        - 10:00–15:00 Fake inside tilde fence
+        ```
+        ~~~
+
+        <!-- block key=preserve-blanks-and-unattached-fence type=recording -->
+        - Intro checklist item
+
+
+        - 00:00–05:00 Core demo
+
+        ```ruby
+        puts "top-level trailing fence"
+        ```
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      blank_lines_block, wrapped_block, intro_bullet_block, opposite_fences_block, blank_preserve_block =
+        package.dig("modules", 0, "lessons", 0, "blocks")
+
+      assert_equal [
+        { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 300, "required" => true },
+        { "label" => "Walkthrough", "start_seconds" => 300, "end_seconds" => 600, "required" => true },
+        { "label" => "Wrap-up", "start_seconds" => 600, "end_seconds" => 900, "required" => false }
+      ], blank_lines_block["video_segments"]
+      assert_equal(
+        "Watch the walkthrough carefully.\n\n- Rewatch 00:30–01:00 and write down the command.",
+        blank_lines_block["body"]
+      )
+
+      assert_equal [
+        { "label" => "Intro to routes and controller actions", "start_seconds" => 0, "end_seconds" => 300, "required" => true },
+        { "label" => "Live debugging with Q&A", "start_seconds" => 300, "end_seconds" => 600, "required" => false }
+      ], wrapped_block["video_segments"]
+      assert_equal "Overview notes.\n\nOpen the lab when done.", wrapped_block["body"]
+
+      assert_equal [
+        { "label" => "Real intro", "start_seconds" => 0, "end_seconds" => 300, "required" => true },
+        { "label" => "Real demo", "start_seconds" => 300, "end_seconds" => 600, "required" => true }
+      ], intro_bullet_block["video_segments"]
+      assert_equal(
+        "- Setup checklist:\n\n  ```markdown\n  - 00:00–00:30 Example inside intro bullet\n  ```",
+        intro_bullet_block["body"]
+      )
+
+      assert_equal [
+        { "label" => "First real section", "start_seconds" => 0, "end_seconds" => 300, "required" => true },
+        { "label" => "Second real section", "start_seconds" => 300, "end_seconds" => 600, "required" => true }
+      ], opposite_fences_block["video_segments"]
+      assert_equal(
+        "Backtick fence containing tildes:\n\n```markdown\n~~~\n- 00:00–00:30 Fake inside backtick fence\n~~~\n```\n\n~~~markdown\n```\n- 10:00–15:00 Fake inside tilde fence\n```\n~~~",
+        opposite_fences_block["body"]
+      )
+
+      assert_equal [
+        { "label" => "Core demo", "start_seconds" => 0, "end_seconds" => 300, "required" => true }
+      ], blank_preserve_block["video_segments"]
+      assert_equal(
+        "- Intro checklist item\n\n\n```ruby\nputs \"top-level trailing fence\"\n```",
+        blank_preserve_block["body"]
+      )
+
+      assert_equal 1, CoursePackageImporter.new(package).preview[:lessons]
+    end
+  end
+
+  test "rejects malformed final range typos, fences nested under timestamp items, and NUL bytes in preserved text" do
+    cases = [
+      [
+        "malformed final range with uppercase O for zero",
+        "- 00:00–05:00 Intro\n- 05:OO–10:OO Demo",
+        11,
+        'Invalid timestamp "05:OO" in recording section 2'
+      ],
+      [
+        "malformed final range with lowercase o for zero",
+        "- 00:00–05:00 Intro\n- 05:oo–10:oo Demo",
+        11,
+        'Invalid timestamp "05:oo" in recording section 2'
+      ],
+      [
+        "malformed final range with other character typos",
+        "- 00:00–05:00 Intro\n- 05:0x–10:0y Demo",
+        11,
+        'Invalid timestamp "05:0x" in recording section 2'
+      ],
+      [
+        "fence nested directly under a timestamp item",
+        "- 00:00–05:00 Intro\n  ```ruby\n  puts 1\n  ```",
+        11,
+        "move the code block outside the section list, or into the block's body:"
+      ],
+      [
+        "fence nested under a timestamp item between two timestamp items",
+        "- 00:00–05:00 Intro\n\n  ```ruby\n  puts 1\n  ```\n\n- 05:00–10:00 Next",
+        12,
+        "move the code block outside the section list, or into the block's body:"
+      ],
+      [
+        "indented fence after wider section bullet that would attach to an earlier intro bullet",
+        "- Intro bullet\n\n-   00:00–05:00 Intro\n\n  ```ruby\n  puts 1\n  ```",
+        14,
+        "move the code block outside the section list, or into the block's body:"
+      ],
+      [
+        "NUL byte in intro prose before recording sections",
+        "Watch\u0000 this first.\n\n- 00:00–05:00 Intro",
+        10,
+        "Block body cannot contain NUL characters"
+      ],
+      [
+        "NUL byte in first trailing prose line after recording sections",
+        "- 00:00–05:00 Intro\n\nTrailing\u0000 note.",
+        12,
+        "Block body cannot contain NUL characters"
+      ],
+      [
+        "NUL byte in subsequent trailing prose line after recording sections",
+        "- 00:00–05:00 Intro\n\nTrailing line 1.\nTrailing\u0000 line 2.",
+        13,
+        "Block body cannot contain NUL characters"
+      ],
+      [
+        "NUL byte inside intro fenced code block",
+        "```markdown\n- 00:00–05:00 Bad\u0000Fence\n```\n\n- 00:00–05:00 Intro",
+        11,
+        "Block body cannot contain NUL characters"
+      ],
+      [
+        "NUL byte inside trailing fenced code block",
+        "- 00:00–05:00 Intro\n\n```text\nhello\u0000world\n```",
+        13,
+        "Block body cannot contain NUL characters"
+      ]
+    ]
+
+    cases.each do |description, block_body, expected_line, expected_fragment|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-regression-cases.md", <<~MD)
+          ---
+          key: regression-cases
+          title: Regression Cases
+          lesson_type: video
+          release_day: 0
+          required: true
+          ---
+
+          <!-- block key=recording type=recording -->
+          #{block_body}
+        MD
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error, "Expected failure for #{description}") do
+          CoursePackageMarkdownConverter.new(dir).call
+        end
+        assert_includes error.message, "modules/01-core/01-regression-cases.md:#{expected_line}", "Wrong line for #{description}: #{error.message}"
+        assert_includes error.message, expected_fragment, "Wrong message for #{description}: #{error.message}"
+      end
+    end
+  end
+
   private
 
   def with_sample_repo
