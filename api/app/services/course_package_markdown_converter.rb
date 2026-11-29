@@ -6,7 +6,6 @@ require "securerandom"
 require "strscan"
 require "yaml"
 require_relative "course_package_media_validation"
-require_relative "video_segment_set"
 
 # Converts a Markdown course repository into a deterministic schema-v1 JSON
 # course package compatible with CoursePackageImporter.
@@ -84,6 +83,9 @@ class CoursePackageMarkdownConverter
   MEDIA_BLOCK_TYPES = %w[video recording].freeze
   ALLOWED_VIDEO_KEYS = %w[video_segments].freeze
   VIDEO_SEGMENT_KEYS = %w[label start_seconds end_seconds required].freeze
+  MAX_VIDEO_SEGMENTS = 40
+  MAX_VIDEO_SEGMENT_LABEL_LENGTH = 120
+  MAX_VIDEO_SEGMENT_SECONDS = (2**53) - 1
 
   MEDIA_KEY_PATTERN = /video|s3|media_url/i
   MEDIA_BODY_URI_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_URI_PATTERN
@@ -91,6 +93,7 @@ class CoursePackageMarkdownConverter
   SECTION_BULLET_LINE = /\A[-*+](?:[ \t]+(.*)|\z)/
   SECTION_NESTED_BULLET_LINE = /\A[ \t]+[-*+]/
   SECTION_RANGE_SIGNATURE = /\A[ \t]*(?:[-*+][ \t]+)?\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*\d+:\d+(?::\d+)?(?:\z|[ \t])/
+  SECTION_BULLET_INTENT_SIGNATURE = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—]/
   SECTION_RANGE_PATTERN = /\A([^\s\-–—]+)[ \t]*[-–—][ \t]*([^\s]+)(?:[ \t]+(.*))?\z/
   SECTION_TIMESTAMP_PATTERN = /\A(\d+):(\d{2})(?::(\d{2}))?\z/
   OPTIONAL_SUFFIX_PATTERN = /(?:\A|[ \t]+)\(optional\)\z/i
@@ -1418,7 +1421,7 @@ class CoursePackageMarkdownConverter
     inline_body.split("\n", -1).any? do |raw_line|
       next false if raw_line.strip.empty?
 
-      SECTION_RANGE_SIGNATURE.match?(raw_line)
+      SECTION_RANGE_SIGNATURE.match?(raw_line) || SECTION_BULLET_INTENT_SIGNATURE.match?(raw_line)
     end
   end
 
@@ -1427,10 +1430,13 @@ class CoursePackageMarkdownConverter
     section_lines = []
 
     inline_body.split("\n", -1).each_with_index do |raw_line, offset|
-      next if raw_line.strip.empty?
-
       line_no = body_start_line + offset
       section_num = raw_segments.size + 1
+      if raw_line.include?("\u0000")
+        fail_at!("Recording section #{section_num} label cannot contain NUL characters", path: path, line: line_no)
+      end
+      next if raw_line.strip.empty?
+
       if SECTION_NESTED_BULLET_LINE.match?(raw_line)
         fail_at!("Nested recording section #{section_num} is not supported (remove leading indentation)", path: path, line: line_no)
       end
@@ -1491,7 +1497,7 @@ class CoursePackageMarkdownConverter
       (minutes * 60) + seconds
     end
 
-    if total > VideoSegmentSet::MAX_SAFE_SECONDS
+    if total > MAX_VIDEO_SEGMENT_SECONDS
       fail_at!("Timestamp #{raw.inspect} in recording section #{section_num} exceeds maximum supported duration", path: path, line: line)
     end
 
@@ -1526,29 +1532,46 @@ class CoursePackageMarkdownConverter
   end
 
   def normalize_video_segments!(raw_segments, path:, default_line:, section_lines: nil)
-    raw_segments.each_with_index do |segment, idx|
-      next unless segment.is_a?(Hash)
+    if raw_segments.length > MAX_VIDEO_SEGMENTS
+      err_line = section_lines ? (section_lines[MAX_VIDEO_SEGMENTS] || default_line) : default_line
+      fail_at!("A recording can have at most #{MAX_VIDEO_SEGMENTS} sections", path: path, line: err_line)
+    end
 
-      label_error = CoursePackageMediaValidation.section_label_error(segment["label"], section_number: idx + 1)
-      next unless label_error
-
+    normalized = raw_segments.each_with_index.map do |segment, idx|
       err_line = section_lines ? (section_lines[idx] || default_line) : default_line
-      fail_at!(label_error, path: path, line: err_line)
-    end
-    VideoSegmentSet.normalize_for_authoring(raw_segments)
-  rescue ArgumentError => error
-    err_line = if section_lines
-      if (match = /\ARecording section (\d+)\b/.match(error.message))
-        section_lines[match[1].to_i - 1] || default_line
-      elsif error.message.include?("at most #{VideoSegmentSet::MAX_SEGMENTS}")
-        section_lines[VideoSegmentSet::MAX_SEGMENTS] || default_line
-      else
-        default_line
+      section_num = idx + 1
+
+      label_error = CoursePackageMediaValidation.section_label_error(segment["label"], section_number: section_num)
+      fail_at!(label_error, path: path, line: err_line) if label_error
+
+      %w[start_seconds end_seconds].each do |field|
+        value = segment[field]
+        next if value.is_a?(Integer) && value >= 0 && value <= MAX_VIDEO_SEGMENT_SECONDS
+
+        fail_at!(
+          "Recording section #{section_num} #{field.delete_suffix('_seconds')} must be a non-negative whole number of seconds",
+          path: path,
+          line: err_line
+        )
       end
-    else
-      default_line
+
+      label = segment["label"].to_s.strip
+      start_seconds = segment["start_seconds"]
+      end_seconds = segment["end_seconds"]
+
+      fail_at!("Recording section #{section_num} needs a label", path: path, line: err_line) if label.match?(/\A[[:space:]]*\z/)
+      fail_at!("Recording section #{section_num} label is too long", path: path, line: err_line) if label.length > MAX_VIDEO_SEGMENT_LABEL_LENGTH
+      fail_at!("Recording section #{section_num} must end after it starts", path: path, line: err_line) if end_seconds <= start_seconds
+
+      {
+        "label" => label,
+        "start_seconds" => start_seconds,
+        "end_seconds" => end_seconds,
+        "required" => segment.fetch("required", true)
+      }
     end
-    fail_at!(error.message, path: path, line: err_line)
+
+    normalized.each_with_index.sort_by { |segment, index| [ segment["start_seconds"], index ] }.map(&:first)
   end
 
   def reject_media_keys!(hash, path:, line: nil)

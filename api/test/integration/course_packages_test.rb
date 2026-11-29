@@ -164,6 +164,92 @@ class CoursePackagesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "controller preserves query/body parameter precedence, 400 malformed JSON status, and single body parse on both routes" do
+    encoded = Base64.strict_encode64(JSON.generate(@package))
+    json_headers = auth_headers.merge("CONTENT_TYPE" => "application/json")
+
+    [ "/api/v1/course_packages/preview", "/api/v1/course_packages" ].each do |endpoint|
+      # 1. JSON body (package_base64) + package[...] query keys returns 422 "Choose one package format"
+      assert_no_difference "Curriculum.count" do
+        as_user(@admin) do
+          post "#{endpoint}?package[key]=from-query",
+            params: JSON.generate(package_base64: encoded),
+            headers: json_headers
+        end
+      end
+      assert_response :unprocessable_entity
+      assert_equal [ "Choose one package format" ], JSON.parse(response.body).fetch("errors")
+
+      # JSON body (package) + package_base64 query key also returns 422 "Choose one package format"
+      assert_no_difference "Curriculum.count" do
+        as_user(@admin) do
+          post "#{endpoint}?package_base64=#{CGI.escape(encoded)}",
+            params: JSON.generate(package: @package),
+            headers: json_headers
+        end
+      end
+      assert_response :unprocessable_entity
+      assert_equal [ "Choose one package format" ], JSON.parse(response.body).fetch("errors")
+
+      # 2. Query-only package with JSON body {} behaves identically to main (merges query params)
+      as_user(@admin) do
+        post "#{endpoint}?package[schema_version]=99",
+          params: "{}",
+          headers: json_headers
+      end
+      assert_response :unprocessable_entity
+      assert_equal [ "Unsupported schema version" ], JSON.parse(response.body).fetch("errors")
+
+      # 3. Malformed JSON returns 400 Bad Request (same as Rails ActionDispatch::Http::Parameters::ParseError on main)
+      assert_no_difference "Curriculum.count" do
+        as_user(@admin) do
+          post endpoint,
+            params: "{bad json",
+            headers: json_headers
+        end
+      end
+      assert_response :bad_request
+    end
+
+    # Query-only package_base64 with JSON body {} succeeds on both routes as on main
+    as_user(@admin) do
+      post "/api/v1/course_packages/preview?package_base64=#{CGI.escape(encoded)}",
+        params: "{}",
+        headers: json_headers
+    end
+    assert_response :success
+    assert_equal @package["key"], JSON.parse(response.body).dig("preview", "key")
+
+    as_user(@admin) do
+      post "/api/v1/course_packages?package_base64=#{CGI.escape(encoded)}",
+        params: "{}",
+        headers: json_headers
+    end
+    assert_response :created
+    assert JSON.parse(response.body).dig("import", "curriculum_id").present?
+
+    # 4. JSON request body is parsed only once per request on both routes
+    [ "/api/v1/course_packages/preview", "/api/v1/course_packages" ].each do |endpoint|
+      decode_calls = 0
+      original_decode = ActiveSupport::JSON.method(:decode)
+      ActiveSupport::JSON.define_singleton_method(:decode) do |*args, **kwargs, &block|
+        decode_calls += 1
+        original_decode.call(*args, **kwargs, &block)
+      end
+      begin
+        as_user(@admin) do
+          post endpoint,
+            params: JSON.generate(package: @package),
+            headers: json_headers
+        end
+      ensure
+        ActiveSupport::JSON.define_singleton_method(:decode, original_decode)
+      end
+      assert_includes [ 200, 201 ], response.status
+      assert_equal 1, decode_calls, "Expected JSON body on #{endpoint} to be parsed once, got #{decode_calls}"
+    end
+  end
+
   private
 
 

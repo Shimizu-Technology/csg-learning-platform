@@ -1394,6 +1394,36 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         "Media must be attached through the normal upload flow"
       ],
       [
+        "protocol-relative URL with userinfo hidden inside section label",
+        "- 00:00–05:00 Watch //user@vimeo.com/123",
+        10,
+        "Media must be attached through the normal upload flow"
+      ],
+      [
+        "protocol-relative bracketed IPv6 URL hidden inside section label",
+        "- 00:00–05:00 Watch //[::1]/clip",
+        10,
+        "Media must be attached through the normal upload flow"
+      ],
+      [
+        "standalone malformed end timestamp on bullet",
+        "- 0:00–oops Demo",
+        10,
+        'Invalid timestamp "oops" in recording section 1'
+      ],
+      [
+        "standalone missing space before label on bullet",
+        "- 0:00–1:00Intro",
+        10,
+        'Invalid timestamp "1:00Intro" in recording section 1'
+      ],
+      [
+        "standalone bullet with trailing range separator",
+        "- 0:00–",
+        10,
+        "Invalid recording section 1"
+      ],
+      [
         "managed S3 key right after File: in section label",
         "- 00:00–05:00 File:content_videos/550e8400-e29b-41d4-a716-446655440000/lesson.mp4",
         10,
@@ -1404,6 +1434,18 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         "- 00:00–05:00 Bad\u0000Label",
         10,
         "Recording section 1 label cannot contain NUL characters"
+      ],
+      [
+        "trailing NUL character at end of Markdown section line",
+        "- 00:00–05:00 Intro\u0000",
+        10,
+        "Recording section 1 label cannot contain NUL characters"
+      ],
+      [
+        "standalone NUL-only line inside section list",
+        "- 00:00–05:00 Intro\n\u0000",
+        11,
+        "Recording section 2 label cannot contain NUL characters"
       ]
     ]
 
@@ -1696,6 +1738,8 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
   test "rejects protocol-relative URLs, File: S3 keys, and NUL in YAML video_segments labels" do
     [
       [ "Watch //vimeo.com/123", "Media must be attached through the normal upload flow" ],
+      [ "Watch //user@vimeo.com/123", "Media must be attached through the normal upload flow" ],
+      [ "Watch //[::1]/clip", "Media must be attached through the normal upload flow" ],
       [ "File:recordings/cohort_4/20261004120000_deadbeef_session.mp4", "Media must be attached through the normal upload flow" ],
       [ "Intro\\u0000Part", "Recording section 1 label cannot contain NUL characters" ]
     ].each do |label_yaml, expected_message|
@@ -1720,6 +1764,34 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         end
         assert_includes error.message, expected_message
       end
+    end
+  end
+
+  test "converter preserves deterministic source order for tied start_seconds across 17 sections" do
+    starts = [ 1, 0 ] + Array.new(15, 1)
+    lines = starts.each_with_index.map do |start_seconds, index|
+      format("- 00:%02d–00:%02d Section %d", start_seconds, start_seconds + 10, index)
+    end.join("\n")
+
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-tied-starts.md", <<~MD)
+        ---
+        key: tied-starts
+        title: Tied Starts
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=recording type=recording -->
+        #{lines}
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      segments = package.dig("modules", 0, "lessons", 0, "blocks", 0, "video_segments")
+      expected_labels = [ "Section 1", "Section 0" ] + (2..16).map { |i| "Section #{i}" }
+      assert_equal expected_labels, segments.map { |s| s["label"] }
     end
   end
 

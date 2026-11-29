@@ -3,7 +3,7 @@
 # and scripts/course-package-convert stay standalone while sharing one rule set
 # with CoursePackageImporter.
 module CoursePackageMediaValidation
-  MEDIA_BODY_URI_PATTERN = /(?:\b(?:https?|s3):\/\/|(?:(?:\A|[\s"'`(>=:,;\[{])\/\/(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+|localhost)(?::\d+)?(?:[\/?#]|\b)))/i
+  MEDIA_BODY_URI_PATTERN = /(?:\b(?:https?|s3):\/\/|(?:(?:\A|[\s"'`(>=:,;\[{])\/\/(?:[^\s\/?#@"'`<>]*@)?(?:(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+|localhost)(?::\d+)?(?:[\/?#]|\b)|\[[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*\](?::\d+)?(?:[\/?#]|\b|\z|[\s"'`)\]},;.:!?]))))/i
   MEDIA_BODY_S3_KEY_PATTERN = /(?:\A|[\s"'`(>=:,;\[{])\/?(?:content_videos|recordings|cohort_files|cohort_file_uploads|curriculum_files|curriculum_file_uploads|message_attachments|course_resource_uploads|uploads|videos)\/\S+/i
 
   module_function

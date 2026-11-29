@@ -146,6 +146,20 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert_equal 10, created.metadata.fetch("video_segments").first.fetch("start_seconds")
   end
 
+  test "editor preserves VideoSegmentSet save ordering for tied start_seconds" do
+    starts = [ 1, 0 ] + Array.new(15, 1)
+    sections = starts.each_with_index.map do |start_seconds, index|
+      { label: "Section #{index}", start_seconds: start_seconds, end_seconds: start_seconds + 10, required: true }
+    end
+    expected = sections.map(&:stringify_keys).sort_by { |section| section["start_seconds"] }
+
+    body = payload
+    body[:blocks].find { |block| block[:id] == @video.id }[:video_segments] = sections
+    put_editor(@admin, body)
+    assert_response :success
+    assert_equal expected, @video.reload.metadata["video_segments"]
+  end
+
   test "admin reads every block in order with editor context" do
     get_editor(@admin)
 

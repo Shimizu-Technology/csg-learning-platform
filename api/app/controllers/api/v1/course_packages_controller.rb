@@ -21,18 +21,17 @@ module Api
 
       private
 
+      # Parse JSON request bodies once into request_parameters without Rails's
+      # deep_munge stripping `null` elements from arrays (e.g. `video_segments: [null]`),
+      # while preserving Rails's standard query/body parameter precedence and 400
+      # responses for malformed JSON or invalid UTF-8.
+      def process_action(*)
+        parse_unmunged_json_request! if json_request?
+        super
+      end
+
       def importer
-        if json_request?
-          payload = raw_json_payload
-          return CoursePackageImporter.new(decoded_package(payload)) if payload.key?("package_base64")
-
-          raise ActionController::ParameterMissing, :package unless payload.key?("package")
-
-          package = payload["package"]
-          raise CoursePackageImporter::InvalidPackage, "Package must be an object" unless package.is_a?(Hash)
-          return CoursePackageImporter.new(package)
-        end
-
+        raise @json_parse_error if @json_parse_error
         return CoursePackageImporter.new(decoded_package) if params.key?(:package_base64)
 
         package = params.require(:package)
@@ -41,28 +40,53 @@ module Api
       end
 
       def json_request?
-        request.content_mime_type&.json?
+        request.content_mime_type&.symbol == :json
       end
 
-      def raw_json_payload
+      def parse_unmunged_json_request!
+        return if request.has_header?("action_dispatch.request.request_parameters")
+
         raw = request.raw_post
-        raise ActionController::ParameterMissing, :package if raw.blank?
+        return if raw.empty?
 
-        utf8 = raw.dup.force_encoding(Encoding::UTF_8)
-        raise CoursePackageImporter::InvalidPackage, "Package must contain valid UTF-8 JSON" unless utf8.valid_encoding?
+        data = begin
+          ActiveSupport::JSON.decode(raw)
+        rescue StandardError
+          @json_parse_error = ActionDispatch::Http::Parameters::ParseError.new("Error occurred while parsing request parameters")
+          request.request_parameters = {}
+          return
+        end
 
-        payload = JSON.parse(utf8)
-        raise CoursePackageImporter::InvalidPackage, "Package must be an object" unless payload.is_a?(Hash)
-        payload
-      rescue JSON::ParserError
-        raise CoursePackageImporter::InvalidPackage, "Package must contain valid JSON"
+        parsed = data.is_a?(Hash) ? data : { "_json" => data }
+        ActionDispatch::Request::Utils.check_param_encoding(parsed)
+        request.request_parameters = normalize_unmunged_params(parsed)
+      rescue ActionDispatch::ParamError, Rack::Utils::InvalidParameterError, EOFError => error
+        @json_parse_error = ActionController::BadRequest.new("Invalid request parameters: #{error.message}")
+        request.request_parameters = {}
       end
 
-      def decoded_package(payload = nil)
-        has_legacy = payload ? payload.key?("package") : params.key?(:package)
-        raise CoursePackageImporter::InvalidPackage, "Choose one package format" if has_legacy
+      def normalize_unmunged_params(value)
+        case value
+        when Array
+          value.map { |element| normalize_unmunged_params(element) }
+        when Hash
+          hwia = ActiveSupport::HashWithIndifferentAccess.new
+          value.each_pair do |key, val|
+            if key.is_a?(String) && !key.valid_encoding?
+              raise Rack::Utils::InvalidParameterError, "Invalid encoding for parameter: #{key.scrub}"
+            end
+            hwia[key] = normalize_unmunged_params(val)
+          end
+          hwia
+        else
+          value
+        end
+      end
 
-        encoded = payload ? payload["package_base64"] : params[:package_base64]
+      def decoded_package
+        raise CoursePackageImporter::InvalidPackage, "Choose one package format" if params.key?(:package)
+
+        encoded = params[:package_base64]
         max_encoded_bytes = ((CoursePackageImporter::MAX_BYTES + 2) / 3) * 4
         unless encoded.is_a?(String) && encoded.bytesize <= max_encoded_bytes
           raise CoursePackageImporter::InvalidPackage, "Encoded package is invalid or exceeds 2 MB"

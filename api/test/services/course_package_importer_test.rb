@@ -246,7 +246,9 @@ class CoursePackageImporterTest < ActiveSupport::TestCase
       "s3://csg-bucket/content_videos/clip.mp4",
       "https://vimeo.com/123456",
       "http://cdn.example.com/lesson.mp4",
-      "Watch at https://example.com/watch?v=1"
+      "Watch at https://example.com/watch?v=1",
+      "Watch //user@vimeo.com/123",
+      "Watch //[::1]/clip"
     ]
 
     %w[video recording].each do |block_type|
@@ -482,6 +484,95 @@ class CoursePackageImporterTest < ActiveSupport::TestCase
     assert_equal "Later staff edit", video_block.reload.metadata["video_segments"].first["label"]
   end
 
+  test "staff-authored sections on a legacy draft remain protected across two consecutive revisions with no staff edit in between" do
+    data = package
+    data["key"] = "legacy-two-revision-protection"
+    first = CoursePackageImporter.new(data).call
+    curriculum = Curriculum.find(first[:curriculum_id])
+    video_block = curriculum.modules.ordered.first.lessons.ordered.first.content_blocks.ordered.first
+
+    # Simulate pre-PR unversioned snapshot and staff-authored 0:90 section with no learner credit
+    legacy_snapshot = CoursePackageImporter.new(data).send(:legacy_curriculum_fingerprint, curriculum)
+    curriculum.update!(course_package_content_snapshot: legacy_snapshot)
+    staff_segments = [
+      { "label" => "Staff Intro", "start_seconds" => 0, "end_seconds" => 90, "required" => true }
+    ]
+    video_block.author_video_sections(staff_segments)
+    video_block.save!
+    assert_equal 0, Progress.where(content_block_id: video_block.id).count
+
+    # Revision 1: title-only omitting video_segments succeeds, keeps 0:90, and upgrades snapshot to v2:
+    rev1 = data.deep_dup
+    rev1["revision"] = "2026-10-05"
+    rev1["title"] = "Renamed Legacy Draft"
+    assert_equal({ curriculum_id: curriculum.id, unchanged: false }, CoursePackageImporter.new(rev1).call)
+    assert_equal staff_segments, video_block.reload.metadata["video_segments"]
+    assert curriculum.reload.course_package_content_snapshot.start_with?(CoursePackageImporter::SNAPSHOT_VERSION_PREFIX)
+
+    # Revision 2 (no staff edit in between): clearing with [] is rejected in both preview and call
+    rev2_clear = rev1.deep_dup
+    rev2_clear["revision"] = "2026-10-06"
+    rev2_clear["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = []
+    [ -> { CoursePackageImporter.new(rev2_clear).preview }, -> { CoursePackageImporter.new(rev2_clear).call } ].each do |action|
+      error = assert_raises(CoursePackageImporter::InvalidPackage, &action)
+      assert_includes error.message, "staff-authored recording sections"
+    end
+    assert_equal staff_segments, video_block.reload.metadata["video_segments"]
+
+    # Revision 2 (no staff edit in between): replacing 0:90 with 0:60 is rejected in both preview and call
+    rev2_replace = rev1.deep_dup
+    rev2_replace["revision"] = "2026-10-06"
+    rev2_replace["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [
+      { "label" => "Package Intro", "start_seconds" => 0, "end_seconds" => 60, "required" => true }
+    ]
+    [ -> { CoursePackageImporter.new(rev2_replace).preview }, -> { CoursePackageImporter.new(rev2_replace).call } ].each do |action|
+      error = assert_raises(CoursePackageImporter::InvalidPackage, &action)
+      assert_includes error.message, "staff-authored recording sections"
+    end
+    assert_equal staff_segments, video_block.reload.metadata["video_segments"]
+
+    # Revision 2 (no staff edit in between): changing block_type to text is also rejected
+    rev2_non_media = rev1.deep_dup
+    rev2_non_media["revision"] = "2026-10-06"
+    rev2_non_media["modules"][0]["lessons"][0]["blocks"][0]["block_type"] = "text"
+    [ -> { CoursePackageImporter.new(rev2_non_media).preview }, -> { CoursePackageImporter.new(rev2_non_media).call } ].each do |action|
+      error = assert_raises(CoursePackageImporter::InvalidPackage, &action)
+      assert_includes error.message, "staff-authored recording sections"
+    end
+    assert_equal staff_segments, video_block.reload.metadata["video_segments"]
+
+    # Another consecutive title-only revision omitting video_segments succeeds and carries ownership forward
+    rev2_safe = rev1.deep_dup
+    rev2_safe["revision"] = "2026-10-06"
+    rev2_safe["title"] = "Renamed Legacy Draft Twice"
+    assert_equal({ curriculum_id: curriculum.id, unchanged: false }, CoursePackageImporter.new(rev2_safe).call)
+    assert_equal staff_segments, video_block.reload.metadata["video_segments"]
+
+    # Revision 3 after two safe revisions still rejects replacing staff-authored sections
+    rev3_clear = rev2_safe.deep_dup
+    rev3_clear["revision"] = "2026-10-07"
+    rev3_clear["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = []
+    assert_raises(CoursePackageImporter::InvalidPackage) { CoursePackageImporter.new(rev3_clear).call }
+    assert_equal staff_segments, video_block.reload.metadata["video_segments"]
+  end
+
+  test "importer preserves deterministic source order for tied start_seconds across 17 sections" do
+    starts = [ 1, 0 ] + Array.new(15, 1)
+    segments = starts.each_with_index.map do |start_seconds, index|
+      { "label" => "Section #{index}", "start_seconds" => start_seconds, "end_seconds" => start_seconds + 10, "required" => true }
+    end
+
+    data = package
+    data["key"] = "tied-start-deterministic-order"
+    data["modules"][0]["lessons"][0]["blocks"][0]["block_type"] = "recording"
+    data["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = segments
+
+    result = CoursePackageImporter.new(data).call
+    block = Curriculum.find(result[:curriculum_id]).modules.ordered.first.lessons.ordered.first.content_blocks.ordered.first
+    expected_labels = [ "Section 1", "Section 0" ] + (2..16).map { |i| "Section #{i}" }
+    assert_equal expected_labels, block.metadata["video_segments"].map { |s| s["label"] }
+  end
+
   test "rejects invalid video_segments payloads and continues rejecting media keys and URLs" do
     base = lambda do
       pkg = package
@@ -504,6 +595,8 @@ class CoursePackageImporterTest < ActiveSupport::TestCase
       [ "unknown segment key", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "Extra", "start_seconds" => 0, "end_seconds" => 10, "extra" => true } ] }, "unknown key(s): extra" ],
       [ "media URL in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "Watch https://vimeo.com/123", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Media must be attached through the normal upload flow" ],
       [ "protocol-relative URL in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "Watch //vimeo.com/123", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Media must be attached through the normal upload flow" ],
+      [ "protocol-relative URL with userinfo in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "Watch //user@vimeo.com/123", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Media must be attached through the normal upload flow" ],
+      [ "protocol-relative bracketed IPv6 URL in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "Watch //[::1]/clip", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Media must be attached through the normal upload flow" ],
       [ "managed S3 key after File: in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "File:content_videos/550e8400-e29b-41d4-a716-446655440000/lesson.mp4", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Media must be attached through the normal upload flow" ],
       [ "managed cohort_files key after File: in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "File:cohort_files/cohort_1/shared/550e8400-e29b-41d4-a716-446655440000/a.pdf", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Media must be attached through the normal upload flow" ],
       [ "NUL character in label", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ { "label" => "Intro\u0000Part 1", "start_seconds" => 0, "end_seconds" => 10 } ] }, "Recording section 1 label cannot contain NUL characters" ],
