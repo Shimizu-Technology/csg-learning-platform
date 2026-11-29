@@ -171,7 +171,7 @@ class Workspace < ApplicationRecord
 
   def directory_admins
     people = User.not_archived
-    return LegacyCsgMembership.with_role(people, :admin) unless SchoolContext.enabled?
+    return LegacyCsgMembership.staff_recipients(people, roles: :admin) unless SchoolContext.enabled?
 
     context = SchoolContext.current
     return people.none unless context

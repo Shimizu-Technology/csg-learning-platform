@@ -134,8 +134,7 @@ module ClerkAuthenticatable
     return nil if @authentication_denial_reason.present?
 
     if user
-      return nil unless authorized_user(user)
-      return nil unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id)
+      return nil unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id, verified_profile: true)
 
       update_user_from_profile(user, profile)
       return user
@@ -166,8 +165,11 @@ module ClerkAuthenticatable
     User.find_by("LOWER(email) = ?", profile[:email].downcase)
   end
 
-  def attach_clerk_identity(user, issuer:, clerk_id:)
+  def attach_clerk_identity(user, issuer:, clerk_id:, verified_profile: false)
     user.with_lock do
+      accepting_invite = verified_profile && !clerk_id.start_with?("pending_")
+      return nil unless authorized_user(user, accepting_invite: accepting_invite)
+
       subject_identity = ClerkIdentity.find_by(issuer: issuer, clerk_user_id: clerk_id)
       if subject_identity && subject_identity.user_id != user.id
         @authentication_denial_reason = "identity_conflict"
@@ -210,13 +212,13 @@ module ClerkAuthenticatable
     nil
   end
 
-  def authorized_user(user)
+  def authorized_user(user, accepting_invite: false)
     if user.archived?
       @authentication_denial_reason = "account_archived"
       return nil
     end
 
-    return user if LegacyCsgMembership.authorize(user)
+    return user if LegacyCsgMembership.authorize(user, accepting_invite: accepting_invite)
 
     @authentication_denial_reason = "account_not_authorized"
     nil
@@ -276,8 +278,7 @@ module ClerkAuthenticatable
       return nil
     end
 
-    return nil unless authorized_user(user)
-    return nil unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id)
+    return nil unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id, verified_profile: true)
 
     update_user_from_profile(user, profile)
     user

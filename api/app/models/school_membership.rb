@@ -16,8 +16,8 @@ class SchoolMembership < ApplicationRecord
 
   validates :user_id, uniqueness: { scope: :school_id }
 
-  after_update :reset_cable_connections_on_commit, if: -> { SchoolContext.enabled? && (saved_change_to_role? || saved_change_to_state?) }
-  after_destroy_commit :reset_cable_connections, if: -> { SchoolContext.enabled? }
+  after_update :reset_cable_connections_on_commit, if: -> { saved_change_to_role? || saved_change_to_state? }
+  after_destroy_commit :reset_cable_connections
 
   private
 

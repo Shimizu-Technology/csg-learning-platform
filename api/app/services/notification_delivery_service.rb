@@ -299,7 +299,8 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    created = User.not_archived.admin.where.not(id: alert[:actor]&.id).find_each.filter_map do |admin|
+    admins = LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
+    created = admins.where.not(id: alert[:actor]&.id).find_each.filter_map do |admin|
       # Its own savepoint, so a duplicate never aborts a surrounding transaction.
       Notification.transaction(requires_new: true) do
         Notification.create!(notifiable: record, user: admin, actor: alert[:actor], **alert.except(:actor))
@@ -383,10 +384,7 @@ class NotificationDeliveryService
   end
 
   def staff_for_cohort(cohort)
-    return User.not_archived.admin unless cohort
-
-    User.not_archived.where(role: User.roles[:admin])
-      .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
+    LegacyCsgMembership.cohort_staff_recipients(cohort)
   end
 
   def enqueue_message_push(message, notification_ids)

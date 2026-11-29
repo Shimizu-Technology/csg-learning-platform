@@ -4708,7 +4708,7 @@ api/v1/user_blocks#index:
 api/v1/users#create:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; creates a pending membership in the selected school without promoting or editing a platform account"
+  policy: "SchoolContext admin creates a pending selected-school membership with the same acknowledgment and local profile visibility regardless of platform account state"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/users(.:format)"
@@ -4729,7 +4729,7 @@ api/v1/users#destroy:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "set_user: scope.find_by!(user_id: params[:id])"
-      guard: "Selected-school membership joined to non-archived users; instructors are restricted to active memberships."
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
     - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/users#index:
@@ -4758,7 +4758,7 @@ api/v1/users#resend_invite:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "set_user: scope.find_by!(user_id: params[:id])"
-      guard: "Selected-school membership joined to non-archived users; instructors are restricted to active memberships."
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
     - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/users#show:
@@ -4777,7 +4777,7 @@ api/v1/users#show:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "set_user: scope.find_by!(user_id: params[:id])"
-      guard: "Selected-school membership joined to non-archived users; instructors are restricted to active memberships."
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
     - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path and instructor cohort/peer filter; activated requests resolve the selected-school membership."
 api/v1/users#unarchive:
@@ -4796,7 +4796,7 @@ api/v1/users#unarchive:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "set_user: scope.find_by!(user_id: params[:id])"
-      guard: "Selected-school membership joined to non-archived users; instructors are restricted to active memberships."
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
     - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/users#update:
@@ -4816,7 +4816,7 @@ api/v1/users#update:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "set_user: scope.find_by!(user_id: params[:id])"
-      guard: "Selected-school membership joined to non-archived users; instructors are restricted to active memberships."
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
     - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/watch_progresses#cohort_lesson_video_progress:

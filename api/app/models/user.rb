@@ -164,13 +164,17 @@ class User < ApplicationRecord
   # Serialize removals across different admin rows, not just changes to one user.
   # The transaction-scoped lock remains held until the update/destroy commits.
   before_update :preserve_accepted_admin
+  after_create :create_legacy_csg_membership
   after_update :sync_legacy_csg_membership, if: -> { saved_change_to_role? || saved_change_to_archived_at? || saved_change_to_clerk_id? }
   before_destroy -> { preserve_accepted_admin(destroying: true) }, prepend: true
   # Open cable connections keep the user they authorized with; drop them so the
   # client reconnects under the new role or archive state.
   after_commit :reset_cable_connections, on: %i[update destroy], if: -> { destroyed? || saved_change_to_role? || saved_change_to_archived_at? }
 
-  scope :accepted_active_admins, -> { admin.not_archived.where("LEFT(clerk_id, 8) <> ?", "pending_") }
+  scope :accepted_active_admins, -> {
+    accepted = not_archived.where("LEFT(clerk_id, 8) <> ?", "pending_")
+    LegacyCsgMembership.staff_recipients(accepted, roles: :admin)
+  }
 
   def archived?
     archived_at.present?
@@ -368,6 +372,10 @@ class User < ApplicationRecord
 
   private
 
+  def create_legacy_csg_membership
+    LegacyCsgMembership.create_after_backfill!(self)
+  end
+
   def sync_legacy_csg_membership
     LegacyCsgMembership.sync!(self)
   end
@@ -385,6 +393,7 @@ class User < ApplicationRecord
     # advisory lock. Read fresh state without replacing this request's dirty edits.
     persisted = self.class.uncached { self.class.unscoped.lock.find_by(id: id) }
     return unless persisted&.admin? && !persisted.archived? && !persisted.invite_pending?
+    return unless LegacyCsgMembership.authorize(persisted)&.admin?
 
     resulting = persisted.attributes.slice(*continuity_attributes)
     continuity_attributes.each do |attribute|

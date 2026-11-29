@@ -1203,9 +1203,9 @@ export const api = {
     }),
 
   // Admin — Users
-  getUsers: (params?: Record<string, string>) => {
+  getUsers: (params?: Record<string, string>, options?: Pick<RequestInit, 'cache'>) => {
     const query = params ? '?' + new URLSearchParams(params).toString() : '';
-    return fetchApi<UsersListResponse>(`/api/v1/users${query}`);
+    return fetchApi<UsersListResponse>(`/api/v1/users${query}`, options);
   },
   createUser: (data: { email: string; role?: string; github_username?: string; skip_invite?: boolean }) =>
     fetchApi<UserUpdateResponse | (components['schemas']['SchoolInviteAcceptedResponse'] & { user?: never; warnings?: never })>('/api/v1/users', {

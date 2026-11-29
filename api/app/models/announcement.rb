@@ -93,10 +93,10 @@ class Announcement < ApplicationRecord
 
       User.not_archived.where(id: cohort.enrollments.active.select(:user_id))
     when "staff"
-      User.not_archived.where(role: [ User.roles[:instructor], User.roles[:admin] ])
+      LegacyCsgMembership.staff_recipients(User.not_archived)
     else
       active_student_ids = Enrollment.active.select(:user_id)
-      User.not_archived.where(id: active_student_ids).or(User.not_archived.where(role: [ User.roles[:instructor], User.roles[:admin] ])).distinct
+      User.not_archived.where(id: active_student_ids).or(LegacyCsgMembership.staff_recipients(User.not_archived)).distinct
     end
   end
 

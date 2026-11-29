@@ -122,14 +122,18 @@ class CableAccessRevocationTest < ActiveSupport::TestCase
     assert_empty connection_streams(connection)
   end
 
-  test "legacy cable rejects a revoked membership and presence honors a membership demotion" do
+  test "legacy cable rejects revoked and pending memberships and presence honors a membership demotion" do
     csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
     csg.school_memberships.create!(user: @instructor, role: :instructor, state: :revoked)
     csg.school_memberships.create!(user: @admin, role: :instructor, state: :active)
+    @student.update!(clerk_id: "pending_cable_invite")
+    csg.school_memberships.create!(user: @student, role: :student, state: :pending)
 
-    _, denied_socket = open_connection(@instructor)
-    assert_equal [ { "type" => "disconnect", "reason" => "unauthorized", "reconnect" => false } ], denied_socket.drain
-    assert denied_socket.closed?
+    [ @instructor, @student ].each do |user|
+      _, denied_socket = open_connection(user)
+      assert_equal [ { "type" => "disconnect", "reason" => "unauthorized", "reconnect" => false } ], denied_socket.drain
+      assert denied_socket.closed?
+    end
 
     connection, = open_presence(@admin)
     assert connection.current_user.instructor?

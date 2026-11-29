@@ -1,14 +1,16 @@
 # Keeps the legacy CSG path compatible with accounts from before the backfill
 # while honoring existing memberships during a rollback.
 module LegacyCsgMembership
-  def self.authorize(user)
+  def self.authorize(user, accepting_invite: false)
     return user if SchoolContext.enabled?
 
-    memberships = user.school_memberships.pluck(:school_id, :state, :role)
+    scope = user.school_memberships
+    scope = scope.lock if accepting_invite
+    memberships = scope.pluck(:school_id, :state, :role)
     return user if memberships.empty?
 
     _, state, role = memberships.find { |school_id, _, _| school_id == School::CSG_ID }
-    return unless state == "active"
+    return unless state == "active" || (accepting_invite && state == "pending" && user.invite_pending?)
 
     user.legacy_csg_role_ceiling = role
     user
@@ -43,7 +45,60 @@ module LegacyCsgMembership
     [ user.role, ceiling ].compact.min_by { |role| User.roles.fetch(role) }
   end
 
-  def self.sync!(user)
+  def self.staff_recipients(people, roles: %i[instructor admin])
+    return people.where(role: roles) if SchoolContext.enabled?
+
+    with_role(people.where.not(id: csg_memberships.where.not(state: :active).select(:user_id)), roles)
+  end
+
+  def self.cohort_staff_recipients(cohort)
+    people = User.not_archived
+    admins = staff_recipients(people, roles: :admin)
+    return admins unless cohort
+
+    instructors = people.where(id: cohort.cohort_instructor_assignments.select(:user_id))
+    admins.or(assigned_staff_recipients(instructors))
+  end
+
+  def self.assigned_staff_recipients(people)
+    return people if SchoolContext.enabled?
+
+    # Before backfill an assignment alone was enough for delivery. Once a
+    # membership exists, the assignment must still belong to eligible staff.
+    membership_ids = csg_memberships.select(:user_id)
+    people.where.not(id: membership_ids).or(staff_recipients(people.where(id: membership_ids)))
+  end
+  private_class_method :assigned_staff_recipients
+
+  def self.create_after_backfill!(user)
+    return if SchoolContext.enabled? || !backfilled?
+
+    user.school_memberships.create!(school_id: School::CSG_ID, role: user.role, state: account_state(user))
+  end
+
+  def self.backfilled?
+    cache = SchoolContext::Request.legacy_csg_cache
+    return csg_memberships.exists? unless cache
+
+    # Batch enrollment uses one rollout snapshot even as its writes clear
+    # Active Record's SQL query cache.
+    cache.fetch(:backfilled) { cache[:backfilled] = csg_memberships.exists? }
+  end
+
+  # Called inside the legacy add transaction. An explicit re-add restores
+  # membership access even when the platform account was never archived.
+  def self.restore!(user)
+    persisted = User.uncached { User.lock.find(user.id) }
+    membership = csg_memberships.lock.find_by(user_id: user.id)
+    return unless membership
+
+    state = account_state(persisted)
+    return if membership.state == state
+
+    membership.update!(state: state)
+  end
+
+  def self.sync!(user, explicit_role: false)
     return if SchoolContext.enabled?
 
     membership = user.school_memberships.where(school_id: School::CSG_ID).lock.first
@@ -52,15 +107,20 @@ module LegacyCsgMembership
     # User#after_update runs after the row write and before it releases the
     # lock. Use a separate instance so the callback keeps its original changes.
     persisted = User.uncached { User.find(user.id) }
-    membership.role = persisted.role if user.saved_change_to_role?
+    membership.role = persisted.role if explicit_role || user.saved_change_to_role?
     if user.saved_change_to_archived_at?
-      membership.state = persisted.archived? ? "revoked" : (persisted.invite_pending? ? "pending" : "active")
+      membership.state = account_state(persisted)
     elsif membership.pending? && user.saved_change_to_clerk_id? && !persisted.invite_pending? && !persisted.archived?
       membership.state = "active"
     end
     membership.save! if membership.changed?
   end
 
+  def self.account_state(user)
+    return "revoked" if user.archived?
+
+    user.invite_pending? ? "pending" : "active"
+  end
   def self.csg_memberships = SchoolMembership.where(school_id: School::CSG_ID)
-  private_class_method :csg_memberships
+  private_class_method :account_state, :backfilled?, :csg_memberships
 end

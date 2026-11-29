@@ -17,6 +17,7 @@ class StaffContact
     workspace = enrollment.cohort.workspace
     return [] unless workspace&.visible_to?(learner)
 
-    workspace.messageable_users_for(learner).where(id: candidates).where(role: %i[instructor admin]).reorder(nil).pluck(:id)
+    people = workspace.messageable_users_for(learner).where(id: candidates)
+    LegacyCsgMembership.staff_recipients(people).reorder(nil).pluck(:id)
   end
 end
