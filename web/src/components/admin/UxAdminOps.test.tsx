@@ -15,7 +15,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 }))
 import { CohortSetupChecklist } from './CohortSetupChecklist'
 import type { CohortDetail } from '../../types/api'
-import { FEATURE_SWITCH_META, FeatureSettings, resolveEffectiveSwitchState } from './FeatureSettings'
+import { FEATURE_SWITCH_GROUPS, FEATURE_SWITCH_META, FeatureSettings, resolveEffectiveSwitchState } from './FeatureSettings'
 import { GithubSyncHealthPanel } from './GithubSyncHealthPanel'
 import { SchoolIdentityPreview } from './SchoolIdentityPreview'
 
@@ -39,8 +39,8 @@ afterEach(async () => {
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
 
 describe('UX Wave D admin ops components', () => {
-  it('defines plain-English labels and descriptions for all 19 feature switches and computes effective badges', () => {
-    expect(Object.keys(FEATURE_SWITCH_META)).toHaveLength(19)
+  it('defines plain-English labels and descriptions for every grouped switch and computes effective badges', () => {
+    expect(FEATURE_SWITCH_GROUPS.flatMap((group) => group.keys).sort()).toEqual(Object.keys(FEATURE_SWITCH_META).sort())
     for (const [key, meta] of Object.entries(FEATURE_SWITCH_META)) {
       expect(meta.label.length).toBeGreaterThan(2)
       expect(meta.label).not.toContain('_')

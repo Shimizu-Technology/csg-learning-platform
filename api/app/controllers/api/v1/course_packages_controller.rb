@@ -26,7 +26,43 @@ module Api
 
         package = params.require(:package)
         raise CoursePackageImporter::InvalidPackage, "Package must be an object" unless package.is_a?(ActionController::Parameters)
+        reject_null_video_segments_in_json_body!
         CoursePackageImporter.new(package.to_unsafe_h)
+      end
+
+      def reject_null_video_segments_in_json_body!
+        return unless request.content_mime_type&.symbol == :json && request.request_parameters.key?("package")
+
+        raw = request.raw_post
+        return if raw.empty?
+
+        utf8 = raw.dup.force_encoding(Encoding::UTF_8)
+        return unless utf8.valid_encoding?
+
+        parsed = JSON.parse(utf8)
+        raw_package = parsed["package"] if parsed.is_a?(Hash)
+        return unless raw_package.is_a?(Hash) && raw_package["modules"].is_a?(Array)
+
+        raw_package["modules"].each do |mod|
+          next unless mod.is_a?(Hash) && mod["lessons"].is_a?(Array)
+
+          mod["lessons"].each do |lesson|
+            next unless lesson.is_a?(Hash) && lesson["blocks"].is_a?(Array)
+
+            lesson["blocks"].each do |block|
+              next unless block.is_a?(Hash) && CoursePackageImporter::MEDIA_BLOCK_TYPES.include?(block["block_type"])
+              next unless block["video_segments"].is_a?(Array)
+
+              null_index = block["video_segments"].index(&:nil?)
+              next unless null_index
+
+              raise CoursePackageImporter::InvalidPackage,
+                "Recording section #{null_index + 1} must be an object (lesson '#{lesson["key"]}' block '#{block["key"]}')"
+            end
+          end
+        end
+      rescue JSON::ParserError
+        nil
       end
 
       def decoded_package

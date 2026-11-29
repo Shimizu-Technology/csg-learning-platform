@@ -7956,6 +7956,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a cohort's grades and progress as CSV
+         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description UTF-8 CSV with headers and a byte order mark */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/files/export_zip": {
         parameters: {
             query?: never;
@@ -9004,7 +9045,7 @@ export interface components {
                 role: "admin" | "instructor";
                 avatar_url: string | null;
             } | null;
-            /** @description Included only for personal-pace cohorts or learners with an active extension; permits the personal deadline UI without changing Off-cohort lesson views. */
+            /** @description Included when the lesson has a finite submission deadline (true while open, false once closed). Retained for backward compatibility with older mobile builds; clients should read submission_window directly. */
             show_personal_deadline?: boolean;
             /** @description Present when the learner can read one or more attachments from their cohort. */
             attached_recordings?: components["schemas"]["AttachedRecording"][];
@@ -9052,6 +9093,8 @@ export interface components {
             submissions_closed: boolean;
             /** @enum {string} */
             status: "open" | "scheduled" | "closed";
+            /** @description True when an active personal extension overrides the cohort or plan deadline. */
+            extended?: boolean;
             /** @description Present in week summaries; omitted in lesson responses. */
             starts_on?: null | string;
             /** @description Present in week summaries; omitted in lesson responses. */
@@ -11927,6 +11970,8 @@ export interface components {
                 features: {
                     [key: string]: boolean;
                 };
+                /** @description Whether this viewer can download the cohort's grades and progress. */
+                grade_progress_csv_available?: boolean;
                 name: string;
                 cohort_type: string;
                 course_delivery: string;
@@ -13036,6 +13081,7 @@ export interface components {
             group_key: string | null;
             /** @description Included only when the cohort has learner-chosen pace on: the lesson's milestone date. */
             due_on?: string | null;
+            submission_window?: components["schemas"]["SubmissionWindowStatus"];
         };
         /** @description Counted lessons and how many are complete, by LearnerProgress.lesson_counts. */
         CourseOutlineCounts: {

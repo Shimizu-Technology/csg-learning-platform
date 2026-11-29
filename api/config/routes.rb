@@ -272,6 +272,7 @@ Rails.application.routes.draw do
           patch :class_resources
         end
         # Cohort-scoped grading and GitHub sync per module
+        get "grade_progress", to: "cohort_grading#export_csv", defaults: { format: :csv }
         get "modules/:module_id/submissions", to: "cohort_grading#index", as: :module_submissions
         post "modules/:module_id/sync_github", to: "cohort_grading#sync_all", as: :module_sync_github
         post "modules/:module_id/sync_github/:user_id", to: "cohort_grading#sync_student", as: :module_sync_student

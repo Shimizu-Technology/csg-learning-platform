@@ -42,13 +42,23 @@ it('in a self-paced course, describes the pace to choose, a pace kept after pace
   expect(host.textContent).not.toContain('no class times or deadlines')
   await render(today(undefined, 'self_paced'))
   expect(host.textContent).not.toContain('There are no class times or deadlines')
-  expect(host.textContent).toContain('if a lesson has a submission deadline')
+  expect(host.textContent).not.toContain('submission deadline')
+  expect(host.textContent).toContain('Work through lessons at your own pace.')
 
   const withWindowData = {
     ...data,
     modules: [{ id: 1, name: 'Week 1', lessons: [{ id: 10, submission_window: { submissions_close_at: '2026-12-01T23:59:00-06:00', submissions_closed: false } }] }],
   } as unknown as DashboardData
-  await act(async () => root.render(<MemoryRouter><FirstRunWelcome data={withWindowData} today={today(undefined, 'self_paced')} lessonPath={null} learnPath="/materials" onDismiss={vi.fn()} /></MemoryRouter>))
+  const withNextWindow = {
+    ...today(undefined, 'self_paced'),
+    next_lesson: {
+      id: 10,
+      title: 'Intro',
+      submission_window: { week_number: 1, submissions_close_at: '2027-01-15T13:59:00Z', submissions_closed: false, status: 'scheduled' },
+    },
+  } as unknown as StudentToday
+  await act(async () => root.render(<MemoryRouter><FirstRunWelcome data={withWindowData} today={withNextWindow} lessonPath="/lessons/10" learnPath="/materials" onDismiss={vi.fn()} /></MemoryRouter>))
   expect(host.textContent).not.toContain('There are no class times or deadlines')
-  expect(host.textContent).toContain('check Learn and each lesson for submission deadlines')
+  expect(host.textContent).toContain('check Today and each lesson for submission deadlines')
+  expect(host.textContent).toContain('Submission deadline: Jan 15, 2027, 11:59 PM ChST')
 })

@@ -70,14 +70,18 @@ test('grant UI, earlier PATCH refused, edit reason fresh, removal confirmed with
   await expect(row).toContainText('Travel approved')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
 })
-test('a cohort postponement wins over an expired grant and the Off learner lesson UI is unchanged', async ({ page }) => {
+test('a cohort postponement wins over an expired grant and shows the official cohort deadline for all learners', async ({ page }) => {
   await learnerSubmit(page, ids.lesson)
   await expect(page.getByText(/Submission deadline:/)).toContainText('ChST')
+  await expect(page.getByText(/personal extension/)).toHaveCount(0)
   await learnerSubmit(page, ids.lesson, 952)
-  await expect(page.getByText(/Submission deadline:/)).toHaveCount(0)
+  await expect(page.getByText(/Submission deadline:/)).toContainText('ChST')
+  await expect(page.getByText(/personal extension/)).toHaveCount(0)
   const response = await page.request.get(`/api/v1/lessons/${ids.lesson}?cohort_id=${ids.program}`, { headers: { Authorization: 'Bearer test_token_952' } })
   expect(response.status()).toBe(200)
-  expect((await response.json()).lesson).not.toHaveProperty('show_personal_deadline')
+  const payload = (await response.json()).lesson
+  expect(payload.submission_window.submissions_close_at).toBeTruthy()
+  expect(payload.submission_window.extended).toBeUndefined()
 })
 test('an unbounded week rejects a cutoff and a legacy grant never closes it', async ({ page }) => {
   const panel = await staff(page)
@@ -184,7 +188,8 @@ test('deleted lesson grants stay in history without changing unrelated learner U
   await expect(row).toContainText('Extension history (1)')
   await page.goto(`/lessons/${ids.lesson}?cohort_id=${ids.program}&qa_user=951`)
   await expect(page.getByRole('textbox', { name: 'Your answer, rich text' })).toBeEnabled()
-  await expect(page.getByText(/Submission deadline:/)).toHaveCount(0)
+  await expect(page.getByText(/Submission deadline:/)).toContainText('ChST')
+  await expect(page.getByText(/personal extension/)).toHaveCount(0)
   panel = await staff(page)
   row = panel.getByRole('list', { name: 'Extensions', exact: true }).locator(':scope > li')
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
