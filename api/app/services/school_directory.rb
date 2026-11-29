@@ -16,12 +16,18 @@ class SchoolDirectory
   end
 
   def invite(email:, role:)
+    email = email.to_s.strip.downcase
     with_admin do
       user = User.where("LOWER(email) = ?", email).first ||
         User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
+      user.lock!
+      raise InvalidChange, "This account is archived. A platform owner must restore it first." if user.archived?
+
       membership = @context.memberships.find_or_initialize_by(user: user)
       if membership.new_record?
         membership.update!(role: role, state: :pending)
+      elsif membership.revoked?
+        membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
       elsif membership.role != role
         raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
       end

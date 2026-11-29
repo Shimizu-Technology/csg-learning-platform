@@ -47,6 +47,25 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
     assert_nil @record.reload.last_used_at
   end
 
+  test "a verified home base token cannot read the digest or record use during school activation" do
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+
+    get_digest
+    assert_response :forbidden
+    assert_equal "school_action_unavailable", data.fetch("code")
+    assert_equal "no-store", response.headers["Cache-Control"]
+    assert_nil @record.reload.last_used_at
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    get_digest
+    assert_response :success
+    assert data.key?("unread_direct_messages")
+    assert @record.reload.last_used_at
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+  end
+
   test "credential owner must remain an accepted active admin" do
     assert_raises(ActiveRecord::RecordInvalid) { HomeBaseToken.issue!(user: @student) }
     @admin.update!(role: :instructor)

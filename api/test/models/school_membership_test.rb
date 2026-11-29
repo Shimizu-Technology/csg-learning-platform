@@ -70,6 +70,40 @@ class SchoolMembershipTest < ActiveSupport::TestCase
     assert User.exists?(invite.id)
   end
 
+  test "committed role and state changes and destroy reset the member's cable connections" do
+    membership = @demo.school_memberships.create!(user: @person, role: :student, state: :active)
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    calls = []
+    original = CableConnectionReset.method(:call)
+    CableConnectionReset.define_singleton_method(:call) { |user| calls << user.id }
+
+    membership.update!(role: :admin)
+    assert_empty calls
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,csg-demo"
+    SchoolMembership.transaction(requires_new: true) do
+      membership.update!(state: :revoked)
+      raise ActiveRecord::Rollback
+    end
+    membership.reload.touch
+    assert_empty calls
+
+    membership.update!(role: :instructor)
+    assert_equal [ @person.id ], calls
+    SchoolMembership.transaction(requires_new: true) do
+      membership.update!(state: :revoked)
+      membership.update!(updated_at: 1.second.from_now)
+      assert_equal [ @person.id ], calls
+    end
+    assert_equal [ @person.id ] * 2, calls
+    membership.destroy!
+    assert_equal [ @person.id ] * 3, calls
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+    CableConnectionReset.define_singleton_method(:call, original) if original
+  end
+
   private
 
   def insert_membership(attributes)

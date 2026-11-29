@@ -329,7 +329,7 @@ class User < ApplicationRecord
   end
 
   def can_teach_cohort?(cohort, context: SchoolContext.current)
-    return context&.staff? && can_access_cohort?(cohort, context: context) if SchoolContext.enabled?
+    return context&.staff? == true && can_access_cohort?(cohort, context: context) if SchoolContext.enabled?
 
     staff? && can_access_cohort?(cohort)
   end

@@ -15,4 +15,18 @@ class SchoolMembership < ApplicationRecord
   enum :state, STATES.index_with(&:itself), validate: true
 
   validates :user_id, uniqueness: { scope: :school_id }
+
+  after_update :reset_cable_connections_on_commit, if: -> { SchoolContext.enabled? && (saved_change_to_role? || saved_change_to_state?) }
+  after_destroy_commit :reset_cable_connections, if: -> { SchoolContext.enabled? }
+
+  private
+
+  def reset_cable_connections_on_commit
+    # Capture the change before another save in the transaction can replace it.
+    self.class.current_transaction.after_commit { reset_cable_connections }
+  end
+
+  def reset_cable_connections
+    CableConnectionReset.call(user)
+  end
 end

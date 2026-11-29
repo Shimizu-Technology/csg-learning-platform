@@ -7,7 +7,7 @@ module SchoolInvitation
   def self.issue(membership)
     raise ArgumentError, "Membership must be pending" unless membership.pending?
 
-    verifier.generate([ membership.id, membership.updated_at.iso8601(6) ],
+    verifier.generate([ membership.id, membership.updated_at.utc.iso8601(6) ],
       purpose: PURPOSE, expires_in: User::INVITE_LINK_LIFETIME)
   end
 
@@ -24,7 +24,7 @@ module SchoolInvitation
     membership.with_lock do
       return if membership.active?
 
-      unless membership.pending? && membership.updated_at.iso8601(6) == revision
+      unless membership.pending? && membership.updated_at.utc.iso8601(6) == revision
         raise SchoolContext::Denied
       end
 

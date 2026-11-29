@@ -50,16 +50,27 @@ class Workspace < ApplicationRecord
   end
   private_class_method :visible_for_school
 
-  def visible_to?(user)
+  def visible_to?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self)
+      return context.can_access_cohort?(user, cohort) if cohort?
+      return context.admin? || workspace_memberships.exists?(user_id: user.id)
+    end
+
     return user.can_access_cohort?(cohort) if cohort?
     return true if user.admin?
 
     workspace_memberships.exists?(user_id: user.id)
   end
 
-  def channels_manageable_by?(user)
+  def channels_manageable_by?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self)
+
+      return community? ? context.admin? : user.can_teach_cohort?(cohort, context: context)
+    end
 
     community? ? user.admin? : user.can_teach_cohort?(cohort)
   end

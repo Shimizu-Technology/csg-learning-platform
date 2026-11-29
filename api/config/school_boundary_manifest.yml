@@ -39,8 +39,8 @@ api/v1/activity_events#index:
 api/v1/agent/messages#create:
   scope: legacy_unscoped
   school_path: workspace
-  policy: "authenticate_agent_token! + require_community_terms! + destination.can_post?"
-  reason: "Channel posts use the shared channel recipient scope."
+  policy: "authenticate_agent_token! + authorize_school_request! during activation; otherwise require_community_terms! + destination.can_post?"
+  reason: "Activation denies assistant posts until destinations and recipients are school-scoped."
   routes:
     - "POST /api/v1/agent/messages(.:format)"
   reviewed_lookups:
@@ -1288,6 +1288,7 @@ api/v1/course_checkout_webhooks#create:
   scope: webhook
   school_path: cohort
   policy: "Stripe::Webhook.construct_event"
+  reason: "Legacy-unscoped provider callback. The deployment's signed Stripe events must settle existing purchases and refunds without a user session. School-aware provider routing is deferred."
   routes:
     - "POST /api/v1/course_checkout_webhooks(.:format)"
   reviewed_lookups: []
@@ -2377,7 +2378,8 @@ api/v1/help_requests#update:
 api/v1/home_base/digests#show:
   scope: legacy_unscoped
   school_path: user
-  policy: "HomeBaseToken.authenticate + HomeBaseDigest"
+  policy: "HomeBaseToken.authenticate + deny during school activation; otherwise HomeBaseDigest"
+  reason: "Activation denies digest reads until the digest queries are school-scoped."
   routes:
     - "GET /api/v1/home_base/digest(.:format)"
   reviewed_lookups: []

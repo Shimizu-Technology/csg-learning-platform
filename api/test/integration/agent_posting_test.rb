@@ -82,6 +82,29 @@ class AgentPostingTest < ActionDispatch::IntegrationTest
     assert_equal 0, Message.where(body: "Bad root").count
   end
 
+  test "an agent token cannot post or record use while school authorization is active" do
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+
+    assert_no_difference("Message.count") do
+      post_agent(channel_id: @channel.id, body: "Assistant note")
+    end
+    assert_response :forbidden
+    assert_equal "school_action_unavailable", data.fetch("code")
+    assert_equal "no-store", response.headers["Cache-Control"]
+    assert_nil @record.reload.last_used_at
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    assert_difference("Message.count", 1) do
+      post_agent(channel_id: @channel.id, body: "Assistant note")
+    end
+    assert_response :created
+    assert_equal "Assistant note", data.dig("message", "body")
+    assert @record.reload.last_used_at
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+  end
+
   test "posts to an existing one-to-one DM by recipient user id but never creates conversations" do
     post_agent(recipient_user_id: @student.id, body: "By recipient", key: "recipient-0001")
     assert_response :created

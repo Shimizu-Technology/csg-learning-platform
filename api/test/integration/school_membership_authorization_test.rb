@@ -178,6 +178,55 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal "Actualize", body.dig("school_identity", "name")
   end
 
+  test "scoped identity keeps an app URL when the frontend origin is unconfigured" do
+    original_resolve = FrontendUrlResolver.method(:resolve)
+    FrontendUrlResolver.define_singleton_method(:resolve) { nil }
+
+    get "/api/v1/school_identity", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal SchoolBrand.current.app_url, body.dig("school_identity", "app_url")
+    assert_nil body.dig("school_identity", "frontend_origin")
+  ensure
+    FrontendUrlResolver.define_singleton_method(:resolve, original_resolve)
+  end
+
+  test "school invite rejects a globally archived account without adding a membership" do
+    @foreign.archive!
+    assert_no_difference("SchoolMembership.count") do
+      post "/api/v1/users", params: { email: @foreign.email, role: "student" }, headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_equal "This account is archived. A platform owner must restore it first.", body["error"]
+    assert @foreign.reload.archived?
+  end
+
+  test "re-inviting a revoked member makes the membership pending with the requested role" do
+    membership = @csg.school_memberships.find_by!(user: @peer)
+    membership.revoked!
+
+    assert_no_difference("SchoolMembership.count") do
+      post "/api/v1/users", params: { email: @peer.email, role: "student" }, headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :created
+    assert_equal "pending", body.dig("user", "membership_state")
+    assert_equal "student", body.dig("user", "role")
+    assert membership.reload.pending?
+    assert membership.student?
+
+    post "/api/v1/users", params: { email: @peer.email, role: "instructor" }, headers: auth(@admin, "csg"), as: :json
+    assert_response :conflict
+    assert membership.reload.student?
+  end
+
+  test "school directory normalizes email when called directly" do
+    context = SchoolContext.resolve(user: @admin, selector: "csg")
+    assert_no_difference("User.count") do
+      membership = SchoolDirectory.new(context).invite(email: "  #{@foreign.email.upcase}  ", role: "student")
+      assert_equal @foreign, membership.user
+      assert membership.pending?
+    end
+  end
+
   test "pending invite binds account and school and does not expose a shared-email profile" do
     @foreign.update!(first_name: "Other school name")
     post "/api/v1/users", params: { email: @foreign.email.upcase, role: "instructor" }, headers: auth(@admin, "csg"), as: :json
@@ -202,7 +251,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     post "/api/v1/sessions", headers: auth(@foreign, "csg").merge("X-School-Invite" => token)
     assert_response :forbidden
 
-    token = SchoolInvitation.issue(membership.reload)
+    token = Time.use_zone("Pacific/Guam") { SchoolInvitation.issue(membership.reload) }
     2.times do
       post "/api/v1/sessions", headers: auth(@foreign, "csg").merge("X-School-Invite" => token)
       assert_response :ok
@@ -238,7 +287,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
 
   test "the five scoped helpers deny unowned records and use the selected role" do
     cohort = legacy_cohort
-    Workspace.create!(name: "Legacy community", slug: "legacy-community", workspace_type: :community)
+    workspace = Workspace.create!(name: "Legacy community", slug: "legacy-community", workspace_type: :community)
     csg = SchoolContext.resolve(user: @admin, selector: "csg")
     actualize = SchoolContext.resolve(user: @admin, selector: "actualize")
     assert csg.frozen?
@@ -249,11 +298,18 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_empty csg.scope(SchoolMembership).where(user: @foreign)
     assert_equal [ @foreign.id ], actualize.scope(SchoolMembership).where(user: @foreign).pluck(:user_id)
     assert_equal false, @admin.can_access_cohort?(cohort, context: csg)
+    assert_equal false, @admin.can_teach_cohort?(cohort, context: nil)
     assert_empty @admin.accessible_cohorts(context: csg)
     refute StaffCohortScope.new(@admin, context: csg).visible?(cohort.id)
     refute LessonEditAccess.for(@admin, cohort.curriculum, context: csg).can_edit?
     assert_empty Workspace.visible_for(@admin, context: csg)
     assert_empty Workspace.visible_for(@foreign)
+    [ workspace, cohort.workspace ].each do |unowned|
+      refute unowned.visible_to?(@admin, context: csg)
+      refute unowned.channels_manageable_by?(@admin, context: csg)
+      refute unowned.visible_to?(@foreign)
+      refute unowned.channels_manageable_by?(@foreign)
+    end
   end
 
   test "legacy settings and unowned cohort overrides are inaccessible in scoped mode" do
