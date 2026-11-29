@@ -14,7 +14,7 @@
 #
 # `for_all` answers for many enrollments in three queries.
 class LearnerActivity
-  EXCLUDED_EVENTS = %w[account_signed_in submission_graded grade_progress_exported].freeze
+  EXCLUDED_EVENTS = %w[account_signed_in submission_graded].freeze
 
   def self.for_all(enrollments)
     enrollments = enrollments.to_a
