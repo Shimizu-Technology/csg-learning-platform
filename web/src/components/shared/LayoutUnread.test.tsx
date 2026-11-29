@@ -47,8 +47,10 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 it('shows the school name in the narrow header for the branded experience and preserves the legacy header', async () => {
   fixture.features = { student_experience_v2: true }
   await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
-  const label = () => container.querySelector('header a[aria-label="Go to Today"] span:last-child')
+  const label = () => container.querySelector('header a[aria-label$="Go to Today" i] span:last-child')
+  const routeTitle = () => container.querySelector('header [data-mobile-route-title]')
   expect(label()?.className).toBe('hidden truncate font-bold tracking-tight text-ink sm:inline')
+  expect(routeTitle()).not.toBeNull()
   try {
     await act(async () => applySchoolBrand({
       source: 'school', school_id: 2, slug: 'fixture', name: 'Fixture School', product_name: 'Fixture School',
@@ -58,10 +60,30 @@ it('shows the school name in the narrow header for the branded experience and pr
     }))
     expect(label()?.textContent).toBe('Fixture School')
     expect(label()?.classList.contains('hidden')).toBe(false)
+    // The fallback route title would be the school name again, so the header shows it once.
+    expect(routeTitle()).toBeNull()
+    expect(container.querySelector('header')?.textContent?.match(/Fixture School/g)).toHaveLength(1)
+    expect(container.querySelector('header a[aria-label="Fixture School, go to Today"]')).not.toBeNull()
 
     fixture.features = { student_experience_v2: false }
     await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
     expect(label()?.className).toBe('hidden truncate font-bold tracking-tight text-ink sm:inline')
+  } finally {
+    await act(async () => resetSchoolBrand())
+  }
+})
+
+it('keeps a real route title that happens to match the school name', async () => {
+  fixture.features = { student_experience_v2: true }
+  try {
+    await act(async () => applySchoolBrand({
+      source: 'school', school_id: 2, slug: 'meetings', name: 'Meetings', product_name: 'Meetings',
+      short_name: 'Meetings', abbreviation: 'M', support_email: 'support@example.com', logo_url: '/school.png',
+      accent_color: null, action_color: null, time_zone: 'America/Chicago', time_zone_label: 'Central',
+      platform_name: 'Fixture Platform', platform_byline: '',
+    }))
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings']}><Layout /></MemoryRouter>))
+    expect(container.querySelector('header [data-mobile-route-title]')?.textContent).toBe('Meetings')
   } finally {
     await act(async () => resetSchoolBrand())
   }
