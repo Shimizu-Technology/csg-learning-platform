@@ -89,19 +89,21 @@ it('uses the source cohort before querying and highlights the notified exercise'
   expect(screen.getAllByTestId('recording-help').filter(node => node.props.openRequestId).map(node => [node.props.contextId, node.props.openRequestId])).toEqual([[8, 391]]);
 });
 it.each([
-  ['Pacific/Guam', 'ChST', '2027-01-15T13:59:59Z', 'Jan 15, 2027, 11:59 PM ChST'],
-  ['America/Chicago', 'CST', '2027-03-14T05:59:59Z', 'Mar 13, 2027, 11:59 PM CST'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:59Z', 'Mar 14, 2027, 11:59 PM CDT'],
-])('shows personal lesson deadlines in %s', async (time_zone, time_zone_label, submissions_close_at, label) => {
+  ['Pacific/Guam', 'ChST', '2027-01-15T13:59:59Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:59Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:59Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:59Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:59Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+])('shows official and extended lesson deadlines in %s across DST', async (time_zone, time_zone_label, submissions_close_at, extended, label) => {
   configureSchoolTime({ time_zone, time_zone_label });
   try {
     mockParams = { id: '42', cohort_id: '2' };
     mockApi.lesson.mockResolvedValue({ lesson: {
       id: 42, cohort_id: 2, module_id: 1, title: 'Final project', lesson_type: 'project', content_blocks: [],
-      show_personal_deadline: true, submission_window: { submissions_close_at, submissions_closed: false },
+      submission_window: { submissions_close_at, submissions_closed: false, ...(extended ? { extended: true } : {}) },
     } });
     const screen = render(<LessonScreen />, { wrapper: Wrapper });
-    expect(await screen.findByText(`Submission deadline: ${label}`)).toBeTruthy();
+    expect(await screen.findByText(label)).toBeTruthy();
   } finally {
     configureSchoolTime();
   }

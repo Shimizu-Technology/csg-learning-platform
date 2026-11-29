@@ -26,7 +26,7 @@ import { PressableScale } from './ui/pressable-scale';
 import { fonts, tabularNums } from '@/constants/csg-theme';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { brand } from '@/lib/brand';
-import { formatCourseDate, formatCourseDateTime } from '@/lib/course-time';
+import { formatCourseDate, formatCourseDateTime, formatSubmissionDeadline } from '@/lib/course-time';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { haptic } from '@/lib/haptics';
 import { markdownExcerpt } from '@/lib/plain-text';
@@ -58,6 +58,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   });
   const completion = today.course_completion;
   const next = today.next_lesson;
+  const nextDeadline = formatSubmissionDeadline(next?.submission_window);
   const counts = today.counts;
   const coursePercent = counts && counts.total_lessons > 0 ? Math.round((counts.completed_lessons / counts.total_lessons) * 100) : null;
   const openLesson = (id: number, blockId?: number, helpId?: number) =>
@@ -208,6 +209,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
               <Text accessibilityRole="header" style={styles.heroTitle}>{next.title}</Text>
             </View>
           </View>
+          {nextDeadline && <Text style={styles.meta}>{nextDeadline}</Text>}
           {coursePercent !== null && counts && (
             <View style={styles.progressBlock}>
               <View style={styles.progressHeader}>
