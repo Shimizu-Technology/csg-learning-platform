@@ -36,7 +36,7 @@ afterEach(() => { jest.restoreAllMocks(); clients.forEach(client => client.clear
 function show(cached = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
   clients.push(client);
-  if (cached) client.setQueryData(['learning', 9, 'private-meetings'], { cohorts: mockCohorts });
+  if (cached) client.setQueryData(['learning', 'csg', 9, 'private-meetings'], { cohorts: mockCohorts });
   const screen = render(<QueryClientProvider client={client}><MeetingsScreen /></QueryClientProvider>);
   return { screen, client };
 }

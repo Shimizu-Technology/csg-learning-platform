@@ -18,6 +18,7 @@ import { demoStaffSubmissions } from '@/lib/demo-staff';
 import { openAuthenticatedWebPage } from '@/lib/external-links';
 import type { components } from '@/lib/api.generated';
 import type { Submission } from '@/lib/types';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useCohort } from '@/providers/cohort-provider';
@@ -37,8 +38,9 @@ export default function StaffGradingScreen({ rootTab = false }: { rootTab?: bool
   const queryClient = useQueryClient();
   type Row = Pick<Submission, 'id' | 'cohort_id' | 'user_id' | 'user_name' | 'content_block_type' | 'lesson_title' | 'cohort_name' | 'content_block_title' | 'num_submissions' | 'created_at'>;
   type Page = { github_sync_module_ids?: number[]; meta?: Pick<components['schemas']['PaginationMeta'], 'total_count'>; submissions: Row[]; previous: components['schemas']['GradingQueueItem'] | null; next: components['schemas']['GradingQueueItem'] | null };
+  const schoolScope = resolveSchoolScope();
   const query = useQuery<Page>({
-    queryKey: ['staff-grading-queue', user?.id, cohortId, filter, page, moduleId],
+    queryKey: ['staff-grading-queue', schoolScope, user?.id, cohortId, filter, page, moduleId],
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ next: null, previous: null, submissions: demoStaffSubmissions.filter((item) => item.grade === (filter === 'redo' ? 'R' : null) && (!cohortId || item.cohort_id === cohortId)) }) : moduleId ? api.gradingQueue(filter, cohortId, page, signal, moduleId) : api.gradingQueue(filter, cohortId, page, signal),
     enabled: Boolean(user?.is_staff),
   });
@@ -60,7 +62,7 @@ export default function StaffGradingScreen({ rootTab = false }: { rootTab?: bool
       const summary = `Synced ${synced} new submission${synced === 1 ? '' : 's'}`;
       return firstError ? `${synced ? `${summary}. ` : ''}GitHub sync incomplete. ${firstError}` : synced ? summary : 'Already up to date';
     },
-    onSuccess: (_, scope) => queryClient.invalidateQueries({ queryKey: ['staff-grading-queue', user?.id, scope.cohortId] }),
+    onSuccess: (_, scope) => queryClient.invalidateQueries({ queryKey: ['staff-grading-queue', schoolScope, user?.id, scope.cohortId] }),
   });
   const syncMessage = sync.variables?.cohortId === cohortId && sync.variables?.moduleId === moduleId ? sync.data : null;
 

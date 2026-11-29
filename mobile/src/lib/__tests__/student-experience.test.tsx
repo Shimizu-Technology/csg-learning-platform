@@ -19,7 +19,7 @@ jest.mock('lucide-react-native', () => {
   return Object.fromEntries('ArrowLeft ArrowRight BookOpen CheckCircle2 Lock Clock3 RotateCcw Circle CircleDot CalendarClock LockKeyhole Check ChevronLeft'.split(' ').map((name) => [name, Icon]));
 });
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }), useLocalSearchParams: () => ({ id: '901', cohort_id: '1' }) }));
-jest.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({ data: queryKey[2] === 'dashboard' ? { dashboard: mockDashboard } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false, isFetching: false, error: null }) }));
+jest.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({ data: queryKey[3] === 'dashboard' ? { dashboard: mockDashboard } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false, isFetching: false, error: null }) }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: {}, user: { id: 1, is_staff: false }, enrollments: [] }) }));
 let mockStale = false;

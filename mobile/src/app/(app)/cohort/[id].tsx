@@ -16,6 +16,7 @@ import { fonts } from '@/constants/csg-theme';
 import { demoDashboard } from '@/lib/demo-learning';
 import { demoStaffDashboard, demoStaffDashboardForCohort } from '@/lib/demo-staff';
 import type { CohortHome } from '@/lib/types';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useCohort } from '@/providers/cohort-provider';
 import { useSession } from '@/providers/session-provider';
@@ -44,12 +45,13 @@ export default function CohortHomeScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, schoolScope: sessionSchoolScope } = useSession();
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { cohorts, selectedCohortId, selectCohort } = useCohort();
   const syncedRouteId = useRef<number | null>(null);
   const { workspaces, selectWorkspace } = useWorkspace();
   const query = useQuery({
-    queryKey: ['cohort-home', user?.id, cohortId],
+    queryKey: ['cohort-home', schoolScope, user?.id, cohortId],
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ home: demoHome(cohortId, Boolean(user?.is_staff)) }) : api.cohortHome(cohortId, signal),
     enabled: Boolean(user && Number.isInteger(cohortId) && cohortId > 0),
   });

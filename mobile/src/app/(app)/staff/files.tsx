@@ -41,6 +41,7 @@ import {
   type DriveViewMode,
 } from '@/lib/drive-helpers';
 import { openAuthenticatedWebPage } from '@/lib/external-links';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -94,7 +95,8 @@ export default function StaffCohortFilesScreen() {
       setOpenFileId(Number(fileParam));
     }
   }
-  const cohortsQuery = useQuery({ queryKey: ['staff-files-cohorts', user?.id], queryFn: ({ signal }) => api.cohorts(signal), enabled: Boolean(user?.is_staff && !auth.demo) });
+  const schoolScope = resolveSchoolScope();
+  const cohortsQuery = useQuery({ queryKey: ['staff-files-cohorts', schoolScope, user?.id], queryFn: ({ signal }) => api.cohorts(signal), enabled: Boolean(user?.is_staff && !auth.demo) });
   const cohorts = cohortsQuery.data?.cohorts || [];
   const selectedCohortId = cohortId ?? cohorts[0]?.id ?? null;
   const [renameCohortId, setRenameCohortId] = useState<number | null>(selectedCohortId);
@@ -109,7 +111,7 @@ export default function StaffCohortFilesScreen() {
     renameGenerationRef.current += 1;
   }, [selectedCohortId]);
   // Student folders are private: memory only, and dropped once access is revoked (loadCohortFiles returns null).
-  const filesQuery = useQuery({ queryKey: ['staff-cohort-files', selectedCohortId], queryFn: ({ signal }) => loadCohortFiles(api, selectedCohortId!, signal), enabled: Boolean(user?.is_staff && selectedCohortId && !auth.demo), meta: { persist: false } });
+  const filesQuery = useQuery({ queryKey: ['staff-cohort-files', schoolScope, user?.id, selectedCohortId], queryFn: ({ signal }) => loadCohortFiles(api, selectedCohortId!, signal), enabled: Boolean(user?.is_staff && selectedCohortId && !auth.demo), meta: { persist: false } });
 
   if (!user?.is_staff) return <StaffOnlyScreen message="Cohort files and student folders are for instructors and admins." />;
   const shell = (body: ReactNode) => <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View><Text style={styles.kicker}>COHORT DRIVE</Text><Text style={styles.headerTitle}>Files</Text></View></View>{body}</SafeAreaView>;
@@ -126,7 +128,7 @@ export default function StaffCohortFilesScreen() {
   const needle = search.trim().toLowerCase();
   const classNeedle = classSearch.trim().toLowerCase();
 
-  const replaceFile = (next: CohortFile) => queryClient.setQueryData<CohortFilesResponse | null>(['staff-cohort-files', selectedCohortId], (current) => current && {
+  const replaceFile = (next: CohortFile) => queryClient.setQueryData<CohortFilesResponse | null>(['staff-cohort-files', schoolScope, user?.id, selectedCohortId], (current) => current && {
     ...current,
     class_files: current.class_files.map((item) => (item.id === next.id ? next : item)),
     student_folders: (current.student_folders || []).map((folder) => {
@@ -135,7 +137,7 @@ export default function StaffCohortFilesScreen() {
       return { ...folder, files, needs_review_count: files.filter((item) => isStudentFolderItem(item) && item.review_status === 'needs_review').length };
     }),
   });
-  const removeFileFromCache = (fileId: number) => queryClient.setQueryData<CohortFilesResponse | null>(['staff-cohort-files', selectedCohortId], (current) => current && {
+  const removeFileFromCache = (fileId: number) => queryClient.setQueryData<CohortFilesResponse | null>(['staff-cohort-files', schoolScope, user?.id, selectedCohortId], (current) => current && {
     ...current,
     class_files: current.class_files.filter((item) => item.id !== fileId),
     student_folders: (current.student_folders || []).map((folder) => {
@@ -323,7 +325,7 @@ export default function StaffCohortFilesScreen() {
         setRenamingFolder(null);
         setRenameDraft('');
       }
-      void queryClient.invalidateQueries({ queryKey: ['staff-cohort-files', targetCohortId] });
+      void queryClient.invalidateQueries({ queryKey: ['staff-cohort-files', schoolScope, user?.id, targetCohortId] });
     } catch (error) {
       if (renameGenerationRef.current === generation) {
         Alert.alert('Could not rename folder', (error as Error).message);

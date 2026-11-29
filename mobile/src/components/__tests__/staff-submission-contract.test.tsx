@@ -160,7 +160,7 @@ it('advances to the next attempt only after the selected grade is saved', async 
   mockApi.gradeSubmission.mockResolvedValue({ submission: { ...submission, grade: 'A' } });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   clients.push(client);
-  client.setQueryData(['grading-navigation', 7, mockQueue], { submissions: [submission, { id: 42, cohort_id: 4, user_id: 81 }] });
+  client.setQueryData(['grading-navigation', 'csg', 7, mockQueue], { submissions: [submission, { id: 42, cohort_id: 4, user_id: 81 }] });
   const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
   await act(async () => {});
   fireEvent.press(screen.getByLabelText('Select grade A'));
@@ -203,7 +203,7 @@ it('expires the GitHub save notice after 30 seconds while staying mounted on the
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
     clients.push(client);
-    client.setQueryData(['grading-navigation', 7, mockQueue], { submissions: [submission] });
+    client.setQueryData(['grading-navigation', 'csg', 7, mockQueue], { submissions: [submission] });
     const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
     await act(async () => {});
     fireEvent.press(screen.getByLabelText('Request redo'));

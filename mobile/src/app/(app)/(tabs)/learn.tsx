@@ -2,6 +2,7 @@ import { PausedLearningCard } from '@/components/paused-learning-card';
 import { SearchHeaderButton } from '@/components/search-header-button';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { brand } from '../../../lib/brand';
+import { useSchoolBrand } from '@/lib/school-brand';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -35,6 +36,7 @@ type OutlineFilter = 'all' | 'todo' | 'redo';
 export default function LearnScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  useSchoolBrand();
   const router = useRouter();
   const auth = useCsgAuth();
   const { api, user, enrollments } = useSession();

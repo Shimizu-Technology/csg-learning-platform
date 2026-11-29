@@ -26,6 +26,7 @@ import { PressableScale } from './ui/pressable-scale';
 import { fonts, tabularNums } from '@/constants/csg-theme';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { brand } from '@/lib/brand';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { formatCourseDate, formatCourseDateTime, formatSubmissionDeadline } from '@/lib/course-time';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { haptic } from '@/lib/haptics';
@@ -43,7 +44,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   const cohortId = dashboard.cohort!.id;
   const enrollmentId = enrollments?.find((item) => item.cohort.id === cohortId)?.id;
   const binding = useQuery({
-    queryKey: ['github-bindings', user?.id, enrollmentId],
+    queryKey: ['github-bindings', resolveSchoolScope(), user?.id, enrollmentId],
     queryFn: ({ signal }) => api.githubBindings(enrollmentId!, signal),
     enabled: githubApp && Boolean(enrollmentId && today.first_run),
   });

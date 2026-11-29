@@ -20,6 +20,7 @@ import { fonts } from '@/constants/csg-theme';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { learningKeys } from '@/lib/learning';
 import { MAX_RECORDING_SIZE, uploadRecording, type RecordingUploadAsset } from '@/lib/recording-upload';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -50,7 +51,7 @@ export default function RecordingUploadScreen() {
     [],
   );
   const cohortsQuery = useQuery({
-    queryKey: ['recording-upload-cohorts', user?.id],
+    queryKey: ['recording-upload-cohorts', resolveSchoolScope(), user?.id],
     queryFn: ({ signal }) => auth.demo
       ? Promise.resolve({ cohorts: demoCohorts })
       : api.cohorts(signal),

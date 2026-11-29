@@ -1,4 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  isImplicitCsgScope,
+  legacyStorageKey,
+  matchesUserScopedStorageKey,
+  readWithCsgMigration,
+  removeLegacyKeyIfPresent,
+  resolveSchoolScope,
+  scopedStorageKey,
+  type SchoolScope,
+} from './school-context';
 import { beginUserStorageCleanup, userStorageCleanupIsCurrent, userStorageGeneration, userStorageGenerationIsCurrent, userStorageIsActive, type UserStorageCleanup } from './user-storage-lifecycle';
 
 const submissionStorageWrites = new Map<string, Promise<void>>();
@@ -54,12 +64,20 @@ export interface GradingDraft {
   saved_at: string;
 }
 
-export function submissionDraftKey(userId: number, contentBlockId: number, cohortId?: number | null) {
-  return `csg.submission-draft.${userId}.${cohortId == null ? '' : `${cohortId}.`}${contentBlockId}`;
+export function legacySubmissionDraftKey(userId: number, contentBlockId: number, cohortId?: number | null) {
+  return legacyStorageKey('submission-draft', `${userId}.${cohortId == null ? '' : `${cohortId}.`}${contentBlockId}`);
 }
 
-export function gradingDraftKey(userId: number, submissionId: number) {
-  return `csg.grading-draft.${userId}.${submissionId}`;
+export function submissionDraftKey(userId: number, contentBlockId: number, cohortId?: number | null, school?: SchoolScope | null) {
+  return scopedStorageKey('submission-draft', `${userId}.${cohortId == null ? '' : `${cohortId}.`}${contentBlockId}`, school);
+}
+
+export function legacyGradingDraftKey(userId: number, submissionId: number) {
+  return legacyStorageKey('grading-draft', `${userId}.${submissionId}`);
+}
+
+export function gradingDraftKey(userId: number, submissionId: number, school?: SchoolScope | null) {
+  return scopedStorageKey('grading-draft', `${userId}.${submissionId}`, school);
 }
 
 export function gradingDraftMatches(draft: GradingDraft, submissionUpdatedAt: string | null) {
@@ -70,13 +88,17 @@ export function submissionDraftMatches(draft: SubmissionDraft, submissionId: num
   return draft.base_submission_id === submissionId && draft.base_submission_updated_at === submissionUpdatedAt;
 }
 
-export async function loadSubmissionDraft(userId: number, contentBlockId: number, cohortId?: number | null): Promise<SubmissionDraft | null> {
+export async function loadSubmissionDraft(userId: number, contentBlockId: number, cohortId?: number | null, school?: SchoolScope | null): Promise<SubmissionDraft | null> {
   if (!userStorageIsActive(userId)) return null;
+  const scope = resolveSchoolScope(school);
   const storageGeneration = userStorageGeneration(userId);
-  const key = submissionDraftKey(userId, contentBlockId, cohortId);
+  const key = submissionDraftKey(userId, contentBlockId, cohortId, scope);
+  const legacyKey = legacySubmissionDraftKey(userId, contentBlockId, cohortId);
   const pending = submissionStorageWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await AsyncStorage.getItem(key);
+  const value = await readWithCsgMigration(key, legacyKey, scope, {
+    shouldCommitMigration: () => userStorageGenerationIsCurrent(userId, storageGeneration),
+  });
   if (!userStorageGenerationIsCurrent(userId, storageGeneration)) return null;
   if (!value) return null;
 
@@ -85,8 +107,8 @@ export async function loadSubmissionDraft(userId: number, contentBlockId: number
     if (typeof draft.text !== 'string' || (draft.base_submission_id !== null && typeof draft.base_submission_id !== 'number') || typeof draft.saved_at !== 'string') throw new Error('Invalid draft');
     if (draft.base_submission_updated_at !== undefined && draft.base_submission_updated_at !== null && typeof draft.base_submission_updated_at !== 'string') throw new Error('Invalid draft version');
     if (draft.version !== undefined && draft.version !== 1 && draft.version !== 2) throw new Error('Unsupported draft version');
-    for (const key of Object.keys(emptySubmissionDraft) as (keyof SubmissionDraftFields)[]) {
-      if (draft[key] !== undefined && typeof draft[key] !== 'string') throw new Error('Invalid draft field');
+    for (const fieldKey of Object.keys(emptySubmissionDraft) as (keyof SubmissionDraftFields)[]) {
+      if (draft[fieldKey] !== undefined && typeof draft[fieldKey] !== 'string') throw new Error('Invalid draft field');
     }
     // Existing text-only drafts migrate in place without crossing enrollment keys.
     const migrated: SubmissionDraft = { ...draft, ...submissionDraftFields(draft), version: 2, base_submission_updated_at: draft.base_submission_updated_at ?? null } as SubmissionDraft;
@@ -103,42 +125,55 @@ export async function loadSubmissionDraft(userId: number, contentBlockId: number
   }
 }
 
-export async function saveSubmissionDraft(userId: number, contentBlockId: number, value: string | SubmissionDraftFields, baseSubmissionId: number | null, baseSubmissionUpdatedAt: string | null, cohortId?: number | null) {
-  const key = submissionDraftKey(userId, contentBlockId, cohortId);
+export async function saveSubmissionDraft(userId: number, contentBlockId: number, value: string | SubmissionDraftFields, baseSubmissionId: number | null, baseSubmissionUpdatedAt: string | null, cohortId?: number | null, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  const key = submissionDraftKey(userId, contentBlockId, cohortId, scope);
+  const legacyKey = isImplicitCsgScope(scope) ? legacySubmissionDraftKey(userId, contentBlockId, cohortId) : null;
   return enqueueSubmissionWrite(userId, key, async (storageGeneration) => {
     const fields = typeof value === 'string' ? { ...emptySubmissionDraft, text: value } : submissionDraftFields(value);
     if (!Object.values(fields).some((field) => field.trim())) {
       await AsyncStorage.removeItem(key);
+      await removeLegacyKeyIfPresent(legacyKey);
       return;
     }
     const draft: SubmissionDraft = { ...fields, version: 2, base_submission_id: baseSubmissionId, base_submission_updated_at: baseSubmissionUpdatedAt, saved_at: new Date().toISOString() };
     await AsyncStorage.setItem(key, JSON.stringify(draft));
+    await removeLegacyKeyIfPresent(legacyKey);
     if (!userStorageGenerationIsCurrent(userId, storageGeneration)) await AsyncStorage.removeItem(key);
   });
 }
 
-export function clearSubmissionDraft(userId: number, contentBlockId: number, cohortId?: number | null) {
-  const key = submissionDraftKey(userId, contentBlockId, cohortId);
-  return enqueueSubmissionWrite(userId, key, () => AsyncStorage.removeItem(key));
+export function clearSubmissionDraft(userId: number, contentBlockId: number, cohortId?: number | null, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  const key = submissionDraftKey(userId, contentBlockId, cohortId, scope);
+  const legacyKey = isImplicitCsgScope(scope) ? legacySubmissionDraftKey(userId, contentBlockId, cohortId) : null;
+  return enqueueSubmissionWrite(userId, key, async () => {
+    await AsyncStorage.removeItem(key);
+    await removeLegacyKeyIfPresent(legacyKey);
+  });
 }
 
-export async function loadGradingDraft(userId: number, submissionId: number): Promise<GradingDraft | null> {
+export async function loadGradingDraft(userId: number, submissionId: number, school?: SchoolScope | null): Promise<GradingDraft | null> {
   if (!userStorageIsActive(userId)) return null;
+  const scope = resolveSchoolScope(school);
   const storageGeneration = userStorageGeneration(userId);
-  const key = gradingDraftKey(userId, submissionId);
+  const key = gradingDraftKey(userId, submissionId, scope);
+  const legacyKey = legacyGradingDraftKey(userId, submissionId);
   const pending = submissionStorageWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await AsyncStorage.getItem(key);
+  const value = await readWithCsgMigration(key, legacyKey, scope, {
+    shouldCommitMigration: () => userStorageGenerationIsCurrent(userId, storageGeneration),
+  });
   if (!userStorageGenerationIsCurrent(userId, storageGeneration)) return null;
   if (!value) return null;
 
   try {
     const draft = JSON.parse(value) as Partial<GradingDraft>;
-    const grades = [ 'A', 'B', 'C', 'R', 'P', null ];
-    const ratings = [ 'exceeds', 'meets', 'developing', 'redo', null ];
+    const grades = ['A', 'B', 'C', 'R', 'P', null];
+    const ratings = ['exceeds', 'meets', 'developing', 'redo', null];
     if (!Object.prototype.hasOwnProperty.call(draft, 'grade') || !grades.includes(draft.grade as StoredGradingGrade | null) || typeof draft.feedback !== 'string' || typeof draft.saved_at !== 'string') throw new Error('Invalid grading draft');
     if (draft.base_submission_updated_at !== null && typeof draft.base_submission_updated_at !== 'string') throw new Error('Invalid grading draft version');
-    if (draft.grade_source !== undefined && ![ 'rubric', 'manual', null ].includes(draft.grade_source)) throw new Error('Invalid grading draft grade source');
+    if (draft.grade_source !== undefined && !['rubric', 'manual', null].includes(draft.grade_source)) throw new Error('Invalid grading draft grade source');
     if (!draft.criterion_results || typeof draft.criterion_results !== 'object' || Array.isArray(draft.criterion_results)) throw new Error('Invalid grading criteria');
     for (const result of Object.values(draft.criterion_results)) {
       if (!result || typeof result !== 'object' || !ratings.includes(result.rating) || typeof result.feedback !== 'string') throw new Error('Invalid grading criterion');
@@ -152,26 +187,40 @@ export async function loadGradingDraft(userId: number, submissionId: number): Pr
   }
 }
 
-export function saveGradingDraft(userId: number, submissionId: number, draft: Omit<GradingDraft, 'saved_at'>) {
-  const key = gradingDraftKey(userId, submissionId);
+export function saveGradingDraft(userId: number, submissionId: number, draft: Omit<GradingDraft, 'saved_at'>, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  const key = gradingDraftKey(userId, submissionId, scope);
+  const legacyKey = isImplicitCsgScope(scope) ? legacyGradingDraftKey(userId, submissionId) : null;
   return enqueueSubmissionWrite(userId, key, async (storageGeneration) => {
     await AsyncStorage.setItem(key, JSON.stringify({ ...draft, saved_at: new Date().toISOString() } satisfies GradingDraft));
+    await removeLegacyKeyIfPresent(legacyKey);
     if (!userStorageGenerationIsCurrent(userId, storageGeneration)) await AsyncStorage.removeItem(key);
   });
 }
 
-export function clearGradingDraft(userId: number, submissionId: number) {
-  const key = gradingDraftKey(userId, submissionId);
-  return enqueueSubmissionWrite(userId, key, () => AsyncStorage.removeItem(key));
+export function clearGradingDraft(userId: number, submissionId: number, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  const key = gradingDraftKey(userId, submissionId, scope);
+  const legacyKey = isImplicitCsgScope(scope) ? legacyGradingDraftKey(userId, submissionId) : null;
+  return enqueueSubmissionWrite(userId, key, async () => {
+    await AsyncStorage.removeItem(key);
+    await removeLegacyKeyIfPresent(legacyKey);
+  });
 }
 
-export async function clearUserSubmissionDrafts(userId: number, cleanup: UserStorageCleanup = beginUserStorageCleanup(userId)) {
-  const prefixes = [ `csg.submission-draft.${userId}.`, `csg.grading-draft.${userId}.` ];
+export async function clearUserSubmissionDrafts(
+  userId: number,
+  cleanup: UserStorageCleanup = beginUserStorageCleanup(userId),
+  school?: SchoolScope | null,
+) {
+  const matches = (key: string) =>
+    matchesUserScopedStorageKey(key, 'submission-draft', userId, school)
+    || matchesUserScopedStorageKey(key, 'grading-draft', userId, school);
   const pendingWrites = Array.from(submissionStorageWrites.entries())
-    .filter(([key]) => prefixes.some((prefix) => key.startsWith(prefix)))
+    .filter(([key]) => matches(key))
     .map(([, write]) => write.catch(() => undefined));
   await Promise.all(pendingWrites);
-  const keys = (await AsyncStorage.getAllKeys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
+  const keys = (await AsyncStorage.getAllKeys()).filter(matches);
   if (!userStorageCleanupIsCurrent(cleanup)) return;
   if (keys.length) await AsyncStorage.multiRemove(keys);
 }
