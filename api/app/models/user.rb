@@ -56,6 +56,9 @@ class User < ApplicationRecord
   has_many :direct_conversations, through: :direct_conversation_members
   has_many :workspace_memberships, dependent: :destroy
   has_many :workspaces, through: :workspace_memberships
+  # Per-school roles (wave 1). Not yet read for authorization; `role` above
+  # stays the live CSG role. A membership blocks hard deletion of the person.
+  has_many :school_memberships, dependent: :restrict_with_error
   has_many :message_attachments, foreign_key: :uploaded_by_id, dependent: :restrict_with_exception
   has_many :message_reactions, dependent: :destroy
   has_many :message_preferences, dependent: :destroy

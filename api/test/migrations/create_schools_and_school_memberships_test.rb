@@ -1,0 +1,80 @@
+require "test_helper"
+require Rails.root.join("db/migrate/20261129130000_create_schools_and_school_memberships").to_s
+
+class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
+  teardown { reset_cache }
+
+  test "add, roll back and re-add without touching existing people" do
+    user = User.create!(clerk_id: "migration_schools", email: "migration-schools@example.com", role: :instructor)
+    before = User.where(id: user.id).pick(:role, :updated_at)
+
+    migration.migrate(:down)
+    reset_cache
+    assert_not connection.table_exists?(:schools)
+    assert_not connection.table_exists?(:school_memberships)
+
+    migration.migrate(:up)
+    reset_cache
+    assert_equal 0, School.count, "the migration writes no school rows"
+    assert_equal 0, SchoolMembership.count
+    assert connection.index_exists?(:schools, :slug, unique: true)
+    assert connection.index_exists?(:school_memberships, [ :school_id, :user_id ], unique: true)
+    %w[schools_csg_is_id_1 schools_slug_format schools_name_present schools_time_zone_present].each do |name|
+      assert connection.check_constraint_exists?(:schools, name: name), name
+    end
+    %w[school_memberships_role_valid school_memberships_state_valid].each do |name|
+      assert connection.check_constraint_exists?(:school_memberships, name: name), name
+    end
+    assert connection.foreign_key_exists?(:school_memberships, :schools)
+    assert connection.foreign_key_exists?(:school_memberships, :users)
+    assert_equal 2, connection.select_value("SELECT start_value FROM pg_sequences WHERE sequencename = 'schools_id_seq'")
+    assert_operator School.create!(name: "Synthetic", slug: "synthetic", time_zone: "UTC").id, :>=, 2
+    assert_equal before, User.where(id: user.id).pick(:role, :updated_at)
+
+    assert_equal "created", CsgSchoolBootstrap.new(apply: true).run[:status]
+    assert_equal 1, School.csg.id
+  end
+
+  test "re-running up on an existing table fails instead of accepting it" do
+    assert_raises(ActiveRecord::StatementInvalid) { connection.transaction(requires_new: true) { migration.migrate(:up) } }
+  end
+
+  test "rollback refuses while memberships or non-CSG schools exist and allows a CSG-only table" do
+    CsgSchoolBootstrap.new(apply: true).run
+    demo = School.create!(name: "Synthetic demo", slug: "synthetic-demo", time_zone: "America/Chicago")
+    user = User.create!(clerk_id: "migration_schools_member", email: "migration-schools-member@example.com")
+    membership = School.csg.school_memberships.create!(user: user, role: "student")
+
+    error = assert_raises(StandardError) { connection.transaction(requires_new: true) { migration.migrate(:down) } }
+    assert_includes error.message, "school_memberships has rows"
+    membership.destroy!
+
+    error = assert_raises(StandardError) { connection.transaction(requires_new: true) { migration.migrate(:down) } }
+    assert_includes error.message, "schools other than CSG exist"
+    demo.destroy!
+
+    migration.migrate(:down)
+    reset_cache
+    assert_not connection.table_exists?(:schools)
+
+    migration.migrate(:up)
+    reset_cache
+    assert_equal "created", CsgSchoolBootstrap.new(apply: true).run[:status]
+  end
+
+  private
+
+  def migration
+    CreateSchoolsAndSchoolMemberships.new.tap { |migration| migration.verbose = false }
+  end
+
+  def connection
+    ActiveRecord::Base.connection
+  end
+
+  def reset_cache
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    [ School, SchoolMembership, User ].each(&:reset_column_information)
+    User.instance_variable_set(:@user_foreign_key_references, nil)
+  end
+end
