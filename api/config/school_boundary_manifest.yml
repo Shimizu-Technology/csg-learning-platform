@@ -660,7 +660,7 @@ api/v1/cohort_files#versions:
 api/v1/cohort_grading#export_csv:
   scope: cohort_gated
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_teacher!"
+  policy: "require_staff! + authorize_cohort_teacher! + grade_progress_csv switch (school and cohort)"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/grade_progress(.:format)"
   reviewed_lookups:
