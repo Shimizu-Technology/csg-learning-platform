@@ -1,4 +1,5 @@
 require_relative 'boot'
+require_relative 'demo-meeting-fixture' if ENV['QA_DEMO_SCHOOL'] == DemoSchoolSeed::CONFIRMATION
 require 'puma'
 ActionCable.server.config.cable = { 'adapter' => 'async' } if ENV['QA_ASYNC_CABLE'] == '1'
 Rails.application.reload_routes!

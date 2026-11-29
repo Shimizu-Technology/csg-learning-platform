@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { useColorScheme } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
-import { themes, type CsgTheme } from '@/constants/csg-theme';
+import { themeForSchool, themes, type CsgTheme } from '@/constants/csg-theme';
+import { useSchoolBrand } from '@/lib/school-brand';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -40,6 +41,7 @@ function isThemePreference(value: string | null): value is ThemePreference {
 
 export function ThemeProvider({ children }: PropsWithChildren) {
   const osScheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const schoolBrand = useSchoolBrand();
   const [preference, setPreferenceState] = useState<ThemePreference>('system');
   const explicitSelectionRef = useRef(false);
 
@@ -65,7 +67,8 @@ export function ThemeProvider({ children }: PropsWithChildren) {
   }, []);
 
   const resolvedScheme = preference === 'system' ? osScheme : preference;
-  const theme = themes[resolvedScheme];
+  const schoolAccent = schoolBrand.source === 'school' ? schoolBrand.accentColor : null;
+  const theme = themeForSchool(resolvedScheme, schoolAccent);
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(theme.colors.surface.page);
   }, [theme]);

@@ -313,12 +313,10 @@ It refuses in production, refuses any database whose name is not
 `csg_qa_*` or `hafa_<tag>_*` on a local host, then checks the live connection
 (`current_database()` and `inet_server_addr()`, so an inherited `PGHOST` or
 `PGHOSTADDR` cannot point it elsewhere) before the first write. Every apply
-needs `CONFIRM=synthetic-actualize-demo`. The harness adds personas 21 Admin 1 and
-22 Instructor 1, and fictional learners 23 Wren Demo, 24 Tamsin Demo, 25 Bram
-Demo and 26 Odette Demo (all in QA Program next to persona 3; Odette has not accepted the
-community guidelines, for the first-sign-in page), with active demo
-memberships and `@example.com` addresses. Start the harness with
-`OWNER_ADMIN_EMAILS=admin@example.invalid` to make persona 1 a platform owner. A logo shows on a light tile in both
+needs `CONFIRM=synthetic-actualize-demo`. The harness creates only Demo Cohort A and
+its synthetic personas. Admin 1 (21), Instructor 1 (22), Wren (23), Tamsin (24),
+Bram (25), and Odette (26) have active demo memberships and `@example.com` addresses.
+A logo shows on a light tile in both
 themes, because client marks are drawn for light backgrounds. `QA_DB_TAG` puts the owner's tag
 in the harness database name. The harness strips `VITE_*`, which no longer
 matters: the demo brand comes from the database.

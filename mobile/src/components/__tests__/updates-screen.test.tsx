@@ -64,7 +64,7 @@ it('retries a failed later page, and mark-all clears unread announcement caches 
   await view.findByText('Could not load older notices');
   fireEvent.press(view.getByText('Try again'));
   await waitFor(() => expect(view.UNSAFE_getByType(FlatList).props.data).toHaveLength(52));
-  client.setQueryData(['updates', 7, 'announcements', 'visible', 4], { announcements: notices, unread_count: 52, meta: meta(1) });
+  client.setQueryData(['updates', 'csg', 7, 'announcements', 'visible', 4], { announcements: notices, unread_count: 52, meta: meta(1) });
   client.setQueryData(updatesKeys.announcements(7, false, 9), { pages: [{ announcements: notices.slice(0, 1), unread_count: 1, meta: meta(1) }], pageParams: [1] });
   fireEvent.press(view.getByText('Mark everything read'));
   await waitFor(() => expect(mockApi.markAllNotificationsRead).toHaveBeenCalledTimes(1));
@@ -77,7 +77,7 @@ it('retries a failed later page, and mark-all clears unread announcement caches 
 });
 
 it.each(['announcement', 'notification', 'mark-all'])('refreshes persisted Today counts after an Updates %s read across all cohort caches', async (operation) => {
-  client.setQueryDefaults(['learning', 7, 'dashboard'], { staleTime: Infinity });
+  client.setQueryDefaults(['learning', 'csg', 7, 'dashboard'], { staleTime: Infinity });
   const initial = await mockApi.dashboard();
   for (const cohort of [undefined, 4, 9]) client.setQueryData(learningKeys.dashboard(7, cohort), initial);
   const view = render(<QueryClientProvider client={client}><TodayScreen /></QueryClientProvider>);
@@ -107,7 +107,7 @@ it('uses an explicit unread flag for historical pinned Today announcements witho
   initial.dashboard.cohort.announcements[0].unread = false;
   initial.dashboard.cohort.unread_notifications_count = 0;
   client.setQueryData(learningKeys.dashboard(7, 4), initial);
-  client.setQueryDefaults(['learning', 7, 'dashboard'], { staleTime: Infinity });
+  client.setQueryDefaults(['learning', 'csg', 7, 'dashboard'], { staleTime: Infinity });
   const view = render(<QueryClientProvider client={client}><TodayScreen /></QueryClientProvider>);
   await view.findByLabelText('Open update: Notice 1');
   expect(view.queryByTestId('announcement-unread-1')).toBeNull();

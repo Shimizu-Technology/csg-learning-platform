@@ -1,37 +1,39 @@
 import { effectiveSubmissionType } from './submission-type';
+import { resolveSchoolScope, type SchoolScope } from './school-context';
 import type { HelpRequest, Intervention, LessonContentBlock, StaffDashboard, StudentDashboard, StudentProgressDetail, Submission, SubmissionBrief, SubmissionInput, SupportQueue } from './types';
 
 export const learningKeys = {
-  dashboards: (userId: number) => ['learning', userId, 'dashboard'] as const,
-  dashboard: (userId: number, cohortId?: number | null) => ['learning', userId, 'dashboard', cohortId || 'all'] as const,
-  courseOutline: (userId: number, cohortId?: number | null) => ['learning', userId, 'course-outline', cohortId || 'all'] as const,
-  weeklyPlan: (userId: number, cohortId?: number | null) => ['learning', userId, 'weekly-plan', cohortId || 'all'] as const,
-  privateMeetings: (userId: number) => ['learning', userId, 'private-meetings'] as const,
-  lesson: (userId: number, lessonId: number, cohortId?: number | null) => ['learning', userId, 'lesson', lessonId, cohortId ?? 'all'] as const,
-  movedModule: (userId: number, moduleId: number, cohortId?: number | null) => ['learning', userId, 'moved-module', moduleId, cohortId ?? 'all'] as const,
-  curricula: (userId: number) => ['learning', userId, 'staff-curricula'] as const,
-  curriculum: (userId: number, curriculumId: number) => ['learning', userId, 'staff-curriculum', curriculumId] as const,
-  learningObjectives: (userId: number, curriculumId: number) => ['learning', userId, 'learning-objectives', curriculumId] as const,
-  rubrics: (userId: number, curriculumId: number) => ['learning', userId, 'rubrics', curriculumId] as const,
-  resources: (userId: number) => ['learning', userId, 'resources'] as const,
-  cohortFiles: (userId: number, cohortId: number) => ['learning', userId, 'cohort-files', cohortId] as const,
-  recordings: (userId: number, cohortId?: number | null) => ['learning', userId, 'recordings', ...(cohortId ? [cohortId] : [])] as const,
-  profile: (userId: number) => ['learning', userId, 'profile'] as const,
-  studentDetail: (userId: number, studentId: number, cohortId?: number) => ['learning', userId, 'staff-student', cohortId || 'active', studentId] as const,
-  submission: (userId: number, submissionId: number) => ['learning', userId, 'staff-submission', submissionId] as const,
-  submissionContext: (userId: number, submissionId: number, cohortId: number) => ['learning', userId, 'validated-submission-context', submissionId, cohortId] as const,
-  submissions: (userId: number, studentId?: number, cohortId?: number | null) => ['learning', userId, 'staff-submissions', studentId || 'all', cohortId || 'all'] as const,
-  feedbackSnippets: (userId: number) => ['learning', userId, 'feedback-snippets'] as const,
-  helpRequests: (userId: number, cohortId?: number, contextType?: string) => ['learning', userId, 'help-requests', cohortId || 'all', contextType || 'all'] as const,
-  helpRequest: (userId: number, requestId: number) => ['learning', userId, 'help-request', requestId] as const,
-  supportQueue: (userId: number, cohortId?: number | null) => ['learning', userId, 'support-queue', cohortId || 'all'] as const,
-  intervention: (userId: number, interventionId: number) => ['learning', userId, 'intervention', interventionId] as const,
+  dashboards: (userId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'dashboard'] as const,
+  dashboard: (userId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'dashboard', cohortId || 'all'] as const,
+  courseOutline: (userId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'course-outline', cohortId || 'all'] as const,
+  weeklyPlan: (userId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'weekly-plan', cohortId || 'all'] as const,
+  privateMeetings: (userId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'private-meetings'] as const,
+  lesson: (userId: number, lessonId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'lesson', lessonId, cohortId ?? 'all'] as const,
+  movedModule: (userId: number, moduleId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'moved-module', moduleId, cohortId ?? 'all'] as const,
+  curricula: (userId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'staff-curricula'] as const,
+  curriculum: (userId: number, curriculumId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'staff-curriculum', curriculumId] as const,
+  learningObjectives: (userId: number, curriculumId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'learning-objectives', curriculumId] as const,
+  rubrics: (userId: number, curriculumId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'rubrics', curriculumId] as const,
+  resources: (userId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'resources'] as const,
+  cohortFiles: (userId: number, cohortId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'cohort-files', cohortId] as const,
+  recordings: (userId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'recordings', ...(cohortId ? [cohortId] : [])] as const,
+  profile: (userId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'profile'] as const,
+  studentDetail: (userId: number, studentId: number, cohortId?: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'staff-student', cohortId || 'active', studentId] as const,
+  submission: (userId: number, submissionId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'staff-submission', submissionId] as const,
+  submissionContext: (userId: number, submissionId: number, cohortId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'validated-submission-context', submissionId, cohortId] as const,
+  submissions: (userId: number, studentId?: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'staff-submissions', studentId || 'all', cohortId || 'all'] as const,
+  feedbackSnippets: (userId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'feedback-snippets'] as const,
+  helpRequests: (userId: number, cohortId?: number, contextType?: string, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'help-requests', cohortId || 'all', contextType || 'all'] as const,
+  helpRequest: (userId: number, requestId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'help-request', requestId] as const,
+  supportQueue: (userId: number, cohortId?: number | null, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'support-queue', cohortId || 'all'] as const,
+  intervention: (userId: number, interventionId: number, school?: SchoolScope | null) => ['learning', resolveSchoolScope(school), userId, 'intervention', interventionId] as const,
 };
 
 /** Learner writes affect every selected/all-cohort overview, including persisted inactive queries. */
-export function isLearnerOverviewQuery(key: readonly unknown[], userId: number) {
-  return (key[0] === 'cohort-home' && key[1] === userId)
-    || (key[0] === 'learning' && key[1] === userId && (key[2] === 'dashboard' || key[2] === 'weekly-plan' || key[2] === 'course-outline'));
+export function isLearnerOverviewQuery(key: readonly unknown[], userId: number, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  return (key[0] === 'cohort-home' && key[1] === scope && key[2] === userId)
+    || (key[0] === 'learning' && key[1] === scope && key[2] === userId && (key[3] === 'dashboard' || key[3] === 'weekly-plan' || key[3] === 'course-outline'));
 }
 
 /** Current work only; explicit API metadata also handles partial histories. */
@@ -48,9 +50,10 @@ export function currentSubmissions<T extends Pick<Submission, 'id' | 'user_id' |
 }
 
 /** Invalidate all cohort variants of the shared projection without replacing a just-saved detail. */
-export function isStaffAttentionQuery(key: readonly unknown[], userId: number) {
-  return (key[0] === 'cohort-home' && key[1] === userId)
-    || (key[0] === 'learning' && key[1] === userId && (key[2] === 'dashboard' || key[2] === 'support-queue'));
+export function isStaffAttentionQuery(key: readonly unknown[], userId: number, school?: SchoolScope | null) {
+  const scope = resolveSchoolScope(school);
+  return (key[0] === 'cohort-home' && key[1] === scope && key[2] === userId)
+    || (key[0] === 'learning' && key[1] === scope && key[2] === userId && (key[3] === 'dashboard' || key[3] === 'support-queue'));
 }
 
 export function appendCatalogItem<T extends { id: number }>(items: T[] | undefined, item: T) {

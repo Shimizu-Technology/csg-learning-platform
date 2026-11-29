@@ -184,8 +184,8 @@ test('recording activity can load an explicitly routed past cohort without an un
   const screen = mount(<RecordingDetailScreen />);
   await screen.findByText('Past recording');
   expect(recordings).toHaveBeenCalledWith(expect.anything(), 9);
-  expect(client.getQueryData(['learning', 1, 'recordings', 9])).toBeTruthy();
-  expect(client.getQueryData(['learning', 1, 'recordings'])).toBeUndefined();
+  expect(client.getQueryData(['learning', 'csg', 1, 'recordings', 9])).toBeTruthy();
+  expect(client.getQueryData(['learning', 'csg', 1, 'recordings'])).toBeUndefined();
 });
 
 

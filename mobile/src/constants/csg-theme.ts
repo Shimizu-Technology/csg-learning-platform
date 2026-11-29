@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { schoolPalette } from '@/lib/school-palette';
 
 /** CSG family roles. Placeholder is decorative; use text.muted for readable input hints. */
 export const lightColors = {
@@ -56,14 +57,39 @@ export const shadow = {
 } as const;
 export const minTarget = 44;
 export const fontScaleLimits = { display: 1.6, title: 1.8, content: 2.2, utility: 2 } as const;
-export function createTheme(scheme: 'light' | 'dark') {
-  const colors: ThemeColors = scheme === 'dark' ? darkColors : lightColors;
+export function createTheme(scheme: 'light' | 'dark', accentColor?: string | null) {
+  const baseColors: ThemeColors = scheme === 'dark' ? darkColors : lightColors;
+  const normalizedAccent = accentColor && /^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor.toLowerCase() : null;
+  let colors: ThemeColors = baseColors;
+  if (normalizedAccent) {
+    const palette = schoolPalette(normalizedAccent)[scheme];
+    colors = {
+      ...baseColors,
+      action: { primary: palette.action, primaryHover: palette.hover, primaryPressed: palette.pressed },
+      selection: { ...baseColors.selection, indicator: palette.indicator },
+    };
+  }
   const statusTones = Object.fromEntries(Object.entries(colors.status).map(([key, c]) => [key, { text: c.fg, background: c.bg, border: c.border }])) as Record<keyof ThemeColors['status'], { text: string; background: string; border: string }>;
   return { scheme, dark: scheme === 'dark', colors, typography, fonts, space, radius, shadow, minTarget,
     statusTones: { ...statusTones, neutral: statusTones.pending, quiet: { text: colors.text.body, background: colors.selection.bg, border: colors.border.subtle } } };
 }
 export type CsgTheme = ReturnType<typeof createTheme>;
 export const themes = { light: createTheme('light'), dark: createTheme('dark') };
+
+const schoolThemeCache = new Map<string, CsgTheme>();
+
+/** Returns the exact CSG theme singleton when no school accent is active, or a cached derived theme for a confirmed school accent. */
+export function themeForSchool(scheme: 'light' | 'dark', accentColor?: string | null): CsgTheme {
+  if (!accentColor || !/^#[0-9a-f]{6}$/i.test(accentColor)) return themes[scheme];
+  const key = `${scheme}:${accentColor.toLowerCase()}`;
+  let cached = schoolThemeCache.get(key);
+  if (!cached) {
+    if (schoolThemeCache.size >= 32) schoolThemeCache.clear();
+    cached = createTheme(scheme, accentColor);
+    schoolThemeCache.set(key, cached);
+  }
+  return cached;
+}
 
 /** Native on/off colors. Off thumb stays legible on the neutral track in both schemes. */
 export function switchColors(colors: ThemeColors, on: boolean | undefined) {

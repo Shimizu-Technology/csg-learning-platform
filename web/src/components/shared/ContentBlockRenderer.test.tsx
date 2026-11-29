@@ -864,6 +864,35 @@ it('On keeps redo feedback and exactly one editor while the prior answer is coll
   expect(html).not.toContain('<details open')
 })
 
+it.each([true, false])('uses the correct repository form for a redo (v2=%s)', async (v2) => {
+  const previousUrl = 'https://git.example.com/learner/old-project'
+  const block = checkpoint({
+    submission_type: 'repo_url_submission',
+    learner_state: 'redo_requested',
+    submissions: [submission({ grade: 'R', text: null, repo_url: previousUrl, commit_sha: 'abc1234' })],
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter>
+        <StudentExperienceProvider v2={v2}>
+          <ContentBlockRenderer block={block} cohortId={2} />
+        </StudentExperienceProvider>
+      </MemoryRouter>,
+    ))
+    const field = host.querySelector<HTMLInputElement>('input[placeholder="https://github.com/username/project"]')
+    const buttons = [...host.querySelectorAll('button')]
+    expect(field?.value).toBe(v2 ? '' : previousUrl)
+    expect(field?.closest('.grid')?.classList.contains('md:grid-cols-2')).toBe(!v2)
+    expect(host.textContent?.includes('Previous repository:')).toBe(v2)
+    expect(buttons.find(button => button.textContent === 'Resubmit links')?.disabled).toBe(v2)
+    expect(buttons.find(button => button.textContent === 'Technical details')?.getAttribute('aria-expanded')).toBe(String(!v2))
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
 it('On flushes a fresh draft on pagehide before the debounce or React unmount', async () => {
   localStorage.clear()
   const host = document.createElement('div'); const root = createRoot(host)

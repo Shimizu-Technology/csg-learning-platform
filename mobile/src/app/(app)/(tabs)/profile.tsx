@@ -1,6 +1,10 @@
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { OtaRestartRow } from '@/components/ota-update-notice';
+import { CsgMark } from '@/components/csg-mark';
+import { SchoolPicker } from '@/components/school-picker';
 import { brand } from '../../../lib/brand';
+import { useSchoolBrand } from '@/lib/school-brand';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { haptic } from '@/lib/haptics';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -27,14 +31,17 @@ import { ENROLLMENT_STATUS_LABELS, ROLE_LABELS, humanize } from '@/lib/display-l
 export default function ProfileScreen() {
   const styles = useStyles();
   const { colors: c } = useTheme();
+  const schoolBrand = useSchoolBrand();
   const { preference: themePreference, setPreference: setThemePreference } = useThemePreference();
   const router = useRouter();
   const auth = useCsgAuth();
-  const { api, user, enrollments, refresh, signOut: endSession } = useSession();
-  const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
+  const { api, user, enrollments, school, schoolScope: sessionSchoolScope, availableSchools = [], refresh, selectSchool, signOut: endSession } = useSession();
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
+  const [showSchoolPicker, setShowSchoolPicker] = useState(false);
+  const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0, schoolScope), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
   const { selectedCohortId, selectedCohort } = useCohort();
   // Same cached dashboard as Today: it says whether this course uses GitHub and offers private meetings.
-  const dashboardQuery = useQuery({ queryKey: learningKeys.dashboard(user?.id || 0, selectedCohortId), queryFn: ({ signal }) => api.dashboard(signal, selectedCohortId), enabled: Boolean(user && !user.is_staff && !auth.demo) });
+  const dashboardQuery = useQuery({ queryKey: learningKeys.dashboard(user?.id || 0, selectedCohortId, schoolScope), queryFn: ({ signal }) => api.dashboard(signal, selectedCohortId), enabled: Boolean(user && !user.is_staff && !auth.demo) });
   const studentDashboard = dashboardQuery.data?.dashboard && isStudentDashboard(dashboardQuery.data.dashboard) ? dashboardQuery.data.dashboard : null;
   const savedGithub = profileQuery.data?.user.github_username || user?.github_username || '';
   const savedHandle = profileQuery.data?.user.handle || user?.handle || '';
@@ -55,13 +62,13 @@ export default function ProfileScreen() {
   // If the dashboard cannot load, keep the card so a learner who needs GitHub is never blocked.
   const githubApp = !auth.demo && Boolean(selectedCohort?.features?.github_app && !user?.is_staff);
   const enrollmentId = enrollments?.find(item => item.cohort.id === selectedCohortId)?.id;
-  const bindings = useQuery({ queryKey: ['github-bindings', user?.id, enrollmentId], queryFn: ({ signal }) => api.githubBindings(enrollmentId!, signal), enabled: githubApp && Boolean(enrollmentId) });
+  const bindings = useQuery({ queryKey: ['github-bindings', schoolScope, user?.id, enrollmentId], queryFn: ({ signal }) => api.githubBindings(enrollmentId!, signal), enabled: githubApp && Boolean(enrollmentId) });
   const verifiedRepos = bindings.data?.bindings.filter(item => item.verification_state === 'verified') ?? [];
   const showGithub = !auth.demo && (Boolean(user?.is_staff) || Boolean(savedGithub) || Boolean(studentDashboard?.cohort?.requires_github) || dashboardQuery.isError);
 
   // Course reminders (W9.3): only for learners in a cohort that sends them.
   const remindersAvailable = !auth.demo && !user?.is_staff && Boolean(profileQuery.data?.enrollments.some((enrollment) => enrollment.learner_nudges_enabled && enrollment.status === 'active'));
-  const reminderKey = ['nudge-preference', user?.id || 0] as const;
+  const reminderKey = ['nudge-preference', schoolScope, user?.id || 0] as const;
   const queryClient = useQueryClient();
   const reminderQuery = useQuery({ queryKey: reminderKey, queryFn: ({ signal }) => api.nudgePreference(signal), enabled: remindersAvailable });
   const reminderMutation = useMutation({
@@ -269,6 +276,32 @@ export default function ProfileScreen() {
     <SafeAreaView edges={['top']} style={styles.safe}><ScrollView contentContainerStyle={styles.content}><OtaRestartRow />
       <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heading}>You</Text>
       <View style={styles.person}><Avatar name={user?.full_name || `${brand.schoolAbbreviation} User`} size={62} /><View style={styles.flex}><Text style={styles.name}>{user?.full_name || `${brand.schoolShortName} member`}</Text><Text style={styles.email}>{user?.email}{savedHandle ? ` · @${savedHandle}` : ''}</Text><View style={styles.role}><ShieldCheck color={c.status.success.fg} size={13} /><Text style={styles.roleText}>{humanize(user?.role, ROLE_LABELS) || 'Member'}</Text></View></View></View>
+      {(schoolBrand.source === 'school' || availableSchools.length > 1) && (
+        availableSchools.length > 1 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Switch school, currently ${schoolBrand.schoolName}`}
+            onPress={() => setShowSchoolPicker(true)}
+            style={styles.manage}
+            testID="profile-school-switcher"
+          >
+            <View style={styles.schoolMarkSlot}><CsgMark width={28} height={28} /></View>
+            <View style={styles.flex}>
+              <Text style={styles.settingTitle}>{schoolBrand.schoolName}</Text>
+              <Text style={styles.settingCopy}>Switch school</Text>
+            </View>
+            <ChevronRight color={c.text.muted} size={18} />
+          </Pressable>
+        ) : (
+          <View style={styles.manage} testID="profile-school-brand">
+            <View style={styles.schoolMarkSlot}><CsgMark width={28} height={28} /></View>
+            <View style={styles.flex}>
+              <Text style={styles.settingTitle}>{schoolBrand.schoolName}</Text>
+              <Text style={styles.settingCopy}>{schoolBrand.productName}</Text>
+            </View>
+          </View>
+        )
+      )}
       {auth.demo && <View style={styles.demo}><Text style={styles.demoTitle}>Simulator walkthrough</Text><Text style={styles.demoCopy}>Local sample data is active. This mode is compiled out of production behavior.</Text></View>}
       {!auth.demo && <HandleEditor initialValue={savedHandle} api={api} userId={user?.id || 0} afterSave={refresh} />}
       {githubApp ? <View style={styles.githubCard}>
@@ -382,6 +415,24 @@ export default function ProfileScreen() {
       </View>
       <Button variant="secondary" accessibilityRole="button" onPress={signOut} style={styles.signOut}><LogOut color={c.text.strong} size={18} /><Text style={styles.signOutText}>Sign out</Text></Button>
       <Text style={styles.version}>{brand.productName} · Version {Application.nativeApplicationVersion || 'development'}</Text>
+      {schoolBrand.source === 'school' && schoolBrand.platformByline ? (
+        <Text style={styles.byline}>{schoolBrand.platformByline}</Text>
+      ) : null}
+      {availableSchools.length > 1 ? (
+        <Modal visible={showSchoolPicker} animationType="slide" onRequestClose={() => setShowSchoolPicker(false)}>
+          <SchoolPicker
+            schools={availableSchools}
+            activeSlug={school?.slug ?? schoolScope}
+            onSelect={(choice) => {
+              setShowSchoolPicker(false);
+              if (choice.slug !== (school?.slug ?? schoolScope)) {
+                void selectSchool?.(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName });
+              }
+            }}
+            onCancel={() => setShowSchoolPicker(false)}
+          />
+        </Modal>
+      ) : null}
       <Modal visible={showBlockedUsers} transparent animationType="slide" onRequestClose={() => setShowBlockedUsers(false)}>
         <View style={styles.modalRoot}><Pressable accessibilityRole="button" accessibilityLabel="Close blocked users" onPress={() => setShowBlockedUsers(false)} style={StyleSheet.absoluteFill} /><View style={styles.blockedSheet}><View style={styles.sheetHandle} /><Text accessibilityRole="header" style={styles.sheetTitle}>Blocked users</Text><Text style={styles.sheetCopy}>Blocked people cannot start or continue a direct conversation with you. Their messages are hidden for you.</Text>{loadingBlockedUsers ? <ActivityIndicator color={c.text.body} style={styles.sheetLoading} /> : blockedUsers.length ? blockedUsers.map((blockedUser) => <View key={blockedUser.id} style={styles.blockedRow}><Avatar name={blockedUser.full_name} size={38} /><Text numberOfLines={2} style={styles.blockedName}>{blockedUser.full_name}</Text><Button accessibilityRole="button" accessibilityLabel={`Unblock ${blockedUser.full_name}`} onPress={() => void unblock(blockedUser.id)} style={styles.unblockButton} variant="secondary" label="Unblock" textStyle={styles.unblockText} /></View>) : <Text style={styles.emptyBlocked}>You have not blocked anyone.</Text>}<Button accessibilityRole="button" onPress={() => setShowBlockedUsers(false)} style={styles.doneButton} variant="primary" label="Done" textStyle={styles.doneText} /></View></View>
       </Modal>
@@ -523,6 +574,8 @@ const useStyles = makeStyles(({ colors: c, radius, shadow }) => StyleSheet.creat
   signOut: { minHeight: 50, borderRadius: radius.control, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 24 },
   signOutText: { ...typography.body, color: c.text.strong, fontFamily: fonts.bold },
   version: { ...typography.meta, color: c.text.muted, fontFamily: fonts.medium, textAlign: 'center', marginTop: 18 },
+  byline: { ...typography.meta, color: c.text.muted, fontFamily: fonts.regular, textAlign: 'center', marginTop: 4 },
+  schoolMarkSlot: { width: 38, height: 38, borderRadius: radius.control, backgroundColor: c.surface.sunken, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   manage: { minHeight: 64, marginTop: 12, paddingHorizontal: 16, paddingVertical: 12, borderRadius: radius.card, backgroundColor: c.surface.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border.subtle, flexDirection: 'row', alignItems: 'center', gap: 12, ...shadow.raised },
   flex: { flex: 1, minWidth: 0 },
   githubCard: { marginTop: 12, borderRadius: radius.card, backgroundColor: c.surface.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border.subtle, padding: 16, ...shadow.raised },

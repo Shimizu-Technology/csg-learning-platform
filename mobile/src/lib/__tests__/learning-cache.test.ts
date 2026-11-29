@@ -8,9 +8,12 @@ const persistedClient = {
 };
 
 describe('learning cache', () => {
-  it('scopes persisted learning data by version and Rails user', () => {
+  it('scopes persisted learning data by version, school, and Rails user', () => {
     expect(learningCacheKey(42)).toBe('learning-v1:user:42');
+    expect(learningCacheKey(42, 'csg')).toBe('learning-v1:user:42');
+    expect(learningCacheKey(42, 'actualize')).toBe('learning-v1:school:actualize:user:42');
     expect(learningCacheKey(42)).not.toBe(learningCacheKey(43));
+    expect(learningCacheKey(42, 'csg')).not.toBe(learningCacheKey(42, 'actualize'));
   });
 
   it('retries database initialization after a transient open failure', async () => {

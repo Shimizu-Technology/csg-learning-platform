@@ -4,7 +4,15 @@ import type {
 } from './api.generated';
 import {
   brand,
-} from './brand'
+} from './brand';
+import {
+  normalizeSchoolSlug,
+  parseSelectableSchools,
+  SCHOOL_ACTION_UNAVAILABLE_CODE,
+  SCHOOL_ACTION_UNAVAILABLE_MESSAGE,
+  SCHOOL_SELECTOR_HEADER,
+  type SelectableSchool,
+} from './school-context';
 import type {
   PrivateMeetingBooking,
   PrivateMeetingsResponse,
@@ -90,7 +98,32 @@ function zipExportEntryName(directory: string): string {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly code?: string,
+    readonly schools?: SelectableSchool[],
+  ) {
+    super(message);
+  }
+}
+
+type ApiErrorPayload = {
+  error?: string;
+  errors?: string[];
+  code?: string;
+  schools?: unknown;
+  available_schools?: unknown;
+};
+
+function apiErrorFromPayload(payload: ApiErrorPayload, status: number): ApiError {
+  const schools = parseSelectableSchools(payload.schools ?? payload.available_schools);
+  const rawMessage = payload.error || payload.errors?.join(', ') || `Request failed (${status})`;
+  const message = payload.code === SCHOOL_ACTION_UNAVAILABLE_CODE
+    && (!payload.error || payload.error === 'School access is unavailable for this action')
+    ? SCHOOL_ACTION_UNAVAILABLE_MESSAGE
+    : rawMessage;
+  return new ApiError(message, status, payload.code, schools.length ? schools : undefined);
 }
 
 type MessageInput = {
@@ -121,7 +154,13 @@ export class CsgApi {
   constructor(private readonly getToken: TokenGetter) {}
 
   private cohortContextReadOnly = false;
+  private schoolSlug: string | null = null;
   setCohortContextReadOnly(readOnly: boolean) { this.cohortContextReadOnly = readOnly; }
+  setSchoolSlug(slug: string | null) { this.schoolSlug = normalizeSchoolSlug(slug); }
+  getSchoolSlug() { return this.schoolSlug; }
+  private schoolHeaders(): Record<string, string> {
+    return this.schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: this.schoolSlug } : {};
+  }
   private requireWritableContext() {
     if (this.cohortContextReadOnly) throw new ApiError('Saved cohort is read-only. Reconnect to refresh access before saving changes.', undefined, 'stale_cohort_context');
   }
@@ -139,15 +178,15 @@ export class CsgApi {
       const token = await this.getToken({ skipCache: attempt > 0 });
       const response = await fetch(`${API_URL}${path}`, {
         ...init, signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.headers || {}) },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.schoolHeaders(), ...(init.headers || {}) },
       });
       if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as { error?: string; errors?: string[]; code?: string };
+        const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
         const getRequest = !init.method || init.method === 'GET';
         if (attempt === 0 && (response.status === 401 || (getRequest && RETRYABLE.has(response.status)))) {
           return this.request<T>(path, init, attempt + 1, timeoutMs);
         }
-        throw new ApiError(payload.error || payload.errors?.join(', ') || `Request failed (${response.status})`, response.status, payload.code);
+        throw apiErrorFromPayload(payload, response.status);
       }
       if (response.status === 204) return undefined as T;
       return response.json() as Promise<T>;
@@ -178,12 +217,12 @@ export class CsgApi {
       form.append('cleanup', 'conservative');
       const response = await expoFetch(`${API_URL}/api/v1/transcriptions`, {
         method: 'POST', body: form, signal: controller.signal,
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.schoolHeaders() },
       });
       if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as { error?: string; errors?: string[]; code?: string };
+        const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
         if (attempt === 0 && response.status === 401) return this.transcribeVoice(uri, surface, signal, attempt + 1);
-        throw new ApiError(payload.error || payload.errors?.join(', ') || `Request failed (${response.status})`, response.status, payload.code);
+        throw apiErrorFromPayload(payload, response.status);
       }
       return response.json();
     } catch (error) {
@@ -222,7 +261,7 @@ export class CsgApi {
       const token = await this.getToken({ skipCache: attempt > 0 });
       if (options.signal?.aborted) throw new ApiError('The download was cancelled.');
       const url = `${API_URL}/api/v1/cohorts/${cohortId}/files/export_zip${queryString({ scope: options.scope, student_id: options.studentId, folder: options.folder })}`;
-      const resumable = LegacyFileSystem.createDownloadResumable(url, `${directory}download.zip`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const resumable = LegacyFileSystem.createDownloadResumable(url, `${directory}download.zip`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.schoolHeaders() } });
       let timer: ReturnType<typeof setTimeout> | null = null;
       let onAbort: (() => void) | null = null;
       const download = await new Promise<LegacyFileSystem.FileSystemDownloadResult | undefined>((resolve, reject) => {
@@ -252,12 +291,12 @@ export class CsgApi {
       if (download.status !== 200) {
         // The body of a refused export is the API's JSON error, saved in place of the archive.
         const text = await LegacyFileSystem.readAsStringAsync(download.uri).catch(() => '');
-        let payload: { error?: string; errors?: string[]; code?: string } = {};
-        try { payload = JSON.parse(text) as typeof payload; } catch { payload = {}; }
+        let payload: ApiErrorPayload = {};
+        try { payload = JSON.parse(text) as ApiErrorPayload; } catch { payload = {}; }
         if (attempt === 0 && download.status === 401) {
           retry = true;
         } else {
-          throw new ApiError(payload.error || payload.errors?.join(', ') || `Request failed (${download.status})`, download.status, payload.code);
+          throw apiErrorFromPayload(payload, download.status);
         }
       } else {
         const disposition = Object.entries(download.headers || {}).find(([name]) => name.toLowerCase() === 'content-disposition')?.[1] || '';
@@ -338,7 +377,9 @@ export class CsgApi {
   staffPrivateMeetings = (params?: { cohort_id?: number; student_id?: number }, signal?: AbortSignal) => this.request<components['schemas']['StaffPrivateMeetingsResponse']>(`/api/v1/staff/private_meetings${queryString(params || {})}`, { signal });
   updateStaffPrivateMeeting = (bookingId: number, input: { slot_id?: number; zoom_url?: string | null; status?: 'canceled' }) => this.request<{ booking: components['schemas']['StaffPrivateMeetingBooking'] }>(`/api/v1/staff/private_meetings/${bookingId}`, { method: 'PATCH', body: JSON.stringify(input) });
 
-  session = () => this.request<components['schemas']['SessionResponse']>('/api/v1/sessions', { method: 'POST' });
+  session = () => this.request<components['schemas']['SessionResponse'] & { schools?: SelectableSchool[]; available_schools?: SelectableSchool[] }>('/api/v1/sessions', { method: 'POST' });
+  schoolIdentity = () => this.request<components['schemas']['SchoolIdentityResponse']>('/api/v1/school_identity');
+  schools = () => this.request<components['schemas']['SchoolsResponse']>('/api/v1/schools');
   presence = (signal?: AbortSignal) => this.request<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST', signal });
   courseOutline = (cohortId?: number | null, signal?: AbortSignal) => this.request<components['schemas']['CourseOutlineResponse']>(`/api/v1/course_outline${queryString({ cohort_id: cohortId })}`, { signal });
   resendInvite = (userId: number) => this.request<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, { method: 'POST' });

@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 
+import { resolveSchoolScope, type SchoolScope } from './school-context';
 import type { ChannelSummary, ConversationKind, DirectConversationSummary, Message, MessageWindowMeta, UserSummary } from './types';
 
 export type InboxSnapshot = { channels: ChannelSummary[]; dms: DirectConversationSummary[] };
@@ -20,9 +21,9 @@ export type ThreadSnapshot = {
 
 export const messagingKeys = {
   all: ['messaging'] as const,
-  inbox: (userId: number) => ['messaging', userId, 'inbox'] as const,
-  conversation: (userId: number, kind: ConversationKind, id: number) => ['messaging', userId, 'conversation', kind, id] as const,
-  thread: (userId: number, rootId: number) => ['messaging', userId, 'thread', rootId] as const,
+  inbox: (userId: number, school?: SchoolScope | null) => ['messaging', resolveSchoolScope(school), userId, 'inbox'] as const,
+  conversation: (userId: number, kind: ConversationKind, id: number, school?: SchoolScope | null) => ['messaging', resolveSchoolScope(school), userId, 'conversation', kind, id] as const,
+  thread: (userId: number, rootId: number, school?: SchoolScope | null) => ['messaging', resolveSchoolScope(school), userId, 'thread', rootId] as const,
 };
 
 export function markInboxConversationRead(snapshot: InboxSnapshot | undefined, kind: ConversationKind, id: number, readAt: string): InboxSnapshot | undefined {

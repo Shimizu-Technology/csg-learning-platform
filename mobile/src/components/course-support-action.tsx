@@ -1,5 +1,5 @@
-import { brand } from '../lib/brand'
-import { SUPPORT_EMAIL } from '@/lib/config';
+import { brand } from '../lib/brand';
+import { useSchoolBrand } from '@/lib/school-brand';
 import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -15,6 +15,7 @@ import { fonts } from '@/constants/csg-theme';
 
 export function CourseSupportAction({ capabilities, cohortId, contextLabel, contextPath }: { capabilities?: EnrollmentCapabilities; cohortId: number; contextLabel: string; contextPath?: string }) {
   const styles = useStyles();
+  useSchoolBrand();
   const { api, user } = useSession();
   const router = useRouter();
   const [opening, setOpening] = useState(false);
@@ -47,7 +48,7 @@ export function CourseSupportAction({ capabilities, cohortId, contextLabel, cont
   return <View style={styles.stack}>
     {courseQuestion ? <Button label={opening ? 'Opening instructor…' : 'Ask for help'} accessibilityLabel="Ask for help" variant="secondary" disabled={opening} onPress={() => void openQuestion()} /> : <>
       <Text style={styles.copy}>{capabilities ? capabilities.support_expires_at ? `Help period: until ${formatCourseDate(capabilities.support_expires_at, { withYear: true })}.` : 'Asking an instructor for help isn’t included in this course.' : 'Course support is unavailable. Refresh to check your access.'}</Text>
-      <Button label={`Contact ${brand.schoolAbbreviation}`} variant="secondary" onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}?subject=${brand.schoolAbbreviation}%20Learn%20account%20support`).catch(() => Alert.alert(`Contact ${brand.schoolAbbreviation}`, `Email ${SUPPORT_EMAIL} for help with your account.`))} />
+      <Button label={`Contact ${brand.schoolAbbreviation}`} variant="secondary" onPress={() => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${brand.schoolAbbreviation}%20Learn%20account%20support`).catch(() => Alert.alert(`Contact ${brand.schoolAbbreviation}`, `Email ${brand.supportEmail} for help with your account.`))} />
     </>}
   </View>;
 }

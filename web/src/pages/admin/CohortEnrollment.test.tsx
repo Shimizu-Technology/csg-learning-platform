@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 import { CohortEnrollment } from '../../components/admin/CohortEnrollment'
 
-const state = vi.hoisted(() => ({ confirm: vi.fn(), deleteOfficeHour: vi.fn(), getCohort: vi.fn(), createUser: vi.fn(), createEnrollment: vi.fn(), error: vi.fn(), success: vi.fn(), role: 'admin', getCohortInstructorAssignments: vi.fn() }))
+const state = vi.hoisted(() => ({ confirm: vi.fn(), deleteOfficeHour: vi.fn(), getCohort: vi.fn(), createUser: vi.fn(), getUsers: vi.fn(), createEnrollment: vi.fn(), error: vi.fn(), success: vi.fn(), role: 'admin', getCohortInstructorAssignments: vi.fn() }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { role: state.role } }) }))
 vi.mock('../../lib/api', () => ({ api: state }))
 vi.mock('../../lib/realtime', () => ({ subscribeToStaffPresence: async () => () => {} }))
@@ -53,6 +53,24 @@ it('enrolls an existing student without an account role update', async () => {
   await openAndSubmit()
   expect(state.createEnrollment).toHaveBeenCalledWith(1, 9, true)
   expect(state.success).toHaveBeenCalledWith('Added teacher@example.com to cohort')
+  expect(state.getUsers).not.toHaveBeenCalled()
+})
+
+it('finds a newly created CSG student in the directory after an ID-free acknowledgment', async () => {
+  state.createUser.mockResolvedValue({ data: { message: 'School invitation request received' }, error: null, status: 202 })
+  state.getUsers.mockResolvedValue({ data: { users: [{ id: 9, email: 'teacher@example.com' }] }, error: null })
+  state.createEnrollment.mockResolvedValue({ data: { enrollment: { id: 10 } }, error: null })
+  await openAndSubmit()
+  expect(state.getUsers).toHaveBeenCalledWith({ role: 'student' }, { cache: 'no-store' })
+  expect(state.createEnrollment).toHaveBeenCalledWith(1, 9, true)
+})
+
+it('leaves the roster alone when the acknowledgment has no matching CSG student', async () => {
+  state.createUser.mockResolvedValue({ data: { message: 'School invitation request received' }, error: null, status: 202 })
+  state.getUsers.mockResolvedValue({ data: { users: [] }, error: null })
+  await openAndSubmit()
+  expect(state.createEnrollment).not.toHaveBeenCalled()
+  expect(state.error).toHaveBeenCalledWith('Failed to create user')
 })
 
 it('keeps the entered email and allows retry when enrollment fails', async () => {
