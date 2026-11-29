@@ -257,6 +257,7 @@ describe('school palette contrast', () => {
     expect(min(dark.ink, [...DARK_SURFACES, dark.soft])).toBeGreaterThanOrEqual(4.5)
     expect(paletteContrast(dark.softInk, dark.soft)).toBeGreaterThanOrEqual(4.5)
     expect(paletteContrast(dark.indicator, DARK_BUTTON_SURFACE)).toBeGreaterThanOrEqual(3)
+    expect(paletteContrast(dark.indicator, dark.soft)).toBeGreaterThanOrEqual(3)
   })
 
   it('matches the Rails action shade used in school email (School.action_color)', () => {

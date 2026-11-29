@@ -78,7 +78,7 @@
         if (!isPublic) {
           try {
             var hint = JSON.parse(window.localStorage.getItem('csg-learn:school-brand') || 'null');
-            if (hint && hint.brand && typeof hint.brand.name === 'string') {
+            if (hint && hint.brand && typeof hint.brand.name === 'string' && typeof hint.brand.support_email === 'string') {
               var subjects = new Set();
               document.cookie.split('; ').forEach(function (cookie) {
                 if (!/^__session(_[^=]+)?=/.test(cookie)) return;
@@ -100,9 +100,6 @@
                 document.title = hint.brand.product_name || hint.brand.name;
                 if (/^#[0-9a-f]{6}$/.test(hint.brand.accent_color || '')) root.style.setProperty('--school-accent', hint.brand.accent_color);
                 if (/^#[0-9a-f]{6}$/.test(hint.brand.action_color || '')) root.style.setProperty('--school-action', hint.brand.action_color);
-              } else {
-                root.setAttribute('data-boot-brand', 'neutral');
-                document.title = 'Loading…';
               }
             }
           } catch (e) {}

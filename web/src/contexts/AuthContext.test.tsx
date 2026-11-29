@@ -90,7 +90,10 @@ describe('AuthProvider session lifecycle', () => {
     platform_name: 'Hafa Class', platform_byline: 'Hafa Class by Shimizu Technology',
   }
   const schoolB: SessionSchoolBrand = { ...schoolA, school_id: 3, slug: 'school-b', name: 'School B', product_name: 'School B' }
-  const sessionWith = (school: SessionSchoolBrand) => ({ data: { user: { id: 41, role: 'student' }, enrollments: [], school: { brand: school } }, error: null })
+  const sessionWith = (school: SessionSchoolBrand, clerkId?: string) => ({
+    data: { user: { id: 41, clerk_id: clerkId, role: 'student' }, enrollments: [], school: { brand: school } },
+    error: null,
+  })
   const mountSession = async () => {
     container = document.createElement('div')
     root = createRoot(container)
@@ -134,9 +137,22 @@ describe('AuthProvider session lifecycle', () => {
     expect(isSchoolBrandPending()).toBe(true)
     expect(brand.source).toBe('deployment')
 
-    await act(async () => { resolveSession(sessionWith(schoolB)) })
+    await act(async () => { resolveSession(sessionWith(schoolB, 'clerk-school-b')) })
     expect(isSchoolBrandPending()).toBe(false)
     expect(brand.schoolName).toBe('School B')
+    expect(JSON.parse(localStorage.getItem(SCHOOL_BRAND_HINT_KEY) || 'null')).toMatchObject({
+      subject: identityTag('clerk-school-b'), brand: { name: 'School B' },
+    })
+  })
+
+  it('keeps CSG chrome during session loading when there is no matching hint', async () => {
+    createSession.mockReturnValue(new Promise(() => {}))
+    localStorage.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify({ subject: identityTag('other-user'), brand: schoolA }))
+
+    await mountSession()
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(isSchoolBrandPending()).toBe(false)
+    expect(brand.productName).toBe('CSG Learn')
   })
 
   it('keeps session enrollments available for cohort-aware navigation', async () => {

@@ -25,6 +25,7 @@ const hint = () => JSON.parse(localStorage.getItem(SCHOOL_BRAND_HINT_KEY) || 'nu
 afterEach(() => {
   resetSchoolBrand()
   localStorage.clear()
+  delete document.documentElement.dataset.bootBrand
   document.head.innerHTML = ''
 })
 
@@ -63,8 +64,9 @@ describe('school brand', () => {
   })
 
   it('drops the boot styling and waits for Rails even when the hint matches the viewer', () => {
-    applySchoolBrand(demo, 'user_wren')
+    localStorage.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify({ subject: identityTag('user_wren'), brand: demo }))
     document.documentElement.dataset.bootBrand = 'school'
+    document.documentElement.style.setProperty('--school-accent', '#0b98d8')
     document.title = 'Actualize'
     startSchoolBrand('/privacy')
     expect(isSchoolBrandPending()).toBe(false)
@@ -120,21 +122,38 @@ describe('school brand', () => {
     expect(hint()?.brand.name).toBe('School B')
 
     const undoAfterViewer = beginSchoolBrandSignOut()
-    awaitSchoolBrandSession()
+    awaitSchoolBrandSession('other_user')
     undoAfterViewer()
-    expect(isSchoolBrandPending()).toBe(true)
+    expect(brand.source).toBe('deployment')
     expect(hint()).toBeNull()
   })
 
-  it('uses the same neutral loading state with absent, corrupt and old-format hints', () => {
+  it('leaves another tab’s hint in place on sign-out rollback', () => {
+    applySchoolBrand(demo, 'user_wren')
+    const undo = beginSchoolBrandSignOut()
+    const otherHint = JSON.stringify({ subject: identityTag('other_user'), brand: { ...demo, name: 'School B' } })
+    localStorage.setItem(SCHOOL_BRAND_HINT_KEY, otherHint)
+
+    undo()
+    expect(brand.schoolName).toBe('Actualize')
+    expect(localStorage.getItem(SCHOOL_BRAND_HINT_KEY)).toBe(otherHint)
+  })
+
+  it.each([
+    null, '{not json', '{"name":"Actualize"}', JSON.stringify({ subject: identityTag('other_user'), brand: demo }),
+  ])('keeps the CSG cold-load title and favicon with no matching hint (%s)', (storedHint) => {
+    document.head.innerHTML = '<title>CSG Learn · Code School of Guam</title><link rel="icon" sizes="any" href="/favicon.ico">'
+    if (storedHint !== null) localStorage.setItem(SCHOOL_BRAND_HINT_KEY, storedHint)
     startSchoolBrand('/dashboard')
-    expect(isSchoolBrandPending()).toBe(true)
-    localStorage.setItem(SCHOOL_BRAND_HINT_KEY, '{not json')
-    startSchoolBrand('/dashboard')
-    expect(isSchoolBrandPending()).toBe(true)
-    localStorage.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify({ name: 'Actualize', support_email: 'x@example.com' }))
-    startSchoolBrand('/dashboard')
-    expect(isSchoolBrandPending()).toBe(true)
+    expect(document.documentElement.dataset.bootBrand).toBeUndefined()
+    expect(document.title).toBe('CSG Learn · Code School of Guam')
+
+    awaitSchoolBrandSession('user_csg')
+    expect(isSchoolBrandPending()).toBe(false)
+    document.title = documentTitleForPath('/dashboard')
+    applySchoolFavicon('/dashboard')
+    expect(document.title).toBe('Today · CSG Learn')
+    expect(document.querySelector('link[rel="icon"]')?.outerHTML).toBe('<link rel="icon" sizes="any" href="/favicon.ico">')
   })
 
   it('shows the school tab icon on signed-in pages and restores the build icon elsewhere', () => {

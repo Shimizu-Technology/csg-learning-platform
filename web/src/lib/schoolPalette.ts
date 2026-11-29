@@ -109,7 +109,7 @@ export function schoolPalette(accent: string): SchoolPalette {
     soft: darkSoft,
     softLine: mix(accent, DARK_BUTTON_SURFACE, 0.55),
     softInk: firstShade((step) => mix(darkInk, '#ffffff', step * 0.02), (shade) => contrast(shade, darkSoft) >= TEXT_CONTRAST, '#ffffff'),
-    indicator: contrast(accent, DARK_BUTTON_SURFACE) >= UI_CONTRAST ? accent : darkInk,
+    indicator: firstShade((step) => mix(accent, '#ffffff', step * 0.02), (shade) => minContrast(shade, darkSurfaces) >= UI_CONTRAST, darkInk),
   }
   return { accent, light, dark }
 }

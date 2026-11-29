@@ -95,7 +95,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     cacheScopeRef.current = scope
     setApiCacheScope(scope)
     if (isSignedIn) {
-      awaitSchoolBrandSession()
+      awaitSchoolBrandSession(clerkUserId)
       setIsLoading(true)
     }
     return () => { sessionRequestGenerationRef.current += 1 }
@@ -124,7 +124,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         applicationUserIdRef.current = res.data.user.id
         configureSchoolTime(res.data.school)
         // Before the shell renders: this person's school name, logo and accent (or the build brand).
-        applySchoolBrand(res.data.school?.brand, clerkUserId)
+        applySchoolBrand(res.data.school?.brand, res.data.user.clerk_id || clerkUserId)
         setSchoolFeatures(res.data.school?.features || {})
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)

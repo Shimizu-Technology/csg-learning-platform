@@ -69,10 +69,12 @@ function readHint(): Hint | null {
   }
 }
 
-function writeHint(hint: Hint | null) {
+function writeHint(hint: Hint | null, { onlyIfEmpty = false } = {}) {
   try {
-    if (hint) storage()?.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify(hint))
-    else storage()?.removeItem(SCHOOL_BRAND_HINT_KEY)
+    const target = storage()
+    if (!target || (onlyIfEmpty && target.getItem(SCHOOL_BRAND_HINT_KEY) !== null)) return
+    if (hint) target.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify(hint))
+    else target.removeItem(SCHOOL_BRAND_HINT_KEY)
   } catch {
     // Private mode or blocked storage: the session still brands this load.
   }
@@ -148,23 +150,26 @@ export function beginSchoolBrandSignOut(doc = currentDocument()): () => void {
   return () => {
     if (version !== signOutVersion) return
     if (school || wasPending) assign(school, doc, wasPending)
-    if (hint) writeHint(hint)
+    if (hint) writeHint(hint, { onlyIfEmpty: true })
   }
 }
 
-/** Clear the boot shell's presentation before React starts. */
+/** Clear a school-branded boot shell before React starts. */
 export function startSchoolBrand(pathname: string, doc = currentDocument()) {
   if (surfaceForPath(pathname) !== 'app') return
+  if (brand.source !== 'school' && doc?.documentElement.dataset.bootBrand !== 'school') return
+  awaitSchoolBrandSession(null, doc)
   if (doc) {
     doc.documentElement.dataset.bootBrand = 'neutral'
     doc.getElementById('boot-shell')?.removeAttribute('data-branded')
     doc.title = 'Loading…'
   }
-  awaitSchoolBrandSession(doc)
 }
 
-export function awaitSchoolBrandSession(doc = currentDocument()) {
-  assign(null, doc, true)
+export function awaitSchoolBrandSession(subject?: string | null, doc = currentDocument()) {
+  const matchingHint = Boolean(subject && readHint()?.subject === identityTag(subject))
+  const brandedBoot = doc?.documentElement.dataset.bootBrand === 'school'
+  assign(null, doc, pending || brand.source === 'school' || brandedBoot || matchingHint)
 }
 
 /** Cached pages may have missed a sign-out or account switch in another tab. */
@@ -172,7 +177,7 @@ export function schoolBrandNeedsRecheck(subject: string) {
   return (pending || brand.source === 'school') && readHint()?.subject !== identityTag(subject)
 }
 
-/** True until the current Rails session resolves. */
+/** True while a school-branded view waits for its current Rails session. */
 export function isSchoolBrandPending() {
   return pending
 }
