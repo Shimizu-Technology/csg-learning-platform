@@ -81,6 +81,79 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "default and explicit off exports exclude archived learners and audit the default roster" do
+    enable_export
+    former = enroll(create_user("former"), status: :dropped)
+    former.user.archive!
+    audit = ActivityEvent.where(event_type: "grade_progress_exported", actor: @admin, cohort: @cohort)
+
+    as_user(@admin) do
+      [ {}, { include_former_learners: "0" } ].each do |params|
+        assert_difference -> { audit.where(evidence: "server_record").count }, 1 do
+          assert_equal [ @enrollment.id.to_s ], download_csv(params: params).map { |row| row["Enrollment ID"] }.uniq
+        end
+      end
+    end
+  end
+
+  test "admins can include and audit archived learners only from the requested cohort" do
+    enable_export
+    former = enroll(create_user("former"), status: :dropped)
+    former.user.update!(first_name: "=Former", archived_at: Time.current)
+    other = enroll(create_user("elsewhere"), cohort: @other_cohort)
+    other.user.archive!
+    submit(former, @items[0], grade: "A", feedback: "+Former feedback")
+
+    rows = as_user(@admin) { download_csv(params: { include_former_learners: "1" }) }
+    assert_equal [ former.id.to_s, @enrollment.id.to_s ].sort, rows.map { |row| row["Enrollment ID"] }.uniq.sort
+    former_rows = rows.select { |row| row["Enrollment ID"] == former.id.to_s }
+    assert_equal [ "'=Former", "Archived", "A", "'+Former feedback" ], former_rows.first.values_at("Learner", "Enrollment status", "Grade", "Feedback")
+    assert_equal [ "Archived" ], former_rows.map { |row| row["Enrollment status"] }.uniq
+    assert_equal [ "Active" ], rows.filter_map { |row| row["Enrollment status"] if row["Enrollment ID"] == @enrollment.id.to_s }.uniq
+    event = ActivityEvent.find_by!(event_type: "grade_progress_exported", actor: @admin, cohort: @cohort)
+    assert_equal "former_learners_included", event.evidence
+  end
+
+  test "including former learners requires an admin and still requires both switches" do
+    enable_export
+    params = { include_former_learners: "1" }
+    assert_no_difference -> { ActivityEvent.where(event_type: "grade_progress_exported").count } do
+      as_user(@teacher) { assert_denied_export(params: params) }
+      assert_equal "Admin access required to include former learners", response.parsed_body.fetch("error")
+
+      as_user(@admin) do
+        set_features "#{cohort_path}/feature_settings", false
+        assert_denied_export(params: params)
+        assert_equal "feature_disabled", response.parsed_body.fetch("code")
+        set_features "#{cohort_path}/feature_settings", true
+        set_features "/api/v1/feature_settings", false
+        assert_denied_export(params: params)
+        assert_equal "feature_disabled", response.parsed_body.fetch("code")
+      end
+    end
+  end
+
+  test "a completed manual step still counts as handed in after it becomes review-required" do
+    enable_export
+    block = @items.first
+    block.update!(submission_type: :manual_complete)
+    Progress.create!(user: @student, enrollment: @enrollment, content_block: block, status: :completed)
+    block.update!(submission_type: :text_submission)
+    deadline = 1.hour.from_now
+    close_week(deadline)
+
+    as_user(@teacher) do
+      rows = download_csv
+      assert_equal [ "Marked complete (no submission)", "1", nil ], rows.first.values_at("Status", "Lesson steps handed in", "Attempt")
+      assert_equal "Not submitted", rows[1]["Status"]
+
+      travel_to deadline
+      rows = download_csv
+      assert_equal [ "Marked complete (no submission)", "1", nil ], rows.first.values_at("Status", "Lesson steps handed in", "Attempt")
+      assert_equal "Missed (submissions closed)", rows[1]["Status"]
+    end
+  end
+
   test "reconciles latest grades, every completion step, progress and deadlines for only this cohort" do
     enable_export
     completed = enroll(create_user("alum"), status: :completed)
@@ -119,7 +192,7 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
       assert_equal enrollment.status.humanize, row["Enrollment status"]
     end
 
-    assert_equal [ "Overdue", "Overdue", "Redo requested", "In progress", "Not done yet",
+    assert_equal [ "Missed (submissions closed)", "Missed (submissions closed)", "Redo requested", "In progress", "Not done yet",
       "Graded", "Waiting for review", "Not submitted", "Completed (no submission needed)", "Not done yet" ], rows.map { |row| row["Status"] }
     assert_equal [ "Try again", "Published feedback" ], rows.filter_map { |row| row["Feedback"] }
     assert_nil rows[6]["Graded (UTC)"]
@@ -296,15 +369,15 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     "#{cohort_path}/grade_progress.csv"
   end
 
-  def assert_denied_export
-    get csv_path, headers: auth_headers
+  def assert_denied_export(params: {})
+    get csv_path, params: params, headers: auth_headers
     assert_response :forbidden
     assert_equal "application/json", response.media_type
     assert_nil response.headers["Content-Disposition"]
   end
 
-  def download_csv(filename: "csv-cohort-grades-2026-11-09.csv")
-    get csv_path, headers: auth_headers
+  def download_csv(filename: "csv-cohort-grades-2026-11-09.csv", params: {})
+    get csv_path, params: params, headers: auth_headers
     assert_response :success
     assert_equal "text/csv", response.media_type
     assert_equal "private, no-store", response.headers["Cache-Control"]

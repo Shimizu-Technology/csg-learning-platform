@@ -15,8 +15,15 @@ module Api
           return render json: { error: "Grade CSV downloads are disabled for this cohort", code: "feature_disabled" }, status: :forbidden
         end
 
-        export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at)
-        ActivityEvent.record!(event_type: "grade_progress_exported", actor: current_user, cohort: @cohort)
+        include_former_learners = params[:include_former_learners] == "1"
+        if include_former_learners && !current_user.admin?
+          return render_forbidden("Admin access required to include former learners")
+        end
+
+        export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at,
+          include_former_learners: include_former_learners)
+        ActivityEvent.record!(event_type: "grade_progress_exported", actor: current_user, cohort: @cohort,
+          evidence: include_former_learners ? "former_learners_included" : "server_record")
         response.headers["Content-Type"] = "text/csv; charset=utf-8"
         response.headers["Content-Disposition"] = %(attachment; filename="#{export.filename}")
         response.headers["Cache-Control"] = "private, no-store"

@@ -6789,7 +6789,7 @@
     "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
       "get": {
         "summary": "Download a cohort's grades and progress as CSV",
-        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
+        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
         "parameters": [
           {
             "name": "cohort_id",
@@ -6797,6 +6797,17 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "include_former_learners",
+            "in": "query",
+            "required": false,
+            "description": "Set to 1 to include archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403.",
+            "schema": {
+              "type": "string",
+              "enum": ["0", "1"],
+              "default": "0"
             }
           }
         ],
@@ -8879,7 +8890,8 @@
             "type": "string",
             "enum": [
               "server_record",
-              "player_reported"
+              "player_reported",
+              "former_learners_included"
             ]
           },
           "created_at": {
@@ -27729,7 +27741,8 @@
             "type": "string",
             "enum": [
               "server_record",
-              "player_reported"
+              "player_reported",
+              "former_learners_included"
             ]
           },
           "created_at": {

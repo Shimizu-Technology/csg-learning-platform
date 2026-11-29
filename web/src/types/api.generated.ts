@@ -7872,11 +7872,14 @@ export interface paths {
         };
         /**
          * Download a cohort's grades and progress as CSV
-         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
+         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Set to 1 to include archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403. */
+                    include_former_learners?: "0" | "1";
+                };
                 header?: never;
                 path: {
                     cohort_id: number;
@@ -8812,7 +8815,7 @@ export interface components {
             /** @description Subject title when staff can open its destination; null otherwise. Learner personal history retains its existing labels. */
             record_label: null | string;
             /** @enum {string} */
-            evidence: "server_record" | "player_reported";
+            evidence: "server_record" | "player_reported" | "former_learners_included";
             created_at: string;
         };
         ActivityEventsResponse: {
@@ -12905,7 +12908,7 @@ export interface components {
             event_type: string;
             category: string | null;
             /** @enum {string} */
-            evidence: "server_record" | "player_reported";
+            evidence: "server_record" | "player_reported" | "former_learners_included";
             /** Format: date-time */
             created_at: string;
             actor: {

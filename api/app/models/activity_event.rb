@@ -10,7 +10,8 @@ class ActivityEvent < ApplicationRecord
   # ("Make a copy for this cohort") names the staff member who made it as
   # both. They never describe a learner's own activity.
   CONTENT_TYPES = %w[lesson_editing_granted lesson_editing_revoked curriculum_copied].freeze
-  EVIDENCE = %w[server_record player_reported].freeze
+  # For grade_progress_exported, server_record denotes the default roster.
+  EVIDENCE = %w[server_record player_reported former_learners_included].freeze
   RECORD_TYPES = %w[ContentBlock Recording Submission].freeze
 
   belongs_to :actor, class_name: "User"
