@@ -615,11 +615,11 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
       get "/api/v1/cohorts/accessible", headers: auth_headers
       assert_response :success
       accessible = response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }
-      assert_equal false, accessible.fetch("has_upcoming_private_meeting")
+      assert_not accessible.key?("has_upcoming_private_meeting"), "the flag is sent only when true"
 
       get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers
       assert_response :success
-      assert_equal false, response.parsed_body.dig("dashboard", "has_upcoming_private_meeting")
+      assert_not response.parsed_body.fetch("dashboard").key?("has_upcoming_private_meeting"), "the flag is sent only when true"
     end
 
     # 2. Config disabled: learner still sees and can cancel existing booking, but cannot reschedule.
@@ -825,11 +825,11 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
       get "/api/v1/cohorts/accessible", headers: auth_headers
       assert_response :success
       accessible = response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }
-      assert_equal false, accessible.fetch("has_upcoming_private_meeting")
+      assert_not accessible.key?("has_upcoming_private_meeting"), "the flag is sent only when true"
 
       get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers
       assert_response :success
-      assert_equal false, response.parsed_body.dig("dashboard", "has_upcoming_private_meeting")
+      assert_not response.parsed_body.fetch("dashboard").key?("has_upcoming_private_meeting"), "the flag is sent only when true"
     end
   end
 

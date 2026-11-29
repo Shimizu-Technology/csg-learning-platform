@@ -61,7 +61,7 @@ module Api
             joined_at: enrollment&.joined_at,
             **(enrollment ? {
               private_meetings_enabled: PrivateMeetingScheduler.eligible?(enrollment, features: features),
-              has_upcoming_private_meeting: upcoming_meeting_cohort_ids.include?(cohort.id)
+              **(upcoming_meeting_cohort_ids.include?(cohort.id) ? { has_upcoming_private_meeting: true } : {})
             } : {}),
             **(features["student_experience_v2"] == true && enrollment ? { available_features: StudentFeatureAvailability.for(enrollment) } : {})
           }
