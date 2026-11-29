@@ -7,7 +7,7 @@ import { themedAlert as Alert } from '@/lib/alerts';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useIsRestoring, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter, useNavigation } from 'expo-router';
 import { BookmarkPlus, CheckCircle2, CircleDashed, Code2, ExternalLink, FileText, GitBranch, GitPullRequest, Globe2, MessageSquareText, RefreshCw, XCircle } from 'lucide-react-native';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -95,7 +95,9 @@ export default function StaffSubmissionScreen() {
     queryKey: learningKeys.submission(user?.id || 0, submissionId),
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ submission: demoStaffSubmissions.find((item) => item.id === submissionId) || demoStaffSubmissions[0] }) : api.submission(submissionId, signal),
     enabled: Boolean(user?.is_staff && Number.isInteger(submissionId) && submissionId > 0),
+    refetchOnMount: 'always',
   });
+  const restoringServerCache = useIsRestoring();
   const submission = query.data?.submission;
   useEffect(() => {
     if (!queue || !user?.is_staff || !submission?.grade) return;
@@ -216,15 +218,17 @@ export default function StaffSubmissionScreen() {
     return () => subscription.remove();
   }, []);
   useEffect(() => {
-    if (!submissionLoaded || !user?.id) return;
+    // The persisted query can contain an earlier revision than the draft.
+    // Compare against the refreshed submission when opening the review.
+    if (!submissionLoaded || !user?.id || restoringServerCache || query.isFetching) return;
     const restoreKey = `${user.id}:${submissionId}`;
     if (restoredDraftKeyRef.current === restoreKey) return;
-    restoredDraftKeyRef.current = restoreKey;
     setDraftReadyFor(null);
     let active = true;
     void loadGradingDraft(user.id, submissionId)
       .then((draft) => {
         if (!active) return;
+        restoredDraftKeyRef.current = restoreKey;
         if (draft) {
           setReviewBaseVersion({ submissionId, value: draft.base_submission_updated_at });
           setGradeDraft({ submissionId, value: draft.grade });
@@ -249,13 +253,14 @@ export default function StaffSubmissionScreen() {
       })
       .catch(() => {
         if (!active) return;
+        restoredDraftKeyRef.current = restoreKey;
         setReviewBaseVersion({ submissionId, value: submissionUpdatedAt });
         setStaleReviewVersion(null);
         setDraftNotice({ submissionId, value: 'A saved review draft could not be loaded. New changes will retry device storage.' });
         setDraftReadyFor(submissionId);
       });
     return () => { active = false; };
-  }, [submissionId, submissionLoaded, submissionUpdatedAt, user?.id]);
+  }, [query.isFetching, restoringServerCache, submissionId, submissionLoaded, submissionUpdatedAt, user?.id]);
   useEffect(() => {
     if (!submissionLoaded || !user?.id || draftReadyFor !== submissionId) return;
     if (reviewChanged) reviewCommittedRef.current = false;

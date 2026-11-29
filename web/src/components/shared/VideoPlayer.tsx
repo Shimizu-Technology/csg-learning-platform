@@ -244,8 +244,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         return true
       }
     }
-    const handleTimeUpdate = () => sample(!video.paused || video.ended)
+    // A paused timeupdate can arrive before the pause event. Keep the previous
+    // playing state until that event so the final watched interval is credited.
+    let wasPlaying = !video.paused
+    const handleTimeUpdate = () => sample(wasPlaying || !video.paused || video.ended)
     const handlePlay = () => {
+      wasPlaying = true
       skipPauseSaveRef.current = false
       lastTimeRef.current = video.currentTime
       if (anchorProgress && !anchoredRef.current && video.duration) {
@@ -257,6 +261,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: true })
     }
     const handlePause = () => {
+      const creditTail = wasPlaying
+      wasPlaying = false
       setPlaying(false)
       onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: false })
       // Persist immediately on pause so closing the tab or navigating away
@@ -265,7 +271,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         skipPauseSaveRef.current = false
         return
       }
-      if (!sample(true)) sendProgress(false)
+      if (!sample(creditTail)) sendProgress(false)
     }
     const handleError = () => {
       // Expired presigned URLs, missing objects, and mid-stream S3 failures all
@@ -289,6 +295,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       sample(false)
     }
     const handleEnded = () => {
+      wasPlaying = false
       setPlaying(false)
       onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: false })
       if (!sample(true)) {

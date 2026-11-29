@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { NativeVideoPlayer } from '../native-video-player';
+import { createRef } from 'react';
+import { SectionCoverage } from '@/lib/section-watch';
+import { NativeVideoPlayer, type NativeVideoPlayerHandle } from '../native-video-player';
 import { InAppMediaPlayer } from '../in-app-media-player';
 
 const mockListeners: Record<string, (event: never) => void> = {};
@@ -29,6 +31,7 @@ jest.mock('@/lib/external-links', () => ({ openExternalPage: jest.fn() }));
 const fetchStream = () => Promise.resolve({ stream_url: 'https://example.com/video.mp4', expires_at: new Date(Date.now() + 3600000).toISOString() });
 
 beforeEach(() => {
+  mockPlayer.currentTime = 0;
   mockPlayer.playbackRate = 1;
   mockPlayer.playing = false;
   mockPlayer.status = 'readyToPlay';
@@ -196,7 +199,7 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   await waitFor(() => expect(other.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
 });
 
-it('stays paused when applying a saved speed before playback is ready', async () => {
+it('remembers a saved speed without starting playback before it is ready', async () => {
   let finishRead!: (rate: string) => void;
   const pendingRead = new Promise<string>((resolve) => { finishRead = resolve; });
   jest.mocked(AsyncStorage.getItem).mockReturnValueOnce(pendingRead);
@@ -208,34 +211,13 @@ it('stays paused when applying a saved speed before playback is ready', async ()
   await act(async () => { finishRead('1.5'); });
 
   expect(screen.getByRole('button', { name: 'Playback speed, 1.5 times' })).toBeVisible();
-  expect(mockPlayer.playbackRate).toBe(1.5);
-  expect(mockPlayer.pause).toHaveBeenCalledTimes(1);
-  expect(mockPlayer.play).not.toHaveBeenCalled();
-  expect(mockPlayer.playing).toBe(false);
-});
-
-it('leaves playback waiting for the buffer when changing speed', async () => {
-  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} />);
-  await act(async () => {});
-  act(() => {
-    mockListeners.sourceLoad({ duration: 100 } as never);
-    mockPlayer.playing = true;
-    mockListeners.playingChange({ isPlaying: true } as never);
-  });
-  await act(async () => {
-    mockPlayer.status = 'loading';
-    mockPlayer.playing = false;
-    mockListeners.playingChange({ isPlaying: false } as never);
-  });
-
-  fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
-  fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
-  expect(mockPlayer.playbackRate).toBe(1.5);
+  expect(mockPlayer.playbackRate).toBe(1);
   expect(mockPlayer.pause).not.toHaveBeenCalled();
   expect(mockPlayer.play).not.toHaveBeenCalled();
+  expect(mockPlayer.playing).toBe(false);
 });
 
-it('stays paused when changing speed after the learner pauses and loading starts', async () => {
+it('defers a speed change during buffering and applies it when playback resumes', async () => {
   const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} />);
   await act(async () => {});
   act(() => {
@@ -244,17 +226,105 @@ it('stays paused when changing speed after the learner pauses and loading starts
     mockListeners.playingChange({ isPlaying: true } as never);
   });
   await act(async () => {
+    mockPlayer.status = 'loading';
     mockPlayer.playing = false;
     mockListeners.playingChange({ isPlaying: false } as never);
-    mockPlayer.status = 'loading';
   });
 
   fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
   fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
+  expect(mockPlayer.playbackRate).toBe(1);
+  expect(mockPlayer.pause).not.toHaveBeenCalled();
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  act(() => {
+    mockPlayer.status = 'readyToPlay';
+    mockPlayer.playing = true;
+    mockListeners.playingChange({ isPlaying: true } as never);
+  });
   expect(mockPlayer.playbackRate).toBe(1.5);
-  expect(mockPlayer.pause).toHaveBeenCalledTimes(1);
+  expect(mockPlayer.pause).not.toHaveBeenCalled();
+});
+
+it('keeps a native pause made during buffering even when it emits no new playing event', async () => {
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} />);
+  await act(async () => {});
+  act(() => {
+    mockListeners.sourceLoad({ duration: 100 } as never);
+    mockPlayer.playing = true;
+    mockListeners.playingChange({ isPlaying: true } as never);
+  });
+  await act(async () => {
+    mockPlayer.status = 'loading';
+    mockPlayer.playing = false;
+    mockListeners.playingChange({ isPlaying: false } as never);
+  });
+  // Native controls pause an already stalled AVPlayer without a JS event.
+
+  fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
+  fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
+  expect(screen.getByRole('button', { name: 'Playback speed, 1.5 times' })).toBeVisible();
+  expect(mockPlayer.playbackRate).toBe(1);
+  expect(mockPlayer.pause).not.toHaveBeenCalled();
   expect(mockPlayer.play).not.toHaveBeenCalled();
   expect(mockPlayer.playing).toBe(false);
+  act(() => {
+    mockPlayer.status = 'readyToPlay';
+    mockListeners.statusChange({ status: 'readyToPlay' } as never);
+  });
+  expect(mockPlayer.playing).toBe(false);
+});
+
+it.each([[1, 6, 0], [1.5, 7, 0], [1, 6, 1]])('checks section coverage at %sx with a pause at %ss and a %ss skip', async (rate, pauseAt, skip) => {
+  const ref = createRef<NativeVideoPlayerHandle>();
+  const coverage = new SectionCoverage([{ label: 'Overview', start_seconds: 0, end_seconds: 8, required: true }]);
+  const finished: string[] = [];
+  const saveProgress = jest.fn().mockResolvedValue(undefined);
+  const onStopAtReached = jest.fn();
+  const screen = render(<NativeVideoPlayer ref={ref} title="Test" fetchStream={fetchStream} saveProgress={saveProgress}
+    onStopAtReached={onStopAtReached} onPlaybackSample={(from, to, watched) => finished.push(...coverage.observe(from, to, watched))} />);
+  await act(async () => {});
+  const clock = jest.spyOn(Date, 'now');
+  let now = 10_000;
+  clock.mockImplementation(() => now);
+  const tick = (position: number, previous: number) => {
+    now += (position - previous) / rate * 1000;
+    mockPlayer.currentTime = position;
+    mockListeners.timeUpdate({ currentTime: position } as never);
+  };
+  try {
+    act(() => {
+      mockListeners.sourceLoad({ duration: 100 } as never);
+      if (rate !== 1) {
+        fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
+      }
+    });
+    if (rate !== 1) fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
+    await act(async () => {
+      ref.current!.seekTo(0, true, 8);
+      mockPlayer.playing = true;
+      mockListeners.playingChange({ isPlaying: true } as never);
+      tick(0, 0); // Seek landing starts coverage at the actual playhead.
+      for (let second = 1; second < pauseAt; second++) tick(second, second - 1);
+      now += 1000 / rate;
+      mockPlayer.currentTime = pauseAt;
+      mockPlayer.playing = false;
+      mockListeners.playingChange({ isPlaying: false } as never);
+    });
+    expect(finished).toEqual([]);
+    expect(saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ total_watched_seconds: pauseAt }));
+    await act(async () => {
+      now += 30_000;
+      if (skip) tick(pauseAt + skip, pauseAt);
+      mockPlayer.playing = true;
+      mockListeners.playingChange({ isPlaying: true } as never);
+      for (let second = pauseAt + skip + 1; second <= 8; second++) tick(second, second - 1);
+    });
+    expect(finished).toEqual(skip ? [] : ['0:8']);
+    expect(onStopAtReached).toHaveBeenCalledTimes(1);
+    expect(saveProgress).toHaveBeenLastCalledWith({ last_position_seconds: 8, total_watched_seconds: 8 - skip, duration_seconds: 100 });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it.each(['app picker', 'native controls'])('keeps a newer choice from the %s when a stale saved rate arrives', async (control) => {

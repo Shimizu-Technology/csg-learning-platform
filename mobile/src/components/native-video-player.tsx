@@ -53,9 +53,9 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const currentTimeRef = useRef(initialPosition);
   const durationRef = useRef(0);
   const playingRef = useRef(false);
-  const playIntentRef = useRef(false);
   const rateRef = useRef(1);
   const chosenRateRef = useRef(1);
+  const rateDeferred = useRef(false);
   const rateSelectionVersionRef = useRef(0);
   const lastTimeRef = useRef(initialPosition);
   const lastTickAtRef = useRef(0);
@@ -103,12 +103,17 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
 
   const applyRate = useCallback((rate: number) => {
     chosenRateRef.current = rate;
-    rateRef.current = rate;
     setRate(rate);
+    const isPlaying = player.playing;
+    // Expo reports both buffering and a native pause during buffering as not
+    // playing. Defer the AVPlayer rate write until playback actually resumes.
+    rateDeferred.current = !isPlaying && player.status === 'loading';
+    if (rateDeferred.current) return;
+    rateRef.current = rate;
     if (Math.abs(player.playbackRate - rate) < 0.001) return;
     player.playbackRate = rate;
     // Expo's iOS setter can start a paused AVPlayer when assigning its rate.
-    if (!playIntentRef.current) player.pause();
+    if (!isPlaying) player.pause();
   }, [player]);
 
   useEffect(() => {
@@ -167,7 +172,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const loadSource = useCallback(async (options?: { position?: number; shouldPlay?: boolean }) => {
     const position = options?.position ?? (durationRef.current > 0 ? currentTimeRef.current : initialPositionRef.current);
     const shouldPlay = options?.shouldPlay ?? playingRef.current;
-    playIntentRef.current = false;
     pendingRestoreRef.current = { position, shouldPlay };
     setLoading(true);
     setError(null);
@@ -209,7 +213,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     pendingSeekRef.current = null;
     onPlaybackStateChangeRef.current?.({ currentTime: position, playing: Boolean(restore?.shouldPlay) });
     if (restore?.shouldPlay) {
-      playIntentRef.current = true;
       player.play();
     }
   });
@@ -225,12 +228,13 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     rateRef.current = playbackRate;
     const displayedRate = Number(playbackRate.toFixed(2));
     if (!isPlaybackRate(displayedRate) || displayedRate === chosenRateRef.current) return;
+    rateDeferred.current = false;
     chosenRateRef.current = displayedRate;
     setRate(displayedRate);
     saveSelectedRate(displayedRate);
   });
 
-  const observePlayback = (nextTime: number, ended = false) => {
+  const observePlayback = (nextTime: number, ended = false, wasPlaying = playingRef.current) => {
     const now = Date.now();
     const wait = pendingSectionSeek.current?.sample(nextTime, now);
     if (wait === 'landed' || wait === 'expired') pendingSectionSeek.current = null;
@@ -245,7 +249,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       currentTime: nextTime,
       elapsedWallSeconds: elapsed,
       playbackRate: rateRef.current,
-      playing: !wait && (playingRef.current || ended),
+      playing: !wait && (wasPlaying || ended),
     });
     const watched = observedSectionSeconds(observed, elapsed, rateRef.current);
     totalWatchedRef.current += onPlaybackSampleRef.current ? watched : observed;
@@ -263,7 +267,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       onStopAtReachedRef.current?.();
       if (!ended && playingRef.current) {
         skipPauseSave.current = true;
-        playIntentRef.current = false;
         player.pause();
       }
       enqueueProgress(ended);
@@ -276,10 +279,9 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   };
 
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
+    const wasPlaying = playingRef.current;
     setPlaying(isPlaying);
     playingRef.current = isPlaying;
-    // Expo reports playing as false while waiting for the buffer.
-    if (isPlaying || player.status !== 'loading') playIntentRef.current = isPlaying;
     onPlaybackStateChangeRef.current?.({ currentTime: player.currentTime ?? currentTimeRef.current, playing: isPlaying });
     if (isPlaying) {
       lastPlayingAtRef.current = Date.now();
@@ -291,9 +293,14 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
         enqueueProgress(false);
       }
       lastTickAtRef.current = Date.now();
+      if (rateDeferred.current) applyRate(chosenRateRef.current);
     }
     if (!isPlaying && skipPauseSave.current) skipPauseSave.current = false;
-    else if (!isPlaying) enqueueProgress(false);
+    else if (!isPlaying) {
+      // Credit the movement since the last tick before a resume rebases it.
+      const saved = wasPlaying && observePlayback(player.currentTime, false, true);
+      if (!saved) enqueueProgress(false);
+    }
   });
 
   useEventListener(player, 'timeUpdate', ({ currentTime: nextTime }) => observePlayback(nextTime));
@@ -326,7 +333,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
         return;
       }
       if (!pipActiveRef.current && playingRef.current) {
-        playIntentRef.current = false;
         player.pause();
       }
       enqueueProgress(false);
@@ -371,7 +377,6 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       lastTickAtRef.current = Date.now();
       setCurrentTime(target);
       if (shouldPlay) {
-        playIntentRef.current = true;
         player.play();
       }
     },

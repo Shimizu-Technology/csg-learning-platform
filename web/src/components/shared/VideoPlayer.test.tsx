@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearPlaybackRate, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import { signOutViewer } from '../../lib/signOutViewer'
+import { SectionCoverage } from '../../lib/sectionWatch'
 import { VideoPlayer, type VideoPlayerHandle } from './VideoPlayer'
 
 const viewer = vi.hoisted(() => ({ id: 17 }))
@@ -345,6 +346,50 @@ describe('VideoPlayer section seeking', () => {
     paused = true
     act(() => video.dispatchEvent(new Event('pause')))
     expect(onState).toHaveBeenLastCalledWith({ currentTime: 130, playing: false })
+  })
+
+  it.each([[1, 6], [1.5, 7]])('credits a paused timeupdate before the pause event at %sx and %ss', async (rate, pauseAt) => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    roots.push(root)
+    const finished: string[] = []
+    const coverage = new SectionCoverage([{ label: 'Overview', start_seconds: 0, end_seconds: 8, required: true }])
+    const stop = vi.fn()
+    await act(async () => root.render(<VideoPlayer title="Lesson" stopAtSeconds={8} fetchStreamUrl={async () => '/synthetic.mp4'}
+      onSaveProgress={vi.fn()} onStopAtReached={stop}
+      onPlaybackSample={(from, to, watched) => finished.push(...coverage.observe(from, to, watched))} />))
+    const video = container.querySelector('video')!
+    Object.defineProperty(video, 'duration', { configurable: true, value: 100 })
+    let paused = true
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
+    vi.spyOn(video, 'pause').mockImplementation(() => { paused = true })
+    const clock = vi.spyOn(performance, 'now')
+    let now = 10_000
+    clock.mockImplementation(() => now)
+    const tick = (position: number, from: number) => {
+      now += (position - from) / rate * 1000
+      video.currentTime = position
+      video.dispatchEvent(new Event('timeupdate'))
+    }
+    act(() => {
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.playbackRate = rate
+      paused = false
+      video.dispatchEvent(new Event('play'))
+      for (let second = 1; second < pauseAt; second++) tick(second, second - 1)
+      paused = true
+      tick(pauseAt, pauseAt - 1)
+      video.dispatchEvent(new Event('pause'))
+    })
+    expect(finished).toEqual([])
+    act(() => {
+      now += 30_000
+      paused = false
+      video.dispatchEvent(new Event('play'))
+      for (let second = pauseAt + 1; second <= 8; second++) tick(second, second - 1)
+    })
+    expect(finished).toEqual(['0:8'])
+    expect(stop).toHaveBeenCalledExactlyOnceWith({ last_position_seconds: 8, total_watched_seconds: 8, duration_seconds: 100 })
   })
 })
 
