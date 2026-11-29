@@ -4,7 +4,21 @@ import { NativeVideoPlayer } from '../native-video-player';
 import { InAppMediaPlayer } from '../in-app-media-player';
 
 const mockListeners: Record<string, (event: never) => void> = {};
-const mockPlayer = { replaceAsync: jest.fn().mockResolvedValue(undefined), pause: jest.fn(), play: jest.fn(), currentTime: 0, playbackRate: 1, playing: false, status: 'readyToPlay' };
+const mockPlayer = {
+  replaceAsync: jest.fn().mockResolvedValue(undefined),
+  pause: jest.fn(() => { mockPlayer.playing = false; }),
+  play: jest.fn(),
+  currentTime: 0,
+  rate: 1,
+  get playbackRate() { return this.rate; },
+  set playbackRate(rate: number) {
+    this.rate = rate;
+    // Simulate the iOS setter starting a paused player while it is loading.
+    if (this.status === 'loading') this.playing = true;
+  },
+  playing: false,
+  status: 'readyToPlay',
+};
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('expo', () => ({ useEventListener: (_player: unknown, name: string, listener: (event: never) => void) => { mockListeners[name] = listener; } }));
 jest.mock('expo-video', () => ({ useVideoPlayer: () => mockPlayer, VideoView: jest.requireActual('react-native').View }));
@@ -182,6 +196,24 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   await waitFor(() => expect(other.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
 });
 
+it('stays paused when applying a saved speed before playback is ready', async () => {
+  let finishRead!: (rate: string) => void;
+  const pendingRead = new Promise<string>((resolve) => { finishRead = resolve; });
+  jest.mocked(AsyncStorage.getItem).mockReturnValueOnce(pendingRead);
+  mockPlayer.status = 'loading';
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} userId={52} />);
+  await act(async () => {});
+  // Metadata can arrive before Expo has buffered enough to finish loading.
+  act(() => mockListeners.sourceLoad({ duration: 100 } as never));
+  await act(async () => { finishRead('1.5'); });
+
+  expect(screen.getByRole('button', { name: 'Playback speed, 1.5 times' })).toBeVisible();
+  expect(mockPlayer.playbackRate).toBe(1.5);
+  expect(mockPlayer.pause).toHaveBeenCalledTimes(1);
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  expect(mockPlayer.playing).toBe(false);
+});
+
 it('leaves playback waiting for the buffer when changing speed', async () => {
   const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} />);
   await act(async () => {});
@@ -201,6 +233,28 @@ it('leaves playback waiting for the buffer when changing speed', async () => {
   expect(mockPlayer.playbackRate).toBe(1.5);
   expect(mockPlayer.pause).not.toHaveBeenCalled();
   expect(mockPlayer.play).not.toHaveBeenCalled();
+});
+
+it('stays paused when changing speed after the learner pauses and loading starts', async () => {
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} />);
+  await act(async () => {});
+  act(() => {
+    mockListeners.sourceLoad({ duration: 100 } as never);
+    mockPlayer.playing = true;
+    mockListeners.playingChange({ isPlaying: true } as never);
+  });
+  await act(async () => {
+    mockPlayer.playing = false;
+    mockListeners.playingChange({ isPlaying: false } as never);
+    mockPlayer.status = 'loading';
+  });
+
+  fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
+  fireEvent.press(screen.getByRole('radio', { name: 'Play at 1.5 times speed' }));
+  expect(mockPlayer.playbackRate).toBe(1.5);
+  expect(mockPlayer.pause).toHaveBeenCalledTimes(1);
+  expect(mockPlayer.play).not.toHaveBeenCalled();
+  expect(mockPlayer.playing).toBe(false);
 });
 
 it.each(['app picker', 'native controls'])('keeps a newer choice from the %s when a stale saved rate arrives', async (control) => {

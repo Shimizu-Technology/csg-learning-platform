@@ -53,6 +53,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const currentTimeRef = useRef(initialPosition);
   const durationRef = useRef(0);
   const playingRef = useRef(false);
+  const playIntentRef = useRef(false);
   const rateRef = useRef(1);
   const chosenRateRef = useRef(1);
   const rateSelectionVersionRef = useRef(0);
@@ -105,11 +106,9 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     rateRef.current = rate;
     setRate(rate);
     if (Math.abs(player.playbackRate - rate) < 0.001) return;
-    // Expo reports playing as false while waiting for the buffer.
-    const wasPlayingOrBuffering = player.playing || (player.status === 'loading' && pendingRestoreRef.current?.shouldPlay !== false);
     player.playbackRate = rate;
     // Expo's iOS setter can start a paused AVPlayer when assigning its rate.
-    if (!wasPlayingOrBuffering) player.pause();
+    if (!playIntentRef.current) player.pause();
   }, [player]);
 
   useEffect(() => {
@@ -168,6 +167,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const loadSource = useCallback(async (options?: { position?: number; shouldPlay?: boolean }) => {
     const position = options?.position ?? (durationRef.current > 0 ? currentTimeRef.current : initialPositionRef.current);
     const shouldPlay = options?.shouldPlay ?? playingRef.current;
+    playIntentRef.current = false;
     pendingRestoreRef.current = { position, shouldPlay };
     setLoading(true);
     setError(null);
@@ -208,7 +208,10 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     pendingRestoreRef.current = null;
     pendingSeekRef.current = null;
     onPlaybackStateChangeRef.current?.({ currentTime: position, playing: Boolean(restore?.shouldPlay) });
-    if (restore?.shouldPlay) player.play();
+    if (restore?.shouldPlay) {
+      playIntentRef.current = true;
+      player.play();
+    }
   });
 
   useEventListener(player, 'playbackRateChange', ({ playbackRate }) => {
@@ -260,6 +263,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       onStopAtReachedRef.current?.();
       if (!ended && playingRef.current) {
         skipPauseSave.current = true;
+        playIntentRef.current = false;
         player.pause();
       }
       enqueueProgress(ended);
@@ -274,6 +278,8 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
     setPlaying(isPlaying);
     playingRef.current = isPlaying;
+    // Expo reports playing as false while waiting for the buffer.
+    if (isPlaying || player.status !== 'loading') playIntentRef.current = isPlaying;
     onPlaybackStateChangeRef.current?.({ currentTime: player.currentTime ?? currentTimeRef.current, playing: isPlaying });
     if (isPlaying) {
       lastPlayingAtRef.current = Date.now();
@@ -319,7 +325,10 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
         lastTickAtRef.current = Date.now();
         return;
       }
-      if (!pipActiveRef.current && playingRef.current) player.pause();
+      if (!pipActiveRef.current && playingRef.current) {
+        playIntentRef.current = false;
+        player.pause();
+      }
       enqueueProgress(false);
     });
     return () => subscription.remove();
@@ -361,7 +370,10 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       lastTimeRef.current = target;
       lastTickAtRef.current = Date.now();
       setCurrentTime(target);
-      if (shouldPlay) player.play();
+      if (shouldPlay) {
+        playIntentRef.current = true;
+        player.play();
+      }
     },
   }), [player]);
 
