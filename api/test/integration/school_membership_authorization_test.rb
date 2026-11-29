@@ -257,7 +257,9 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   test "school invites expose the same pending state and role conflict for unknown active-elsewhere and archived emails" do
-    archived = account("archived-elsewhere", role: :instructor, first_name: "Private archived name")
+    @foreign.update!(first_name: "Zoe", last_name: "Private")
+    archived = account("archived-elsewhere", role: :instructor, first_name: "Ada")
+    archived.update!(last_name: "Private")
     @actualize.school_memberships.create!(user: archived, role: :instructor, state: :active)
     archived.archive!
     headers = auth(@admin, "csg")
@@ -284,6 +286,11 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :ok
     invitees = body.fetch("users").select { |user| emails.include?(user["email"]) }
     assert_equal emails.sort, invitees.pluck("email").sort
+    assert_equal invitees.pluck("id").sort, invitees.pluck("id"), "pending rows sort by id even when their stored first names differ"
+    archived.update!(last_name: "Aardvark")
+    get "/api/v1/users", headers: headers
+    assert_response :ok
+    assert_equal invitees.pluck("id"), body.fetch("users").select { |user| emails.include?(user["email"]) }.pluck("id")
     invitees.each do |invitee|
       fields = %w[membership_state role invite_pending invite_state first_name last_name archived_at last_sign_in_at]
       expected = [ "pending", "student", true, "not_sent", nil, nil, nil, nil ]
@@ -294,6 +301,45 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
     assert archived.reload.archived?
     assert @actualize.school_memberships.find_by!(user: archived).active?
+  end
+
+  test "rollback hides unredeemed CSG invites to active-elsewhere and archived accounts and prevents legacy restoration" do
+    @foreign.update!(first_name: "Private active name", last_name: "Private surname")
+    archived = User.create!(email: "rollback-archived-elsewhere@example.test", clerk_id: "pending_rollback_archived_elsewhere",
+      first_name: "Private archived name", archived_at: 1.day.ago)
+    @actualize.school_memberships.create!(user: archived, role: :student, state: :pending)
+    invitees = [ @foreign, archived ]
+    invitees.each do |user|
+      post "/api/v1/users", params: { email: user.email, role: "student" }, headers: auth(@admin, "csg"), as: :json
+      assert_response :accepted
+      assert user.csg_membership.pending?
+    end
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    headers = auth(@owner)
+    [ false, true ].each do |include_archived|
+      get "/api/v1/users", params: { include_archived: include_archived }, headers: headers
+      assert_response :ok
+      assert_empty body.fetch("users").pluck("id") & invitees.map(&:id)
+    end
+
+    invitees.each do |user|
+      account_before = user.reload.attributes
+      membership_before = user.csg_membership.attributes
+      get "/api/v1/users/#{user.id}", headers: headers
+      assert_response :not_found
+      patch "/api/v1/users/#{user.id}/unarchive", headers: headers
+      assert_response :not_found
+      assert_no_difference([ "User.count", "SchoolMembership.count" ]) do
+        post "/api/v1/users", params: { email: user.email, role: "student", github_username: "new-handle", skip_invite: true }, headers: headers, as: :json
+      end
+      assert_response :accepted
+      assert_equal %w[message], body.keys
+      assert_equal account_before, user.reload.attributes
+      assert_equal membership_before, user.csg_membership.attributes
+      assert user.csg_membership.pending?
+    end
+    assert archived.reload.archived?
   end
 
   test "re-inviting a revoked member makes the membership pending with the requested role" do
@@ -505,6 +551,8 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
         [ @admin, @peer, @foreign, @owner ].each do |user|
           @csg.school_memberships.create!(user: user, role: user.role, state: :active)
         end
+        assert_equal [ @csg.id ], @foreign.school_memberships.active.pluck(:school_id)
+        assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
         @actualize.school_memberships.create!(user: @foreign, role: :student, state: :active)
         assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
       end

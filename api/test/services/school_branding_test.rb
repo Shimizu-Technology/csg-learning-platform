@@ -76,13 +76,21 @@ class SchoolBrandingTest < ActiveSupport::TestCase
   end
 
   test "an active CSG membership keeps the deployment brand" do
+    original_slugs = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     School.csg.school_memberships.create!(user: @person, role: "student", state: "active")
-    brand = SchoolBranding.for(@person)
+    assert_equal SchoolBranding.deployment, SchoolBranding.for(@person)
+    assert_equal SchoolBranding.deployment, SchoolBranding.for_users([ @person ]).fetch(@person.id)
+    assert_equal School::CSG_ID, SchoolBranding.for_school(School.csg).school_id
 
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    brand = SchoolBranding.for(@person)
     assert_equal "deployment", brand.source
     assert_equal School::CSG_ID, brand.school_id
+    assert_equal "csg", brand.slug
     assert_equal "Code School of Guam", brand.name
     assert_equal "Pacific/Guam", brand.time_zone
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
   end
 
   test "school sender is the school mailbox with the display name as literal text; CSG's sender is untouched" do

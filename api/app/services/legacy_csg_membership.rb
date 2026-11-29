@@ -17,8 +17,12 @@ module LegacyCsgMembership
   end
 
   def self.csg_people(people)
-    other_school_only = SchoolMembership.where.not(user_id: csg_memberships.select(:user_id))
-    people.where.not(id: other_school_only.select(:user_id))
+    # An invite into CSG is not evidence of legacy CSG access for a shared
+    # account. A live legacy invite still carries its local Clerk placeholder.
+    legacy_members = csg_memberships.joins(:user)
+      .where("school_memberships.state <> ? OR (users.archived_at IS NULL AND LEFT(users.clerk_id, 8) = ?)", "pending", "pending_")
+    outside_csg = SchoolMembership.where.not(user_id: legacy_members.select(:user_id))
+    people.where.not(id: outside_csg.select(:user_id))
   end
 
   def self.roster(people)
@@ -90,7 +94,7 @@ module LegacyCsgMembership
   def self.restore!(user)
     persisted = User.uncached { User.lock.find(user.id) }
     membership = csg_memberships.lock.find_by(user_id: user.id)
-    return unless membership
+    return unless membership&.revoked? || membership&.paused?
 
     state = account_state(persisted)
     return if membership.state == state

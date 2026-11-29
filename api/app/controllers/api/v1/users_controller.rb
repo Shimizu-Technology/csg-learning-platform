@@ -41,7 +41,7 @@ module Api
             .where.not(id: current_user.blocked_relationship_user_ids)
         end
         # The id tie-break keeps pages stable when names repeat.
-        users = users.order(:last_name, :first_name, :id)
+        users = order_directory(users)
 
         if params[:role].present?
           users = filter_directory_role(users, params[:role])
@@ -298,6 +298,16 @@ module Api
         return LegacyCsgMembership.role_for(user) unless current_school_context
 
         user == @user ? @membership.role : user.school_role
+      end
+
+      def order_directory(users)
+        return users.order(:last_name, :first_name, :id) unless current_school_context
+
+        users.order(
+          Arel.sql("CASE WHEN school_memberships.state = 'active' THEN users.last_name END"),
+          Arel.sql("CASE WHEN school_memberships.state = 'active' THEN users.first_name END"),
+          :id
+        )
       end
 
       def filter_directory_role(users, role)
