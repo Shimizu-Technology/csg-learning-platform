@@ -85,3 +85,51 @@ it('keeps a direct native stream loaded through progress refreshes', async () =>
   expect(mockPlayer.replaceAsync).toHaveBeenCalledTimes(2);
   expect(mockPlayer.replaceAsync).toHaveBeenLastCalledWith(expect.objectContaining({ uri: nextUrl }));
 });
+
+it('resumes native playback at initialPosition and reports playback state for section highlighting', async () => {
+  mockPlayer.currentTime = 0;
+  const onPlaybackStateChange = jest.fn();
+  const screen = render(
+    <NativeVideoPlayer
+      title="Class recording"
+      initialPosition={75}
+      fetchStream={fetchStream}
+      saveProgress={jest.fn().mockResolvedValue(undefined)}
+      onPlaybackStateChange={onPlaybackStateChange}
+      trackProgress
+    />,
+  );
+  await act(async () => {});
+  act(() => {
+    mockListeners.sourceLoad({ duration: 240 } as never);
+  });
+  expect(mockPlayer.currentTime).toBe(75);
+  expect(onPlaybackStateChange).toHaveBeenLastCalledWith({ currentTime: 75, playing: false });
+
+  act(() => {
+    mockListeners.playingChange({ isPlaying: true } as never);
+    mockListeners.timeUpdate({ currentTime: 78 } as never);
+  });
+  expect(onPlaybackStateChange).toHaveBeenLastCalledWith({ currentTime: 78, playing: true });
+
+  act(() => {
+    mockListeners.playingChange({ isPlaying: false } as never);
+  });
+  expect(onPlaybackStateChange).toHaveBeenLastCalledWith({ currentTime: 75, playing: false });
+  screen.unmount();
+});
+
+it('shows an Open recording action for Google Drive links instead of an embed', () => {
+  const openExternalPage = jest.requireMock('@/lib/external-links').openExternalPage as jest.Mock;
+  openExternalPage.mockClear();
+  const screen = render(
+    <InAppMediaPlayer
+      kind="recording"
+      title="Week 1 Replay"
+      url="https://drive.google.com/file/d/abc123/view"
+    />,
+  );
+  expect(screen.getByText('This recording opens in your browser')).toBeTruthy();
+  expect(screen.getByText(/Automatic watch progress isn’t tracked/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Open recording' })).toBeTruthy();
+});

@@ -26,6 +26,7 @@ interface NativeVideoPlayerProps {
   stopAtSeconds?: number | null;
   onStopAtReached?: () => void;
   onPlaybackSample?: PlaybackSample;
+  onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void;
   completionSaved?: boolean;
   trackProgress?: boolean;
 }
@@ -34,7 +35,7 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
 export interface NativeVideoPlayerHandle { seekTo: (seconds: number, play?: boolean, stopAt?: number) => void }
 
-export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideoPlayerProps>(function NativeVideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStream, saveProgress, onProgressSaved, stopAtSeconds = null, onStopAtReached, onPlaybackSample, completionSaved, trackProgress = true }, ref) {
+export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideoPlayerProps>(function NativeVideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStream, saveProgress, onProgressSaved, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, completionSaved, trackProgress = true }, ref) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const [loading, setLoading] = useState(true);
@@ -79,12 +80,14 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const stopAtSecondsRef = useRef(stopAtSeconds);
   const onStopAtReachedRef = useRef(onStopAtReached);
   const onPlaybackSampleRef = useRef(onPlaybackSample);
+  const onPlaybackStateChangeRef = useRef(onPlaybackStateChange);
   useEffect(() => {
     onProgressSavedRef.current = onProgressSaved;
     stopAtSecondsRef.current = stopAtSeconds;
     onPlaybackSampleRef.current = onPlaybackSample;
+    onPlaybackStateChangeRef.current = onPlaybackStateChange;
     onStopAtReachedRef.current = onStopAtReached;
-  }, [onPlaybackSample, onProgressSaved, onStopAtReached, stopAtSeconds]);
+  }, [onPlaybackSample, onPlaybackStateChange, onProgressSaved, onStopAtReached, stopAtSeconds]);
 
   const player = useVideoPlayer(null, (instance) => {
     instance.timeUpdateEventInterval = 1;
@@ -168,6 +171,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     lastTickAtRef.current = Date.now();
     pendingRestoreRef.current = null;
     pendingSeekRef.current = null;
+    onPlaybackStateChangeRef.current?.({ currentTime: position, playing: Boolean(restore?.shouldPlay) });
     if (restore?.shouldPlay) player.play();
   });
 
@@ -200,10 +204,12 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     currentTimeRef.current = nextTime;
     lastTickAtRef.current = now;
     setCurrentTime(nextTime);
+    onPlaybackStateChangeRef.current?.({ currentTime: nextTime, playing: !ended && playingRef.current });
     const stopAt = stopAtSecondsRef.current;
     if (!wait && stopAt !== null && nextTime >= stopAt) {
       stopAtSecondsRef.current = null;
       player.timeUpdateEventInterval = 1;
+      onPlaybackStateChangeRef.current?.({ currentTime: nextTime, playing: false });
       onStopAtReachedRef.current?.();
       if (!ended && playingRef.current) {
         skipPauseSave.current = true;
@@ -221,6 +227,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
     setPlaying(isPlaying);
     playingRef.current = isPlaying;
+    onPlaybackStateChangeRef.current?.({ currentTime: player.currentTime ?? currentTimeRef.current, playing: isPlaying });
     if (isPlaying) {
       lastPlayingAtRef.current = Date.now();
       skipPauseSave.current = false;
