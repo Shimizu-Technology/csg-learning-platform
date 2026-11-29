@@ -65,8 +65,11 @@ module Api
 
       # GET /api/v1/cohorts/:id
       def show
+        cohort = cohort_json(@cohort, include_students: true, include_modules: true)
+        cohort[:grade_progress_csv_available] = current_user.can_teach_cohort?(@cohort) &&
+          FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort)
         render json: {
-          cohort: cohort_json(@cohort, include_students: true, include_modules: true)
+          cohort: cohort
         }
       end
 

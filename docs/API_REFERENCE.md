@@ -1048,8 +1048,13 @@ An optional `user_id` filters the projection to one learner and must identify an
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `GET` | `/api/v1/cohorts/:id/modules/:module_id/submissions` | Staff | All submissions for a module in a cohort (the module grading grid); each exercise and submission carries its `lesson_id`; `github_auto_sync` says whether the hourly GitHub App reconciliation also syncs this cohort. A module id from before the cohort's copy opens the copy's grid |
+| `GET` | `/api/v1/cohorts/:cohort_id/grade_progress.csv` | Admin or assigned instructor | Stream the cohort's grade and progress CSV. Requires `grade_progress_csv`, which defaults off and can be enabled in Feature Settings. The cohort detail response reports `grade_progress_csv_available` for the web Learning tab. |
 | `POST` | `/api/v1/cohorts/:id/modules/:module_id/sync_github` | Staff | Sync all students' GitHub repos. Returns `synced`, `students_processed`, `errors` and `failed_students` (`user_id`, `full_name`, `errors`) naming each student the sync could not finish |
 | `POST` | `/api/v1/cohorts/:id/modules/:module_id/sync_github/:user_id` | Staff | Sync one student's GitHub repo |
+
+The CSV has one row per non-archived learner per assigned gradeable item in published lessons. It includes every enrollment status, subject to the learner's assigned content and paused library. Manual-completion items appear if they have a saved attempt. Use `enrollment_id` and `item_id` as the row key. The latest attempt provides the attempt number and status (`submitted`, `graded`, `redo_requested` or `missing`). Grades, feedback and grading dates come from the saved learner-visible grade. Empty grades and deadlines are blank. Lesson and course totals count steps handed in and repeat across item rows, so take one value per lesson or enrollment when aggregating.
+
+The UTF-8 attachment includes paired ISO 8601 timestamps for UTC and cohort local time. The cohort's `settings.time_zone` takes precedence when set to a valid time zone. Otherwise, it uses the configured school learning time zone. Text cells with formula prefixes are escaped with a leading apostrophe.
 
 ---
 

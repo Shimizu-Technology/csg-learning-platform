@@ -1,11 +1,40 @@
-import { CheckCircle2, PlayCircle, Settings2 } from 'lucide-react'
+import { CheckCircle2, Download, PlayCircle, Settings2 } from 'lucide-react'
+import { useState } from 'react'
 import { ProgressBar } from '../../../components/shared/ProgressBar'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { Badge } from '../../../components/ui/Badge'
-import { LinkButton } from '../../../components/ui/Button'
+import { Button, LinkButton } from '../../../components/ui/Button'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
+import { useToast } from '../../../contexts/ToastContext'
+import { api } from '../../../lib/api'
+import { saveBlob } from '../../../lib/saveBlob'
 import { cohortModuleGradingPath, cohortPath, cohortSettingsPath, cohortWatchProgressPath } from '../../../lib/routes'
 import type { CohortDetail } from '../../../types/api'
+
+function DownloadGrades({ cohortId }: { cohortId: number }) {
+  const [downloading, setDownloading] = useState(false)
+  const toast = useToast()
+
+  async function downloadGrades() {
+    setDownloading(true)
+    try {
+      const result = await api.exportCohortGradeProgressCsv(cohortId)
+      if (!result.data) throw new Error(result.error || 'Could not download grades.')
+      saveBlob(result.data.blob, result.data.filename)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not download grades.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <Button variant="secondary" onClick={() => void downloadGrades()} disabled={downloading}>
+      <Download className="h-4 w-4" aria-hidden="true" />
+      {downloading ? 'Downloading grades…' : 'Download grades (CSV)'}
+    </Button>
+  )
+}
 
 export function Learning({ cohort, canConfigure }: { cohort: CohortDetail; canConfigure: boolean }) {
   return (
@@ -21,7 +50,8 @@ export function Learning({ cohort, canConfigure }: { cohort: CohortDetail; canCo
             Review assigned modules, learner progress and work to grade.
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
+          {cohort.grade_progress_csv_available === true && <DownloadGrades cohortId={cohort.id} />}
           <LinkButton variant="secondary" to={cohortWatchProgressPath(cohort.id)}>
             <PlayCircle className="h-4 w-4" />
             Watch progress

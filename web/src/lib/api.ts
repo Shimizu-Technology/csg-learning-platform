@@ -317,36 +317,36 @@ async function fetchApi<T>(
   return { data: null, error: 'Request failed', errorKind: 'unknown' };
 }
 
-/** A folder ZIP needs time to build and stream; it is never retried or cached. */
-const ZIP_TIMEOUT_MS = 120_000;
+/** Exports may take time to start streaming. They are never cached. */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 /** Five-minute voice recordings need time to upload, transcribe, and clean up. */
 const VOICE_TRANSCRIPTION_TIMEOUT_MS = 150_000;
 
 export type VoiceTranscriptionResponse = components['schemas']['VoiceTranscriptionResponse'];
 
 /**
- * Downloads an authenticated binary response (a folder ZIP) as a Blob, with
+ * Downloads an authenticated attachment as a Blob, with
  * the filename the API named in Content-Disposition. Errors come back as the
  * API's JSON message, like fetchApi.
  */
-async function fetchBlob(endpoint: string): Promise<ApiResponse<{ blob: Blob; filename: string }>> {
+async function fetchBlob(endpoint: string, fallbackFilename: string): Promise<ApiResponse<{ blob: Blob; filename: string }>> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const headers: Record<string, string> = {};
     const token = getAuthToken ? await getAuthToken(attempt > 1) : null;
     if (token) headers['Authorization'] = `Bearer ${token}`;
     try {
-      const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, { headers, cache: 'no-store' }, ZIP_TIMEOUT_MS);
+      const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, { headers, cache: 'no-store' }, DOWNLOAD_TIMEOUT_MS);
       if (response.status === 401 && attempt === 1) continue;
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
         return { data: null, error: errorMessage(errorBody, response.status), status: response.status, errorKind: errorKindForStatus(response.status) };
       }
       const disposition = response.headers.get('Content-Disposition') || '';
-      const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || 'files.zip';
+      const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || fallbackFilename;
       return { data: { blob: await response.blob(), filename }, error: null, status: response.status };
     } catch (err) {
       const kind = err instanceof DOMException && err.name === 'AbortError' ? 'timeout' : 'network';
-      return { data: null, error: kind === 'timeout' ? 'The download timed out. Try one folder at a time.' : networkErrorMessage(err), errorKind: kind };
+      return { data: null, error: kind === 'timeout' ? 'The download timed out. Try again.' : networkErrorMessage(err), errorKind: kind };
     }
   }
   return { data: null, error: 'Request failed', errorKind: 'auth', status: 401 };
@@ -670,8 +670,10 @@ export const api = {
     const query = new URLSearchParams({ scope: options.scope });
     if (options.studentId) query.set('student_id', String(options.studentId));
     if (options.folder) query.set('folder', options.folder);
-    return fetchBlob(`/api/v1/cohorts/${cohortId}/files/export_zip?${query.toString()}`);
+    return fetchBlob(`/api/v1/cohorts/${cohortId}/files/export_zip?${query.toString()}`, 'files.zip');
   },
+  exportCohortGradeProgressCsv: (cohortId: number) =>
+    fetchBlob(`/api/v1/cohorts/${cohortId}/grade_progress.csv`, `cohort-${cohortId}-grades.csv`),
   getCurriculumFiles: (curriculumId: number) =>
     fetchApi<components['schemas']['CurriculumFilesResponse']>(`/api/v1/curricula/${curriculumId}/files`, { cache: 'no-store' }),
   createCurriculumFileUpload: (curriculumId: number, data: components['schemas']['CurriculumFileUploadInput']) =>
