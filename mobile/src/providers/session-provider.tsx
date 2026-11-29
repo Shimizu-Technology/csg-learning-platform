@@ -10,7 +10,37 @@ import { demoUser } from '@/lib/demo-data';
 import { PUSH_TOKEN_KEY, registerPushNotifications } from '@/lib/push-notifications';
 import { clearLearningCache } from '@/lib/learning-cache';
 import { activateUserConversationStorage, clearUserConversationStorage } from '@/lib/conversation-storage';
-import { canUseCachedSession, isSessionAccessDenied, parseCachedSession, serializeCachedSession } from '@/lib/session-access';
+import {
+  canUseCachedSession,
+  isSchoolAccessDenied,
+  isSchoolActionUnavailable,
+  isSchoolSelectionRequired,
+  isSessionAccessDenied,
+  parseCachedSession,
+  serializeCachedSession,
+  sessionCacheKey,
+} from '@/lib/session-access';
+import {
+  activeSchoolFromSession,
+  activeSchoolStorageKey,
+  clearStoredActiveSchool,
+  headerSlugForActiveSchool,
+  IMPLICIT_CSG_SCHOOL_SLUG,
+  loadStoredActiveSchool,
+  matchesUserExactScopedStorageKey,
+  normalizeSchoolScope,
+  normalizeSchoolSlug,
+  parseSelectableSchools,
+  resetActiveSchoolScope,
+  saveStoredActiveSchool,
+  SCHOOL_ACCESS_REJECTED_MESSAGE,
+  SCHOOL_ACTION_UNAVAILABLE_MESSAGE,
+  setActiveSchoolScope,
+  type ActiveSchool,
+  type SchoolScope,
+  type SelectableSchool,
+} from '@/lib/school-context';
+import { applySchoolBrand, resetSchoolBrand } from '@/lib/school-brand';
 import { clearUserSubmissionDrafts } from '@/lib/submission-storage';
 import { clearUserLessonEditorDrafts } from '@/lib/curriculum-draft-storage';
 import { beginUserStorageCleanup } from '@/lib/user-storage-lifecycle';
@@ -21,32 +51,72 @@ interface SessionValue {
   api: CsgApi;
   user: SessionUser | null;
   enrollments: SessionEnrollment[];
+  school: ActiveSchool | null;
+  schoolScope: SchoolScope;
+  availableSchools: SelectableSchool[];
+  schoolSelectionRequired: boolean;
+  schoolActionUnavailable: boolean;
   loading: boolean;
   error: string | null;
   accessDenied: boolean;
   refresh: () => Promise<void>;
+  selectSchool: (slug: string, options?: { id?: number | null; name?: string | null; shortName?: string | null }) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
 
+async function allUserSessionCacheKeys(subject: string): Promise<string[]> {
+  const legacyKey = `csg.session.user.${subject}`;
+  const prefix = `csg.session.user.${subject}.school.`;
+  const keys = new Set<string>([legacyKey, activeSchoolStorageKey(subject)]);
+  const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+  for (const key of storedKeys) {
+    if (key.startsWith(prefix) || (key.startsWith('csg.school.') && key.endsWith('.legacy-fallback-settled'))) {
+      keys.add(key);
+    }
+  }
+  return Array.from(keys);
+}
+
+async function allUserScopedProviderKeys(userId: number): Promise<string[]> {
+  const kinds = ['inbox', 'workspaces', 'workspace.active', 'cohort.active'];
+  const keys = new Set<string>(kinds.map((kind) => `csg.${kind}.${userId}`));
+  const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+  for (const key of storedKeys) {
+    if (kinds.some((kind) => matchesUserExactScopedStorageKey(key, kind, userId))) {
+      keys.add(key);
+    }
+  }
+  return Array.from(keys);
+}
+
 export function SessionProvider({ children }: PropsWithChildren) {
   const auth = useCsgAuth();
   const api = useMemo(() => new CsgApi(auth.getToken), [auth.getToken]);
-  const userCacheKey = auth.subject ? `csg.session.user.${auth.subject}` : null;
   const [user, setUser] = useState<SessionUser | null>(auth.demo ? demoUser : null);
   const [enrollments, setEnrollments] = useState<SessionEnrollment[]>([]);
+  const [school, setSchool] = useState<ActiveSchool | null>(null);
+  const [schoolScope, setSchoolScope] = useState<SchoolScope>(IMPLICIT_CSG_SCHOOL_SLUG);
+  const [availableSchools, setAvailableSchools] = useState<SelectableSchool[]>([]);
+  const [schoolSelectionRequired, setSchoolSelectionRequired] = useState(false);
+  const [schoolActionUnavailable, setSchoolActionUnavailable] = useState(false);
   const [sessionSubject, setSessionSubject] = useState<string | null>(auth.demo ? 'demo' : null);
   const [loading, setLoading] = useState(!auth.demo);
   const [error, setError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const userIdRef = useRef<number | null>(user?.id ?? null);
   const lastUserIdRef = useRef<number | null>(user?.id ?? null);
+  const activeSchoolRef = useRef<ActiveSchool | null>(null);
+  const storedSchoolLoadedSubjectRef = useRef<string | null>(null);
+  const storedSchoolPromiseRef = useRef<{ subject: string; promise: Promise<ActiveSchool | null> } | null>(null);
+  const confirmedBrandRef = useRef(false);
   const refreshGenerationRef = useRef(0);
   const sessionCacheWriteRef = useRef<Promise<void>>(Promise.resolve());
   const pushRegistrationRef = useRef<Promise<void>>(Promise.resolve());
   const authSubjectRef = useRef(auth.subject);
   const lastLoadedIdentity = useRef({ subject: auth.loaded ? auth.subject : null, signedIn: auth.loaded && auth.signedIn });
+
   useLayoutEffect(() => {
     if (auth.loaded) {
       const previous = lastLoadedIdentity.current;
@@ -54,6 +124,16 @@ export function SessionProvider({ children }: PropsWithChildren) {
         clearIncomingLink();
         void clearHeldNotifications();
         void api.clearCohortFilesZips?.();
+        api.setSchoolSlug?.(null);
+        activeSchoolRef.current = null;
+        confirmedBrandRef.current = false;
+        resetActiveSchoolScope();
+        resetSchoolBrand();
+        setSchool(null);
+        setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+        setAvailableSchools([]);
+        setSchoolSelectionRequired(false);
+        setSchoolActionUnavailable(false);
       }
       lastLoadedIdentity.current = { subject: auth.subject, signedIn: auth.signedIn };
     }
@@ -61,68 +141,295 @@ export function SessionProvider({ children }: PropsWithChildren) {
     authSubjectRef.current = auth.subject;
     userIdRef.current = null;
     lastUserIdRef.current = null;
+    activeSchoolRef.current = null;
+    storedSchoolLoadedSubjectRef.current = null;
+    storedSchoolPromiseRef.current = null;
+    confirmedBrandRef.current = false;
+    api.setSchoolSlug?.(null);
+    resetActiveSchoolScope();
+    resetSchoolBrand();
     setEnrollments([]);
+    setSchool(null);
+    setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+    setAvailableSchools([]);
+    setSchoolSelectionRequired(false);
+    setSchoolActionUnavailable(false);
     refreshGenerationRef.current += 1;
-  }, [auth.subject, auth.signedIn, auth.loaded]);
+  }, [api, auth.subject, auth.signedIn, auth.loaded]);
+
   useEffect(() => {
     userIdRef.current = user?.id ?? null;
     if (user?.id) lastUserIdRef.current = user.id;
   }, [user?.id]);
 
-  const refresh = useCallback(async () => {
-    const refreshGeneration = ++refreshGenerationRef.current;
+  // Preload the subject's remembered school so subsequent refreshes can attach
+  // X-School-Slug synchronously without an extra async hop.
+  useEffect(() => {
+    const subject = auth.signedIn && !auth.demo ? auth.subject : null;
+    if (!subject) {
+      storedSchoolLoadedSubjectRef.current = null;
+      storedSchoolPromiseRef.current = null;
+      return;
+    }
+    if (storedSchoolLoadedSubjectRef.current === subject) return;
+    let active = true;
+    const promise = loadStoredActiveSchool(subject).then((loaded) => {
+      if (active && authSubjectRef.current === subject) {
+        storedSchoolLoadedSubjectRef.current = subject;
+        if (activeSchoolRef.current === null && loaded) activeSchoolRef.current = loaded;
+      }
+      return loaded;
+    });
+    storedSchoolPromiseRef.current = { subject, promise };
+    return () => { active = false; };
+  }, [auth.demo, auth.signedIn, auth.subject]);
+
+  const runRefresh = useCallback(async (
+    initialOverrideSelection?: ActiveSchool | null,
+    initialRetryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean; rejectedSchoolAccess?: boolean } = {},
+  ) => {
+    const executeRefresh = async (
+      overrideSelection?: ActiveSchool | null,
+      retryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean; rejectedSchoolAccess?: boolean } = {},
+    ): Promise<void> => {
+      const refreshGeneration = ++refreshGenerationRef.current;
     const refreshSubject = auth.subject;
     const isCurrentRefresh = () => refreshGenerationRef.current === refreshGeneration && authSubjectRef.current === refreshSubject;
-    if (!auth.signedIn) { if (!isCurrentRefresh()) return; setUser(null); setEnrollments([]); setSessionSubject(null); setError(null); setAccessDenied(false); setLoading(false); return; }
-    if (auth.demo) { setUser(demoUser); setEnrollments([]); setSessionSubject('demo'); setError(null); setAccessDenied(false); setLoading(false); return; }
+    if (!auth.signedIn) {
+      if (!isCurrentRefresh()) return;
+      api.setSchoolSlug?.(null);
+      activeSchoolRef.current = null;
+      confirmedBrandRef.current = false;
+      resetActiveSchoolScope();
+      resetSchoolBrand();
+      setUser(null);
+      setEnrollments([]);
+      setSchool(null);
+      setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+      setAvailableSchools([]);
+      setSchoolSelectionRequired(false);
+      setSchoolActionUnavailable(false);
+      setSessionSubject(null);
+      setError(null);
+      setAccessDenied(false);
+      setLoading(false);
+      return;
+    }
+    if (auth.demo) {
+      api.setSchoolSlug?.(null);
+      activeSchoolRef.current = null;
+      confirmedBrandRef.current = false;
+      resetActiveSchoolScope();
+      resetSchoolBrand();
+      setUser(demoUser);
+      setEnrollments([]);
+      setSchool(null);
+      setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+      setAvailableSchools([]);
+      setSchoolSelectionRequired(false);
+      setSchoolActionUnavailable(false);
+      setSessionSubject('demo');
+      setError(null);
+      setAccessDenied(false);
+      setLoading(false);
+      return;
+    }
     if (!refreshSubject) {
-      setUser(null); setEnrollments([]); setSessionSubject(null); setError('We could not verify the signed-in account. Please sign in again.'); setAccessDenied(false); setLoading(false); return;
+      api.setSchoolSlug?.(null);
+      activeSchoolRef.current = null;
+      confirmedBrandRef.current = false;
+      resetActiveSchoolScope();
+      resetSchoolBrand();
+      setUser(null);
+      setEnrollments([]);
+      setSchool(null);
+      setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+      setAvailableSchools([]);
+      setSchoolSelectionRequired(false);
+      setSchoolActionUnavailable(false);
+      setSessionSubject(null);
+      setError('We could not verify the signed-in account. Please sign in again.');
+      setAccessDenied(false);
+      setLoading(false);
+      return;
     }
     // Session validation after the first successful load is background work.
     // Keeping the existing user mounted prevents token refreshes and foreground
     // revalidation from tearing down the active navigation stack.
-    setLoading(userIdRef.current === null);
+    setLoading(userIdRef.current === null || overrideSelection !== undefined);
+
+    const selection: ActiveSchool | null = overrideSelection !== undefined
+      ? overrideSelection
+      : activeSchoolRef.current;
+
+    const sentHeaderSlug = headerSlugForActiveSchool(selection);
+    api.setSchoolSlug?.(sentHeaderSlug);
+
     try {
       const result = await api.session();
       if (!isCurrentRefresh()) return;
+      const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
+      const resolvedSchool = activeSchoolFromSession(result.school, Boolean(selection?.explicit));
+      const resolvedScope = normalizeSchoolScope(resolvedSchool);
+      const resolvedHeaderSlug = headerSlugForActiveSchool(resolvedSchool);
+      activeSchoolRef.current = resolvedSchool;
+      api.setSchoolSlug?.(resolvedHeaderSlug);
+      setActiveSchoolScope(resolvedSchool ?? resolvedScope, {
+        allowLegacyFallback: !resolvedSchool?.explicit && sessionSchools.length <= 1,
+      });
       activateUserConversationStorage(result.user.id);
       configureSchoolTime(result.school);
+      applySchoolBrand(result.school?.brand);
+      confirmedBrandRef.current = true;
       void api.pruneExpiredCohortFilesZips?.();
-      setUser(result.user); setEnrollments(result.enrollments || []); setSessionSubject(refreshSubject); setError(null); setAccessDenied(false);
+
+      if (sessionSchools.length > 0) setAvailableSchools(sessionSchools);
+
+      setSchool(resolvedSchool);
+      setSchoolScope(resolvedScope);
+      setSchoolSelectionRequired(false);
+      setSchoolActionUnavailable(false);
+      setUser(result.user);
+      setEnrollments(result.enrollments || []);
+      setSessionSubject(refreshSubject);
+      setError(null);
+      setAccessDenied(false);
+
       // The authenticated server session is authoritative. A device-storage
       // failure must not turn a valid sign-in into a session failure.
-      if (userCacheKey) {
-        const serializedUser = serializeCachedSession(result.user, result.enrollments || [], refreshSubject, result.school);
-        const cacheWrite = sessionCacheWriteRef.current.catch(() => undefined).then(async () => {
-          if (!isCurrentRefresh()) return;
-          await AsyncStorage.setItem(userCacheKey, serializedUser);
-          if (!isCurrentRefresh()) await AsyncStorage.removeItem(userCacheKey);
-        });
-        sessionCacheWriteRef.current = cacheWrite.catch(() => undefined);
-      }
+      const resolvedCacheKey = sessionCacheKey(refreshSubject, resolvedScope);
+      const serializedUser = serializeCachedSession(result.user, result.enrollments || [], refreshSubject, result.school);
+      const cacheWrite = sessionCacheWriteRef.current.catch(() => undefined).then(async () => {
+        if (!isCurrentRefresh()) return;
+        await saveStoredActiveSchool(refreshSubject, resolvedSchool);
+        if (!isCurrentRefresh()) {
+          await clearStoredActiveSchool(refreshSubject);
+          return;
+        }
+        await AsyncStorage.setItem(resolvedCacheKey, serializedUser);
+        if (!isCurrentRefresh()) await AsyncStorage.removeItem(resolvedCacheKey);
+      });
+      sessionCacheWriteRef.current = cacheWrite.catch(() => undefined);
+
       const pushRegistration = pushRegistrationRef.current.catch(() => undefined).then(async () => {
         if (!isCurrentRefresh()) return;
         await registerPushNotifications(api, isCurrentRefresh);
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);
     } catch (requestError) {
-      const cached = userCacheKey ? await AsyncStorage.getItem(userCacheKey).catch(() => null) : null;
+      if (!isCurrentRefresh()) return;
+
+      // If a stored/explicit school selector is stale (e.g. membership revoked),
+      // drop it and retry once without the header so single-school users recover
+      // automatically and multi-school users see the picker.
+      if (sentHeaderSlug && !retryFlags.retriedWithoutHeader && isSchoolAccessDenied(requestError)) {
+        activeSchoolRef.current = null;
+        api.setSchoolSlug?.(null);
+        resetActiveSchoolScope();
+        resetSchoolBrand();
+        confirmedBrandRef.current = false;
+        await clearStoredActiveSchool(refreshSubject);
+        if (!isCurrentRefresh()) return;
+        await executeRefresh(null, { retriedWithoutHeader: true, retriedStoredSchool: true, rejectedSchoolAccess: true });
+        return;
+      }
+
+      if (isSchoolSelectionRequired(requestError)) {
+        // If a remembered school wasn't preloaded before this refresh started,
+        // apply it now and retry once before asking the user to pick again.
+        if (!sentHeaderSlug && !retryFlags.retriedStoredSchool) {
+          const stored = storedSchoolPromiseRef.current?.subject === refreshSubject
+            ? await storedSchoolPromiseRef.current.promise
+            : await loadStoredActiveSchool(refreshSubject);
+          if (!isCurrentRefresh()) return;
+          storedSchoolLoadedSubjectRef.current = refreshSubject;
+          if (stored && headerSlugForActiveSchool(stored)) {
+            activeSchoolRef.current = stored;
+            await executeRefresh(stored, { retriedStoredSchool: true });
+            return;
+          }
+        }
+
+        activeSchoolRef.current = null;
+        api.setSchoolSlug?.(null);
+        resetActiveSchoolScope();
+        resetSchoolBrand();
+        confirmedBrandRef.current = false;
+        void clearStoredActiveSchool(refreshSubject);
+
+        let choices = requestError.schools ?? [];
+        if (choices.length === 0 && typeof api.schools === 'function') {
+          try {
+            const response = await api.schools();
+            if (!isCurrentRefresh()) return;
+            choices = parseSelectableSchools(response?.schools);
+          } catch {
+            // Non-platform-owner accounts without an API-provided list fall back to manual school code entry.
+          }
+        }
+        if (!isCurrentRefresh()) return;
+        setAvailableSchools(choices);
+        setSchool(null);
+        setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+        setSchoolSelectionRequired(true);
+        setSchoolActionUnavailable(false);
+        setUser(null);
+        setEnrollments([]);
+        setSessionSubject(null);
+        setAccessDenied(false);
+        setError(retryFlags.rejectedSchoolAccess ? SCHOOL_ACCESS_REJECTED_MESSAGE : requestError.message || 'Select a school to continue');
+        return;
+      }
+
+      if (isSchoolActionUnavailable(requestError)) {
+        resetSchoolBrand();
+        confirmedBrandRef.current = false;
+        setSchoolSelectionRequired(false);
+        setSchoolActionUnavailable(true);
+        setUser(null);
+        setEnrollments([]);
+        setSessionSubject(null);
+        setAccessDenied(false);
+        setError(requestError.message || SCHOOL_ACTION_UNAVAILABLE_MESSAGE);
+        return;
+      }
+
+      let fallbackSelection = selection;
+      if (fallbackSelection === null && storedSchoolLoadedSubjectRef.current !== refreshSubject) {
+        const stored = storedSchoolPromiseRef.current?.subject === refreshSubject
+          ? await storedSchoolPromiseRef.current.promise
+          : await loadStoredActiveSchool(refreshSubject);
+        if (!isCurrentRefresh()) return;
+        storedSchoolLoadedSubjectRef.current = refreshSubject;
+        if (stored) {
+          fallbackSelection = stored;
+          activeSchoolRef.current = stored;
+        }
+      }
+      const expectedScope = normalizeSchoolScope(fallbackSelection);
+      const currentUserCacheKey = sessionCacheKey(refreshSubject, expectedScope);
+      const cached = await AsyncStorage.getItem(currentUserCacheKey).catch(() => null);
       // A superseded denial must not delete credentials or caches written by a
       // newer refresh for the same subject.
       if (!isCurrentRefresh()) return;
-      const cachedSession = cached ? parseCachedSession(cached, refreshSubject) : null;
+      const cachedSession = cached ? parseCachedSession(cached, refreshSubject, expectedScope) : null;
       const cachedUser = cachedSession?.user || null;
+
       if (isSessionAccessDenied(requestError)) {
         await clearHeldNotifications();
         if (!isCurrentRefresh()) return;
         await api.clearCohortFilesZips?.();
         if (!isCurrentRefresh()) return;
+        api.setSchoolSlug?.(null);
+        activeSchoolRef.current = null;
+        confirmedBrandRef.current = false;
+        resetActiveSchoolScope();
+        resetSchoolBrand();
         const cleanupUserId = userIdRef.current || cachedUser?.id || null;
-        const keys = [PUSH_TOKEN_KEY];
-        if (userCacheKey) keys.push(userCacheKey);
+        const keys = [PUSH_TOKEN_KEY, ...(await allUserSessionCacheKeys(refreshSubject))];
         if (cleanupUserId) {
           const cleanup = beginUserStorageCleanup(cleanupUserId);
-          keys.push(`csg.inbox.${cleanupUserId}`, `csg.workspaces.${cleanupUserId}`, `csg.workspace.active.${cleanupUserId}`, `csg.cohort.active.${cleanupUserId}`);
+          keys.push(...(await allUserScopedProviderKeys(cleanupUserId)));
           await Promise.all([
             clearLearningCache(cleanupUserId, cleanup),
             clearUserConversationStorage(cleanupUserId, cleanup),
@@ -136,32 +443,92 @@ export function SessionProvider({ children }: PropsWithChildren) {
         if (!isCurrentRefresh()) return;
         setUser(null);
         setEnrollments([]);
+        setSchool(null);
+        setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+        setAvailableSchools([]);
+        setSchoolSelectionRequired(false);
+        setSchoolActionUnavailable(false);
         setSessionSubject(null);
         setAccessDenied(true);
       } else if (canUseCachedSession(requestError)) {
         if (cachedUser) {
+          setActiveSchoolScope(fallbackSelection ?? expectedScope);
           activateUserConversationStorage(cachedUser.id);
           configureSchoolTime(cachedSession?.school);
+          if (!confirmedBrandRef.current) resetSchoolBrand();
+          setSchool(fallbackSelection);
+          setSchoolScope(expectedScope);
+          setSchoolSelectionRequired(false);
+          setSchoolActionUnavailable(false);
           setUser(cachedUser);
           setEnrollments(cachedSession?.enrollments || []);
           setSessionSubject(refreshSubject);
         } else {
-          if (cached && userCacheKey) await AsyncStorage.removeItem(userCacheKey).catch(() => undefined);
+          if (cached) await AsyncStorage.removeItem(currentUserCacheKey).catch(() => undefined);
           if (!isCurrentRefresh()) return;
+          resetSchoolBrand();
+          confirmedBrandRef.current = false;
           setUser(null);
           setEnrollments([]);
           setSessionSubject(null);
         }
       } else {
+        resetSchoolBrand();
+        confirmedBrandRef.current = false;
         setUser(null);
         setEnrollments([]);
+        setSchoolSelectionRequired(false);
+        setSchoolActionUnavailable(false);
         setSessionSubject(null);
       }
       setError((requestError as Error).message);
     } finally {
       if (isCurrentRefresh()) setLoading(false);
     }
-  }, [api, auth.demo, auth.signedIn, auth.subject, userCacheKey]);
+    };
+
+    await executeRefresh(initialOverrideSelection, initialRetryFlags);
+  }, [api, auth.demo, auth.signedIn, auth.subject]);
+
+  const refresh = useCallback(async () => {
+    await runRefresh();
+  }, [runRefresh]);
+
+  const selectSchool = useCallback(async (
+    slug: string,
+    options?: { id?: number | null; name?: string | null; shortName?: string | null },
+  ) => {
+    const normalized = normalizeSchoolSlug(slug);
+    if (!normalized) return;
+    clearIncomingLink();
+    void clearHeldNotifications();
+    void api.clearCohortFilesZips?.();
+    const nextSelection: ActiveSchool = {
+      id: options?.id ?? null,
+      slug: normalized,
+      name: options?.name ?? null,
+      shortName: options?.shortName ?? null,
+      explicit: true,
+    };
+    activeSchoolRef.current = nextSelection;
+    confirmedBrandRef.current = false;
+    resetSchoolBrand();
+    const nextScope = setActiveSchoolScope(nextSelection);
+    api.setSchoolSlug?.(headerSlugForActiveSchool(nextSelection));
+    setSchool(nextSelection);
+    setSchoolScope(nextScope);
+    setSchoolSelectionRequired(false);
+    setSchoolActionUnavailable(false);
+    setUser(null);
+    setEnrollments([]);
+    setSessionSubject(null);
+    setError(null);
+    setLoading(true);
+    if (auth.subject) {
+      await saveStoredActiveSchool(auth.subject, nextSelection);
+    }
+    await runRefresh(nextSelection);
+  }, [api, auth.subject, runRefresh]);
 
   useEffect(() => {
     if (!auth.loaded) return undefined;
@@ -171,6 +538,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       refreshGenerationRef.current += 1;
     };
   }, [auth.loaded, auth.signedIn, auth.subject, refresh]);
+
   const signOut = useCallback(async () => {
     clearIncomingLink();
     refreshGenerationRef.current += 1;
@@ -180,16 +548,23 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const pushToken = await AsyncStorage.getItem(PUSH_TOKEN_KEY).catch(() => null);
       if (pushToken && !auth.demo) await api.unregisterDevice(pushToken).catch(() => undefined);
       await clearHeldNotifications();
+      api.setSchoolSlug?.(null);
+      activeSchoolRef.current = null;
+      confirmedBrandRef.current = false;
+      resetActiveSchoolScope();
+      resetSchoolBrand();
+
       let cleanupUserId = (auth.demo || sessionSubject === auth.subject ? user?.id : null) || lastUserIdRef.current;
-      if (!cleanupUserId && userCacheKey) {
-        const cached = await AsyncStorage.getItem(userCacheKey).catch(() => null);
-        const cachedUser = cached && auth.subject ? parseCachedSession(cached, auth.subject)?.user : null;
+      if (!cleanupUserId && auth.subject) {
+        const currentCacheKey = sessionCacheKey(auth.subject, schoolScope);
+        const cached = await AsyncStorage.getItem(currentCacheKey).catch(() => null);
+        const cachedUser = cached ? parseCachedSession(cached, auth.subject)?.user : null;
         if (cachedUser) cleanupUserId = cachedUser.id;
       }
       const keys = [PUSH_TOKEN_KEY];
-      if (userCacheKey) keys.push(userCacheKey);
-      if (cleanupUserId) keys.push(`csg.inbox.${cleanupUserId}`, `csg.workspaces.${cleanupUserId}`, `csg.workspace.active.${cleanupUserId}`, `csg.cohort.active.${cleanupUserId}`);
+      if (auth.subject) keys.push(...(await allUserSessionCacheKeys(auth.subject)));
       if (cleanupUserId) {
+        keys.push(...(await allUserScopedProviderKeys(cleanupUserId)));
         const cleanup = beginUserStorageCleanup(cleanupUserId);
         await Promise.all([
           clearLearningCache(cleanupUserId, cleanup),
@@ -203,11 +578,47 @@ export function SessionProvider({ children }: PropsWithChildren) {
     } finally {
       await auth.signOut();
       setEnrollments([]);
+      setSchool(null);
+      setSchoolScope(IMPLICIT_CSG_SCHOOL_SLUG);
+      setAvailableSchools([]);
+      setSchoolSelectionRequired(false);
+      setSchoolActionUnavailable(false);
       lastUserIdRef.current = null;
     }
-  }, [api, auth, sessionSubject, user, userCacheKey]);
+  }, [api, auth, schoolScope, sessionSubject, user]);
+
   const visibleUser = auth.demo || (auth.subject !== null && sessionSubject === auth.subject) ? user : null;
-  const value = useMemo(() => ({ api, user: visibleUser, enrollments: visibleUser ? enrollments : [], loading, error, accessDenied, refresh, signOut }), [api, visibleUser, enrollments, loading, error, accessDenied, refresh, signOut]);
+  const value = useMemo(() => ({
+    api,
+    user: visibleUser,
+    enrollments: visibleUser ? enrollments : [],
+    school,
+    schoolScope,
+    availableSchools,
+    schoolSelectionRequired,
+    schoolActionUnavailable,
+    loading,
+    error,
+    accessDenied,
+    refresh,
+    selectSchool,
+    signOut,
+  }), [
+    api,
+    visibleUser,
+    enrollments,
+    school,
+    schoolScope,
+    availableSchools,
+    schoolSelectionRequired,
+    schoolActionUnavailable,
+    loading,
+    error,
+    accessDenied,
+    refresh,
+    selectSchool,
+    signOut,
+  ]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 

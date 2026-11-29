@@ -365,9 +365,9 @@ it.each(['create', 'update', 'redo', 'progress', 'recall-wrong', 'recall-correct
     : checkpoint({ submissions: kind === 'update' ? [submission()] : kind === 'redo' ? [submission({ grade: 'R' })] : [] });
   const screen = renderWithQuery(<LessonContentBlockCard block={block} lesson={lesson} />);
   const client = queryClients.at(-1)!;
-  const keys = [['learning', 4, 'dashboard', 2], ['learning', 4, 'dashboard', 'all'], ['learning', 4, 'weekly-plan', 2], ['learning', 4, 'weekly-plan', 'all'], ['cohort-home', 4, 2]];
+  const keys = [['learning', 'csg', 4, 'dashboard', 2], ['learning', 'csg', 4, 'dashboard', 'all'], ['learning', 'csg', 4, 'weekly-plan', 2], ['learning', 'csg', 4, 'weekly-plan', 'all'], ['cohort-home', 'csg', 4, 2]];
   keys.forEach(key => client.setQueryData(key, { saved: true }));
-  client.setQueryData(['learning', 99, 'weekly-plan', 2], { otherUser: true });
+  client.setQueryData(['learning', 'csg', 99, 'weekly-plan', 2], { otherUser: true });
   if (kind === 'video') await act(async () => { await screen.getByTestId('hosted-video').props.saveProgress({ last_position_seconds: 60 }); });
   else if (kind.startsWith('recall')) {
     fireEvent.press(screen.getAllByRole('radio')[0]);
@@ -378,7 +378,7 @@ it.each(['create', 'update', 'redo', 'progress', 'recall-wrong', 'recall-correct
     fireEvent.press(screen.getByRole('button', { name: kind === 'update' ? 'Update submission' : kind === 'redo' ? 'Submit redo' : 'Submit work' }));
   }
   await waitFor(() => keys.forEach(key => expect(client.getQueryState(key)?.isInvalidated).toBe(true)));
-  expect(client.getQueryState(['learning', 99, 'weekly-plan', 2])?.isInvalidated).toBe(false);
+  expect(client.getQueryState(['learning', 'csg', 99, 'weekly-plan', 2])?.isInvalidated).toBe(false);
 });
 
 it('disables stale-cohort submission controls and keeps the draft through reconnect', async () => {
@@ -416,7 +416,7 @@ it('does not invalidate learner overviews for repeated video heartbeats', async 
   const block = checkpoint({ block_type: 'video', has_s3_video: true });
   const screen = renderWithQuery(<LessonContentBlockCard block={block} lesson={lesson} />);
   const client = queryClients.at(-1)!;
-  const key = ['learning', 4, 'weekly-plan', 2];
+  const key = ['learning', 'csg', 4, 'weekly-plan', 2];
   client.setQueryData(key, { saved: true });
   mockVideoProgress.mockResolvedValue({ video_progress: { completed: false, status: 'in_progress', last_position: 10, total_watched: 10 } });
   await act(async () => { await screen.getByTestId('hosted-video').props.saveProgress({ last_position_seconds: 10 }); });

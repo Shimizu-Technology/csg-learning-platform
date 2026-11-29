@@ -17,6 +17,7 @@ import { fonts } from '@/constants/csg-theme';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { learningKeys } from '@/lib/learning';
 import { resolveMediaSource } from '@/lib/media-source';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -34,7 +35,7 @@ export default function RecordingLinkScreen() {
   const { api, user } = useSession();
   const demoCohorts = useMemo(() => demoStaffDashboard.cohorts.map(({ cohort }) => ({ id: cohort.id, name: cohort.name, status: cohort.status, start_date: cohort.start_date || '' })), []);
   const cohortsQuery = useQuery({
-    queryKey: ['recording-link-cohorts', user?.id],
+    queryKey: ['recording-link-cohorts', resolveSchoolScope(), user?.id],
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ cohorts: demoCohorts }) : api.cohorts(signal),
     enabled: Boolean(user?.is_staff),
   });

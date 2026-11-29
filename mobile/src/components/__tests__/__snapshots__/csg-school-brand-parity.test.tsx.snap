@@ -1,0 +1,4437 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in screen and profile screen byte-for-byte identical to today: csg-profile-screen 1`] = `
+<View
+  edges={
+    [
+      "top",
+    ]
+  }
+  style={
+    {
+      "backgroundColor": "#f8f7f4",
+      "flex": 1,
+    }
+  }
+>
+  <RCTScrollView
+    contentContainerStyle={
+      {
+        "paddingBottom": 40,
+        "paddingHorizontal": 16,
+        "paddingTop": 12,
+      }
+    }
+  >
+    <View>
+      <Text
+        accessibilityRole="header"
+        maxFontSizeMultiplier={1.6}
+        style={
+          {
+            "color": "#0f172a",
+            "fontFamily": "Manrope_800ExtraBold",
+            "fontSize": 30,
+            "letterSpacing": -0.9,
+            "lineHeight": 36,
+          }
+        }
+      >
+        You
+      </Text>
+      <View
+        style={
+          {
+            "alignItems": "center",
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "flexDirection": "row",
+            "gap": 14,
+            "marginTop": 16,
+            "padding": 16,
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "height": 62,
+              "width": 62,
+            }
+          }
+        >
+          <View
+            style={
+              [
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#f3f2ee",
+                  "borderColor": "#cbd5e1",
+                  "borderWidth": 1,
+                  "justifyContent": "center",
+                  "overflow": "hidden",
+                },
+                {
+                  "borderRadius": 31,
+                  "height": 62,
+                  "width": 62,
+                },
+              ]
+            }
+          >
+            <Text
+              allowFontScaling={false}
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_700Bold",
+                    "letterSpacing": 0.3,
+                  },
+                  {
+                    "fontSize": 19.22,
+                  },
+                ]
+              }
+            >
+              MS
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "flex": 1,
+              "minWidth": 0,
+            }
+          }
+        >
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_700Bold",
+                "fontSize": 18,
+              }
+            }
+          >
+            Maya Santos
+          </Text>
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 14,
+                "lineHeight": 20,
+                "marginTop": 2,
+              }
+            }
+          >
+            maya@example.com
+          </Text>
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "gap": 5,
+                "marginTop": 6,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#15803d",
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 12,
+                  "lineHeight": 16,
+                }
+              }
+            >
+              Student
+            </Text>
+          </View>
+        </View>
+      </View>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "marginTop": 12,
+            "padding": 16,
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "gap": 12,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 15,
+                  "lineHeight": 21,
+                }
+              }
+            >
+              Mention handle
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              People can @mention you in class messages.
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "flexDirection": "row",
+              "gap": 8,
+              "marginTop": 12,
+            }
+          }
+        >
+          <TextInput
+            accessibilityLabel="Mention handle"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={true}
+            keyboardAppearance="light"
+            onChangeText={[Function]}
+            placeholder="your-handle"
+            placeholderTextColor="#64748b"
+            style={
+              {
+                "backgroundColor": "#f8f7f4",
+                "borderColor": "#e2e8f0",
+                "borderRadius": 12,
+                "borderWidth": 1,
+                "color": "#0f172a",
+                "flex": 1,
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 15,
+                "minHeight": 48,
+                "paddingHorizontal": 13,
+              }
+            }
+            value=""
+          />
+          <View
+            accessibilityLabel="Save mention handle"
+            accessibilityRole="button"
+            accessibilityState={
+              {
+                "busy": false,
+                "checked": undefined,
+                "disabled": true,
+                "expanded": undefined,
+                "selected": undefined,
+              }
+            }
+            accessibilityValue={
+              {
+                "max": undefined,
+                "min": undefined,
+                "now": undefined,
+                "text": undefined,
+              }
+            }
+            accessible={true}
+            collapsable={false}
+            focusable={true}
+            onBlur={[Function]}
+            onClick={[Function]}
+            onFocus={[Function]}
+            onResponderGrant={[Function]}
+            onResponderMove={[Function]}
+            onResponderRelease={[Function]}
+            onResponderTerminate={[Function]}
+            onResponderTerminationRequest={[Function]}
+            onStartShouldSetResponder={[Function]}
+            style={
+              [
+                [
+                  {
+                    "alignItems": "center",
+                    "borderRadius": 12,
+                    "borderWidth": 1,
+                    "flexDirection": "row",
+                    "gap": 8,
+                    "justifyContent": "center",
+                    "minHeight": 48,
+                    "minWidth": 44,
+                    "paddingHorizontal": 16,
+                    "paddingVertical": 12,
+                  },
+                  false,
+                  [
+                    {
+                      "alignItems": "center",
+                      "borderRadius": 12,
+                      "justifyContent": "center",
+                      "minHeight": 48,
+                      "width": 50,
+                    },
+                    {
+                      "opacity": 0.42,
+                    },
+                  ],
+                  {
+                    "backgroundColor": "#9c292b",
+                    "borderColor": "#9c292b",
+                  },
+                  undefined,
+                  {
+                    "minHeight": 48,
+                    "minWidth": 44,
+                  },
+                ],
+                {
+                  "opacity": 0.5,
+                  "transform": [
+                    {
+                      "scale": 1,
+                    },
+                  ],
+                },
+              ]
+            }
+          />
+        </View>
+      </View>
+      <View
+        accessibilityLabel="Open your activity history"
+        accessibilityRole="button"
+        accessibilityState={
+          {
+            "busy": undefined,
+            "checked": undefined,
+            "disabled": undefined,
+            "expanded": undefined,
+            "selected": undefined,
+          }
+        }
+        accessibilityValue={
+          {
+            "max": undefined,
+            "min": undefined,
+            "now": undefined,
+            "text": undefined,
+          }
+        }
+        accessible={true}
+        collapsable={false}
+        focusable={true}
+        onBlur={[Function]}
+        onClick={[Function]}
+        onFocus={[Function]}
+        onResponderGrant={[Function]}
+        onResponderMove={[Function]}
+        onResponderRelease={[Function]}
+        onResponderTerminate={[Function]}
+        onResponderTerminationRequest={[Function]}
+        onStartShouldSetResponder={[Function]}
+        style={
+          [
+            {
+              "alignItems": "center",
+              "backgroundColor": "#ffffff",
+              "borderColor": "#e2e8f0",
+              "borderRadius": 16,
+              "borderWidth": 0.5,
+              "elevation": 1,
+              "flexDirection": "row",
+              "gap": 12,
+              "marginTop": 12,
+              "minHeight": 64,
+              "paddingHorizontal": 16,
+              "paddingVertical": 12,
+              "shadowColor": "#0f172a",
+              "shadowOffset": {
+                "height": 1,
+                "width": 0,
+              },
+              "shadowOpacity": 0.04,
+              "shadowRadius": 4,
+            },
+            {
+              "opacity": 1,
+              "transform": [
+                {
+                  "scale": 1,
+                },
+              ],
+            },
+          ]
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "backgroundColor": "#f3f2ee",
+              "borderRadius": 12,
+              "height": 38,
+              "justifyContent": "center",
+              "width": 38,
+            }
+          }
+        />
+        <View
+          style={
+            {
+              "flex": 1,
+              "minWidth": 0,
+            }
+          }
+        >
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_600SemiBold",
+                "fontSize": 15,
+                "lineHeight": 21,
+              }
+            }
+          >
+            Your activity history
+          </Text>
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 13,
+                "lineHeight": 18,
+                "marginTop": 2,
+              }
+            }
+          >
+            Review your sign-ins, learning progress, and saved work.
+          </Text>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        APPEARANCE
+      </Text>
+      <View
+        accessibilityLabel="App appearance"
+        accessibilityRole="radiogroup"
+        style={
+          {
+            "backgroundColor": "#f3f2ee",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "flexDirection": "row",
+            "gap": 6,
+            "padding": 4,
+          }
+        }
+      >
+        <View
+          accessibilityLabel="System appearance"
+          accessibilityRole="radio"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": true,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": true,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "borderRadius": 12,
+                  "flex": 1,
+                  "flexDirection": "row",
+                  "gap": 6,
+                  "justifyContent": "center",
+                  "minHeight": 44,
+                  "paddingHorizontal": 8,
+                },
+                {
+                  "backgroundColor": "#ffffff",
+                  "borderColor": "#e2e8f0",
+                  "borderWidth": 0.5,
+                  "elevation": 1,
+                  "shadowColor": "#0f172a",
+                  "shadowOffset": {
+                    "height": 1,
+                    "width": 0,
+                  },
+                  "shadowOpacity": 0.04,
+                  "shadowRadius": 4,
+                },
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <Text
+            style={
+              [
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                },
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_700Bold",
+                },
+              ]
+            }
+          >
+            System
+          </Text>
+        </View>
+        <View
+          accessibilityLabel="Light appearance"
+          accessibilityRole="radio"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": false,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": false,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "borderRadius": 12,
+                  "flex": 1,
+                  "flexDirection": "row",
+                  "gap": 6,
+                  "justifyContent": "center",
+                  "minHeight": 44,
+                  "paddingHorizontal": 8,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <Text
+            style={
+              [
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                },
+                false,
+              ]
+            }
+          >
+            Light
+          </Text>
+        </View>
+        <View
+          accessibilityLabel="Dark appearance"
+          accessibilityRole="radio"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": false,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": false,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "borderRadius": 12,
+                  "flex": 1,
+                  "flexDirection": "row",
+                  "gap": 6,
+                  "justifyContent": "center",
+                  "minHeight": 44,
+                  "paddingHorizontal": 8,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <Text
+            style={
+              [
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                },
+                false,
+              ]
+            }
+          >
+            Dark
+          </Text>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        PREFERENCES
+      </Text>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "overflow": "hidden",
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "gap": 12,
+              "minHeight": 64,
+              "paddingHorizontal": 16,
+              "paddingVertical": 12,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 15,
+                  "lineHeight": 21,
+                }
+              }
+            >
+              Device notifications
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Messages, updates, grades, submissions, and help requests.
+            </Text>
+          </View>
+          <View
+            style={
+              {
+                "alignItems": "flex-end",
+                "justifyContent": "center",
+                "minHeight": 44,
+                "minWidth": 54,
+              }
+            }
+          >
+            <ActivityIndicator
+              color="#475569"
+              size="small"
+            />
+          </View>
+        </View>
+        <View
+          style={
+            [
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "gap": 12,
+                "minHeight": 64,
+                "paddingHorizontal": 16,
+                "paddingVertical": 12,
+              },
+              {
+                "borderTopColor": "#e2e8f0",
+                "borderTopWidth": 0.5,
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 15,
+                  "lineHeight": 21,
+                }
+              }
+            >
+              Message emails
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Email alerts for direct messages and mentions. Conversation mutes still apply.
+            </Text>
+          </View>
+          <View
+            style={
+              {
+                "alignItems": "flex-end",
+                "justifyContent": "center",
+                "minHeight": 44,
+                "minWidth": 54,
+              }
+            }
+          >
+            <ActivityIndicator
+              color="#475569"
+              size="small"
+            />
+          </View>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        PRIVACY & SAFETY
+      </Text>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "overflow": "hidden",
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                false,
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Privacy policy
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              How CSG Learn handles account and learning data.
+            </Text>
+          </View>
+        </View>
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                {
+                  "borderTopColor": "#e2e8f0",
+                  "borderTopWidth": 0.5,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Terms and community guidelines
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Rules that keep class conversations safe.
+            </Text>
+          </View>
+        </View>
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                {
+                  "borderTopColor": "#e2e8f0",
+                  "borderTopWidth": 0.5,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Blocked users
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Review and unblock people you have blocked.
+            </Text>
+          </View>
+        </View>
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                {
+                  "borderTopColor": "#e2e8f0",
+                  "borderTopWidth": 0.5,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  {
+                    "color": "#b91c1c",
+                  },
+                ]
+              }
+            >
+              Request account deletion
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Ask the Code School team to delete your account and eligible data.
+            </Text>
+          </View>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        HELP & SUPPORT
+      </Text>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "overflow": "hidden",
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                false,
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Contact support
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Email codeschoolofguam@gmail.com
+            </Text>
+          </View>
+        </View>
+      </View>
+      <View
+        accessibilityRole="button"
+        accessibilityState={
+          {
+            "busy": false,
+            "checked": undefined,
+            "disabled": false,
+            "expanded": undefined,
+            "selected": undefined,
+          }
+        }
+        accessibilityValue={
+          {
+            "max": undefined,
+            "min": undefined,
+            "now": undefined,
+            "text": undefined,
+          }
+        }
+        accessible={true}
+        collapsable={false}
+        focusable={true}
+        onBlur={[Function]}
+        onClick={[Function]}
+        onFocus={[Function]}
+        onResponderGrant={[Function]}
+        onResponderMove={[Function]}
+        onResponderRelease={[Function]}
+        onResponderTerminate={[Function]}
+        onResponderTerminationRequest={[Function]}
+        onStartShouldSetResponder={[Function]}
+        style={
+          [
+            [
+              {
+                "alignItems": "center",
+                "borderRadius": 12,
+                "borderWidth": 1,
+                "flexDirection": "row",
+                "gap": 8,
+                "justifyContent": "center",
+                "minHeight": 48,
+                "minWidth": 44,
+                "paddingHorizontal": 16,
+                "paddingVertical": 12,
+              },
+              false,
+              {
+                "alignItems": "center",
+                "borderRadius": 12,
+                "flexDirection": "row",
+                "gap": 8,
+                "justifyContent": "center",
+                "marginTop": 24,
+                "minHeight": 50,
+              },
+              {
+                "backgroundColor": "#ffffff",
+                "borderColor": "#cbd5e1",
+              },
+              undefined,
+              {
+                "minHeight": 50,
+                "minWidth": 44,
+              },
+            ],
+            {
+              "opacity": 1,
+              "transform": [
+                {
+                  "scale": 1,
+                },
+              ],
+            },
+          ]
+        }
+      >
+        <Text
+          style={
+            [
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_700Bold",
+                "fontSize": 16,
+                "lineHeight": 24,
+              },
+              undefined,
+              {
+                "color": "#0f172a",
+              },
+            ]
+          }
+        >
+          Sign out
+        </Text>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_500Medium",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginTop": 18,
+            "textAlign": "center",
+          }
+        }
+      >
+        CSG Learn
+         · Version 
+        1.0.0
+      </Text>
+    </View>
+  </RCTScrollView>
+</View>
+`;
+
+exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in screen and profile screen byte-for-byte identical to today: csg-profile-screen 2`] = `
+<View
+  edges={
+    [
+      "top",
+    ]
+  }
+  style={
+    {
+      "backgroundColor": "#f8f7f4",
+      "flex": 1,
+    }
+  }
+>
+  <RCTScrollView
+    contentContainerStyle={
+      {
+        "paddingBottom": 40,
+        "paddingHorizontal": 16,
+        "paddingTop": 12,
+      }
+    }
+  >
+    <View>
+      <Text
+        accessibilityRole="header"
+        maxFontSizeMultiplier={1.6}
+        style={
+          {
+            "color": "#0f172a",
+            "fontFamily": "Manrope_800ExtraBold",
+            "fontSize": 30,
+            "letterSpacing": -0.9,
+            "lineHeight": 36,
+          }
+        }
+      >
+        You
+      </Text>
+      <View
+        style={
+          {
+            "alignItems": "center",
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "flexDirection": "row",
+            "gap": 14,
+            "marginTop": 16,
+            "padding": 16,
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "height": 62,
+              "width": 62,
+            }
+          }
+        >
+          <View
+            style={
+              [
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#f3f2ee",
+                  "borderColor": "#cbd5e1",
+                  "borderWidth": 1,
+                  "justifyContent": "center",
+                  "overflow": "hidden",
+                },
+                {
+                  "borderRadius": 31,
+                  "height": 62,
+                  "width": 62,
+                },
+              ]
+            }
+          >
+            <Text
+              allowFontScaling={false}
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_700Bold",
+                    "letterSpacing": 0.3,
+                  },
+                  {
+                    "fontSize": 19.22,
+                  },
+                ]
+              }
+            >
+              MS
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "flex": 1,
+              "minWidth": 0,
+            }
+          }
+        >
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_700Bold",
+                "fontSize": 18,
+              }
+            }
+          >
+            Maya Santos
+          </Text>
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 14,
+                "lineHeight": 20,
+                "marginTop": 2,
+              }
+            }
+          >
+            maya@example.com
+          </Text>
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "gap": 5,
+                "marginTop": 6,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#15803d",
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 12,
+                  "lineHeight": 16,
+                }
+              }
+            >
+              Student
+            </Text>
+          </View>
+        </View>
+      </View>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "marginTop": 12,
+            "padding": 16,
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "gap": 12,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 15,
+                  "lineHeight": 21,
+                }
+              }
+            >
+              Mention handle
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              People can @mention you in class messages.
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "flexDirection": "row",
+              "gap": 8,
+              "marginTop": 12,
+            }
+          }
+        >
+          <TextInput
+            accessibilityLabel="Mention handle"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={true}
+            keyboardAppearance="light"
+            onChangeText={[Function]}
+            placeholder="your-handle"
+            placeholderTextColor="#64748b"
+            style={
+              {
+                "backgroundColor": "#f8f7f4",
+                "borderColor": "#e2e8f0",
+                "borderRadius": 12,
+                "borderWidth": 1,
+                "color": "#0f172a",
+                "flex": 1,
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 15,
+                "minHeight": 48,
+                "paddingHorizontal": 13,
+              }
+            }
+            value=""
+          />
+          <View
+            accessibilityLabel="Save mention handle"
+            accessibilityRole="button"
+            accessibilityState={
+              {
+                "busy": false,
+                "checked": undefined,
+                "disabled": true,
+                "expanded": undefined,
+                "selected": undefined,
+              }
+            }
+            accessibilityValue={
+              {
+                "max": undefined,
+                "min": undefined,
+                "now": undefined,
+                "text": undefined,
+              }
+            }
+            accessible={true}
+            collapsable={false}
+            focusable={true}
+            onBlur={[Function]}
+            onClick={[Function]}
+            onFocus={[Function]}
+            onResponderGrant={[Function]}
+            onResponderMove={[Function]}
+            onResponderRelease={[Function]}
+            onResponderTerminate={[Function]}
+            onResponderTerminationRequest={[Function]}
+            onStartShouldSetResponder={[Function]}
+            style={
+              [
+                [
+                  {
+                    "alignItems": "center",
+                    "borderRadius": 12,
+                    "borderWidth": 1,
+                    "flexDirection": "row",
+                    "gap": 8,
+                    "justifyContent": "center",
+                    "minHeight": 48,
+                    "minWidth": 44,
+                    "paddingHorizontal": 16,
+                    "paddingVertical": 12,
+                  },
+                  false,
+                  [
+                    {
+                      "alignItems": "center",
+                      "borderRadius": 12,
+                      "justifyContent": "center",
+                      "minHeight": 48,
+                      "width": 50,
+                    },
+                    {
+                      "opacity": 0.42,
+                    },
+                  ],
+                  {
+                    "backgroundColor": "#9c292b",
+                    "borderColor": "#9c292b",
+                  },
+                  undefined,
+                  {
+                    "minHeight": 48,
+                    "minWidth": 44,
+                  },
+                ],
+                {
+                  "opacity": 0.5,
+                  "transform": [
+                    {
+                      "scale": 1,
+                    },
+                  ],
+                },
+              ]
+            }
+          />
+        </View>
+      </View>
+      <View
+        accessibilityLabel="Open your activity history"
+        accessibilityRole="button"
+        accessibilityState={
+          {
+            "busy": undefined,
+            "checked": undefined,
+            "disabled": undefined,
+            "expanded": undefined,
+            "selected": undefined,
+          }
+        }
+        accessibilityValue={
+          {
+            "max": undefined,
+            "min": undefined,
+            "now": undefined,
+            "text": undefined,
+          }
+        }
+        accessible={true}
+        collapsable={false}
+        focusable={true}
+        onBlur={[Function]}
+        onClick={[Function]}
+        onFocus={[Function]}
+        onResponderGrant={[Function]}
+        onResponderMove={[Function]}
+        onResponderRelease={[Function]}
+        onResponderTerminate={[Function]}
+        onResponderTerminationRequest={[Function]}
+        onStartShouldSetResponder={[Function]}
+        style={
+          [
+            {
+              "alignItems": "center",
+              "backgroundColor": "#ffffff",
+              "borderColor": "#e2e8f0",
+              "borderRadius": 16,
+              "borderWidth": 0.5,
+              "elevation": 1,
+              "flexDirection": "row",
+              "gap": 12,
+              "marginTop": 12,
+              "minHeight": 64,
+              "paddingHorizontal": 16,
+              "paddingVertical": 12,
+              "shadowColor": "#0f172a",
+              "shadowOffset": {
+                "height": 1,
+                "width": 0,
+              },
+              "shadowOpacity": 0.04,
+              "shadowRadius": 4,
+            },
+            {
+              "opacity": 1,
+              "transform": [
+                {
+                  "scale": 1,
+                },
+              ],
+            },
+          ]
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "backgroundColor": "#f3f2ee",
+              "borderRadius": 12,
+              "height": 38,
+              "justifyContent": "center",
+              "width": 38,
+            }
+          }
+        />
+        <View
+          style={
+            {
+              "flex": 1,
+              "minWidth": 0,
+            }
+          }
+        >
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_600SemiBold",
+                "fontSize": 15,
+                "lineHeight": 21,
+              }
+            }
+          >
+            Your activity history
+          </Text>
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 13,
+                "lineHeight": 18,
+                "marginTop": 2,
+              }
+            }
+          >
+            Review your sign-ins, learning progress, and saved work.
+          </Text>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        APPEARANCE
+      </Text>
+      <View
+        accessibilityLabel="App appearance"
+        accessibilityRole="radiogroup"
+        style={
+          {
+            "backgroundColor": "#f3f2ee",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "flexDirection": "row",
+            "gap": 6,
+            "padding": 4,
+          }
+        }
+      >
+        <View
+          accessibilityLabel="System appearance"
+          accessibilityRole="radio"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": true,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": true,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "borderRadius": 12,
+                  "flex": 1,
+                  "flexDirection": "row",
+                  "gap": 6,
+                  "justifyContent": "center",
+                  "minHeight": 44,
+                  "paddingHorizontal": 8,
+                },
+                {
+                  "backgroundColor": "#ffffff",
+                  "borderColor": "#e2e8f0",
+                  "borderWidth": 0.5,
+                  "elevation": 1,
+                  "shadowColor": "#0f172a",
+                  "shadowOffset": {
+                    "height": 1,
+                    "width": 0,
+                  },
+                  "shadowOpacity": 0.04,
+                  "shadowRadius": 4,
+                },
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <Text
+            style={
+              [
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                },
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_700Bold",
+                },
+              ]
+            }
+          >
+            System
+          </Text>
+        </View>
+        <View
+          accessibilityLabel="Light appearance"
+          accessibilityRole="radio"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": false,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": false,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "borderRadius": 12,
+                  "flex": 1,
+                  "flexDirection": "row",
+                  "gap": 6,
+                  "justifyContent": "center",
+                  "minHeight": 44,
+                  "paddingHorizontal": 8,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <Text
+            style={
+              [
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                },
+                false,
+              ]
+            }
+          >
+            Light
+          </Text>
+        </View>
+        <View
+          accessibilityLabel="Dark appearance"
+          accessibilityRole="radio"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": false,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": false,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "borderRadius": 12,
+                  "flex": 1,
+                  "flexDirection": "row",
+                  "gap": 6,
+                  "justifyContent": "center",
+                  "minHeight": 44,
+                  "paddingHorizontal": 8,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <Text
+            style={
+              [
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                },
+                false,
+              ]
+            }
+          >
+            Dark
+          </Text>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        PREFERENCES
+      </Text>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "overflow": "hidden",
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "gap": 12,
+              "minHeight": 64,
+              "paddingHorizontal": 16,
+              "paddingVertical": 12,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 15,
+                  "lineHeight": 21,
+                }
+              }
+            >
+              Device notifications
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Messages, updates, grades, submissions, and help requests.
+            </Text>
+          </View>
+          <View
+            style={
+              {
+                "alignItems": "flex-end",
+                "justifyContent": "center",
+                "minHeight": 44,
+                "minWidth": 54,
+              }
+            }
+          >
+            <ActivityIndicator
+              color="#475569"
+              size="small"
+            />
+          </View>
+        </View>
+        <View
+          style={
+            [
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "gap": 12,
+                "minHeight": 64,
+                "paddingHorizontal": 16,
+                "paddingVertical": 12,
+              },
+              {
+                "borderTopColor": "#e2e8f0",
+                "borderTopWidth": 0.5,
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 15,
+                  "lineHeight": 21,
+                }
+              }
+            >
+              Message emails
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Email alerts for direct messages and mentions. Conversation mutes still apply.
+            </Text>
+          </View>
+          <View
+            style={
+              {
+                "alignItems": "flex-end",
+                "justifyContent": "center",
+                "minHeight": 44,
+                "minWidth": 54,
+              }
+            }
+          >
+            <ActivityIndicator
+              color="#475569"
+              size="small"
+            />
+          </View>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        PRIVACY & SAFETY
+      </Text>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "overflow": "hidden",
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                false,
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Privacy policy
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              How CSG Learn handles account and learning data.
+            </Text>
+          </View>
+        </View>
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                {
+                  "borderTopColor": "#e2e8f0",
+                  "borderTopWidth": 0.5,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Terms and community guidelines
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Rules that keep class conversations safe.
+            </Text>
+          </View>
+        </View>
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                {
+                  "borderTopColor": "#e2e8f0",
+                  "borderTopWidth": 0.5,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Blocked users
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Review and unblock people you have blocked.
+            </Text>
+          </View>
+        </View>
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                {
+                  "borderTopColor": "#e2e8f0",
+                  "borderTopWidth": 0.5,
+                },
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  {
+                    "color": "#b91c1c",
+                  },
+                ]
+              }
+            >
+              Request account deletion
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Ask the Code School team to delete your account and eligible data.
+            </Text>
+          </View>
+        </View>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginBottom": 8,
+            "marginTop": 24,
+            "paddingHorizontal": 2,
+          }
+        }
+      >
+        HELP & SUPPORT
+      </Text>
+      <View
+        style={
+          {
+            "backgroundColor": "#ffffff",
+            "borderColor": "#e2e8f0",
+            "borderRadius": 16,
+            "borderWidth": 0.5,
+            "elevation": 1,
+            "overflow": "hidden",
+            "shadowColor": "#0f172a",
+            "shadowOffset": {
+              "height": 1,
+              "width": 0,
+            },
+            "shadowOpacity": 0.04,
+            "shadowRadius": 4,
+          }
+        }
+      >
+        <View
+          accessibilityRole="button"
+          accessibilityState={
+            {
+              "busy": undefined,
+              "checked": undefined,
+              "disabled": undefined,
+              "expanded": undefined,
+              "selected": undefined,
+            }
+          }
+          accessibilityValue={
+            {
+              "max": undefined,
+              "min": undefined,
+              "now": undefined,
+              "text": undefined,
+            }
+          }
+          accessible={true}
+          collapsable={false}
+          focusable={true}
+          onBlur={[Function]}
+          onClick={[Function]}
+          onFocus={[Function]}
+          onResponderGrant={[Function]}
+          onResponderMove={[Function]}
+          onResponderRelease={[Function]}
+          onResponderTerminate={[Function]}
+          onResponderTerminationRequest={[Function]}
+          onStartShouldSetResponder={[Function]}
+          style={
+            [
+              [
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 12,
+                  "minHeight": 64,
+                  "paddingHorizontal": 16,
+                  "paddingVertical": 12,
+                },
+                false,
+                false,
+              ],
+              {
+                "opacity": 1,
+                "transform": [
+                  {
+                    "scale": 1,
+                  },
+                ],
+              },
+            ]
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#f3f2ee",
+                "borderRadius": 12,
+                "height": 38,
+                "justifyContent": "center",
+                "width": 38,
+              }
+            }
+          />
+          <View
+            style={
+              {
+                "flex": 1,
+                "minWidth": 0,
+              }
+            }
+          >
+            <Text
+              style={
+                [
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_600SemiBold",
+                    "fontSize": 15,
+                    "lineHeight": 21,
+                  },
+                  false,
+                ]
+              }
+            >
+              Contact support
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 18,
+                  "marginTop": 2,
+                }
+              }
+            >
+              Email codeschoolofguam@gmail.com
+            </Text>
+          </View>
+        </View>
+      </View>
+      <View
+        accessibilityRole="button"
+        accessibilityState={
+          {
+            "busy": false,
+            "checked": undefined,
+            "disabled": false,
+            "expanded": undefined,
+            "selected": undefined,
+          }
+        }
+        accessibilityValue={
+          {
+            "max": undefined,
+            "min": undefined,
+            "now": undefined,
+            "text": undefined,
+          }
+        }
+        accessible={true}
+        collapsable={false}
+        focusable={true}
+        onBlur={[Function]}
+        onClick={[Function]}
+        onFocus={[Function]}
+        onResponderGrant={[Function]}
+        onResponderMove={[Function]}
+        onResponderRelease={[Function]}
+        onResponderTerminate={[Function]}
+        onResponderTerminationRequest={[Function]}
+        onStartShouldSetResponder={[Function]}
+        style={
+          [
+            [
+              {
+                "alignItems": "center",
+                "borderRadius": 12,
+                "borderWidth": 1,
+                "flexDirection": "row",
+                "gap": 8,
+                "justifyContent": "center",
+                "minHeight": 48,
+                "minWidth": 44,
+                "paddingHorizontal": 16,
+                "paddingVertical": 12,
+              },
+              false,
+              {
+                "alignItems": "center",
+                "borderRadius": 12,
+                "flexDirection": "row",
+                "gap": 8,
+                "justifyContent": "center",
+                "marginTop": 24,
+                "minHeight": 50,
+              },
+              {
+                "backgroundColor": "#ffffff",
+                "borderColor": "#cbd5e1",
+              },
+              undefined,
+              {
+                "minHeight": 50,
+                "minWidth": 44,
+              },
+            ],
+            {
+              "opacity": 1,
+              "transform": [
+                {
+                  "scale": 1,
+                },
+              ],
+            },
+          ]
+        }
+      >
+        <Text
+          style={
+            [
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_700Bold",
+                "fontSize": 16,
+                "lineHeight": 24,
+              },
+              undefined,
+              {
+                "color": "#0f172a",
+              },
+            ]
+          }
+        >
+          Sign out
+        </Text>
+      </View>
+      <Text
+        style={
+          {
+            "color": "#64748b",
+            "fontFamily": "Manrope_500Medium",
+            "fontSize": 12,
+            "lineHeight": 16,
+            "marginTop": 18,
+            "textAlign": "center",
+          }
+        }
+      >
+        CSG Learn
+         · Version 
+        1.0.0
+      </Text>
+    </View>
+  </RCTScrollView>
+</View>
+`;
+
+exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in screen and profile screen byte-for-byte identical to today: csg-sign-in-screen 1`] = `
+<View
+  edges={
+    [
+      "top",
+    ]
+  }
+  style={
+    {
+      "backgroundColor": "#faf7f0",
+      "flex": 1,
+    }
+  }
+>
+  <View
+    pointerEvents="none"
+    style={
+      {
+        "backgroundColor": "#f3f2ee",
+        "borderRadius": 160,
+        "height": 320,
+        "opacity": 0.82,
+        "position": "absolute",
+        "right": -100,
+        "top": -120,
+        "width": 320,
+      }
+    }
+  />
+  <View
+    pointerEvents="none"
+    style={
+      {
+        "inset": 0,
+        "opacity": 0.25,
+        "overflow": "hidden",
+        "position": "absolute",
+      }
+    }
+  >
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "0%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "18%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "36%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "54%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "72%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "90%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "bottom": 0,
+            "position": "absolute",
+            "top": 0,
+            "width": 0.5,
+          },
+          {
+            "left": "108%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "0%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "14%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "28%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "42%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "56%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "70%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "84%",
+          },
+        ]
+      }
+    />
+    <View
+      style={
+        [
+          {
+            "backgroundColor": "#e2e8f0",
+            "height": 0.5,
+            "left": 0,
+            "position": "absolute",
+            "right": 0,
+          },
+          {
+            "top": "98%",
+          },
+        ]
+      }
+    />
+  </View>
+  <View
+    onLayout={[Function]}
+    style={
+      [
+        {
+          "flex": 1,
+        },
+        {
+          "paddingBottom": 0,
+        },
+      ]
+    }
+  >
+    <RCTScrollView
+      contentContainerStyle={
+        [
+          {
+            "flexGrow": 1,
+            "paddingHorizontal": 22,
+            "paddingTop": 16,
+          },
+          {
+            "paddingBottom": 36,
+          },
+        ]
+      }
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      <View>
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "gap": 13,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "backgroundColor": "#191920",
+                "borderRadius": 15,
+                "height": 46,
+                "justifyContent": "center",
+                "shadowColor": "#191920",
+                "shadowOffset": {
+                  "height": 7,
+                  "width": 0,
+                },
+                "shadowOpacity": 0.28,
+                "shadowRadius": 14,
+                "width": 46,
+              }
+            }
+          >
+            <View
+              accessibilityLabel="Code School of Guam"
+              accessibilityRole="image"
+              height={36}
+              testID="svg-xml"
+              width={25}
+              xml="<svg xmlns="http://www.w3.org/2000/svg" viewBox="87 157 122 177"><title>Code School of Guam gear C</title><g fill="#7d8b68"><path d="M208.128 184.135 A69.5 69.5 0 1 0 208.128 306.865 L196.203 291.999 A50.9 50.9 0 1 1 196.203 199.001 Z"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(0 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-45 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-90 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-135 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-180 175.5 245.5)"/></g></svg>
+"
+            />
+          </View>
+          <View>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 12,
+                  "letterSpacing": 1.8,
+                }
+              }
+            >
+              CODE SCHOOL OF GUAM
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_800ExtraBold",
+                  "fontSize": 22,
+                  "letterSpacing": -0.7,
+                  "marginTop": 1,
+                }
+              }
+            >
+              CSG Learn
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "marginBottom": 26,
+              "marginTop": 34,
+            }
+          }
+        >
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "alignSelf": "flex-start",
+                "backgroundColor": "#f0fdf4",
+                "borderColor": "#bbf7d0",
+                "borderRadius": 15,
+                "borderWidth": 1,
+                "flexDirection": "row",
+                "gap": 6,
+                "minHeight": 30,
+                "paddingHorizontal": 10,
+              }
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#15803d",
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 12,
+                  "letterSpacing": 0.25,
+                }
+              }
+            >
+              Private cohort access
+            </Text>
+          </View>
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_800ExtraBold",
+                "fontSize": 40,
+                "letterSpacing": -1.8,
+                "lineHeight": 44,
+                "marginTop": 15,
+              }
+            }
+          >
+            Class stays close.
+          </Text>
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 14,
+                "lineHeight": 22,
+                "marginTop": 10,
+                "maxWidth": 350,
+              }
+            }
+          >
+            Questions, updates, and the people helping you move forward—all in one place.
+          </Text>
+        </View>
+        <View
+          style={
+            {
+              "backgroundColor": "#ffffff",
+              "borderColor": "#e2e8f0",
+              "borderRadius": 24,
+              "borderWidth": 0.5,
+              "elevation": 4,
+              "padding": 20,
+              "shadowColor": "#191920",
+              "shadowOffset": {
+                "height": 10,
+                "width": 0,
+              },
+              "shadowOpacity": 0.14,
+              "shadowRadius": 24,
+            }
+          }
+        >
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_800ExtraBold",
+                "fontSize": 25,
+                "letterSpacing": -0.8,
+                "lineHeight": 31,
+              }
+            }
+          >
+            Welcome back
+          </Text>
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_400Regular",
+                "fontSize": 14,
+                "lineHeight": 20,
+                "marginTop": 5,
+              }
+            }
+          >
+            Use the email address for your Code School account.
+          </Text>
+          <View
+            accessibilityRole="button"
+            accessibilityState={
+              {
+                "busy": undefined,
+                "checked": undefined,
+                "disabled": false,
+                "expanded": undefined,
+                "selected": undefined,
+              }
+            }
+            accessibilityValue={
+              {
+                "max": undefined,
+                "min": undefined,
+                "now": undefined,
+                "text": undefined,
+              }
+            }
+            accessible={true}
+            collapsable={false}
+            focusable={true}
+            onBlur={[Function]}
+            onClick={[Function]}
+            onFocus={[Function]}
+            onResponderGrant={[Function]}
+            onResponderMove={[Function]}
+            onResponderRelease={[Function]}
+            onResponderTerminate={[Function]}
+            onResponderTerminationRequest={[Function]}
+            onStartShouldSetResponder={[Function]}
+            style={
+              [
+                [
+                  {
+                    "alignItems": "center",
+                    "backgroundColor": "#ffffff",
+                    "borderColor": "#cbd5e1",
+                    "borderRadius": 14,
+                    "borderWidth": 1,
+                    "flexDirection": "row",
+                    "gap": 10,
+                    "justifyContent": "center",
+                    "marginTop": 20,
+                    "minHeight": 54,
+                  },
+                  false,
+                  false,
+                ],
+                {
+                  "opacity": 1,
+                  "transform": [
+                    {
+                      "scale": 1,
+                    },
+                  ],
+                },
+              ]
+            }
+          >
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "backgroundColor": "#f3f2ee",
+                  "borderRadius": 13,
+                  "height": 25,
+                  "justifyContent": "center",
+                  "width": 25,
+                }
+              }
+            >
+              <Text
+                style={
+                  {
+                    "color": "#475569",
+                    "fontFamily": "Manrope_800ExtraBold",
+                    "fontSize": 17,
+                    "letterSpacing": -1,
+                  }
+                }
+              >
+                G
+              </Text>
+            </View>
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 15,
+                }
+              }
+            >
+              Continue with Google
+            </Text>
+          </View>
+          <View
+            style={
+              {
+                "alignItems": "center",
+                "flexDirection": "row",
+                "gap": 11,
+                "marginVertical": 17,
+              }
+            }
+          >
+            <View
+              style={
+                {
+                  "backgroundColor": "#e2e8f0",
+                  "flex": 1,
+                  "height": 0.5,
+                }
+              }
+            />
+            <Text
+              style={
+                {
+                  "color": "#64748b",
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 12,
+                  "letterSpacing": 1.3,
+                }
+              }
+            >
+              OR
+            </Text>
+            <View
+              style={
+                {
+                  "backgroundColor": "#e2e8f0",
+                  "flex": 1,
+                  "height": 0.5,
+                }
+              }
+            />
+          </View>
+          <View
+            accessibilityRole="button"
+            accessibilityState={
+              {
+                "busy": undefined,
+                "checked": undefined,
+                "disabled": false,
+                "expanded": undefined,
+                "selected": undefined,
+              }
+            }
+            accessibilityValue={
+              {
+                "max": undefined,
+                "min": undefined,
+                "now": undefined,
+                "text": undefined,
+              }
+            }
+            accessible={true}
+            collapsable={false}
+            focusable={true}
+            onBlur={[Function]}
+            onClick={[Function]}
+            onFocus={[Function]}
+            onResponderGrant={[Function]}
+            onResponderMove={[Function]}
+            onResponderRelease={[Function]}
+            onResponderTerminate={[Function]}
+            onResponderTerminationRequest={[Function]}
+            onStartShouldSetResponder={[Function]}
+            style={
+              [
+                [
+                  {
+                    "alignItems": "center",
+                    "backgroundColor": "#f3f2ee",
+                    "borderColor": "#e2e8f0",
+                    "borderRadius": 14,
+                    "borderWidth": 1,
+                    "flexDirection": "row",
+                    "gap": 11,
+                    "minHeight": 54,
+                    "paddingHorizontal": 16,
+                  },
+                  false,
+                ],
+                {
+                  "opacity": 1,
+                  "transform": [
+                    {
+                      "scale": 1,
+                    },
+                  ],
+                },
+              ]
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "flex": 1,
+                  "fontFamily": "Manrope_700Bold",
+                  "fontSize": 15,
+                }
+              }
+            >
+              Use email and password
+            </Text>
+          </View>
+          <View
+            style={
+              {
+                "backgroundColor": "#f3f2ee",
+                "borderColor": "#e2e8f0",
+                "borderRadius": 18,
+                "borderWidth": 1,
+                "gap": 9,
+                "marginTop": 18,
+                "padding": 16,
+              }
+            }
+            testID="invitation-help"
+          >
+            <View
+              style={
+                {
+                  "alignItems": "center",
+                  "flexDirection": "row",
+                  "gap": 8,
+                }
+              }
+            >
+              <Text
+                style={
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_700Bold",
+                    "fontSize": 15,
+                  }
+                }
+              >
+                First time here?
+              </Text>
+            </View>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 20,
+                }
+              }
+            >
+              Open your invitation email on this phone and tap 
+              <Text
+                style={
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_700Bold",
+                  }
+                }
+              >
+                Accept invitation
+              </Text>
+              . Finish creating your account on the web (with Google or a password), then come back and sign in here the same way.
+            </Text>
+            <Text
+              style={
+                {
+                  "color": "#475569",
+                  "fontFamily": "Manrope_400Regular",
+                  "fontSize": 13,
+                  "lineHeight": 20,
+                }
+              }
+            >
+              Can’t find it? Check spam or promotions for an email from 
+              Code School of Guam
+              , or ask us for a new one.
+            </Text>
+            <View
+              accessibilityHint="Opens your email app to ask Code School of Guam for a new invitation"
+              accessibilityRole="button"
+              accessibilityState={
+                {
+                  "busy": undefined,
+                  "checked": undefined,
+                  "disabled": undefined,
+                  "expanded": undefined,
+                  "selected": undefined,
+                }
+              }
+              accessibilityValue={
+                {
+                  "max": undefined,
+                  "min": undefined,
+                  "now": undefined,
+                  "text": undefined,
+                }
+              }
+              accessible={true}
+              collapsable={false}
+              focusable={true}
+              onBlur={[Function]}
+              onClick={[Function]}
+              onFocus={[Function]}
+              onResponderGrant={[Function]}
+              onResponderMove={[Function]}
+              onResponderRelease={[Function]}
+              onResponderTerminate={[Function]}
+              onResponderTerminationRequest={[Function]}
+              onStartShouldSetResponder={[Function]}
+              style={
+                [
+                  [
+                    {
+                      "alignItems": "center",
+                      "backgroundColor": "#ffffff",
+                      "borderColor": "#e2e8f0",
+                      "borderRadius": 14,
+                      "borderWidth": 1,
+                      "flexDirection": "row",
+                      "gap": 8,
+                      "justifyContent": "center",
+                      "marginTop": 4,
+                      "minHeight": 46,
+                    },
+                    false,
+                  ],
+                  {
+                    "opacity": 1,
+                    "transform": [
+                      {
+                        "scale": 1,
+                      },
+                    ],
+                  },
+                ]
+              }
+            >
+              <Text
+                style={
+                  {
+                    "color": "#0f172a",
+                    "fontFamily": "Manrope_700Bold",
+                    "fontSize": 14,
+                  }
+                }
+              >
+                Ask for a new invitation
+              </Text>
+            </View>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "gap": 6,
+              "marginTop": 14,
+            }
+          }
+        >
+          <View
+            accessibilityLabel="Need help signing in? Email codeschoolofguam@gmail.com"
+            accessibilityRole="button"
+            accessibilityState={
+              {
+                "busy": undefined,
+                "checked": undefined,
+                "disabled": undefined,
+                "expanded": undefined,
+                "selected": undefined,
+              }
+            }
+            accessibilityValue={
+              {
+                "max": undefined,
+                "min": undefined,
+                "now": undefined,
+                "text": undefined,
+              }
+            }
+            accessible={true}
+            collapsable={false}
+            focusable={true}
+            onBlur={[Function]}
+            onClick={[Function]}
+            onFocus={[Function]}
+            onResponderGrant={[Function]}
+            onResponderMove={[Function]}
+            onResponderRelease={[Function]}
+            onResponderTerminate={[Function]}
+            onResponderTerminationRequest={[Function]}
+            onStartShouldSetResponder={[Function]}
+            style={
+              [
+                [
+                  {
+                    "alignItems": "center",
+                    "flexDirection": "row",
+                    "gap": 7,
+                    "justifyContent": "center",
+                    "minHeight": 44,
+                    "paddingHorizontal": 12,
+                  },
+                  false,
+                ],
+                {
+                  "opacity": 1,
+                  "transform": [
+                    {
+                      "scale": 1,
+                    },
+                  ],
+                },
+              ]
+            }
+          >
+            <Text
+              style={
+                {
+                  "color": "#0f172a",
+                  "fontFamily": "Manrope_600SemiBold",
+                  "fontSize": 13,
+                }
+              }
+            >
+              Trouble signing in? Email 
+              codeschoolofguam@gmail.com
+            </Text>
+          </View>
+        </View>
+        <View
+          style={
+            {
+              "alignItems": "center",
+              "flexDirection": "row",
+              "gap": 7,
+              "justifyContent": "center",
+              "marginTop": 10,
+            }
+          }
+        >
+          <Text
+            style={
+              {
+                "color": "#475569",
+                "fontFamily": "Manrope_500Medium",
+                "fontSize": 12,
+              }
+            }
+          >
+            Access is limited to 
+            Code School
+             students and staff.
+          </Text>
+        </View>
+      </View>
+    </RCTScrollView>
+  </View>
+</View>
+`;
+
+exports[`CSG byte-for-byte UI parity and school branding keeps the exact CSG theme singletons for CSG and derives contrast-safe shades for confirmed non-CSG schools: csg-theme-colors 1`] = `
+{
+  "dark": {
+    "action": {
+      "primary": "#b8393b",
+      "primaryHover": "#a83235",
+      "primaryPressed": "#9c292b",
+    },
+    "border": {
+      "strong": "#3b4254",
+      "subtle": "#262b38",
+    },
+    "brand": {
+      "tile": "#191920",
+    },
+    "code": {
+      "bg": "#090b10",
+      "border": "#3b4254",
+      "fg": "#f8fafc",
+      "muted": "#cbd5e1",
+      "success": "#86efac",
+    },
+    "focus": "#bfdbfe",
+    "media": {
+      "bg": "#000000",
+      "danger": "#fca5a5",
+      "fg": "#ffffff",
+      "scrim": "rgba(0,0,0,0.72)",
+    },
+    "overlay": "rgba(0,0,0,0.72)",
+    "selection": {
+      "bg": "#232938",
+      "indicator": "#e88485",
+    },
+    "status": {
+      "danger": {
+        "bg": "#2a1215",
+        "border": "#7f1d1d",
+        "fg": "#fca5a5",
+      },
+      "info": {
+        "bg": "#0b2436",
+        "border": "#0c4a6e",
+        "fg": "#7dd3fc",
+      },
+      "pending": {
+        "bg": "#1e2433",
+        "border": "#3b4254",
+        "fg": "#cbd5e1",
+      },
+      "success": {
+        "bg": "#10271f",
+        "border": "#166534",
+        "fg": "#86efac",
+      },
+      "warning": {
+        "bg": "#292013",
+        "border": "#854d0e",
+        "fg": "#fcd34d",
+      },
+    },
+    "surface": {
+      "brandPublic": "#0d0f14",
+      "inverse": "#f8fafc",
+      "page": "#0d0f14",
+      "raised": "#161922",
+      "sunken": "#202532",
+    },
+    "text": {
+      "body": "#cbd5e1",
+      "muted": "#94a3b8",
+      "onAction": "#ffffff",
+      "placeholder": "#64748b",
+      "strong": "#f8fafc",
+    },
+  },
+  "light": {
+    "action": {
+      "primary": "#9c292b",
+      "primaryHover": "#842225",
+      "primaryPressed": "#6f1c1f",
+    },
+    "border": {
+      "strong": "#cbd5e1",
+      "subtle": "#e2e8f0",
+    },
+    "brand": {
+      "tile": "#191920",
+    },
+    "code": {
+      "bg": "#0f172a",
+      "border": "#475569",
+      "fg": "#f8fafc",
+      "muted": "#cbd5e1",
+      "success": "#86efac",
+    },
+    "focus": "#1d4ed8",
+    "media": {
+      "bg": "#000000",
+      "danger": "#fca5a5",
+      "fg": "#ffffff",
+      "scrim": "rgba(0,0,0,0.72)",
+    },
+    "overlay": "rgba(15,23,42,0.48)",
+    "selection": {
+      "bg": "#f1f5f9",
+      "indicator": "#9c292b",
+    },
+    "status": {
+      "danger": {
+        "bg": "#fef2f2",
+        "border": "#fecaca",
+        "fg": "#b91c1c",
+      },
+      "info": {
+        "bg": "#f0f9ff",
+        "border": "#bae6fd",
+        "fg": "#075985",
+      },
+      "pending": {
+        "bg": "#f1f5f9",
+        "border": "#cbd5e1",
+        "fg": "#334155",
+      },
+      "success": {
+        "bg": "#f0fdf4",
+        "border": "#bbf7d0",
+        "fg": "#15803d",
+      },
+      "warning": {
+        "bg": "#fffbeb",
+        "border": "#fde68a",
+        "fg": "#92400e",
+      },
+    },
+    "surface": {
+      "brandPublic": "#faf7f0",
+      "inverse": "#0f172a",
+      "page": "#f8f7f4",
+      "raised": "#ffffff",
+      "sunken": "#f3f2ee",
+    },
+    "text": {
+      "body": "#475569",
+      "muted": "#64748b",
+      "onAction": "#ffffff",
+      "placeholder": "#94a3b8",
+      "strong": "#0f172a",
+    },
+  },
+}
+`;
+
+exports[`CSG byte-for-byte UI parity and school branding renders CsgMark byte-for-byte unchanged for CSG and renders a logo or initial tile for a confirmed school: csg-mark 1`] = `
+<View
+  accessibilityLabel="Code School of Guam"
+  accessibilityRole="image"
+  height={36}
+  testID="svg-xml"
+  width={25}
+  xml="<svg xmlns="http://www.w3.org/2000/svg" viewBox="87 157 122 177"><title>Code School of Guam gear C</title><g fill="#7d8b68"><path d="M208.128 184.135 A69.5 69.5 0 1 0 208.128 306.865 L196.203 291.999 A50.9 50.9 0 1 1 196.203 199.001 Z"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(0 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-45 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-90 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-135 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-180 175.5 245.5)"/></g></svg>
+"
+/>
+`;
+
+exports[`CSG byte-for-byte UI parity and school branding renders CsgMark byte-for-byte unchanged for CSG and renders a logo or initial tile for a confirmed school: csg-mark 2`] = `
+<View
+  accessibilityLabel="Code School of Guam"
+  accessibilityRole="image"
+  height={36}
+  testID="svg-xml"
+  width={25}
+  xml="<svg xmlns="http://www.w3.org/2000/svg" viewBox="87 157 122 177"><title>Code School of Guam gear C</title><g fill="#7d8b68"><path d="M208.128 184.135 A69.5 69.5 0 1 0 208.128 306.865 L196.203 291.999 A50.9 50.9 0 1 1 196.203 199.001 Z"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(0 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-45 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-90 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-135 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-180 175.5 245.5)"/></g></svg>
+"
+/>
+`;

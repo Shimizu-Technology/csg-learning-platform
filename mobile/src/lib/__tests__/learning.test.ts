@@ -118,12 +118,13 @@ describe('staff latest attempt navigation', () => {
 });
 
  it('invalidates every attention scope for this staff member while retaining saved record details', () => {
-    expect(isStaffAttentionQuery(['learning', 7, 'dashboard', 4], 7)).toBe(true);
-    expect(isStaffAttentionQuery(['learning', 7, 'support-queue', 'all'], 7)).toBe(true);
-    expect(isStaffAttentionQuery(['cohort-home', 7, 4], 7)).toBe(true);
-    expect(isStaffAttentionQuery(['learning', 8, 'dashboard', 4], 7)).toBe(false);
-    expect(isStaffAttentionQuery(['learning', 7, 'intervention', 41], 7)).toBe(false);
-    expect(isStaffAttentionQuery(['learning', 7, 'staff-submission', 42], 7)).toBe(false);
+    expect(isStaffAttentionQuery(['learning', 'csg', 7, 'dashboard', 4], 7, 'csg')).toBe(true);
+    expect(isStaffAttentionQuery(['learning', 'csg', 7, 'support-queue', 'all'], 7, 'csg')).toBe(true);
+    expect(isStaffAttentionQuery(['cohort-home', 'csg', 7, 4], 7, 'csg')).toBe(true);
+    expect(isStaffAttentionQuery(['learning', 'actualize', 7, 'dashboard', 4], 7, 'csg')).toBe(false);
+    expect(isStaffAttentionQuery(['learning', 'csg', 8, 'dashboard', 4], 7, 'csg')).toBe(false);
+    expect(isStaffAttentionQuery(['learning', 'csg', 7, 'intervention', 41], 7, 'csg')).toBe(false);
+    expect(isStaffAttentionQuery(['learning', 'csg', 7, 'staff-submission', 42], 7, 'csg')).toBe(false);
   });
 
 it('selects current staff work by enrollment and block, respecting latest IDs in partial histories', () => {

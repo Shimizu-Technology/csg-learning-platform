@@ -58,7 +58,7 @@ test('lists cohort ZIP files beside links and prepares a fresh signed URL on eve
   expect(download).toHaveBeenCalledTimes(2);
   fireEvent.press(screen.getByRole('button', { name: 'Open Reference' }));
   expect(openExternalPage).toHaveBeenCalledWith('https://example.com/reference');
-  expect(JSON.stringify(client.getQueryData(['learning', 1, 'resources']))).not.toContain('fresh-first');
+  expect(JSON.stringify(client.getQueryData(['learning', 'csg', 1, 'resources']))).not.toContain('fresh-first');
 });
 test('shows failures and retries preparation without opening empty or unsafe links', async () => {
   download.mockRejectedValueOnce(new Error('Course file storage is unavailable')).mockResolvedValueOnce({ url: '' }).mockResolvedValue({ url: 'https://example.com/retry.zip' });
