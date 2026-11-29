@@ -150,4 +150,122 @@ describe('learner meetings week order', () => {
     expect(container.textContent).toContain('1:00 PM ChST')
   })
 
+  it('shows a single useful empty state when no courses offer meetings or a scoped cohort is ineligible', async () => {
+    state.getPrivateMeetings.mockResolvedValue({ data: { cohorts: [] }, error: null })
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings']}><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain('No meetings available')
+    expect(container.textContent).not.toContain('No meetings yet')
+    expect(container.textContent).not.toContain('Need a different time?')
+    expect(container.querySelector('a[href="/messages"]')).toBeTruthy()
+    expect(container.querySelector('a[href="/dashboard"]')).toBeTruthy()
+
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings?cohort_id=99']}><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain("This cohort doesn't offer meetings")
+    expect(container.textContent).not.toContain('No meetings yet')
+    expect(container.textContent).not.toContain('Need a different time?')
+    expect(container.querySelector('[role="alert"]')).toBeTruthy()
+
+    // When another course offers meetings, offer a link to view them.
+    const response = await state.getPrivateMeetings()
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{
+          id: 2, name: 'Eligible Cohort', start_date: '2026-10-10', end_date: null, instructor_id: 3, instructor_name: 'Audit Admin', weeks: 1,
+          reschedule_cutoff_hours: 1, max_student_changes: 1, bookable_week_numbers: [1], slots: [], bookings: [],
+        }],
+      },
+      error: null,
+    })
+    void response
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<MemoryRouter initialEntries={['/meetings?cohort_id=99']}><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain("This cohort doesn't offer meetings")
+    expect(container.querySelector('a[href="/meetings"]')?.textContent).toContain('View meetings for your other courses')
+  })
+
+  it('uses singular grammar for 1-hour cutoff and 1 weekly meeting', async () => {
+    const response = await state.getPrivateMeetings()
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{ ...response.data.cohorts[0], weeks: 1, reschedule_cutoff_hours: 1 }],
+      },
+      error: null,
+    })
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain('1 weekly meeting')
+    expect(container.textContent).not.toContain('1 weekly meetings')
+    expect(container.textContent).toContain('Changes close 1 hour before a meeting.')
+    expect(container.textContent).not.toContain('1 hours')
+  })
+
+  it('targets message_instructor_id when different from host, and shows plain guidance when no contact is messageable', async () => {
+    const response = await state.getPrivateMeetings()
+    state.createDirectConversation.mockClear()
+    state.createDirectConversation.mockResolvedValue({ data: { direct_conversation: { id: 88 } } })
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{ ...response.data.cohorts[0], instructor_id: 3, instructor_name: 'Meeting Host', message_instructor_id: 44, message_instructor_name: 'Support Coach', slots: [], bookings: [] }],
+      },
+      error: null,
+    })
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    const helpBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Message your instructor')!
+    await act(async () => helpBtn.click())
+    expect(state.createDirectConversation).toHaveBeenCalledWith({ cohort_id: 2, user_ids: [44] })
+
+    // When neither host nor support instructor is messageable, render plain guidance with no Message button.
+    state.createDirectConversation.mockClear()
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{ ...response.data.cohorts[0], instructor_id: 3, instructor_name: 'Meeting Host', message_instructor_id: null, message_instructor_name: null, slots: [], bookings: [] }],
+      },
+      error: null,
+    })
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    expect(Array.from(container.querySelectorAll('button')).filter((b) => b.textContent?.includes('Message your instructor'))).toHaveLength(0)
+    expect(container.textContent).toContain('for scheduling help.')
+    expect(container.textContent).not.toContain('Message your instructor')
+  })
+
+  it('keeps existing bookings visible with join link and cancel button when booking_enabled is false, without reschedule or book-more weeks', async () => {
+    const response = await state.getPrivateMeetings()
+    const base = response.data.cohorts[0]
+    state.getPrivateMeetings.mockResolvedValue({
+      data: {
+        cohorts: [{
+          ...base,
+          booking_enabled: false,
+          weeks: 3,
+          bookable_week_numbers: [],
+          slots: [],
+          bookings: [{
+            id: 51,
+            cohort_id: base.id,
+            instructor_name: base.instructor_name,
+            starts_at: '2026-10-22T00:00:00Z',
+            ends_at: '2026-10-22T01:00:00Z',
+            zoom_url: 'https://zoom.example.com/j/existing',
+            status: 'confirmed',
+            week_number: 2,
+            reschedule_count: 0,
+          }],
+        }],
+      },
+      error: null,
+    })
+    await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
+    expect(container.textContent).toContain('Week 2')
+    expect(container.textContent).not.toContain('Week 1')
+    expect(container.textContent).not.toContain('Week 3')
+    expect(container.querySelector('a[href="https://zoom.example.com/j/existing"]')?.textContent).toContain('Join on Zoom')
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Cancel meeting')).toBe(true)
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Reschedule')).toBe(false)
+    expect(container.textContent).toContain('New bookings are currently turned off for this course.')
+  })
+
 })

@@ -72,7 +72,7 @@ function ScopedPersonActions({
         {meetings && person.role === 'instructor' && (
           <LinkButton
             variant="secondary"
-            to={`/meetings?cohort_id=${cohortId}&instructor_id=${person.id}`}
+            to={`/meetings?cohort_id=${cohortId}`}
             onClick={onOpen}
           >
             <CalendarDays className="h-4 w-4" aria-hidden="true" />

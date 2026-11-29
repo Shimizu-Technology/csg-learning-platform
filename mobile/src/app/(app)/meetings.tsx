@@ -14,7 +14,7 @@ import { openAuthenticatedWebPage } from '@/lib/external-links';
 import { focusScrollTarget } from '@/lib/focus-scroll-target';
 import { useCohort } from '@/providers/cohort-provider';
 import { ApiError } from '@/lib/api';
-import { availableSlotsForWeek, beforeChangeCutoff, canReschedule, currentBookingForWeek, isWeekBookingClosed, type PrivateMeetingCohort, type PrivateMeetingsResponse } from '@/lib/private-meetings';
+import { availableSlotsForWeek, beforeChangeCutoff, canReschedule, currentBookingForWeek, isWeekBookingClosed, meetingMessageContactId, type PrivateMeetingCohort, type PrivateMeetingsResponse } from '@/lib/private-meetings';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -100,12 +100,13 @@ export default function MeetingsScreen() {
   }
 
   async function messageInstructor(cohort: PrivateMeetingCohort) {
-    if (disabled || lock.current) return;
+    const contactId = meetingMessageContactId(cohort);
+    if (!contactId || disabled || lock.current) return;
     lock.current = true;
     setBusy(true);
     setWriteError(null);
     try {
-      const response = await api.createCohortDm(cohort.id, [cohort.instructor_id]);
+      const response = await api.createCohortDm(cohort.id, [contactId]);
       router.push(`/conversation/dm/${response.direct_conversation.id}` as Href);
     } catch { setWriteError('Could not open your instructor conversation. Reconnect and try again.'); }
     finally { lock.current = false; setBusy(false); }
@@ -123,9 +124,37 @@ export default function MeetingsScreen() {
       {user?.is_staff ? <StaffPrivateMeetings cohortId={params.cohort_id && /^[1-9]\d*$/.test(params.cohort_id) ? Number(params.cohort_id) : null} targetBookingId={bookingId} targetWeek={week} connected={connected} busy={busy} onOpenWeb={() => { void openStaffMeeting(); }} writeError={writeError} /> : demo && __DEV__ ? <PrivateMeetingsPreview /> : <>
         {query.isPending && connected && <View accessibilityRole="progressbar" accessibilityLabel="Loading your meetings"><ActivityIndicator color={c.action.primary} /><Text style={styles.copy}>Loading your meetings…</Text></View>}
         {busy && !action && <Text accessibilityLiveRegion="polite" style={styles.notice}>Finishing your request…</Text>}
-        {params.cohort_id && query.data && !query.data.cohorts.some((cohort) => cohort.id === cohortId) && <Text accessibilityRole="alert" style={styles.error}>This cohort doesn’t offer meetings.</Text>}
-        {query.data?.cohorts.length === 0 && <Text style={styles.copy}>No meetings are available for your courses. If you expected weekly meetings, message your instructor from Messages.</Text>}
-        {query.data?.cohorts.filter((cohort) => !params.cohort_id || cohort.id === cohortId).map((cohort) => <MeetingCohort key={`${cohort.id}:${bookingId ?? ''}:${week ?? ''}`} cohort={cohort} targetBookingId={bookingId} targetWeek={week} onTargetLayout={(node) => focusScrollTarget(node, scrollRef, innerRef)} now={now} disabled={disabled} joinDisabled={!connected} onSelect={(next) => { if (!lock.current) { setNotice(null); setWriteError(null); setAction(next); } }} onMessage={() => void messageInstructor(cohort)} onJoin={(url) => void Linking.openURL(url).catch(() => setWriteError('Could not open Zoom. Try again or message your instructor.'))} />)}
+        {(() => {
+          const allCohorts = query.data?.cohorts ?? [];
+          const scopedCohorts = allCohorts.filter((cohort) => !params.cohort_id || cohort.id === cohortId);
+          if (params.cohort_id && query.data && scopedCohorts.length === 0) {
+            return (
+              <View style={{ gap: 12 }}>
+                <Text accessibilityRole="alert" style={styles.error}>This cohort doesn’t offer meetings.</Text>
+                {allCohorts.length > 0 ? (
+                  <>
+                    <Text style={styles.copy}>One-to-one meetings aren’t enabled for this course, or your enrollment isn’t active for scheduling. You can still manage meetings for your other courses.</Text>
+                    <MeetingButton onPress={() => router.replace('/meetings' as Href)}>View meetings for your other courses</MeetingButton>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.copy}>One-to-one meetings aren’t currently enabled for this course. If you expected weekly meetings, message your instructor from Messages.</Text>
+                    <MeetingButton onPress={() => router.push('/messages' as Href)}>Open Messages</MeetingButton>
+                  </>
+                )}
+              </View>
+            );
+          }
+          if (query.data && allCohorts.length === 0) {
+            return (
+              <View style={{ gap: 12 }}>
+                <Text style={styles.copy}>No meetings are available for your courses. If you expected weekly meetings, message your instructor from Messages.</Text>
+                <MeetingButton onPress={() => router.push('/messages' as Href)}>Open Messages</MeetingButton>
+              </View>
+            );
+          }
+          return scopedCohorts.map((cohort) => <MeetingCohort key={`${cohort.id}:${bookingId ?? ''}:${week ?? ''}`} cohort={cohort} targetBookingId={bookingId} targetWeek={week} onTargetLayout={(node) => focusScrollTarget(node, scrollRef, innerRef)} now={now} disabled={disabled} joinDisabled={!connected} onSelect={(next) => { if (!lock.current) { setNotice(null); setWriteError(null); setAction(next); } }} onMessage={() => void messageInstructor(cohort)} onJoin={(url) => void Linking.openURL(url).catch(() => setWriteError('Could not open Zoom. Try again or message your instructor.'))} />);
+        })()}
       </>}
     </ScrollView>
     <MeetingConfirmation action={action} busy={busy} disabled={disabled} blockedReason={!connected ? "You are offline. Reconnect before confirming." : query.isError ? "Availability could not refresh. Go back and try again." : query.isFetching ? "Refreshing availability…" : undefined} onDismiss={() => setAction(null)} onConfirm={() => void confirm()} />

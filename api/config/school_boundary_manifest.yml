@@ -657,6 +657,22 @@ api/v1/cohort_files#versions:
     - *clerk_legacy_subject
     - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
       guard: "authorize_cohort! + manageable_files / student_can_write?"
+api/v1/cohort_grading#export_csv:
+  scope: cohort_gated
+  school_path: cohort
+  policy: "require_staff! + authorize_cohort_teacher! + grade_progress_csv switch (school and cohort)"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/grade_progress(.:format)"
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_cohort: Cohort.includes(:cohort_module_submission_windows).find(params[:cohort_id])"
+      guard: "require_staff! + authorize_cohort_teacher!"
 api/v1/cohort_grading#index:
   scope: cohort_gated
   school_path: cohort

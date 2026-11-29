@@ -1123,6 +1123,8 @@ export interface CohortResponse {
 
 export interface AccessibleCohort {
   available_features?: { recordings: boolean; resources: boolean };
+  private_meetings_enabled?: boolean;
+  has_upcoming_private_meeting?: boolean;
   curriculum_id?: number;
   review_response_time?: string;
   course_delivery?: 'program' | 'guided' | 'self_paced';
@@ -1256,6 +1258,9 @@ export interface PrivateMeetingCohort {
   end_date: string | null;
   instructor_id?: number;
   instructor_name: string;
+  message_instructor_id?: number | null;
+  message_instructor_name?: string | null;
+  booking_enabled?: boolean;
   weeks: number;
   reschedule_cutoff_hours: number;
   max_student_changes: number;

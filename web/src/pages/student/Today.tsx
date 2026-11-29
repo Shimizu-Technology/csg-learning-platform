@@ -175,10 +175,17 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
             </section>
           )}
           <Support data={data} today={today} messenger={messenger} />
-          {data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && !today.read_only && (
+          {((data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && !today.read_only) || data.has_upcoming_private_meeting) && (
             <Link to={cohortId ? `/meetings?cohort_id=${cohortId}` : '/meetings'} className="pressable flex min-h-14 items-center gap-3 rounded-2xl border border-line bg-surface-raised px-4 py-3 shadow-raised hover:border-line-strong">
               <CalendarDays className="h-5 w-5 shrink-0 text-ink-secondary" aria-hidden="true" />
-              <span className="min-w-0 flex-1"><span className="block font-semibold text-ink">Your meetings</span><span className="block text-sm text-ink-muted">Book or see your one-to-one times</span></span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold text-ink">Your meetings</span>
+                <span className="block text-sm text-ink-muted">
+                  {data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && !today.read_only
+                    ? 'Book or see your one-to-one times'
+                    : 'View, join, or cancel your scheduled meeting'}
+                </span>
+              </span>
               <ArrowRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
             </Link>
           )}

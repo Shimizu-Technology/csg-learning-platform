@@ -101,7 +101,7 @@ class InstructorToday
         { title: "#{event.title} · #{event.cohort.name}", starts_at: occurrence[:starts_at], web_path: "/admin/cohorts/#{event.cohort_id}?tab=schedule" }
       end
     end
-    bookings = PrivateMeetingBooking.confirmed.where(cohort_id: feature_ids("private_meetings"))
+    bookings = PrivateMeetingBooking.confirmed.where(cohort_id: @cohorts.map(&:id))
     bookings = bookings.where(instructor_id: @user.id) unless @user.admin?
     bookings.where(starts_at: day.in_time_zone(LearningCalendar::TIMEZONE).all_day).where("ends_at >= ?", @now).includes(:student, :cohort).each do |booking|
       events << { title: "Meeting · #{booking.student.full_name} · #{booking.cohort.name}", starts_at: booking.starts_at, web_path: "/admin/meetings?cohort_id=#{booking.cohort_id}" }

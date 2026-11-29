@@ -126,3 +126,43 @@ it('renders slots, bookings, and confirmations in the cohort timezone over oppos
   expect(guamScreen.getByText(/All times are Guam time \(ChST\)\./)).toBeTruthy();
   expect(guamScreen.getByLabelText(/Choose Week 2, Sat, Dec 12, 12:00 PM – 1:00 PM ChST/)).toBeTruthy();
 });
+
+it('uses singular hour wording when the reschedule cutoff is 1 hour', async () => {
+  const screen = show({ ...cohort, reschedule_cutoff_hours: 1 });
+  await settle();
+  expect(screen.getByText(/Changes close 1 hour before your meeting\./)).toBeTruthy();
+  expect(screen.queryByText(/1 hours/)).toBeNull();
+});
+
+it('hides dead Message your instructor actions and shows plain guidance when no contact is messageable', async () => {
+  const screen = show({ ...cohort, message_instructor_id: null, message_instructor_name: null, slots: [] });
+  await settle();
+  expect(screen.queryByText('Message your instructor')).toBeNull();
+  expect(screen.getByText(/for scheduling help\./)).toBeTruthy();
+});
+
+it('keeps existing upcoming bookings visible and cancelable without reschedule or extra weeks when booking_enabled is false', async () => {
+  const screen = show({
+    ...cohort,
+    booking_enabled: false,
+    bookable_week_numbers: [],
+    slots: [],
+    bookings: [{
+      id: 91,
+      cohort_id: cohort.id,
+      instructor_name: cohort.instructor_name,
+      starts_at: '2026-12-09T03:00:00Z',
+      ends_at: '2026-12-09T04:00:00Z',
+      zoom_url: 'https://zoom.us/j/123',
+      status: 'confirmed',
+      week_number: 2,
+      reschedule_count: 0,
+    }],
+  });
+  await settle();
+  expect(screen.getByText('Week 2')).toBeTruthy();
+  expect(screen.queryByText('Week 1')).toBeNull();
+  expect(screen.getByTestId('cancel-week-2')).toBeTruthy();
+  expect(screen.queryByTestId('reschedule-week-2')).toBeNull();
+  expect(screen.getByText(/New bookings are currently turned off for this course\./)).toBeTruthy();
+});

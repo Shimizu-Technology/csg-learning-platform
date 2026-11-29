@@ -17,6 +17,8 @@ export type SessionEnrollment = Omit<WireEnrollment, 'cohort' | 'access_expires_
 
 export interface AccessibleCohort {
   features?: Record<string, boolean>;
+  private_meetings_enabled?: boolean;
+  has_upcoming_private_meeting?: boolean;
   id: number;
   name: string;
   status: string;
