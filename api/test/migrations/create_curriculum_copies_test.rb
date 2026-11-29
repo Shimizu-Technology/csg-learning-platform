@@ -1,5 +1,8 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261116150000_create_curriculum_copies").to_s
+require Rails.root.join("db/migrate/20261129231000_add_curriculum_authoring_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261129231100_index_curriculum_authoring_ownership").to_s
+require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
 
 class CreateCurriculumCopiesTest < ActiveSupport::TestCase
   # Concurrent index builds can't run inside the test transaction.
@@ -31,6 +34,11 @@ class CreateCurriculumCopiesTest < ActiveSupport::TestCase
     end
   ensure
     migration&.migrate(:up)
+    [
+      AddCurriculumAuthoringOwnershipColumns,
+      IndexCurriculumAuthoringOwnership,
+      ConstrainCurriculumAuthoringOwnership
+    ].each { |klass| klass.new.tap { |m| m.verbose = false }.migrate(:up) }
     ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
     [ Enrollment, CurriculumResource, CurriculumCopy, ContentRedirect ].each(&:reset_column_information)
   end
