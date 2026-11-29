@@ -389,6 +389,16 @@
         }
       },
       "patch": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressUpdateInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful response",
@@ -6792,6 +6802,35 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
+      "get": {
+        "summary": "Download a cohort's grades and progress as CSV",
+        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "UTF-8 CSV with headers and a byte order mark",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "text/csv"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/files/export_zip": {
       "get": {
         "summary": "Download a folder as a ZIP",
@@ -11773,6 +11812,41 @@
         },
         "required": [
           "progress"
+        ],
+        "additionalProperties": false
+      },
+      "ProgressUpdateInput": {
+        "type": "object",
+        "properties": {
+          "content_block_id": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "in_progress",
+              "completed"
+            ]
+          },
+          "cohort_id": {
+            "type": "integer"
+          },
+          "video_source": {
+            "type": "string",
+            "description": "Opaque playback source returned by the lesson."
+          },
+          "completion_source": {
+            "type": "string",
+            "enum": [
+              "player"
+            ],
+            "description": "Set to 'player' only by legacy embed players on playback end. Honored only for embeddable YouTube or Vimeo links; other values are ignored."
+          }
+        },
+        "required": [
+          "content_block_id",
+          "status"
         ],
         "additionalProperties": false
       },
@@ -22990,6 +23064,10 @@
                   "type": "boolean"
                 },
                 "description": "Feature-switch map; feature names can evolve."
+              },
+              "grade_progress_csv_available": {
+                "type": "boolean",
+                "description": "Whether this viewer can download the cohort's grades and progress."
               },
               "name": {
                 "type": "string"

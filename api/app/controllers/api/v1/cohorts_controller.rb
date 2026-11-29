@@ -80,9 +80,7 @@ module Api
 
       # GET /api/v1/cohorts/:id
       def show
-        render json: {
-          cohort: cohort_json(@cohort, include_students: true, include_modules: true)
-        }
+        render json: { cohort: cohort_detail_json }
       end
 
       # GET /api/v1/cohorts/:id/github_access
@@ -160,7 +158,7 @@ module Api
             return render json: { errors: @cohort.setup_readiness.filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
           end
           if @cohort.save
-            render json: { cohort: cohort_json(@cohort, include_students: true, include_modules: true) }
+            render json: { cohort: cohort_detail_json }
           else
             render json: { errors: @cohort.errors.full_messages }, status: :unprocessable_entity
           end
@@ -733,6 +731,13 @@ module Api
 
           { recording: recording, index: index }
         end
+      end
+
+      def cohort_detail_json
+        cohort_json(@cohort, include_students: true, include_modules: true).merge(
+          grade_progress_csv_available: current_user.can_teach_cohort?(@cohort) &&
+            FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort)
+        )
       end
 
       def cohort_json(cohort, include_students: false, include_modules: false)

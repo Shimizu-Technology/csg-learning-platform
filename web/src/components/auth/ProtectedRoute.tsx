@@ -1,6 +1,6 @@
 import { NoAccess } from '../shared/NoAccess'
 import { brand, PRODUCT_NAME } from '../../lib/brand'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
@@ -111,5 +111,6 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
     }
   }
 
-  return children ? <>{children}</> : <Outlet />
+  // Keyed by viewer: switching accounts in place remounts every viewer-scoped editor and draft.
+  return children ? <Fragment key={user.id}>{children}</Fragment> : <Outlet key={user.id} />
 }

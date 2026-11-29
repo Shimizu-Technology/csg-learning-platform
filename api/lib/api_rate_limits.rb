@@ -48,8 +48,10 @@ module ApiRateLimits
         (controller == "api/v1/enrollments" && action.in?([ "create", "bulk" ]))
     when :checkout then controller == "api/v1/course_checkouts" && action == "create"
     when :search then controller.in?([ "api/v1/messages_search", "api/v1/search" ])
-    # Each folder ZIP can stream up to 100 MB out of storage.
-    when :exports then controller == "api/v1/cohort_files" && action == "export_zip"
+    # ZIP and CSV exports share the per-user export allowance.
+    when :exports
+      (controller == "api/v1/cohort_files" && action == "export_zip") ||
+        (controller == "api/v1/cohort_grading" && action == "export_csv")
     when :bootstrap then controller == "api/v1/sessions"
     when :catalog then controller == "api/v1/course_offerings"
     when :certificate then controller == "api/v1/certificates" && action == "show"

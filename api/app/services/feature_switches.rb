@@ -29,11 +29,12 @@ class FeatureSwitches
     "student_experience_v2" => true,
     # W9.3 learner reminders: the school switch and an explicit cohort opt-in.
     "learner_nudges" => false,
-    "certificates" => false
+    "certificates" => false,
+    "grade_progress_csv" => false
   }.freeze
   # Switches a cohort only gets by opting in itself, with the school switch on:
   # a cohort that inherits gets Off even when the school default is On.
-  COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates].freeze
+  COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv].freeze
   KEYS = DEFAULTS.keys.freeze
 
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
@@ -53,7 +54,7 @@ class FeatureSwitches
   # Server-only switches never appear in learner/client payloads (session, dashboard,
   # cohorts), even when enabled at the school or cohort level. Admin feature_settings
   # endpoints read FeatureSwitches.for directly and still expose them for management.
-  SERVER_ONLY = %w[github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions].freeze
+  SERVER_ONLY = %w[github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions grade_progress_csv].freeze
 
   # Disabled opt-in switches added after the baseline stay implicit in existing
   # client payloads. The management endpoint still includes explicit defaults and overrides.

@@ -14,23 +14,54 @@ const syntheticVideo = { name: 'synthetic-video-stream', configureServer(server)
       response.setHeader('Content-Type', 'application/json')
       return response.end(JSON.stringify({ stream_url: `/qa-media.mp4?version=${encodeURIComponent(version)}`, expires_at: new Date(Date.now() + 3600000).toISOString(), video_progress: null }))
     }
-    if (url.pathname !== '/qa-media.mp4') return next()
+    if (url.pathname !== '/qa-media.mp4' || url.searchParams.has('clip')) return next()
     const named = fileURLToPath(new URL(`../../.qa-local/synthetic-${(url.searchParams.get('version') || '').replace(/[^\w-]/g, '')}.mp4`, import.meta.url))
     const media = readFileSync(existsSync(named) ? named : fileURLToPath(new URL('../../.qa-local/synthetic.mp4', import.meta.url)))
     sendMedia(request, response, media)
   })
 } }
+const resolveRecordingClipPath = (url) => {
+  const requested = url.searchParams.has('clip')
+    ? (url.searchParams.get('clip') ?? '')
+    : (process.env.QA_RECORDING_CLIP || 'synthetic.mp4')
+  if (!/^[a-z0-9._-]+\.mp4$/i.test(requested)) return null
+  return fileURLToPath(new URL(`../../.qa-local/${requested}`, import.meta.url))
+}
 const recordingUpload = { name: 'synthetic-recording-upload', configureServer(server) {
-  server.middlewares.use('/qa-recording-upload', async (request, response) => {
+  server.middlewares.use((request, response, next) => {
+    const url = new URL(request.url, 'http://localhost')
+    if (url.pathname === '/qa-media.mp4') {
+      const hasExplicitClip = url.searchParams.has('clip')
+      const named = fileURLToPath(new URL(`../../.qa-local/synthetic-${(url.searchParams.get('version') || '').replace(/[^\w-]/g, '')}.mp4`, import.meta.url))
+      const mediaPath = hasExplicitClip
+        ? resolveRecordingClipPath(url)
+        : (existsSync(named) ? named : resolveRecordingClipPath(url))
+      if (!mediaPath || !existsSync(mediaPath)) {
+        response.statusCode = 500
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        return response.end(`Missing QA recording fixture: ${mediaPath ?? 'invalid clip name'}`)
+      }
+      const media = readFileSync(mediaPath)
+      return sendMedia(request, response, media)
+    }
+    if (url.pathname !== '/qa-recording-upload') return next()
     if (request.method !== 'POST') {
       response.statusCode = 405
       return response.end()
     }
     const chunks = []
-    for await (const chunk of request) chunks.push(chunk)
-    const clip = readFileSync(new URL('../../.qa-local/synthetic.mp4', import.meta.url))
-    response.statusCode = Buffer.concat(chunks).includes(clip) ? 204 : 422
-    response.end()
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('end', () => {
+      const clipPath = resolveRecordingClipPath(url)
+      if (!clipPath || !existsSync(clipPath)) {
+        response.statusCode = 500
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        return response.end(`Missing QA recording fixture: ${clipPath ?? 'invalid clip name'}`)
+      }
+      const clip = readFileSync(clipPath)
+      response.statusCode = Buffer.concat(chunks).includes(clip) ? 204 : 422
+      response.end()
+    })
   })
 } }
 const server = await createServer({

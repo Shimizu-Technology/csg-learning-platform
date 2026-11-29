@@ -6,7 +6,23 @@ module Api
       before_action :require_staff!
       before_action :set_cohort
       before_action :authorize_cohort_teacher!
-      before_action :set_module
+      before_action :set_module, except: :export_csv
+
+      # GET /api/v1/cohorts/:cohort_id/grade_progress.csv
+      def export_csv
+        school_features = FeatureSwitches.school(read_only: true)
+        unless FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort, school: school_features)
+          return render json: { error: "Grade CSV downloads are disabled for this cohort", code: "feature_disabled" }, status: :forbidden
+        end
+
+        export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at)
+        ActivityEvent.record!(event_type: "grade_progress_exported", actor: current_user, cohort: @cohort)
+        response.headers["Content-Type"] = "text/csv; charset=utf-8"
+        response.headers["Content-Disposition"] = %(attachment; filename="#{export.filename}")
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        self.response_body = export.each
+      end
 
       # GET /api/v1/cohorts/:cohort_id/modules/:module_id/submissions
       def index

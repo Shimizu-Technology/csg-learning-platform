@@ -5,6 +5,7 @@ import {
 import type { components } from '../types/api.generated'
 import { api } from './api'
 import { sanitizeUrl } from './sanitizeUrl'
+import { saveBlob } from './saveBlob'
 import { uploadToS3, type UploadProgress } from './uploadToS3'
 
 export type CohortFile = components['schemas']['CohortFile']
@@ -485,16 +486,7 @@ export async function downloadCohortFile(cohortId: number, file: Pick<CohortFile
 export async function downloadCohortFolderZip(cohortId: number, options: { scope: 'my_files' | 'class' | 'student'; studentId?: number; folder?: string }) {
   const result = await api.exportCohortFilesZip(cohortId, options)
   if (!result.data) throw new Error(result.error || 'Could not download these files.')
-  const url = URL.createObjectURL(result.data.blob)
-  try {
-    const link = document.createElement('a')
-    link.href = url
-    link.download = result.data.filename
-    link.rel = 'noreferrer'
-    link.click()
-  } finally {
-    globalThis.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  }
+  saveBlob(result.data.blob, result.data.filename)
 }
 
 /** How much of a CSV a preview renders, so a very wide or long file can't freeze the screen. */

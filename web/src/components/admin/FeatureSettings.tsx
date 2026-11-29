@@ -17,6 +17,7 @@ export const COHORT_OPT_IN_SWITCHES = new Set([
   'self_paced_peer_space',
   'learner_nudges',
   'certificates',
+  'grade_progress_csv',
 ])
 
 export interface FeatureSwitchInfo {
@@ -42,7 +43,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
   {
     title: 'Learning experience and completion',
     description: 'Checkpoints, pacing plans, the student’s page layout, reminders, and certificates.',
-    keys: ['knowledge_checks', 'learning_plans', 'student_experience_v2', 'learner_nudges', 'certificates'],
+    keys: ['knowledge_checks', 'learning_plans', 'student_experience_v2', 'learner_nudges', 'certificates', 'grade_progress_csv'],
   },
   {
     title: 'GitHub and automated checks',
@@ -59,6 +60,10 @@ export const FEATURE_SWITCH_GROUPS: Array<{
 ]
 
 export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
+  grade_progress_csv: {
+    label: 'Grade and progress CSV',
+    description: 'Lets staff who can grade a cohort download learner grades and progress from its Learning tab.',
+  },
   private_meetings: {
     label: 'Meetings',
     description: 'Lets learners book 1-on-1 meetings with staff during configured availability slots.',

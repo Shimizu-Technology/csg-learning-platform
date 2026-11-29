@@ -14,6 +14,10 @@ class LessonVideoSections
     active_sources.include?(source)
   end
 
+  def embeddable_linked_video?
+    (@block.video? || @block.recording?) && @block.s3_video_key.blank? && embeddable_link?(@block.video_url, allow_http: true)
+  end
+
   def completed(progress)
     allowed = ranges.keys
     progress.completed_video_sections.slice(*active_sources).filter_map do |source, keys|
@@ -132,18 +136,22 @@ class LessonVideoSections
   end
 
   def supported_link?(value)
+    embeddable_link?(value, allow_http: false)
+  end
+
+  def embeddable_link?(value, allow_http: false)
     url = URI.parse(value.to_s)
-    return false unless url.is_a?(URI::HTTPS)
+    return false unless allow_http ? url.is_a?(URI::HTTP) : url.is_a?(URI::HTTPS)
 
     host = url.host.to_s.downcase
     parts = url.path.to_s.split("/").reject(&:empty?)
     if host.delete_prefix("www.").delete_prefix("m.") == "youtu.be"
-      return parts.first&.match?(/\A[A-Za-z0-9_-]{6,20}\z/)
+      return parts.first&.match?(/\A[A-Za-z0-9_-]{6,20}\z/) == true
     end
     if host == "youtube.com" || host.end_with?(".youtube.com") || host == "youtube-nocookie.com" || host.end_with?(".youtube-nocookie.com")
       candidate = URI.decode_www_form(url.query.to_s).assoc("v")&.last.presence
       candidate ||= parts[1] if %w[embed shorts live].include?(parts.first)
-      return candidate&.match?(/\A[A-Za-z0-9_-]{6,20}\z/)
+      return candidate&.match?(/\A[A-Za-z0-9_-]{6,20}\z/) == true
     end
     if host == "vimeo.com" || host.end_with?(".vimeo.com")
       candidate = case parts.first
@@ -151,7 +159,7 @@ class LessonVideoSections
       when "channels" then parts[2]
       else parts.first
       end
-      return candidate&.match?(/\A[0-9]+\z/)
+      return candidate&.match?(/\A[0-9]+\z/) == true
     end
     false
   rescue URI::InvalidURIError, ArgumentError
