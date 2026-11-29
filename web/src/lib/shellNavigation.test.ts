@@ -103,4 +103,12 @@ it('shows My meetings for configured self-paced cohorts and hides it when unconf
   const olderSelfPacedPayload = { ...cohort(false, { private_meetings: true }), id: 12, course_delivery: 'self_paced' as const }
   delete olderSelfPacedPayload.private_meetings_enabled
   expect(labels(shellNavigation({ staff: false, admin: false, cohort: olderSelfPacedPayload, cohorts: [olderSelfPacedPayload] }))).not.toContain('My meetings')
+
+  // An upcoming confirmed booking keeps My meetings reachable even when scheduling is switched off.
+  const disabledWithUpcoming = { ...cohort(false, { private_meetings: false }), id: 13, private_meetings_enabled: false, has_upcoming_private_meeting: true }
+  const upcomingNav = shellNavigation({ staff: false, admin: false, cohort: disabledWithUpcoming, cohorts: [disabledWithUpcoming] })
+  expect(upcomingNav.more.find(item => item.label === 'My meetings')?.to).toBe('/meetings?cohort_id=13')
+
+  const disabledWithoutUpcoming = { ...disabledWithUpcoming, has_upcoming_private_meeting: false }
+  expect(labels(shellNavigation({ staff: false, admin: false, cohort: disabledWithoutUpcoming, cohorts: [disabledWithoutUpcoming] }))).not.toContain('My meetings')
 })

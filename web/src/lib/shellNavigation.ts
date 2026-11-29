@@ -15,6 +15,10 @@ export function cohortOffersMeetings(item: AccessibleCohort): boolean {
   return item.capabilities?.live_support === true
 }
 
+export function cohortShowsMeetingsNav(item: AccessibleCohort): boolean {
+  return item.has_upcoming_private_meeting === true || cohortOffersMeetings(item)
+}
+
 /** Staff management is always reachable; learner features follow enrollment capabilities. */
 export function shellNavigation({ staff, admin, cohort, cohorts, schoolFeatures, alumniOnly }: Options): Record<'primary' | 'more' | 'admin', ShellNavItem[]> {
   const features = cohort?.capabilities?.features || cohort?.features || schoolFeatures
@@ -44,9 +48,9 @@ export function shellNavigation({ staff, admin, cohort, cohorts, schoolFeatures,
   const redesigned = (cohort?.capabilities?.features || cohort?.features)?.student_experience_v2 === true
   const available = (key: 'recordings' | 'resources') => !redesigned || cohort?.available_features?.[key] === true
   const live = !cohort || cohort.capabilities?.live_support === true
-  const meetingCohort = cohort && cohortOffersMeetings(cohort)
+  const meetingCohort = cohort && cohortShowsMeetingsNav(cohort)
     ? cohort
-    : cohorts?.find(cohortOffersMeetings)
+    : cohorts?.find(cohortShowsMeetingsNav)
   return {
     primary: [
       { to: '/dashboard', icon: Sun, label: 'Today', exact: true },

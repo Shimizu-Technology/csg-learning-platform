@@ -32,6 +32,16 @@ module Api
       def accessible
         cohorts = current_user.accessible_cohorts.includes({ curriculum: { cohort_copy: :cohort } }, :workspace).order(start_date: :desc)
         enrollment_statuses = current_user.student? ? current_user.enrollments.includes(cohort: [ :support_instructor, :workspace, :recordings, :private_meeting_config, { curriculum: :curriculum_resources } ]).where(cohort_id: cohorts.map(&:id)).index_by(&:cohort_id) : {}
+        upcoming_meeting_cohort_ids = if current_user.student?
+          current_user.student_private_meeting_bookings.confirmed
+            .where(cohort_id: cohorts.map(&:id))
+            .where("ends_at > ?", Time.current)
+            .distinct
+            .pluck(:cohort_id)
+            .to_set
+        else
+          Set.new
+        end
         blocked_instructors = UserBlock.related_user_ids(current_user.id, enrollment_statuses.values.map { |enrollment| enrollment.cohort.support_instructor_id }.compact)
         render json: { cohorts: cohorts.map { |cohort|
           features = FeatureSwitches.for(cohort: cohort)
@@ -49,7 +59,10 @@ module Api
             capabilities: enrollment && EnrollmentCapabilities.for(enrollment, features: features, blocked_support: blocked_instructors.include?(cohort.support_instructor_id)),
             enrollment_status: enrollment&.status,
             joined_at: enrollment&.joined_at,
-            **(enrollment ? { private_meetings_enabled: PrivateMeetingScheduler.eligible?(enrollment, features: features) } : {}),
+            **(enrollment ? {
+              private_meetings_enabled: PrivateMeetingScheduler.eligible?(enrollment, features: features),
+              has_upcoming_private_meeting: upcoming_meeting_cohort_ids.include?(cohort.id)
+            } : {}),
             **(features["student_experience_v2"] == true && enrollment ? { available_features: StudentFeatureAvailability.for(enrollment) } : {})
           }
         } }

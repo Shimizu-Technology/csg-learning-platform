@@ -10770,6 +10770,8 @@ export interface components {
             enrolled?: boolean;
             /** @description Present for enrolled student dashboards. */
             private_meetings_enabled?: boolean;
+            /** @description Present for enrolled student dashboards; true when the learner has a confirmed private meeting whose ends_at is in the future. */
+            has_upcoming_private_meeting?: boolean;
             /** @description Present for enrolled student dashboards. */
             course_access?: {
                 course_delivery: "program" | "guided" | "self_paced";
@@ -11267,6 +11269,8 @@ export interface components {
             cohort_type?: string;
             curriculum_name?: string;
             private_meetings_enabled?: boolean;
+            /** @description True when the learner has a confirmed private meeting in this cohort whose ends_at is in the future. */
+            has_upcoming_private_meeting?: boolean;
             available_features?: {
                 recordings: boolean;
                 resources: boolean;

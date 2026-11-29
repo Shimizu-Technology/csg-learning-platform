@@ -234,6 +234,17 @@ it('shows duration-neutral meetings entry on Today with cohort scope and hides i
 
   mockDashboard.enrollment_status = 'active';
   mockDashboard.private_meetings_enabled = false;
+  mockDashboard.has_upcoming_private_meeting = false;
   const disabledScreen = render(<TodayScreen />);
   expect(disabledScreen.queryByTestId('book-private-hour')).toBeNull();
+  disabledScreen.unmount();
+
+  mockPush.mockClear();
+  mockDashboard.has_upcoming_private_meeting = true;
+  const upcomingScreen = render(<TodayScreen />);
+  expect(upcomingScreen.getByText('Your scheduled meeting')).toBeTruthy();
+  fireEvent.press(upcomingScreen.getByTestId('book-private-hour'));
+  expect(mockPush).toHaveBeenCalledWith(`/meetings?cohort_id=${initialCohort!.id}`);
+  upcomingScreen.unmount();
+  mockDashboard.has_upcoming_private_meeting = false;
 });

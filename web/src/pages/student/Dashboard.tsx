@@ -349,11 +349,18 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
 
       {!paused && weeklyPlan?.enrolled && !courseNotOpen && <WeeklyPlanCard plan={weeklyPlan} hideRedos={showFeedbackCard} />}
 
-      {!paused && data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && (
+      {((!paused && data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled) || data.has_upcoming_private_meeting) && (
         <Link to={data.cohort?.id ? `/meetings?cohort_id=${data.cohort.id}` : '/meetings'} className="pressable group flex min-h-16 items-center justify-between gap-4 rounded-2xl border border-line bg-surface-raised px-4 py-3 shadow-raised hover:border-line-strong sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" aria-hidden="true" /></span>
-            <div className="min-w-0"><p className="font-semibold text-ink">Your meetings</p><p className="text-sm text-ink-muted">See your weekly one-to-one schedule and available times.</p></div>
+            <div className="min-w-0">
+              <p className="font-semibold text-ink">Your meetings</p>
+              <p className="text-sm text-ink-muted">
+                {!paused && data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled
+                  ? 'See your weekly one-to-one schedule and available times.'
+                  : 'View, join, or cancel your scheduled one-to-one meeting.'}
+              </p>
+            </div>
           </div>
           <ArrowRight className="h-5 w-5 shrink-0 text-ink-muted transition-transform duration-[180ms] group-hover:translate-x-0.5" aria-hidden="true" />
         </Link>

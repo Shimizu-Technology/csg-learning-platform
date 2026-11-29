@@ -369,6 +369,17 @@ describe('ProfileScreen course-specific controls', () => {
     mockDashboard = studentDashboard({ private_meetings_enabled: true, enrollment_status: 'paused' });
     const pausedScreen = render(<ProfileScreen />);
     expect(pausedScreen.queryByTestId('profile-book-private-hour')).toBeNull();
+
+    // An existing upcoming confirmed booking keeps the entry reachable when scheduling is disabled.
+    mockRouter.push.mockClear();
+    mockDashboard = studentDashboard({ private_meetings_enabled: false, has_upcoming_private_meeting: true, capabilities: { features: { private_meetings: false } } });
+    const upcomingScreen = render(<ProfileScreen />);
+    fireEvent.press(upcomingScreen.getByRole('button', { name: 'Your scheduled meeting' }));
+    expect(mockRouter.push).toHaveBeenCalledWith('/meetings?cohort_id=1');
+
+    mockDashboard = studentDashboard({ private_meetings_enabled: false, has_upcoming_private_meeting: false, capabilities: { features: { private_meetings: false } } });
+    const hiddenScreen = render(<ProfileScreen />);
+    expect(hiddenScreen.queryByTestId('profile-book-private-hour')).toBeNull();
   });
 });
 

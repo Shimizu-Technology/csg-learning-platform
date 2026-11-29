@@ -17968,6 +17968,10 @@
             "type": "boolean",
             "description": "Present for enrolled student dashboards."
           },
+          "has_upcoming_private_meeting": {
+            "type": "boolean",
+            "description": "Present for enrolled student dashboards; true when the learner has a confirmed private meeting whose ends_at is in the future."
+          },
           "course_access": {
             "description": "Present for enrolled student dashboards.",
             "type": "object",
@@ -20250,6 +20254,10 @@
           },
           "private_meetings_enabled": {
             "type": "boolean"
+          },
+          "has_upcoming_private_meeting": {
+            "type": "boolean",
+            "description": "True when the learner has a confirmed private meeting in this cohort whose ends_at is in the future."
           },
           "available_features": {
             "type": "object",

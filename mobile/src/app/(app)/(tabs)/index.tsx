@@ -210,7 +210,14 @@ export default function TodayScreen() {
         </LearningCard>}
 
         {library && <View style={styles.section}><SectionHeading title="Recently added" /><View style={styles.stack}>{dashboard.modules?.flatMap((mod) => mod.lessons).filter((lesson) => lesson.available).sort((a, b) => Date.parse(b.added_at || '') - Date.parse(a.added_at || '')).slice(0, 5).map((lesson) => <LearningCard key={lesson.id} onPress={() => router.push(`/lesson/${lesson.id}`)}><Text style={styles.cardTitle}>{lesson.title}</Text></LearningCard>)}</View></View>}
-        {!paused && !library && dashboard.capabilities?.features?.private_meetings !== false && dashboard.private_meetings_enabled && <Pressable accessibilityRole="button" accessibilityLabel="Book your weekly meeting" accessibilityHint="Choose or change your weekly meeting in the app" onPress={() => router.push((dashboard.cohort?.id ? `/meetings?cohort_id=${dashboard.cohort.id}` : '/meetings') as Href)} style={({ pressed }) => [styles.meetings, pressed && styles.pressed]} testID="book-private-hour"><View style={styles.meetingsIcon}><CalendarCheck color={c.text.onAction} size={20} /></View><View style={styles.flex}><Text style={styles.cardTitle}>Book your weekly meeting</Text><Text style={styles.cardMeta}>Choose or change your weekly one-to-one meeting.</Text></View><ArrowRight color={c.text.body} size={18} /></Pressable>}
+        {(() => {
+          const canBookMeetings = !paused && !library && dashboard.capabilities?.features?.private_meetings !== false && Boolean(dashboard.private_meetings_enabled);
+          if (!canBookMeetings && !dashboard.has_upcoming_private_meeting) return null;
+          const title = canBookMeetings ? 'Book your weekly meeting' : 'Your scheduled meeting';
+          const copy = canBookMeetings ? 'Choose or change your weekly one-to-one meeting.' : 'View, join, or cancel your upcoming one-to-one meeting.';
+          const hint = canBookMeetings ? 'Choose or change your weekly meeting in the app' : 'View, join, or cancel your scheduled meeting in the app';
+          return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} onPress={() => router.push((dashboard.cohort?.id ? `/meetings?cohort_id=${dashboard.cohort.id}` : '/meetings') as Href)} style={({ pressed }) => [styles.meetings, pressed && styles.pressed]} testID="book-private-hour"><View style={styles.meetingsIcon}><CalendarCheck color={c.text.onAction} size={20} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{title}</Text><Text style={styles.cardMeta}>{copy}</Text></View><ArrowRight color={c.text.body} size={18} /></Pressable>;
+        })()}
 
         {!dashboard.student_today && !paused && !library && !courseNotOpen && dashboard.continue_lesson && <ClosedWorkRecovery dashboard={dashboard} />}
         {showWeeklyPlan && weeklyPlan && <WeeklyPlanCard plan={weeklyPlan} />}

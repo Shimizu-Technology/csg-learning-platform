@@ -18,8 +18,9 @@ module Api
 
           eligible = PrivateMeetingScheduler.eligible?(enrollment, features: FeatureSwitches.for(cohort: cohort, school: school))
           bookings = enrollment.private_meeting_bookings.includes(:instructor, private_meeting_booking_events: :actor).order(:starts_at).to_a
-          has_upcoming_booking = bookings.any? { |booking| booking.confirmed? && booking.ends_at > Time.current }
-          next unless eligible || has_upcoming_booking
+          upcoming_bookings = bookings.select { |booking| booking.confirmed? && booking.ends_at > Time.current }
+          next unless eligible || upcoming_bookings.any?
+          visible_bookings = eligible ? bookings : upcoming_bookings
 
           contact = messageable_contact_for(enrollment, config)
 
@@ -54,7 +55,7 @@ module Api
             reschedule_cutoff_hours: config.reschedule_cutoff_hours,
             max_student_changes: config.max_student_changes,
             bookable_week_numbers: bookable_week_numbers,
-            bookings: bookings.map { |booking| PrivateMeetingSerializer.booking(booking) },
+            bookings: visible_bookings.map { |booking| PrivateMeetingSerializer.booking(booking) },
             slots: slots.map { |slot| PrivateMeetingSerializer.slot(slot, booked_ids: booked_ids | unavailable_ids) }
           }
         end

@@ -563,6 +563,17 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     # new booking and reschedule are denied, and learner cancel works with event + staff notice.
     @cohort.update!(settings: { features: { private_meetings: false } })
     as_user(@student) do
+      get "/api/v1/cohorts/accessible", headers: auth_headers
+      assert_response :success
+      accessible = response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }
+      assert_equal false, accessible.fetch("private_meetings_enabled")
+      assert_equal true, accessible.fetch("has_upcoming_private_meeting")
+
+      get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers
+      assert_response :success
+      assert_equal false, response.parsed_body.dig("dashboard", "private_meetings_enabled")
+      assert_equal true, response.parsed_body.dig("dashboard", "has_upcoming_private_meeting")
+
       get "/api/v1/private_meetings", headers: auth_headers
       assert_response :success
       cohort_view = response.parsed_body.fetch("cohorts").sole
@@ -595,11 +606,20 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     assert booking.private_meeting_booking_events.exists?(action: "canceled", actor: @student)
     assert_equal prior_notices + 1, Notification.where(user: @instructor, notification_type: :system).count
 
-    # After cancellation with feature off, cohort no longer appears in learner index.
+    # After cancellation with feature off, cohort no longer appears in learner index or entry flags.
     as_user(@student) do
       get "/api/v1/private_meetings", headers: auth_headers
       assert_response :success
       assert_empty response.parsed_body.fetch("cohorts")
+
+      get "/api/v1/cohorts/accessible", headers: auth_headers
+      assert_response :success
+      accessible = response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }
+      assert_equal false, accessible.fetch("has_upcoming_private_meeting")
+
+      get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers
+      assert_response :success
+      assert_equal false, response.parsed_body.dig("dashboard", "has_upcoming_private_meeting")
     end
 
     # 2. Config disabled: learner still sees and can cancel existing booking, but cannot reschedule.
@@ -732,6 +752,85 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
       assert_response :success
     end
     assert PrivateMeetingBooking.find(booking_id).canceled?
+  end
+
+  test "disabled meetings response returns only confirmed bookings whose ends_at is in the future" do
+    enrollment = @student.enrollments.find_by!(cohort: @cohort)
+    slot_current = publish_slot(@start_time)
+    slot_past = publish_slot(@start_time + 2.hours)
+    slot_canceled = publish_slot(@start_time + 1.week)
+
+    current_booking = PrivateMeetingBooking.create!(
+      private_meeting_slot: slot_current,
+      enrollment: enrollment,
+      cohort: @cohort,
+      instructor: @instructor,
+      student: @student,
+      week_number: 1,
+      starts_at: 10.minutes.ago,
+      ends_at: 50.minutes.from_now,
+      zoom_url: "https://zoom.example.com/j/in-progress",
+      status: :confirmed
+    )
+    PrivateMeetingBooking.create!(
+      private_meeting_slot: slot_past,
+      enrollment: enrollment,
+      cohort: @cohort,
+      instructor: @instructor,
+      student: @student,
+      week_number: 2,
+      starts_at: 2.days.ago,
+      ends_at: 2.days.ago + 1.hour,
+      status: :confirmed
+    )
+    PrivateMeetingBooking.create!(
+      private_meeting_slot: slot_canceled,
+      enrollment: enrollment,
+      cohort: @cohort,
+      instructor: @instructor,
+      student: @student,
+      week_number: 3,
+      starts_at: 2.days.from_now,
+      ends_at: 2.days.from_now + 1.hour,
+      status: :canceled
+    )
+
+    @cohort.update!(settings: { features: { private_meetings: false } })
+
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      cohort_view = response.parsed_body.fetch("cohorts").sole
+      assert_equal false, cohort_view.fetch("booking_enabled")
+      assert_equal [ current_booking.id ], cohort_view.fetch("bookings").map { |b| b.fetch("id") }
+      assert_equal "https://zoom.example.com/j/in-progress", cohort_view.dig("bookings", 0, "zoom_url")
+
+      get "/api/v1/cohorts/accessible", headers: auth_headers
+      assert_response :success
+      accessible = response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }
+      assert_equal true, accessible.fetch("has_upcoming_private_meeting")
+
+      get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers
+      assert_response :success
+      assert_equal true, response.parsed_body.dig("dashboard", "has_upcoming_private_meeting")
+    end
+
+    # Once the in-progress meeting ends, neither past nor canceled rows keep the cohort visible.
+    current_booking.update!(ends_at: 1.minute.ago)
+    as_user(@student) do
+      get "/api/v1/private_meetings", headers: auth_headers
+      assert_response :success
+      assert_empty response.parsed_body.fetch("cohorts")
+
+      get "/api/v1/cohorts/accessible", headers: auth_headers
+      assert_response :success
+      accessible = response.parsed_body.fetch("cohorts").find { |c| c.fetch("id") == @cohort.id }
+      assert_equal false, accessible.fetch("has_upcoming_private_meeting")
+
+      get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth_headers
+      assert_response :success
+      assert_equal false, response.parsed_body.dig("dashboard", "has_upcoming_private_meeting")
+    end
   end
 
   private
