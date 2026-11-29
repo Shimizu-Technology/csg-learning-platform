@@ -33,6 +33,7 @@ import {
   parseSelectableSchools,
   resetActiveSchoolScope,
   saveStoredActiveSchool,
+  SCHOOL_ACCESS_REJECTED_MESSAGE,
   SCHOOL_ACTION_UNAVAILABLE_MESSAGE,
   setActiveSchoolScope,
   type ActiveSchool,
@@ -42,8 +43,6 @@ import {
 import { applySchoolBrand, resetSchoolBrand } from '@/lib/school-brand';
 import { clearUserSubmissionDrafts } from '@/lib/submission-storage';
 import { clearUserLessonEditorDrafts } from '@/lib/curriculum-draft-storage';
-import { clearAllUserRecentSearches } from '@/lib/search-history';
-import { clearUserContentVideoCleanups } from '@/lib/content-video-cleanup';
 import { beginUserStorageCleanup } from '@/lib/user-storage-lifecycle';
 import type { SessionEnrollment, SessionUser } from '@/lib/types';
 import { useCsgAuth } from './auth-provider';
@@ -73,7 +72,9 @@ async function allUserSessionCacheKeys(subject: string): Promise<string[]> {
   const keys = new Set<string>([legacyKey, activeSchoolStorageKey(subject)]);
   const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
   for (const key of storedKeys) {
-    if (key.startsWith(prefix)) keys.add(key);
+    if (key.startsWith(prefix) || (key.startsWith('csg.school.') && key.endsWith('.legacy-fallback-settled'))) {
+      keys.add(key);
+    }
   }
   return Array.from(keys);
 }
@@ -185,11 +186,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   const runRefresh = useCallback(async (
     initialOverrideSelection?: ActiveSchool | null,
-    initialRetryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean } = {},
+    initialRetryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean; rejectedSchoolAccess?: boolean } = {},
   ) => {
     const executeRefresh = async (
       overrideSelection?: ActiveSchool | null,
-      retryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean } = {},
+      retryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean; rejectedSchoolAccess?: boolean } = {},
     ): Promise<void> => {
       const refreshGeneration = ++refreshGenerationRef.current;
     const refreshSubject = auth.subject;
@@ -267,19 +268,21 @@ export function SessionProvider({ children }: PropsWithChildren) {
     try {
       const result = await api.session();
       if (!isCurrentRefresh()) return;
+      const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
       const resolvedSchool = activeSchoolFromSession(result.school, Boolean(selection?.explicit));
       const resolvedScope = normalizeSchoolScope(resolvedSchool);
       const resolvedHeaderSlug = headerSlugForActiveSchool(resolvedSchool);
       activeSchoolRef.current = resolvedSchool;
       api.setSchoolSlug?.(resolvedHeaderSlug);
-      setActiveSchoolScope(resolvedScope);
+      setActiveSchoolScope(resolvedSchool ?? resolvedScope, {
+        allowLegacyFallback: !resolvedSchool?.explicit && sessionSchools.length <= 1,
+      });
       activateUserConversationStorage(result.user.id);
       configureSchoolTime(result.school);
       applySchoolBrand(result.school?.brand);
       confirmedBrandRef.current = true;
       void api.pruneExpiredCohortFilesZips?.();
 
-      const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
       if (sessionSchools.length > 0) setAvailableSchools(sessionSchools);
 
       setSchool(resolvedSchool);
@@ -327,7 +330,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         confirmedBrandRef.current = false;
         await clearStoredActiveSchool(refreshSubject);
         if (!isCurrentRefresh()) return;
-        await executeRefresh(null, { retriedWithoutHeader: true, retriedStoredSchool: true });
+        await executeRefresh(null, { retriedWithoutHeader: true, retriedStoredSchool: true, rejectedSchoolAccess: true });
         return;
       }
 
@@ -374,7 +377,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setEnrollments([]);
         setSessionSubject(null);
         setAccessDenied(false);
-        setError(requestError.message || 'Select a school to continue');
+        setError(retryFlags.rejectedSchoolAccess ? SCHOOL_ACCESS_REJECTED_MESSAGE : requestError.message || 'Select a school to continue');
         return;
       }
 
@@ -432,8 +435,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearUserConversationStorage(cleanupUserId, cleanup),
             clearUserSubmissionDrafts(cleanupUserId, cleanup),
             clearUserLessonEditorDrafts(cleanupUserId, cleanup),
-            clearAllUserRecentSearches(cleanupUserId),
-            clearUserContentVideoCleanups(cleanupUserId),
             clearPlaybackRate(cleanup),
           ].map((operation) => operation.catch(() => undefined)));
         }
@@ -451,7 +452,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setAccessDenied(true);
       } else if (canUseCachedSession(requestError)) {
         if (cachedUser) {
-          setActiveSchoolScope(expectedScope);
+          setActiveSchoolScope(fallbackSelection ?? expectedScope);
           activateUserConversationStorage(cachedUser.id);
           configureSchoolTime(cachedSession?.school);
           if (!confirmedBrandRef.current) resetSchoolBrand();
@@ -570,8 +571,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
           clearUserConversationStorage(cleanupUserId, cleanup),
           clearUserSubmissionDrafts(cleanupUserId, cleanup),
           clearUserLessonEditorDrafts(cleanupUserId, cleanup),
-          clearAllUserRecentSearches(cleanupUserId),
-          clearUserContentVideoCleanups(cleanupUserId),
           clearPlaybackRate(cleanup),
         ].map((operation) => operation.catch(() => undefined)));
       }

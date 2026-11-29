@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  isImplicitCsgScope,
   legacyStorageKey,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
   matchesUserExactScopedStorageKey,
   matchesUserScopedStorageKey,
-  readWithCsgMigration,
+  readWithLegacyFallback,
   resolveSchoolScope,
   scopedStorageKey,
   type SchoolScope,
@@ -61,17 +62,17 @@ export function queueContentVideoCleanup(userId: number, s3Key: string, school?:
   if (!s3Key.startsWith('content_videos/')) return Promise.reject(new Error('Only managed lesson videos can be queued for cleanup.'));
   const scope = resolveSchoolScope(school);
   return enqueue(userId, scope, async (storageKey, legacyKey) => {
-    const keys = validKeys(await readWithCsgMigration(storageKey, legacyKey, scope));
+    const keys = validKeys(await readWithLegacyFallback(storageKey, legacyKey, scope));
     if (!keys.includes(s3Key)) keys.push(s3Key);
+    markScopedKeyWritten(storageKey);
     await AsyncStorage.setItem(storageKey, JSON.stringify(keys));
-    if (isImplicitCsgScope(scope)) await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
   });
 }
 
 export function retryContentVideoCleanups(userId: number, abandon: (s3Key: string) => Promise<void>, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   return enqueue(userId, scope, async (storageKey, legacyKey) => {
-    const keys = validKeys(await readWithCsgMigration(storageKey, legacyKey, scope));
+    const keys = validKeys(await readWithLegacyFallback(storageKey, legacyKey, scope));
     const referenced = await locallyReferencedVideoKeys(userId, scope);
     const remaining: string[] = [];
     for (const key of keys) {
@@ -79,9 +80,12 @@ export function retryContentVideoCleanups(userId: number, abandon: (s3Key: strin
       try { await abandon(key); }
       catch { remaining.push(key); }
     }
+    markScopedKeyWritten(storageKey);
     if (remaining.length) await AsyncStorage.setItem(storageKey, JSON.stringify(remaining));
-    else await AsyncStorage.removeItem(storageKey);
-    if (isImplicitCsgScope(scope)) await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    else {
+      await AsyncStorage.removeItem(storageKey);
+      await markScopedKeyCleared(storageKey, legacyKey, scope);
+    }
   });
 }
 

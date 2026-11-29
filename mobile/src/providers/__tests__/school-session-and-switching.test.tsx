@@ -82,6 +82,10 @@ import { ApiError } from '@/lib/api';
 // eslint-disable-next-line import/first
 import { brand } from '@/lib/brand';
 // eslint-disable-next-line import/first
+import { contentVideoCleanupKey, queueContentVideoCleanup } from '@/lib/content-video-cleanup';
+// eslint-disable-next-line import/first
+import { learningCacheKey } from '@/lib/learning-cache';
+// eslint-disable-next-line import/first
 import { learningKeys } from '@/lib/learning';
 // eslint-disable-next-line import/first
 import { resetSchoolBrand } from '@/lib/school-brand';
@@ -90,11 +94,14 @@ import {
   activeSchoolStorageKey,
   getActiveSchoolScope,
   resetActiveSchoolScope,
+  SCHOOL_ACCESS_REJECTED_MESSAGE,
   SCHOOL_ACCESS_REQUIRED_CODE,
   SCHOOL_ACTION_UNAVAILABLE_CODE,
   SCHOOL_ACTION_UNAVAILABLE_MESSAGE,
   SCHOOL_SELECTION_REQUIRED_CODE,
 } from '@/lib/school-context';
+// eslint-disable-next-line import/first
+import { recentSearchesKey, saveRecentSearches } from '@/lib/search-history';
 // eslint-disable-next-line import/first
 import { saveGradingDraft, loadGradingDraft } from '@/lib/submission-storage';
 // eslint-disable-next-line import/first
@@ -449,6 +456,113 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     expect(brand.source).toBe('deployment');
     expect(await AsyncStorage.getItem(activeSchoolStorageKey('account-multi'))).toBeNull();
     expect(await loadGradingDraft(7, 91, 'actualize')).toBeNull();
+    screen.unmount();
+  });
+
+  it('keeps the persisted offline SQLite cache intact when UserServerState unmounts (user -> null)', async () => {
+    mockSession.mockResolvedValue(csgSessionResponse);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'Offline Persist Probe' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    const cacheKey = learningCacheKey(7, 'csg');
+    expect(cacheKey).toBe('learning-v1:user:7');
+
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('Offline Persist Probe'));
+    await waitFor(() => {
+      const raw = mockSqliteRows.get(cacheKey);
+      expect(raw).toBeDefined();
+      const parsed = JSON.parse(raw!) as { clientState: { queries: unknown[] } };
+      expect(parsed.clientState.queries).toHaveLength(1);
+    });
+
+    // Unmount UserServerState by transitioning auth to signed-out (user -> null),
+    // mimicking account switch / background unmount without calling clearLearningCache.
+    mockAuthState.current = { ...mockAuthState.current, signedIn: false };
+    screen.rerender(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The persisted SQLite row must still retain the 1 offline query (never overwritten with []).
+    const afterRaw = mockSqliteRows.get(cacheKey);
+    expect(afterRaw).toBeDefined();
+    const afterParsed = JSON.parse(afterRaw!) as { clientState: { queries: { state: { data: unknown } }[] } };
+    expect(afterParsed.clientState.queries).toHaveLength(1);
+    expect(afterParsed.clientState.queries[0].state.data).toEqual({ dashboard: { course: 'Offline Persist Probe' } });
+    screen.unmount();
+  });
+
+  it('matches today’s CSG sign-out behavior by preserving recent searches and queued lesson-video cleanup records', async () => {
+    mockSession.mockResolvedValueOnce(csgSessionResponse);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'CSG Foundations' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(7));
+    await saveGradingDraft(7, 91, { grade: 'A', feedback: 'CSG draft', criterion_results: {}, base_submission_updated_at: null }, 'csg');
+    await saveGradingDraft(7, 91, { grade: 'B', feedback: 'Actualize draft', criterion_results: {}, base_submission_updated_at: null }, 'actualize');
+    await saveRecentSearches(7, ['ruby loops'], 'csg');
+    await queueContentVideoCleanup(7, 'content_videos/orphaned-upload.mp4', 'csg');
+
+    await act(async () => { await observedSession!.signOut(); });
+
+    // Grading drafts across both CSG and non-CSG are cleared.
+    expect(await loadGradingDraft(7, 91, 'csg')).toBeNull();
+    expect(await loadGradingDraft(7, 91, 'actualize')).toBeNull();
+    // Recent searches and orphaned lesson-video cleanup queue stay intact as before.
+    expect(await AsyncStorage.getItem(recentSearchesKey(7, 'csg'))).toBe(JSON.stringify(['ruby loops']));
+    expect(await AsyncStorage.getItem(contentVideoCleanupKey(7, 'csg'))).toBe(JSON.stringify(['content_videos/orphaned-upload.mp4']));
+    screen.unmount();
+  });
+
+  it('shows a clear picker hint when a chosen school slug returns 403 school_access_required', async () => {
+    mockSession
+      .mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE))
+      .mockRejectedValueOnce(new ApiError('School access required', 403, SCHOOL_ACCESS_REQUIRED_CODE))
+      .mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE));
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-slug-input')).toBeTruthy());
+    fireEvent.changeText(screen.getByTestId('school-slug-input'), 'wrong-school');
+    fireEvent.press(screen.getByTestId('school-slug-submit'));
+
+    await waitFor(() => expect(screen.getByText(SCHOOL_ACCESS_REJECTED_MESSAGE)).toBeTruthy());
     screen.unmount();
   });
 });

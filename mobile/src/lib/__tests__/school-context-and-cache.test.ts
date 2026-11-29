@@ -37,6 +37,7 @@ import { ApiError, CsgApi } from '../api';
 import {
   clearUserConversationStorage,
   conversationDraftKey,
+  failedMessagesKey,
   legacyConversationDraftKey,
   legacyFailedMessagesKey,
   legacyThreadDraftKey,
@@ -46,7 +47,10 @@ import {
   loadThreadDraft,
   saveConversationDraft,
   saveThreadDraft,
+  threadDraftKey,
 } from '../conversation-storage';
+// eslint-disable-next-line import/first
+import { contentVideoCleanupKey, legacyContentVideoCleanupKey } from '../content-video-cleanup';
 // eslint-disable-next-line import/first
 import {
   clearUserLessonEditorDrafts,
@@ -75,11 +79,13 @@ import { messagingKeys } from '../messaging-cache';
 import {
   headerSlugForActiveSchool,
   IMPLICIT_CSG_SCHOOL_SLUG,
+  legacyStorageKey,
   resetActiveSchoolScope,
   SCHOOL_ACTION_UNAVAILABLE_CODE,
   SCHOOL_ACTION_UNAVAILABLE_MESSAGE,
   SCHOOL_SELECTION_REQUIRED_CODE,
   SCHOOL_SELECTOR_HEADER,
+  scopedStorageKey,
   setActiveSchoolScope,
 } from '../school-context';
 // eslint-disable-next-line import/first
@@ -87,7 +93,10 @@ import { clearAllUserRecentSearches, legacyRecentSearchesKey, loadRecentSearches
 // eslint-disable-next-line import/first
 import { createServerStateClient, shouldPersistServerQuery } from '../server-state';
 // eslint-disable-next-line import/first
+import { sessionCacheKey } from '../session-access';
+// eslint-disable-next-line import/first
 import {
+  clearGradingDraft,
   clearUserSubmissionDrafts,
   gradingDraftKey,
   legacyGradingDraftKey,
@@ -202,7 +211,7 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
     };
   }
 
-  it('migrates an existing CSG persisted cache row into the implicit CSG partition while keeping non-CSG schools isolated', async () => {
+  it('uses the exact legacy SQLite row key for CSG, reshapes legacy query keys in memory, and survives an old-bundle round trip without loss', async () => {
     const db = createMemoryDb();
     const legacyClient = createServerStateClient();
     const legacyDashboard = { dashboard: { enrolled: true, cohort: { id: 4, name: 'CSG Cohort 4' } } };
@@ -220,19 +229,19 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
     };
     db.rows.set(legacyLearningCacheKey(42), JSON.stringify(legacyPersisted));
 
-    // A non-CSG school must NEVER read or migrate the legacy CSG cache row.
+    // A non-CSG school uses its own SQLite row and never reads CSG's legacy row.
     const actualizePersister = createLearningPersister(42, 'actualize', async () => db as never);
     await expect(actualizePersister.restoreClient()).resolves.toBeUndefined();
     expect(db.rows.has(legacyLearningCacheKey(42))).toBe(true);
 
-    // Implicit CSG restores and migrates the legacy row to the new CSG partition.
+    // Implicit CSG uses the exact legacy SQLite row key (no separate row, no delete).
+    expect(learningCacheKey(42, IMPLICIT_CSG_SCHOOL_SLUG)).toBe('learning-v1:user:42');
     const csgPersister = createLearningPersister(42, IMPLICIT_CSG_SCHOOL_SLUG, async () => db as never);
     const restored = await csgPersister.restoreClient();
     expect(restored).toBeDefined();
-    expect(db.rows.has(legacyLearningCacheKey(42))).toBe(false);
-    expect(db.rows.has(learningCacheKey(42, 'csg'))).toBe(true);
+    expect(db.rows.has('learning-v1:user:42')).toBe(true);
 
-    // Hydrating into a fresh QueryClient makes the migrated CSG queries immediately readable by the new keys.
+    // Hydrating into a fresh QueryClient makes the reshaped CSG queries immediately readable by the new keys.
     const hydrated = createServerStateClient();
     hydrate(hydrated, restored!.clientState);
     expect(hydrated.getQueryData(learningKeys.dashboard(42, 4, 'csg'))).toEqual(legacyDashboard);
@@ -240,6 +249,34 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
     expect(hydrated.getQueryData(learningKeys.dashboard(42, 4, 'actualize'))).toBeUndefined();
     const notifications = hydrated.getQueryData<{ pages: { notifications: { id: number }[] }[] }>(updatesKeys.notifications(42, 'csg'));
     expect(notifications?.pages[0].notifications.map((n) => n.id)).toEqual([2]);
+
+    // Persist Wave 3's reshaped CSG queries back to learning-v1:user:42, then simulate an old-bundle rollback.
+    const wave3Persisted: PersistedClient = {
+      buster: 'csg-learning-v1',
+      timestamp: Date.now(),
+      clientState: dehydrate(hydrated, { shouldDehydrateQuery: shouldPersistServerQuery }),
+    };
+    await csgPersister.persistClient(wave3Persisted);
+    expect(db.rows.has('learning-v1:user:42')).toBe(true);
+
+    // Old-bundle reader parses learning-v1:user:42 cleanly, ignores unknown school-scoped keys,
+    // writes an old-bundle dashboard back to learning-v1:user:42, and upgrading again reads it intact.
+    const oldBundleRaw = db.rows.get('learning-v1:user:42')!;
+    const oldBundleParsed = JSON.parse(oldBundleRaw) as PersistedClient;
+    const oldBundleClient = createServerStateClient();
+    expect(() => hydrate(oldBundleClient, oldBundleParsed.clientState)).not.toThrow();
+    const refreshedOnOldBundle = { dashboard: { enrolled: true, cohort: { id: 4, name: 'Updated on build 60' } } };
+    oldBundleClient.setQueryData(['learning', 42, 'dashboard', 4], refreshedOnOldBundle);
+    db.rows.set('learning-v1:user:42', JSON.stringify({
+      buster: 'csg-learning-v1',
+      timestamp: Date.now(),
+      clientState: dehydrate(oldBundleClient, { shouldDehydrateQuery: shouldPersistServerQuery }),
+    }));
+
+    const upgradedAgain = await csgPersister.restoreClient();
+    const hydratedAgain = createServerStateClient();
+    hydrate(hydratedAgain, upgradedAgain!.clientState);
+    expect(hydratedAgain.getQueryData(learningKeys.dashboard(42, 4, 'csg'))).toEqual(refreshedOnOldBundle);
 
     // Clearing all caches for user 42 on sign-out removes every school partition.
     await actualizePersister.persistClient({ ...legacyPersisted, clientState: { mutations: [], queries: [] } });
@@ -250,6 +287,8 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
 
     legacyClient.clear();
     hydrated.clear();
+    oldBundleClient.clear();
+    hydratedAgain.clear();
   });
 
   it('upgrades legacy userless staff query keys during migration', () => {
@@ -258,8 +297,58 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
   });
 });
 
-describe('AsyncStorage drafts and offline storage partitioning + CSG migration', () => {
-  it('migrates existing CSG drafts transparently and isolates them from other schools', async () => {
+describe('AsyncStorage drafts and offline storage partitioning + rollback safety + single-school fallback', () => {
+  it('keeps every CSG key equal to today’s exact legacy key name while scoping non-CSG schools', () => {
+    expect(learningCacheKey(7, 'csg')).toBe('learning-v1:user:7');
+    expect(sessionCacheKey('sub_1', 'csg')).toBe('csg.session.user.sub_1');
+    expect(submissionDraftKey(7, 42, 4, 'csg')).toBe('csg.submission-draft.7.4.42');
+    expect(gradingDraftKey(7, 91, 'csg')).toBe('csg.grading-draft.7.91');
+    expect(conversationDraftKey(7, 'channel', 3, 'csg')).toBe('csg.message-draft.7.channel.3');
+    expect(threadDraftKey(7, 88, 'csg')).toBe('csg.thread-draft.7.88');
+    expect(failedMessagesKey(7, 'channel', 3, 'csg')).toBe('csg.failed-messages.7.channel.3');
+    expect(lessonEditorDraftKey(7, 101, 'csg')).toBe('csg.lesson-editor-draft.7.101');
+    expect(contentVideoCleanupKey(7, 'csg')).toBe('csg.content-video-cleanup.7');
+    expect(recentSearchesKey(7, 'csg')).toBe('csg-mobile-search-recent:7');
+    expect(scopedStorageKey('cohort.active', '7', 'csg')).toBe('csg.cohort.active.7');
+    expect(scopedStorageKey('workspaces', '7', 'csg')).toBe('csg.workspaces.7');
+    expect(scopedStorageKey('workspace.active', '7', 'csg')).toBe('csg.workspace.active.7');
+
+    // Non-CSG keys stay strictly separated from CSG legacy keys.
+    expect(learningCacheKey(7, 'actualize')).toBe('learning-v1:school:actualize:user:7');
+    expect(sessionCacheKey('sub_1', 'actualize')).toBe('csg.session.user.sub_1.school.actualize');
+    expect(gradingDraftKey(7, 91, 'actualize')).toBe('csg.school.actualize.grading-draft.7.91');
+    expect(recentSearchesKey(7, 'actualize')).toBe('csg-mobile-search-recent:actualize:7');
+    expect(scopedStorageKey('cohort.active', '7', 'actualize')).toBe('csg.school.actualize.cohort.active.7');
+    expect(legacyStorageKey('cohort.active', '7')).toBe('csg.cohort.active.7');
+  });
+
+  it('survives a Wave 3 -> old bundle -> Wave 3 round trip for CSG drafts without losing or hiding newer edits', async () => {
+    setActiveSchoolScope('csg');
+    await saveGradingDraft(7, 91, {
+      grade: 'A',
+      feedback: 'Written on Wave 3',
+      criterion_results: {},
+      base_submission_updated_at: '2026-11-01T00:00:00Z',
+    });
+
+    // Old bundle reads the exact legacy key directly and finds Wave 3's draft.
+    const oldBundleRaw = await AsyncStorage.getItem('csg.grading-draft.7.91');
+    expect(oldBundleRaw).not.toBeNull();
+    expect(JSON.parse(oldBundleRaw!).feedback).toBe('Written on Wave 3');
+
+    // Old bundle updates the draft in place on the legacy key.
+    await AsyncStorage.setItem('csg.grading-draft.7.91', JSON.stringify({
+      ...JSON.parse(oldBundleRaw!),
+      feedback: 'Newer edit written after rollback to build 60',
+    }));
+
+    // Upgrading back to Wave 3 reads the newer edit directly — nothing hidden or deleted.
+    const reloaded = await loadGradingDraft(7, 91, 'csg');
+    expect(reloaded?.feedback).toBe('Newer edit written after rollback to build 60');
+    expect(await AsyncStorage.getItem('csg.grading-draft.7.91')).not.toBeNull();
+  });
+
+  it('isolates multi-school drafts across CSG and non-CSG schools when switching schools explicitly', async () => {
     const legacyGrading = {
       grade: 'B',
       feedback: 'Solid work in CSG.',
@@ -319,8 +408,8 @@ describe('AsyncStorage drafts and offline storage partitioning + CSG migration',
       [legacyRecentSearchesKey(7), JSON.stringify(['ruby loops'])],
     ]);
 
-    // Switching to Actualize must NEVER see any legacy CSG drafts.
-    setActiveSchoolScope('actualize');
+    // Multi-school user explicitly switching to Actualize must NEVER see CSG's legacy drafts.
+    setActiveSchoolScope({ slug: 'actualize', explicit: true });
     expect(await loadGradingDraft(7, 91)).toBeNull();
     expect(await loadSubmissionDraft(7, 42, 4)).toBeNull();
     expect(await loadConversationDraft(7, 'channel', 3)).toBe('');
@@ -338,7 +427,7 @@ describe('AsyncStorage drafts and offline storage partitioning + CSG migration',
     await saveLessonEditorDraft(7, 101, { ...lessonEditorFields, title: 'Actualize Lesson Draft' }, 'v2');
     await saveRecentSearches(7, ['rails routes']);
 
-    // Returning to implicit CSG migrates and restores every legacy CSG draft intact.
+    // Returning to implicit CSG reads every legacy CSG draft directly in place.
     setActiveSchoolScope('csg');
     expect((await loadGradingDraft(7, 91))?.feedback).toBe('Solid work in CSG.');
     expect((await loadSubmissionDraft(7, 42, 4))?.text).toBe('CSG offline answer');
@@ -348,13 +437,13 @@ describe('AsyncStorage drafts and offline storage partitioning + CSG migration',
     expect((await loadLessonEditorDraft(7, 101))?.title).toBe('CSG Lesson Draft');
     expect(await loadRecentSearches(7)).toEqual(['ruby loops']);
 
-    // Legacy keys have been migrated to school-scoped CSG keys.
-    expect(await AsyncStorage.getItem(legacyGradingDraftKey(7, 91))).toBeNull();
-    expect(await AsyncStorage.getItem(gradingDraftKey(7, 91, 'csg'))).not.toBeNull();
-    expect(await AsyncStorage.getItem(submissionDraftKey(7, 42, 4, 'csg'))).not.toBeNull();
-    expect(await AsyncStorage.getItem(conversationDraftKey(7, 'channel', 3, 'csg'))).not.toBeNull();
-    expect(await AsyncStorage.getItem(lessonEditorDraftKey(7, 101, 'csg'))).not.toBeNull();
-    expect(await AsyncStorage.getItem(recentSearchesKey(7, 'csg'))).not.toBeNull();
+    // CSG keys remain stored under their exact legacy names (never deleted or renamed).
+    expect(await AsyncStorage.getItem(legacyGradingDraftKey(7, 91))).not.toBeNull();
+    expect(gradingDraftKey(7, 91, 'csg')).toBe(legacyGradingDraftKey(7, 91));
+    expect(submissionDraftKey(7, 42, 4, 'csg')).toBe(legacySubmissionDraftKey(7, 42, 4));
+    expect(conversationDraftKey(7, 'channel', 3, 'csg')).toBe(legacyConversationDraftKey(7, 'channel', 3));
+    expect(lessonEditorDraftKey(7, 101, 'csg')).toBe(legacyLessonEditorDraftKey(7, 101));
+    expect(recentSearchesKey(7, 'csg')).toBe(legacyRecentSearchesKey(7));
 
     // Actualize drafts remain untouched in their own partition.
     expect((await loadGradingDraft(7, 91, 'actualize'))?.feedback).toBe('Actualize review');
@@ -363,7 +452,7 @@ describe('AsyncStorage drafts and offline storage partitioning + CSG migration',
     expect((await loadLessonEditorDraft(7, 101, 'actualize'))?.title).toBe('Actualize Lesson Draft');
     expect(await loadRecentSearches(7, 'actualize')).toEqual(['rails routes']);
 
-    // Full user cleanup on sign-out removes drafts across ALL schools.
+    // Full user cleanup removes drafts across ALL schools (both CSG legacy and non-CSG scoped).
     const cleanup = beginUserStorageCleanup(7);
     await clearUserSubmissionDrafts(7, cleanup);
     await clearUserConversationStorage(7, cleanup);
@@ -371,6 +460,87 @@ describe('AsyncStorage drafts and offline storage partitioning + CSG migration',
     await clearAllUserRecentSearches(7);
     const remainingKeys = await AsyncStorage.getAllKeys();
     expect(remainingKeys).toEqual([]);
+  });
+
+  it('copies pre-existing legacy drafts (without deleting) on first read for single-membership non-CSG users and never resurrects cleared drafts', async () => {
+    const legacyGrading = {
+      grade: 'B',
+      feedback: 'Pre-activation draft',
+      criterion_results: {},
+      base_submission_updated_at: '2026-11-01T00:00:00Z',
+      saved_at: '2026-11-01T01:00:00Z',
+    };
+    await AsyncStorage.setItem(legacyGradingDraftKey(7, 91), JSON.stringify(legacyGrading));
+
+    // Single-membership non-CSG user auto-resolved by the server (explicit: false).
+    setActiveSchoolScope({ slug: 'actualize', explicit: false });
+
+    // First read falls back to legacy key, copies into scoped key, and NEVER deletes the legacy key.
+    const first = await loadGradingDraft(7, 91, 'actualize');
+    expect(first?.feedback).toBe('Pre-activation draft');
+    expect(await AsyncStorage.getItem(gradingDraftKey(7, 91, 'actualize'))).not.toBeNull();
+    expect(await AsyncStorage.getItem(legacyGradingDraftKey(7, 91))).not.toBeNull();
+
+    // Clearing the draft in Actualize removes the scoped key, keeps legacy intact, and does NOT resurrect it on reload.
+    await clearGradingDraft(7, 91, 'actualize');
+    expect(await AsyncStorage.getItem(gradingDraftKey(7, 91, 'actualize'))).toBeNull();
+    expect(await AsyncStorage.getItem(legacyGradingDraftKey(7, 91))).not.toBeNull();
+
+    // Even after simulating an app restart (clearing in-memory settled cache), the cleared draft stays cleared.
+    resetActiveSchoolScope();
+    setActiveSchoolScope({ slug: 'actualize', explicit: false });
+    expect(await loadGradingDraft(7, 91, 'actualize')).toBeNull();
+  });
+
+  it('never overwrites a value saved concurrently during a non-CSG legacy fallback copy', async () => {
+    const legacyGrading = {
+      grade: 'C',
+      feedback: 'Stale legacy draft',
+      criterion_results: {},
+      base_submission_updated_at: null,
+      saved_at: '2026-11-01T00:00:00Z',
+    };
+    const legacyKey = legacyGradingDraftKey(7, 55);
+    const scopedKey = gradingDraftKey(7, 55, 'actualize');
+    await AsyncStorage.setItem(legacyKey, JSON.stringify(legacyGrading));
+    setActiveSchoolScope({ slug: 'actualize', explicit: false });
+
+    const getItemMock = AsyncStorage.getItem as jest.Mock;
+    const originalImpl = getItemMock.getMockImplementation()!;
+    let releaseLegacyRead!: () => void;
+    let intercepted = false;
+    const legacyReadStarted = new Promise<void>((resolve) => {
+      getItemMock.mockImplementation(async (key: string) => {
+        const result = await originalImpl(key);
+        if (key === legacyKey && !intercepted) {
+          intercepted = true;
+          resolve();
+          await new Promise<void>((done) => { releaseLegacyRead = done; });
+        }
+        return result;
+      });
+    });
+
+    try {
+      const loadPromise = loadGradingDraft(7, 55, 'actualize');
+      await legacyReadStarted;
+
+      // A newer save lands while the fallback read is awaiting the legacy key.
+      await saveGradingDraft(7, 55, {
+        grade: 'A',
+        feedback: 'Newer concurrent draft',
+        criterion_results: {},
+        base_submission_updated_at: null,
+      }, 'actualize');
+
+      releaseLegacyRead();
+      const loaded = await loadPromise;
+      expect(loaded?.feedback).toBe('Newer concurrent draft');
+      const persisted = JSON.parse((await originalImpl(scopedKey))!);
+      expect(persisted.feedback).toBe('Newer concurrent draft');
+    } finally {
+      getItemMock.mockImplementation(originalImpl);
+    }
   });
 });
 

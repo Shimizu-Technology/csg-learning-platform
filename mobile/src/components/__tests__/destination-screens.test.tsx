@@ -195,7 +195,7 @@ it('lets the provider synchronize an Updates link and notice before the screen c
     await waitFor(() => expect(mockRouter.setParams).toHaveBeenCalledWith({ cohort_id: undefined }));
     await act(async () => {});
     expect(screen.getByText('Switched to Linked cohort')).toBeTruthy();
-    expect(await AsyncStorage.getItem('csg.school.csg.cohort.active.9')).toBe('2');
+    expect(await AsyncStorage.getItem('csg.cohort.active.9')).toBe('2');
     expect(mockApi.announcements).toHaveBeenLastCalledWith(expect.objectContaining({ cohort_id: 2 }));
   } finally {
     screen.unmount();
@@ -238,7 +238,7 @@ it.each(['lesson', 'recording'])('opens an activity %s destination while another
     fireEvent.press(screen.getByRole('button', { name: 'Open Linked activity' }));
     await screen.findByText('Switched to Linked cohort');
     await waitFor(() => expect(screen.getByTestId('selected-cohort').props.children).toBe(2));
-    expect(await AsyncStorage.getItem('csg.school.csg.cohort.active.9')).toBe('2');
+    expect(await AsyncStorage.getItem('csg.cohort.active.9')).toBe('2');
     if (kind === 'lesson') {
       await screen.findByText('Source lesson');
       expect(screen.getByTestId('lesson-block-8')).toBeTruthy();

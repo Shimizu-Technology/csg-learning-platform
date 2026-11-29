@@ -1,4 +1,11 @@
-import { isImplicitCsgScope, resolveSchoolScope, type SchoolScope } from './school-context';
+import {
+  isImplicitCsgScope,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
+  readWithLegacyFallback,
+  resolveSchoolScope,
+  type SchoolScope,
+} from './school-context';
 
 const memoryStore = new Map<string, string[]>();
 const authoritativeKeys = new Set<string>();
@@ -30,7 +37,9 @@ export function legacyRecentSearchesKey(userId: number) {
 }
 
 export function recentSearchesKey(userId: number, school?: SchoolScope | null) {
-  return `csg-mobile-search-recent:${resolveSchoolScope(school)}:${userId}`;
+  const scope = resolveSchoolScope(school);
+  if (isImplicitCsgScope(scope)) return legacyRecentSearchesKey(userId);
+  return `csg-mobile-search-recent:${scope}:${userId}`;
 }
 
 export async function loadRecentSearches(userId: number, school?: SchoolScope | null): Promise<string[]> {
@@ -42,12 +51,9 @@ export async function loadRecentSearches(userId: number, school?: SchoolScope | 
   const storage = getAsyncStorage();
   if (!storage) return memoryStore.get(key) || [];
   try {
-    let raw = await storage.getItem(key);
-    let fromLegacy = false;
-    if (raw === null && isImplicitCsgScope(scope)) {
-      raw = await storage.getItem(legacyKey);
-      fromLegacy = raw !== null;
-    }
+    const raw = await readWithLegacyFallback(key, legacyKey, scope, {
+      shouldCommitCopy: () => !authoritativeKeys.has(key) && (clearVersions.get(key) ?? 0) === versionAtStart,
+    });
     if (authoritativeKeys.has(key) || (clearVersions.get(key) ?? 0) !== versionAtStart) {
       return memoryStore.get(key) || [];
     }
@@ -57,10 +63,6 @@ export async function loadRecentSearches(userId: number, school?: SchoolScope | 
     const clean = parsed.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length >= 2).slice(0, 5);
     memoryStore.set(key, clean);
     authoritativeKeys.add(key);
-    if (fromLegacy && (clearVersions.get(key) ?? 0) === versionAtStart) {
-      await storage.setItem(key, JSON.stringify(clean)).catch(() => undefined);
-      await storage.removeItem(legacyKey).catch(() => undefined);
-    }
     return clean;
   } catch {
     return memoryStore.get(key) || [];
@@ -71,13 +73,13 @@ export async function saveRecentSearches(userId: number, terms: string[], school
   const scope = resolveSchoolScope(school);
   const key = recentSearchesKey(userId, scope);
   const clean = terms.slice(0, 5);
+  markScopedKeyWritten(key);
   memoryStore.set(key, clean);
   authoritativeKeys.add(key);
   const storage = getAsyncStorage();
   if (!storage) return;
   try {
     await storage.setItem(key, JSON.stringify(clean));
-    if (isImplicitCsgScope(scope)) await storage.removeItem(legacyRecentSearchesKey(userId)).catch(() => undefined);
   } catch {
     // Persistence is optional; authoritative memory copy remains current.
   }
@@ -100,6 +102,8 @@ export async function addRecentSearch(userId: number, term: string, school?: Sch
 export async function clearRecentSearches(userId: number, school?: SchoolScope | null): Promise<void> {
   const scope = resolveSchoolScope(school);
   const key = recentSearchesKey(userId, scope);
+  const legacyKey = legacyRecentSearchesKey(userId);
+  markScopedKeyWritten(key);
   clearVersions.set(key, (clearVersions.get(key) ?? 0) + 1);
   memoryStore.set(key, []);
   authoritativeKeys.add(key);
@@ -107,7 +111,7 @@ export async function clearRecentSearches(userId: number, school?: SchoolScope |
   if (!storage) return;
   try {
     await storage.removeItem(key);
-    if (isImplicitCsgScope(scope)) await storage.removeItem(legacyRecentSearchesKey(userId)).catch(() => undefined);
+    await markScopedKeyCleared(key, legacyKey, scope);
   } catch {
     // Persistence is optional; authoritative memory copy stays cleared.
   }

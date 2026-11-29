@@ -1,9 +1,40 @@
 import { act, render } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Text, useColorScheme } from 'react-native';
+
+const mockCapturedNavigationTheme: { current: unknown } = { current: null };
 
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn().mockResolvedValue(undefined) }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }), useFocusEffect: () => undefined }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: jest.fn() }),
+  useFocusEffect: () => undefined,
+  DefaultTheme: {
+    dark: false,
+    colors: {
+      primary: 'rgb(0, 122, 255)',
+      background: 'rgb(242, 242, 242)',
+      card: 'rgb(255, 255, 255)',
+      text: 'rgb(28, 28, 30)',
+      border: 'rgb(216, 216, 216)',
+      notification: 'rgb(255, 59, 48)',
+    },
+  },
+  DarkTheme: {
+    dark: true,
+    colors: {
+      primary: 'rgb(10, 132, 255)',
+      background: 'rgb(1, 1, 1)',
+      card: 'rgb(18, 18, 18)',
+      text: 'rgb(229, 229, 231)',
+      border: 'rgb(39, 39, 41)',
+      notification: 'rgb(255, 69, 58)',
+    },
+  },
+  ThemeProvider: ({ value, children }: { value: unknown; children: unknown }) => {
+    mockCapturedNavigationTheme.current = value;
+    return children;
+  },
+}));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: jest.requireActual('react-native').View,
@@ -49,9 +80,13 @@ import { CsgMark } from '@/components/csg-mark';
 // eslint-disable-next-line import/first
 import { darkColors, lightColors, themes } from '@/constants/csg-theme';
 // eslint-disable-next-line import/first
+import { defaultLogoSvg } from '@/lib/brand-mark';
+// eslint-disable-next-line import/first
 import { applySchoolBrand, resetSchoolBrand } from '@/lib/school-brand';
 // eslint-disable-next-line import/first
 import { contrast, DARK_BUTTON_SURFACE, DARK_SURFACES, LIGHT_SURFACES, schoolPalette } from '@/lib/school-palette';
+// eslint-disable-next-line import/first
+import { NavigationAppearance } from '@/providers/navigation-appearance';
 // eslint-disable-next-line import/first
 import { ThemeProvider, useTheme } from '@/providers/theme-provider';
 
@@ -113,18 +148,71 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
       return <Text>{observedTheme.colors.action.primary}</Text>;
     }
 
-    render(<ThemeProvider><ThemeProbe /></ThemeProvider>);
-    expect(observedTheme).toBe(themes.light);
-    expect(observedTheme!.colors).toBe(lightColors);
-    expect({ light: lightColors, dark: darkColors }).toMatchSnapshot('csg-theme-colors');
+    const schemeSpy = jest.spyOn(jest.requireActual('react-native'), 'useColorScheme').mockReturnValue('light');
+    try {
+      const lightTree = render(
+        <ThemeProvider>
+          <NavigationAppearance>
+            <ThemeProbe />
+          </NavigationAppearance>
+        </ThemeProvider>,
+      );
+      expect(observedTheme).toBe(themes.light);
+      expect(observedTheme!.colors).toBe(lightColors);
+      expect(observedTheme!.colors.action.primary).toBe('#9c292b');
+      expect(mockCapturedNavigationTheme.current).toEqual({
+        dark: false,
+        colors: {
+          primary: '#9c292b',
+          background: '#f8f7f4',
+          card: '#ffffff',
+          text: '#0f172a',
+          border: '#e2e8f0',
+          notification: '#075985',
+        },
+      });
+      const csgLightNavTheme = mockCapturedNavigationTheme.current;
+      expect({ light: lightColors, dark: darkColors }).toMatchSnapshot('csg-theme-colors');
 
-    act(() => { applySchoolBrand(actualizeBrand); });
-    expect(observedTheme).not.toBe(themes.light);
-    expect(observedTheme!.colors.action.primary).toBe(schoolPalette('#0f766e').light.action);
-    expect(observedTheme!.colors.selection.indicator).toBe(schoolPalette('#0f766e').light.indicator);
+      act(() => { applySchoolBrand(actualizeBrand); });
+      expect(observedTheme).not.toBe(themes.light);
+      expect(observedTheme!.colors.action.primary).toBe(schoolPalette('#0f766e').light.action);
+      expect(observedTheme!.colors.selection.indicator).toBe(schoolPalette('#0f766e').light.indicator);
+      expect(mockCapturedNavigationTheme.current).not.toBe(csgLightNavTheme);
 
-    act(() => { resetSchoolBrand(); });
-    expect(observedTheme).toBe(themes.light);
+      act(() => { resetSchoolBrand(); });
+      expect(observedTheme).toBe(themes.light);
+      expect(mockCapturedNavigationTheme.current).toBe(csgLightNavTheme);
+      lightTree.unmount();
+
+      // Verify dark CSG singleton identity and dark navigation theme object against fixed expected values.
+      schemeSpy.mockReturnValue('dark');
+      expect(useColorScheme()).toBe('dark');
+      const darkTree = render(
+        <ThemeProvider>
+          <NavigationAppearance>
+            <ThemeProbe />
+          </NavigationAppearance>
+        </ThemeProvider>,
+      );
+      expect(observedTheme).toBe(themes.dark);
+      expect(observedTheme!.colors).toBe(darkColors);
+      expect(observedTheme!.colors.action.primary).toBe('#b8393b');
+      expect(mockCapturedNavigationTheme.current).toEqual({
+        dark: true,
+        colors: {
+          primary: '#b8393b',
+          background: '#0d0f14',
+          card: '#161922',
+          text: '#f8fafc',
+          border: '#262b38',
+          notification: '#7dd3fc',
+        },
+      });
+      darkTree.unmount();
+    } finally {
+      schemeSpy.mockRestore();
+    }
   });
 
   it.each(['#0f766e', '#7c3aed', '#2563eb', '#d97706', '#e11d48'])('meets WCAG contrast rules for derived school palette %s', (accent) => {
@@ -142,6 +230,14 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
 
   it('renders CsgMark byte-for-byte unchanged for CSG and renders a logo or initial tile for a confirmed school', () => {
     const csgTree = render(<ThemeProvider><CsgMark width={25} height={36} /></ThemeProvider>);
+    const mark = csgTree.getByTestId('svg-xml');
+    expect(mark.props).toMatchObject({
+      xml: defaultLogoSvg,
+      width: 25,
+      height: 36,
+      accessibilityLabel: 'Code School of Guam',
+      accessibilityRole: 'image',
+    });
     expect(csgTree.toJSON()).toMatchSnapshot('csg-mark');
 
     act(() => { applySchoolBrand(actualizeBrand); });
@@ -151,6 +247,13 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     expect(csgTree.getByText('A')).toBeTruthy();
 
     act(() => { resetSchoolBrand(); });
+    expect(csgTree.getByTestId('svg-xml').props).toMatchObject({
+      xml: defaultLogoSvg,
+      width: 25,
+      height: 36,
+      accessibilityLabel: 'Code School of Guam',
+      accessibilityRole: 'image',
+    });
     expect(csgTree.toJSON()).toMatchSnapshot('csg-mark');
   });
 

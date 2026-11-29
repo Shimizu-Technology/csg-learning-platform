@@ -43,6 +43,8 @@ export const SCHOOL_ACCESS_REQUIRED_CODE = 'school_access_required';
 
 export const SCHOOL_ACTION_UNAVAILABLE_MESSAGE =
   'This action isn’t available for your current school yet.';
+export const SCHOOL_ACCESS_REJECTED_MESSAGE =
+  "That school isn't available on this account. Choose another.";
 
 export type SchoolScope = string;
 
@@ -81,6 +83,15 @@ export interface SchoolIdentityLike {
 const VALID_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
 let activeSchoolScope: SchoolScope = IMPLICIT_CSG_SCHOOL_SLUG;
+let legacyFallbackAllowed = true;
+
+const scopedKeyWriteVersions = new Map<string, number>();
+const fallbackCopyQueues = new Map<string, Promise<void>>();
+const settledFallbackCache = new Map<string, Set<string>>();
+
+export function legacyFallbackSettledStorageKey(school: SchoolScope): string {
+  return `csg.school.${normalizeSchoolScope(school)}.legacy-fallback-settled`;
+}
 
 export function normalizeSchoolSlug(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
@@ -116,15 +127,29 @@ export function getActiveSchoolScope(): SchoolScope {
   return activeSchoolScope;
 }
 
+export function isLegacyFallbackAllowed(): boolean {
+  return legacyFallbackAllowed;
+}
+
 export function setActiveSchoolScope(
-  school?: string | { slug?: string | null; id?: number | null } | null,
+  school?: string | { slug?: string | null; id?: number | null; explicit?: boolean } | null,
+  options?: { allowLegacyFallback?: boolean },
 ): SchoolScope {
   activeSchoolScope = normalizeSchoolScope(school);
+  if (options?.allowLegacyFallback !== undefined) {
+    legacyFallbackAllowed = options.allowLegacyFallback;
+  } else if (typeof school === 'object' && school !== null && school.explicit === true) {
+    legacyFallbackAllowed = false;
+  } else {
+    legacyFallbackAllowed = true;
+  }
   return activeSchoolScope;
 }
 
 export function resetActiveSchoolScope(): void {
   activeSchoolScope = IMPLICIT_CSG_SCHOOL_SLUG;
+  legacyFallbackAllowed = true;
+  settledFallbackCache.clear();
 }
 
 export function resolveSchoolScope(school?: string | null): SchoolScope {
@@ -253,9 +278,16 @@ export function parseSelectableSchools(value: unknown): SelectableSchool[] {
   return schools;
 }
 
-/** Build a school-partitioned key for AsyncStorage items that used `csg.<kind>.<userId>...` previously. */
+/**
+ * Build an AsyncStorage key partitioned by school.
+ *
+ * For the implicit CSG scope, this returns the exact legacy key name
+ * (`csg.<kind>.<rest>`) so CSG needs no migration and rollbacks lose nothing.
+ * Only non-CSG schools use `csg.school.<scope>.<kind>.<rest>`.
+ */
 export function scopedStorageKey(kind: string, rest: string, school?: string | null): string {
   const scope = resolveSchoolScope(school);
+  if (isImplicitCsgScope(scope)) return legacyStorageKey(kind, rest);
   return `csg.school.${scope}.${kind}.${rest}`;
 }
 
@@ -267,8 +299,8 @@ export function legacyStorageKey(kind: string, rest: string): string {
 export function matchesUserScopedStorageKey(key: string, kind: string, userId: number, school?: string | null): boolean {
   if (school != null) {
     const scope = resolveSchoolScope(school);
-    if (key.startsWith(`csg.school.${scope}.${kind}.${userId}.`)) return true;
-    return isImplicitCsgScope(scope) && key.startsWith(`csg.${kind}.${userId}.`);
+    if (isImplicitCsgScope(scope)) return key.startsWith(`csg.${kind}.${userId}.`);
+    return key.startsWith(`csg.school.${scope}.${kind}.${userId}.`);
   }
   if (key.startsWith(`csg.${kind}.${userId}.`)) return true;
   if (!key.startsWith('csg.school.')) return false;
@@ -281,8 +313,8 @@ export function matchesUserScopedStorageKey(key: string, kind: string, userId: n
 export function matchesUserExactScopedStorageKey(key: string, kind: string, userId: number, school?: string | null): boolean {
   if (school != null) {
     const scope = resolveSchoolScope(school);
-    if (key === `csg.school.${scope}.${kind}.${userId}`) return true;
-    return isImplicitCsgScope(scope) && key === `csg.${kind}.${userId}`;
+    if (isImplicitCsgScope(scope)) return key === `csg.${kind}.${userId}`;
+    return key === `csg.school.${scope}.${kind}.${userId}`;
   }
   if (key === `csg.${kind}.${userId}`) return true;
   if (!key.startsWith('csg.school.')) return false;
@@ -292,51 +324,157 @@ export function matchesUserExactScopedStorageKey(key: string, kind: string, user
   return remainder.slice(dot + 1) === `${kind}.${userId}`;
 }
 
+async function loadSettledFallbackKeys(storage: StorageLike, scope: SchoolScope): Promise<Set<string>> {
+  const cached = settledFallbackCache.get(scope);
+  if (cached) return cached;
+  const raw = await storage.getItem(legacyFallbackSettledStorageKey(scope)).catch(() => null);
+  const set = new Set<string>();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string') set.add(item);
+        }
+      }
+    } catch {
+      // Ignore corrupt marker; starts fresh.
+    }
+  }
+  settledFallbackCache.set(scope, set);
+  return set;
+}
+
+async function recordSettledFallbackKey(storage: StorageLike, scope: SchoolScope, scopedKey: string): Promise<void> {
+  const set = await loadSettledFallbackKeys(storage, scope);
+  if (set.has(scopedKey)) return;
+  set.add(scopedKey);
+  await storage.setItem(legacyFallbackSettledStorageKey(scope), JSON.stringify(Array.from(set))).catch(() => undefined);
+}
+
 /**
- * Read a school-scoped AsyncStorage entry, transparently migrating a legacy
- * un-scoped key into the implicit CSG partition on first read. Non-CSG schools
- * never read legacy CSG keys.
+ * Record that `scopedKey` was explicitly written or cleared so any in-flight
+ * legacy fallback copy cannot overwrite a value saved in between.
  */
-export async function readWithCsgMigration(
+export function markScopedKeyWritten(scopedKey: string): void {
+  scopedKeyWriteVersions.set(scopedKey, (scopedKeyWriteVersions.get(scopedKey) ?? 0) + 1);
+}
+
+/**
+ * When a non-CSG key is explicitly cleared, ensure a pre-existing legacy draft
+ * under `legacyKey` is not resurrected on a subsequent read (including after restart).
+ */
+export async function markScopedKeyCleared(
   scopedKey: string,
   legacyKey: string,
   school?: string | null,
-  options?: { shouldCommitMigration?: () => boolean },
+): Promise<void> {
+  markScopedKeyWritten(scopedKey);
+  if (scopedKey === legacyKey) return;
+  const scope = resolveSchoolScope(school);
+  if (isImplicitCsgScope(scope)) return;
+  const storage = getAsyncStorage();
+  if (!storage) return;
+  try {
+    const legacyValue = await storage.getItem(legacyKey);
+    if (legacyValue !== null) {
+      await recordSettledFallbackKey(storage, scope, scopedKey);
+    }
+  } catch {
+    // Best-effort marker update.
+  }
+}
+
+export async function isScopedKeyFallbackSettled(scopedKey: string, school?: string | null): Promise<boolean> {
+  const scope = resolveSchoolScope(school);
+  if (isImplicitCsgScope(scope)) return true;
+  const storage = getAsyncStorage();
+  if (!storage) return false;
+  const set = await loadSettledFallbackKeys(storage, scope);
+  return set.has(scopedKey);
+}
+
+function enqueueFallbackCopy(scopedKey: string, operation: () => Promise<void>): Promise<void> {
+  const previous = fallbackCopyQueues.get(scopedKey) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(operation);
+  fallbackCopyQueues.set(scopedKey, next);
+  return next.finally(() => {
+    if (fallbackCopyQueues.get(scopedKey) === next) fallbackCopyQueues.delete(scopedKey);
+  });
+}
+
+/**
+ * Read an AsyncStorage entry.
+ *
+ * - For the implicit CSG scope (`scopedKey === legacyKey`), reads directly with
+ *   no migration or deletion.
+ * - For a non-CSG single-membership scope (`scopedKey !== legacyKey` and legacy
+ *   fallback allowed), if `scopedKey` is empty and has not already settled,
+ *   reads `legacyKey` as a first-time fallback and copies it to `scopedKey`
+ *   without ever deleting `legacyKey`. The copy is serialized and version-checked
+ *   so it can never overwrite a value saved or cleared in between.
+ */
+export async function readWithLegacyFallback(
+  scopedKey: string,
+  legacyKey: string,
+  school?: string | null,
+  options?: {
+    shouldCommitCopy?: () => boolean;
+    enqueueCopy?: (operation: () => Promise<void>) => Promise<void>;
+    allowLegacyFallback?: boolean;
+  },
 ): Promise<string | null> {
   const storage = getAsyncStorage();
   if (!storage) return null;
   const value = await storage.getItem(scopedKey);
   if (value !== null) return value;
+  if (scopedKey === legacyKey) return null;
+
   const scope = resolveSchoolScope(school);
-  if (!isImplicitCsgScope(scope)) return null;
+  if (isImplicitCsgScope(scope)) return null;
+  const allowFallback = options?.allowLegacyFallback ?? legacyFallbackAllowed;
+  if (!allowFallback) return null;
+
+  const versionAtStart = scopedKeyWriteVersions.get(scopedKey) ?? 0;
+  const settled = await loadSettledFallbackKeys(storage, scope);
+  if (settled.has(scopedKey)) return null;
+
   const legacyValue = await storage.getItem(legacyKey);
   if (legacyValue === null) return null;
-  if (!options?.shouldCommitMigration || options.shouldCommitMigration()) {
-    try {
-      const currentScoped = await storage.getItem(scopedKey);
-      if (currentScoped === null && (!options?.shouldCommitMigration || options.shouldCommitMigration())) {
-        await storage.setItem(scopedKey, legacyValue);
-      }
-      if (!options?.shouldCommitMigration || options.shouldCommitMigration()) {
-        await storage.removeItem(legacyKey);
-      }
-    } catch {
-      // If migration persistence fails, return the legacy value without losing it.
-    }
-  }
-  return legacyValue;
-}
 
-/** Remove a legacy un-scoped CSG key only if it still exists on disk. */
-export async function removeLegacyKeyIfPresent(legacyKey: string | null): Promise<void> {
-  if (!legacyKey) return;
-  const storage = getAsyncStorage();
-  if (!storage) return;
+  if (options?.shouldCommitCopy && !options.shouldCommitCopy()) return null;
+
+  let resolvedValue: string | null = legacyValue;
+  const commit = async () => {
+    // Re-check write version and storage inside the serialized write queue so
+    // a concurrent save or clear can never be overwritten by the fallback copy.
+    if ((scopedKeyWriteVersions.get(scopedKey) ?? 0) !== versionAtStart) {
+      resolvedValue = await storage.getItem(scopedKey).catch(() => null);
+      return;
+    }
+    if (options?.shouldCommitCopy && !options.shouldCommitCopy()) {
+      resolvedValue = null;
+      return;
+    }
+    const currentScoped = await storage.getItem(scopedKey).catch(() => null);
+    if (currentScoped !== null) {
+      resolvedValue = currentScoped;
+      return;
+    }
+    await storage.setItem(scopedKey, legacyValue);
+    await recordSettledFallbackKey(storage, scope, scopedKey);
+    resolvedValue = legacyValue;
+  };
+
   try {
-    if ((await storage.getItem(legacyKey)) !== null) {
-      await storage.removeItem(legacyKey);
+    if (options?.enqueueCopy) {
+      await options.enqueueCopy(commit);
+    } else {
+      await enqueueFallbackCopy(scopedKey, commit);
     }
   } catch {
-    // Best-effort cleanup.
+    // If copy persistence fails, return the legacy value without losing it.
   }
+
+  return resolvedValue;
 }

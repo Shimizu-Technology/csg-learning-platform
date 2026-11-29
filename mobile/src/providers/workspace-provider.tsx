@@ -3,9 +3,10 @@ import { createContext, type PropsWithChildren, useCallback, useContext, useEffe
 
 import { demoWorkspaces } from '@/lib/demo-data';
 import {
-  isImplicitCsgScope,
   legacyStorageKey,
-  readWithCsgMigration,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
+  readWithLegacyFallback,
   resolveSchoolScope,
   scopedStorageKey,
   type SchoolScope,
@@ -66,10 +67,14 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     const operation = persistenceQueueRef.current.catch(() => undefined).then(async () => {
       if (generation !== persistenceGenerationRef.current || !isCurrent()) return;
       const key = activeWorkspaceCacheKey(userId, schoolScope);
-      const legacyKey = isImplicitCsgScope(schoolScope) ? legacyActiveWorkspaceCacheKey(userId) : null;
-      if (workspaceId === null) await AsyncStorage.removeItem(key);
-      else await AsyncStorage.setItem(key, String(workspaceId));
-      if (legacyKey) await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+      const legacyKey = legacyActiveWorkspaceCacheKey(userId);
+      markScopedKeyWritten(key);
+      if (workspaceId === null) {
+        await AsyncStorage.removeItem(key);
+        await markScopedKeyCleared(key, legacyKey, schoolScope);
+      } else {
+        await AsyncStorage.setItem(key, String(workspaceId));
+      }
       if (generation !== persistenceGenerationRef.current || !isCurrent()) return;
       applied = true;
     });
@@ -117,7 +122,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     try {
       const nextWorkspaces = auth.demo ? demoWorkspaces : (await api.workspaces()).workspaces;
       if (!isCurrentContext()) return;
-      const storedId = Number(await readWithCsgMigration(activeKey, legacyActiveKey, schoolScope, { shouldCommitMigration: isCurrentContext })) || null;
+      const storedId = Number(await readWithLegacyFallback(activeKey, legacyActiveKey, schoolScope, { shouldCommitCopy: isCurrentContext })) || null;
       if (!isCurrentContext()) return;
       const nextActiveId = resolveCurrentWorkspace(nextWorkspaces, storedId);
       setWorkspaces(nextWorkspaces);
@@ -125,13 +130,13 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         setActiveWorkspaceId(nextActiveId);
       }
       setError(null);
+      markScopedKeyWritten(listKey);
       await AsyncStorage.setItem(listKey, JSON.stringify(nextWorkspaces));
-      if (isImplicitCsgScope(schoolScope)) await AsyncStorage.removeItem(legacyListKey).catch(() => undefined);
     } catch (requestError) {
       if (!isCurrentContext()) return;
       const [cachedList, cachedActive] = await Promise.all([
-        readWithCsgMigration(listKey, legacyListKey, schoolScope, { shouldCommitMigration: isCurrentContext }),
-        readWithCsgMigration(activeKey, legacyActiveKey, schoolScope, { shouldCommitMigration: isCurrentContext }),
+        readWithLegacyFallback(listKey, legacyListKey, schoolScope, { shouldCommitCopy: isCurrentContext }),
+        readWithLegacyFallback(activeKey, legacyActiveKey, schoolScope, { shouldCommitCopy: isCurrentContext }),
       ]);
       if (!isCurrentContext()) return;
       if (cachedList) {

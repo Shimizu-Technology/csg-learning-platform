@@ -1,10 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  isImplicitCsgScope,
   legacyStorageKey,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
   matchesUserScopedStorageKey,
-  readWithCsgMigration,
-  removeLegacyKeyIfPresent,
+  readWithLegacyFallback,
   resolveSchoolScope,
   scopedStorageKey,
   type SchoolScope,
@@ -96,8 +96,9 @@ export async function loadSubmissionDraft(userId: number, contentBlockId: number
   const legacyKey = legacySubmissionDraftKey(userId, contentBlockId, cohortId);
   const pending = submissionStorageWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await readWithCsgMigration(key, legacyKey, scope, {
-    shouldCommitMigration: () => userStorageGenerationIsCurrent(userId, storageGeneration),
+  const value = await readWithLegacyFallback(key, legacyKey, scope, {
+    shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, storageGeneration),
+    enqueueCopy: (operation) => enqueueSubmissionWrite(userId, key, async () => { await operation(); }),
   });
   if (!userStorageGenerationIsCurrent(userId, storageGeneration)) return null;
   if (!value) return null;
@@ -128,17 +129,17 @@ export async function loadSubmissionDraft(userId: number, contentBlockId: number
 export async function saveSubmissionDraft(userId: number, contentBlockId: number, value: string | SubmissionDraftFields, baseSubmissionId: number | null, baseSubmissionUpdatedAt: string | null, cohortId?: number | null, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   const key = submissionDraftKey(userId, contentBlockId, cohortId, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacySubmissionDraftKey(userId, contentBlockId, cohortId) : null;
+  const legacyKey = legacySubmissionDraftKey(userId, contentBlockId, cohortId);
+  markScopedKeyWritten(key);
   return enqueueSubmissionWrite(userId, key, async (storageGeneration) => {
     const fields = typeof value === 'string' ? { ...emptySubmissionDraft, text: value } : submissionDraftFields(value);
     if (!Object.values(fields).some((field) => field.trim())) {
       await AsyncStorage.removeItem(key);
-      await removeLegacyKeyIfPresent(legacyKey);
+      await markScopedKeyCleared(key, legacyKey, scope);
       return;
     }
     const draft: SubmissionDraft = { ...fields, version: 2, base_submission_id: baseSubmissionId, base_submission_updated_at: baseSubmissionUpdatedAt, saved_at: new Date().toISOString() };
     await AsyncStorage.setItem(key, JSON.stringify(draft));
-    await removeLegacyKeyIfPresent(legacyKey);
     if (!userStorageGenerationIsCurrent(userId, storageGeneration)) await AsyncStorage.removeItem(key);
   });
 }
@@ -146,10 +147,11 @@ export async function saveSubmissionDraft(userId: number, contentBlockId: number
 export function clearSubmissionDraft(userId: number, contentBlockId: number, cohortId?: number | null, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   const key = submissionDraftKey(userId, contentBlockId, cohortId, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacySubmissionDraftKey(userId, contentBlockId, cohortId) : null;
+  const legacyKey = legacySubmissionDraftKey(userId, contentBlockId, cohortId);
+  markScopedKeyWritten(key);
   return enqueueSubmissionWrite(userId, key, async () => {
     await AsyncStorage.removeItem(key);
-    await removeLegacyKeyIfPresent(legacyKey);
+    await markScopedKeyCleared(key, legacyKey, scope);
   });
 }
 
@@ -161,8 +163,9 @@ export async function loadGradingDraft(userId: number, submissionId: number, sch
   const legacyKey = legacyGradingDraftKey(userId, submissionId);
   const pending = submissionStorageWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await readWithCsgMigration(key, legacyKey, scope, {
-    shouldCommitMigration: () => userStorageGenerationIsCurrent(userId, storageGeneration),
+  const value = await readWithLegacyFallback(key, legacyKey, scope, {
+    shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, storageGeneration),
+    enqueueCopy: (operation) => enqueueSubmissionWrite(userId, key, async () => { await operation(); }),
   });
   if (!userStorageGenerationIsCurrent(userId, storageGeneration)) return null;
   if (!value) return null;
@@ -190,10 +193,9 @@ export async function loadGradingDraft(userId: number, submissionId: number, sch
 export function saveGradingDraft(userId: number, submissionId: number, draft: Omit<GradingDraft, 'saved_at'>, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   const key = gradingDraftKey(userId, submissionId, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacyGradingDraftKey(userId, submissionId) : null;
+  markScopedKeyWritten(key);
   return enqueueSubmissionWrite(userId, key, async (storageGeneration) => {
     await AsyncStorage.setItem(key, JSON.stringify({ ...draft, saved_at: new Date().toISOString() } satisfies GradingDraft));
-    await removeLegacyKeyIfPresent(legacyKey);
     if (!userStorageGenerationIsCurrent(userId, storageGeneration)) await AsyncStorage.removeItem(key);
   });
 }
@@ -201,10 +203,11 @@ export function saveGradingDraft(userId: number, submissionId: number, draft: Om
 export function clearGradingDraft(userId: number, submissionId: number, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   const key = gradingDraftKey(userId, submissionId, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacyGradingDraftKey(userId, submissionId) : null;
+  const legacyKey = legacyGradingDraftKey(userId, submissionId);
+  markScopedKeyWritten(key);
   return enqueueSubmissionWrite(userId, key, async () => {
     await AsyncStorage.removeItem(key);
-    await removeLegacyKeyIfPresent(legacyKey);
+    await markScopedKeyCleared(key, legacyKey, scope);
   });
 }
 

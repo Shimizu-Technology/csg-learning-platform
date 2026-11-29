@@ -12,9 +12,9 @@ import { demoDashboard } from '@/lib/demo-learning';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { onWebHandoffClosed } from '@/lib/external-links';
 import {
-  isImplicitCsgScope,
   legacyStorageKey,
-  readWithCsgMigration,
+  markScopedKeyWritten,
+  readWithLegacyFallback,
   resolveSchoolScope,
   scopedStorageKey,
   type SchoolScope,
@@ -140,7 +140,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
       const legacyKey = legacySelectedCohortStorageKey(userId);
       try {
         const next = auth.demo ? demoCohorts(isStaff) : (await api.accessibleCohorts()).cohorts;
-        const stored = await readWithCsgMigration(storageKey, legacyKey, schoolScope, { shouldCommitMigration: isCurrent }).catch(() => null);
+        const stored = await readWithLegacyFallback(storageKey, legacyKey, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
         if (!isCurrent()) return;
         // Re-resolve the latest user choice against fresh access, even when the
         // choice changed while the request or storage read was pending.
@@ -153,11 +153,11 @@ export function CohortProvider({ children }: PropsWithChildren) {
         setError(null);
         setValidationFailures(0);
         api.setCohortContextReadOnly(false);
+        markScopedKeyWritten(storageKey);
         await AsyncStorage.setItem(storageKey, selected === null ? 'all' : String(selected)).catch(() => undefined);
-        if (isImplicitCsgScope(schoolScope)) await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
       } catch (requestError) {
         if (!isCurrent()) return;
-        const stored = await readWithCsgMigration(storageKey, legacyKey, schoolScope, { shouldCommitMigration: isCurrent }).catch(() => null);
+        const stored = await readWithLegacyFallback(storageKey, legacyKey, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
         if (!isCurrent()) return;
         // Cache membership and selection are independent. Expiring the selected
         // cohort must not stop visibility checks for the remaining saved cohorts.
@@ -254,8 +254,9 @@ export function CohortProvider({ children }: PropsWithChildren) {
     if (!userId || (cohortId === null && !isAdmin) || (cohortId !== null && !readableCohorts(cohorts, isStaff ? null : cachedEnrollmentsRef.current).some(cohort => cohort.id === cohortId))) return;
     selectionRef.current = cohortId;
     setSelectedCohortId(cohortId);
-    await AsyncStorage.setItem(selectedCohortStorageKey(userId, schoolScope), cohortId === null ? 'all' : String(cohortId));
-    if (isImplicitCsgScope(schoolScope)) await AsyncStorage.removeItem(legacySelectedCohortStorageKey(userId)).catch(() => undefined);
+    const storageKey = selectedCohortStorageKey(userId, schoolScope);
+    markScopedKeyWritten(storageKey);
+    await AsyncStorage.setItem(storageKey, cohortId === null ? 'all' : String(cohortId));
   }, [cohorts, isAdmin, isStaff, schoolScope, userId]);
 
   const selectCohortFromLink = useCallback(async (cohortId: number) => {

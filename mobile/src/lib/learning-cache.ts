@@ -13,7 +13,9 @@ export function legacyLearningCacheKey(userId: number) {
 }
 
 export function learningCacheKey(userId: number, school?: SchoolScope | null) {
-  return `learning-v${CACHE_VERSION}:school:${resolveSchoolScope(school)}:user:${userId}`;
+  const scope = resolveSchoolScope(school);
+  if (isImplicitCsgScope(scope)) return legacyLearningCacheKey(userId);
+  return `learning-v${CACHE_VERSION}:school:${scope}:user:${userId}`;
 }
 
 export function createRetryableInitializer<T>(initialize: () => Promise<T>) {
@@ -94,7 +96,6 @@ export function createLearningPersister(
   const school = typeof loadDatabaseOrSchool === 'string' ? resolveSchoolScope(loadDatabaseOrSchool) : resolveSchoolScope();
   const loadDatabase = typeof loadDatabaseOrSchool === 'function' ? loadDatabaseOrSchool : maybeLoadDatabase;
   const cacheKey = learningCacheKey(userId, school);
-  const legacyKey = legacyLearningCacheKey(userId);
   return {
     persistClient: async (client) => {
       const generation = userStorageGeneration(userId);
@@ -115,38 +116,16 @@ export function createLearningPersister(
       if (!userStorageGenerationIsCurrent(userId, generation)) return undefined;
       const row = await db.getFirstAsync<{ payload: string }>(`SELECT payload FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
       if (!userStorageGenerationIsCurrent(userId, generation)) return undefined;
-      if (row) {
-        try {
-          return JSON.parse(row.payload) as PersistedClient;
-        } catch {
-          if (userStorageGenerationIsCurrent(userId, generation)) {
-            await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
-          }
-          return undefined;
-        }
-      }
-      // Migrate existing pre-school CSG persisted queries safely into the implicit CSG partition.
-      if (!isImplicitCsgScope(school)) return undefined;
-      const legacyRow = await db.getFirstAsync<{ payload: string }>(`SELECT payload FROM ${CACHE_TABLE} WHERE cache_key = ?`, legacyKey);
-      if (!userStorageGenerationIsCurrent(userId, generation) || !legacyRow) return undefined;
+      if (!row) return undefined;
       try {
-        const parsed = JSON.parse(legacyRow.payload) as PersistedClient;
-        const migrated = withoutPrivateNotifications(migratePersistedClientToSchool(parsed, userId, school));
-        if (userStorageGenerationIsCurrent(userId, generation)) {
-          await db.runAsync(
-            `INSERT OR REPLACE INTO ${CACHE_TABLE} (cache_key, payload, updated_at) VALUES (?, ?, ?)`,
-            cacheKey,
-            JSON.stringify(migrated),
-            Date.now(),
-          );
-          if (userStorageGenerationIsCurrent(userId, generation)) {
-            await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, legacyKey);
-          }
+        const parsed = JSON.parse(row.payload) as PersistedClient;
+        if (isImplicitCsgScope(school)) {
+          return withoutPrivateNotifications(migratePersistedClientToSchool(parsed, userId, school));
         }
-        return userStorageGenerationIsCurrent(userId, generation) ? migrated : undefined;
+        return parsed;
       } catch {
         if (userStorageGenerationIsCurrent(userId, generation)) {
-          await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, legacyKey);
+          await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
         }
         return undefined;
       }
@@ -157,9 +136,6 @@ export function createLearningPersister(
       const db = await loadDatabase();
       if (!userStorageGenerationIsCurrent(userId, generation)) return;
       await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
-      if (isImplicitCsgScope(school) && userStorageGenerationIsCurrent(userId, generation)) {
-        await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, legacyKey);
-      }
     },
   };
 }
@@ -175,9 +151,6 @@ export async function clearLearningCache(
   if (school != null) {
     const scope = resolveSchoolScope(school);
     await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, learningCacheKey(userId, scope));
-    if (isImplicitCsgScope(scope) && userStorageCleanupIsCurrent(cleanup)) {
-      await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, legacyLearningCacheKey(userId));
-    }
     return;
   }
   await db.runAsync(

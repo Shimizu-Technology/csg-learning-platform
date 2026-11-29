@@ -60,7 +60,7 @@ export function SchoolPicker({
             : 'Your account belongs to more than one school. Enter your school code to continue.'}
         </Text>
 
-        {error && schools.length > 0 ? (
+        {error ? (
           <Text accessibilityLiveRegion="polite" style={styles.note}>{error}</Text>
         ) : null}
 

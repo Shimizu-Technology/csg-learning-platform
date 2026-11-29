@@ -32,11 +32,14 @@ export function ServerStateProvider({ children }: PropsWithChildren) {
 }
 
 function clearClientOnUnmount(queryClient: ReturnType<typeof createServerStateClient>) {
-  const queries = queryClient.getQueryCache().getAll();
-  queryClient.clear();
+  // Defer cleanup until after React runs PersistQueryClientProvider's unmount
+  // cleanup (unsubscribe). Calling queryClient.clear() synchronously in the
+  // parent effect fires the persister subscription and overwrites SQLite with
+  // an empty query list.
   queueMicrotask(() => {
-    queries.forEach((query) => { query.destroy(); });
+    const queries = queryClient.getQueryCache().getAll();
     queryClient.clear();
+    queries.forEach((query) => { query.destroy(); });
   });
 }
 

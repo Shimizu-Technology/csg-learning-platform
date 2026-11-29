@@ -1,10 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   isImplicitCsgScope,
+  isLegacyFallbackAllowed,
+  isScopedKeyFallbackSettled,
   legacyStorageKey,
+  markScopedKeyCleared,
+  markScopedKeyWritten,
   matchesUserScopedStorageKey,
-  readWithCsgMigration,
-  removeLegacyKeyIfPresent,
+  readWithLegacyFallback,
   resolveSchoolScope,
   scopedStorageKey,
   type SchoolScope,
@@ -55,8 +58,9 @@ async function readAfterPendingWrites(userId: number, key: string, legacyKey: st
     pending = newestPending === pending ? undefined : newestPending;
   }
   if (!userStorageGenerationIsCurrent(userId, generation)) return null;
-  const value = await readWithCsgMigration(key, legacyKey, school, {
-    shouldCommitMigration: () => userStorageGenerationIsCurrent(userId, generation),
+  const value = await readWithLegacyFallback(key, legacyKey, school, {
+    shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, generation),
+    enqueueCopy: (operation) => enqueueStorageWrite(userId, key, operation),
   });
   return userStorageGenerationIsCurrent(userId, generation) ? value : null;
 }
@@ -107,10 +111,10 @@ export async function loadConversationDrafts(
   const result = new Map<string, string>();
   if (!userId || targets.length === 0) return result;
   const scope = resolveSchoolScope(school);
-  const checkLegacy = isImplicitCsgScope(scope);
+  const checkLegacyFallback = !isImplicitCsgScope(scope) && isLegacyFallbackAllowed();
   const generation = userStorageGeneration(userId);
   const scopedKeyToTarget = new Map<string, string>();
-  const legacyKeyToTarget = new Map<string, string>();
+  const legacyKeyToScoped = new Map<string, { scopedKey: string; targetId: string }>();
   const keys: string[] = [];
   for (const target of targets) {
     const targetId = `${target.kind}:${target.id}`;
@@ -119,10 +123,10 @@ export async function loadConversationDrafts(
       scopedKeyToTarget.set(key, targetId);
       keys.push(key);
     }
-    if (checkLegacy) {
+    if (checkLegacyFallback) {
       const legacyKey = legacyConversationDraftKey(userId, target.kind, target.id);
-      if (!legacyKeyToTarget.has(legacyKey)) {
-        legacyKeyToTarget.set(legacyKey, targetId);
+      if (legacyKey !== key && !legacyKeyToScoped.has(legacyKey)) {
+        legacyKeyToScoped.set(legacyKey, { scopedKey: key, targetId });
         keys.push(legacyKey);
       }
     }
@@ -135,9 +139,10 @@ export async function loadConversationDrafts(
       const value = values.get(key);
       if (value?.trim()) result.set(targetId, value);
     }
-    if (checkLegacy) {
-      for (const [legacyKey, targetId] of legacyKeyToTarget) {
+    if (checkLegacyFallback) {
+      for (const [legacyKey, { scopedKey, targetId }] of legacyKeyToScoped) {
         if (result.has(targetId)) continue;
+        if (await isScopedKeyFallbackSettled(scopedKey, scope)) continue;
         const value = values.get(legacyKey);
         if (value?.trim()) result.set(targetId, value);
       }
@@ -151,11 +156,15 @@ export async function loadConversationDrafts(
 export function saveConversationDraft(userId: number, kind: ConversationKind, id: number, body: string, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   const key = conversationDraftKey(userId, kind, id, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacyConversationDraftKey(userId, kind, id) : null;
+  const legacyKey = legacyConversationDraftKey(userId, kind, id);
+  markScopedKeyWritten(key);
   return enqueueStorageWrite(userId, key, async () => {
-    if (body.trim()) await AsyncStorage.setItem(key, body);
-    else await AsyncStorage.removeItem(key);
-    await removeLegacyKeyIfPresent(legacyKey);
+    if (body.trim()) {
+      await AsyncStorage.setItem(key, body);
+    } else {
+      await AsyncStorage.removeItem(key);
+      await markScopedKeyCleared(key, legacyKey, scope);
+    }
     notifyDraftChange();
   });
 }
@@ -239,12 +248,15 @@ export function saveThreadDraftState(
 ) {
   const scope = resolveSchoolScope(school);
   const key = threadDraftKey(userId, rootMessageId, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacyThreadDraftKey(userId, rootMessageId) : null;
+  const legacyKey = legacyThreadDraftKey(userId, rootMessageId);
+  markScopedKeyWritten(key);
   return enqueueStorageWrite(userId, key, async () => {
     if (failedSend) await AsyncStorage.setItem(key, JSON.stringify({ version: 2, body, failedBody: failedSend.body, clientMessageId: failedSend.clientMessageId }));
     else if (body.trim()) await AsyncStorage.setItem(key, body);
-    else await AsyncStorage.removeItem(key);
-    await removeLegacyKeyIfPresent(legacyKey);
+    else {
+      await AsyncStorage.removeItem(key);
+      await markScopedKeyCleared(key, legacyKey, scope);
+    }
   });
 }
 
@@ -289,11 +301,14 @@ export function saveFailedMessages(userId: number, kind: ConversationKind, id: n
   const failed = retryableMessagesForStorage(messages);
   const scope = resolveSchoolScope(school);
   const key = failedMessagesKey(userId, kind, id, scope);
-  const legacyKey = isImplicitCsgScope(scope) ? legacyFailedMessagesKey(userId, kind, id) : null;
+  const legacyKey = legacyFailedMessagesKey(userId, kind, id);
+  markScopedKeyWritten(key);
   return enqueueStorageWrite(userId, key, async () => {
     if (failed.length) await AsyncStorage.setItem(key, JSON.stringify(failed));
-    else await AsyncStorage.removeItem(key);
-    await removeLegacyKeyIfPresent(legacyKey);
+    else {
+      await AsyncStorage.removeItem(key);
+      await markScopedKeyCleared(key, legacyKey, scope);
+    }
   });
 }
 
