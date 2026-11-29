@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1530,11 +1530,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_130000) do
     t.string "time_zone", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "short_name"
+    t.string "logo_url"
+    t.string "accent_color"
+    t.string "support_email"
+    t.string "email_sender_name"
     t.index ["slug"], name: "index_schools_on_slug", unique: true
     t.check_constraint "(id = 1) = (slug::text = 'csg'::text)", name: "schools_csg_is_id_1"
+    t.check_constraint "accent_color IS NULL OR accent_color::text ~ '^#[0-9a-f]{6}$'::text", name: "schools_accent_color_format"
     t.check_constraint "btrim(name::text) <> ''::text AND char_length(name::text) <= 120", name: "schools_name_present"
     t.check_constraint "btrim(time_zone::text) <> ''::text", name: "schools_time_zone_present"
+    t.check_constraint "email_sender_name IS NULL OR btrim(email_sender_name::text) <> ''::text AND char_length(email_sender_name::text) <= 80 AND email_sender_name::text !~ '[<>\"@\\r\\n]'::text", name: "schools_email_sender_name_safe"
+    t.check_constraint "logo_url IS NULL OR char_length(logo_url::text) <= 500 AND (logo_url::text ~ '^https://[^[:space:]]+$'::text OR logo_url::text ~ '^/[A-Za-z0-9._-][A-Za-z0-9._/-]*$'::text)", name: "schools_logo_url_format"
+    t.check_constraint "short_name IS NULL OR btrim(short_name::text) <> ''::text AND char_length(short_name::text) <= 60", name: "schools_short_name_length"
     t.check_constraint "slug::text ~ '^[a-z0-9]+(-[a-z0-9]+)*$'::text AND char_length(slug::text) >= 2 AND char_length(slug::text) <= 63", name: "schools_slug_format"
+    t.check_constraint "support_email IS NULL OR char_length(support_email::text) <= 254 AND support_email::text ~ '^[^@[:space:]]+@[^@[:space:]]+$'::text", name: "schools_support_email_format"
   end
 
   create_table "solid_queue_blocked_executions", force: :cascade do |t|

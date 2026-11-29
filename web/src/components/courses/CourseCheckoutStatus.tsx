@@ -1,4 +1,5 @@
-import { brand } from '../../lib/brand'
+import { mailtoHref } from '../../lib/mailto'
+import { publicBrand as brand } from '../../lib/brand'
 import { useEffect, useState } from 'react'
 import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
@@ -123,7 +124,7 @@ export function CourseCheckoutStatus({
   if (validatedSlug) signInParams.set('offering_slug', validatedSlug)
   const retrySlug = validOfferingSlug(result?.cohort.slug)
   const supportSubject = purchaseId ? `Enrollment help (reference #${purchaseId})` : 'Enrollment help'
-  const supportHref = `mailto:${brand.supportEmail}?subject=${encodeURIComponent(supportSubject)}`
+  const supportHref = mailtoHref(brand.supportEmail, supportSubject)
 
   const heading = !isSignedIn
     ? 'Sign in to confirm your enrollment'

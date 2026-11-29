@@ -18,7 +18,9 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { api } from '../../lib/api'
-import { LOGO_SRC, PRODUCT_NAME } from '../../lib/brand'
+import { SchoolMark } from '../../components/brand/SchoolMark'
+import { PlatformByline } from '../../components/brand/PlatformByline'
+import { useSchoolBrand } from '../../lib/schoolBrand'
 import type { CohortStudent, CohortStudentView as CohortStudentViewData, StudentProgressResponse } from '../../types/api'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
@@ -164,6 +166,7 @@ function PreviewShell({
   students: CohortStudent[]
   selectedStudent: CohortStudent | null
 }) {
+  const brand = useSchoolBrand()
   const basePath = cohortStudentViewPath(data.cohort.id)
   const navigate = useNavigate()
   const previewName = selectedStudent?.full_name || selectedStudent?.email || 'View as student'
@@ -185,8 +188,8 @@ function PreviewShell({
       <aside className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-line lg:bg-surface-raised">
         <div className="flex h-14 items-center border-b border-line px-6">
           <div className="flex min-w-0 items-center gap-2 text-ink">
-            <img src={LOGO_SRC} alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-md object-contain" />
-            <span className="truncate font-semibold">{PRODUCT_NAME}</span>
+            <SchoolMark size={28} />
+            <span className="truncate font-semibold">{brand.productName}</span>
           </div>
         </div>
         <nav className="flex-1 space-y-1 p-4">
@@ -230,14 +233,18 @@ function PreviewShell({
           </div>
         </div>
         <div className="px-4 pb-3 text-center">
-          <span className="text-xs text-ink-muted">Built by <span className="font-medium">{brand.operatorName}</span></span>
+          {brand.source === 'school' && brand.platformByline ? (
+            <PlatformByline byline={brand.platformByline} url={brand.operatorUrl} />
+          ) : (
+            <span className="text-xs text-ink-muted">Built by <span className="font-medium">{brand.operatorName}</span></span>
+          )}
         </div>
       </aside>
 
       <header className="sticky top-0 z-40 border-b border-line bg-surface-raised lg:hidden">
         <div className="flex h-14 items-center gap-2 px-4">
-          <img src={LOGO_SRC} alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-md object-contain" />
-          <span className="font-semibold text-ink">{PRODUCT_NAME}</span>
+          <SchoolMark size={28} />
+          <span className="font-semibold text-ink">{brand.productName}</span>
         </div>
         <nav className="flex gap-2 overflow-x-auto px-4 pb-3">
           {availableSections.map((section) => {

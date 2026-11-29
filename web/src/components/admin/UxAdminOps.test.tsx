@@ -404,16 +404,23 @@ describe('UX Wave D admin ops components', () => {
           short_name: 'Pacific Dev',
           support_email: 'help@pacific.example',
           email_sender: 'Pacific Dev <help@pacific.example>',
-          sender_name_override: 'Pacific Dev',
           time_zone: 'Pacific/Guam',
           time_zone_label: 'Guam (ChST, UTC+10)',
           site_url: 'https://pacific.example/',
           app_url: 'https://learn.pacific.example',
           frontend_origin: 'https://learn.pacific.example',
+          sender_display_name: 'Pacific Dev',
+          source: 'deployment',
+          school_id: null,
+          slug: null,
+          logo_url: null,
+          accent_color: null,
+          platform_name: 'Hafa Class',
         },
       },
       error: null,
     })
+    vi.spyOn(api, 'getSchools').mockResolvedValue({ data: { schools: [] }, error: null })
 
     await act(async () => {
       root.render(

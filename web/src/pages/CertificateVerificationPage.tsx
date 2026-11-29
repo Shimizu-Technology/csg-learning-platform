@@ -1,3 +1,4 @@
+import { mailtoHref } from '../lib/mailto'
 import { useEffect, useState } from 'react'
 import { Award, CheckCircle2, CircleX, Mail, Printer } from 'lucide-react'
 import { useParams } from 'react-router-dom'
@@ -5,7 +6,7 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { CertificateLinkActions } from '../components/shared/CertificateLinkActions'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { api } from '../lib/api'
-import { brand, PRODUCT_NAME } from '../lib/brand'
+import { publicBrand as brand, PRODUCT_NAME } from '../lib/brand'
 import { CERTIFICATE_TITLE, type CertificateVerification } from '../lib/certificates'
 import { formatShortDate } from '../lib/format'
 
@@ -64,7 +65,7 @@ function VerificationPage({ code }: { code: string }) {
                   Sign in
                 </LinkButton>
                 <AnchorButton
-                  href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${PRODUCT_NAME} certificate verification help`)}`}
+                  href={mailtoHref(brand.supportEmail, `${PRODUCT_NAME} certificate verification help`)}
                   shape="brand"
                   variant="quiet"
                 >

@@ -1,4 +1,5 @@
-import { brand } from '../lib/brand'
+import { mailtoHref } from '../lib/mailto'
+import { publicBrand as brand } from '../lib/brand'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ArrowUpRight, CalendarDays, Users } from 'lucide-react'
 import { useState } from 'react'
@@ -190,7 +191,7 @@ export function HomePage() {
               <LinkButton to="/sign-up" size="lg" shape="brand">
                 Accept my invitation <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </LinkButton>
-              <AnchorButton href={`mailto:${brand.supportEmail}`} size="lg" shape="brand">
+              <AnchorButton href={mailtoHref(brand.supportEmail)} size="lg" shape="brand">
                 Can't find your invitation? Email us
               </AnchorButton>
             </div>

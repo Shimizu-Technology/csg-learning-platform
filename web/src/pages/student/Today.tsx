@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, CalendarDays, CheckCircle2, ChevronDown, CircleHelp, Clock, ExternalLink, Hourglass, Lock, MessageCircle, RefreshCw, RotateCcw, WifiOff } from 'lucide-react'
@@ -6,7 +7,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
 import { takeDashboardRequest } from '../../lib/dashboardRequest'
-import { brand, SUPPORT_EMAIL } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 import { formatHeaderDate, formatShortDate, formatShortDateTime, formatSubmissionDeadline, formatTime } from '../../lib/format'
 import { shortAgo } from '../../lib/recordRelated'
 import { reviewTiming } from '../../lib/reviewCopy'
@@ -155,7 +156,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
               </ul>
               {today.contact
                 ? <Button variant="secondary" disabled={messenger.opening} onClick={() => void messenger.open(today.contact!.id, { label: planRequestLabel, path: learnPath })}>{planRequestLabel}</Button>
-                : <AnchorButton variant="secondary" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(planRequestLabel)}`}>{planRequestLabel}</AnchorButton>}
+                : <AnchorButton variant="secondary" href={mailtoHref(brand.supportEmail, planRequestLabel)}>{planRequestLabel}</AnchorButton>}
             </section>
           )}
           {today.mode === 'library' && otherCourses.length > 0 && <section className="app-surface p-5" aria-label="Your other courses"><h2 className="font-semibold text-ink">Your other courses</h2><p className="mt-1 text-sm text-ink-secondary">Check Today for your next lesson and work waiting for you.</p><ul>{otherCourses.map((item) => <li key={item.id}><Link to={`/dashboard?cohort_id=${item.id}`} className="app-link inline-flex min-h-11 items-center">Today in {item.name}<ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" /></Link></li>)}</ul></section>}
@@ -243,7 +244,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
           {today.paused
             ? contact
               ? <Button onClick={() => void messenger.open(contact.id)} disabled={messenger.opening}><MessageCircle className="h-4 w-4" aria-hidden="true" />Ask about resuming</Button>
-              : <AnchorButton variant="primary" href={`mailto:${SUPPORT_EMAIL}`}><MessageCircle className="h-4 w-4" aria-hidden="true" />Ask about resuming</AnchorButton>
+              : <AnchorButton variant="primary" href={mailtoHref(brand.supportEmail)}><MessageCircle className="h-4 w-4" aria-hidden="true" />Ask about resuming</AnchorButton>
             : <LinkButton to={learnPath}>Open Learn<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}
           <LinkButton variant="secondary" to={myWorkPath('graded')}>View past work</LinkButton>
         </div>
@@ -549,7 +550,7 @@ function Support({ data, today, messenger }: { data: DashboardData; today: Stude
       <div className="mt-3 flex flex-wrap gap-2">
         {canMessage
           ? <Button variant="secondary" size={today.first_run ? 'md' : 'sm'} disabled={messenger.opening} onClick={() => void messenger.open(contact!.id)}><MessageCircle className="h-4 w-4" aria-hidden="true" />{today.first_run ? 'Ask a question' : `Message ${contact!.full_name.split(' ')[0]}`}</Button>
-          : <AnchorButton variant="secondary" size={today.first_run ? 'md' : 'sm'} href={`mailto:${SUPPORT_EMAIL}`}>Contact {brand.schoolAbbreviation}</AnchorButton>}
+          : <AnchorButton variant="secondary" size={today.first_run ? 'md' : 'sm'} href={mailtoHref(brand.supportEmail)}>Contact {brand.schoolAbbreviation}</AnchorButton>}
       </div>
     </section>
   )

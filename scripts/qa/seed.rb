@@ -94,3 +94,5 @@ ActiveRecord::Base.transaction do
                               recurrence: :weekly, meeting_url: 'https://example.invalid/meeting', created_by: people.fetch('instructor'))
 end
 puts JSON.pretty_generate(people.transform_values { |user| { id: user.id, role: user.role } })
+# Opt-in synthetic second school (docs/SCHOOLS.md, W3-A branding).
+require_relative 'demo-school-fixtures' if ENV['QA_DEMO_SCHOOL'].present?

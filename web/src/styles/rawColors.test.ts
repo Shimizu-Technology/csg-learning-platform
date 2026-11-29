@@ -22,6 +22,8 @@ const HEX_ALLOWED: Record<string, string> = {
   'src/lib/themeColors.ts': 'theme-color meta values for the browser chrome; asserted against index.css in theme.test.ts',
   'src/lib/clerkAppearance.ts': "Clerk's appearance API takes colour strings, not CSS variables; asserted against index.css in clerkAppearance.test.ts",
   'src/lib/monacoTheme.ts': 'Monaco theme colours (its API needs hex); asserted against index.css in theme.test.ts',
+  'src/lib/schoolPalette.ts': "a school's colour tokens computed from its accent, with the surfaces they sit on mirrored from index.css; asserted in tokens.test.ts",
+  'src/lib/schoolBrand.ts': "a school's generated tab icon (an SVG data URL needs literal colours)",
 }
 
 const PALETTE = 'white|black|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose'

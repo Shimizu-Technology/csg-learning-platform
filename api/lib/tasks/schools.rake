@@ -23,4 +23,13 @@ namespace :schools do
     puts JSON.generate(status: "refused", reason: error.reason, detail: error.message)
     abort "CSG school bootstrap refused; nothing written"
   end
+
+  desc "Create the synthetic Actualize demo school on a local QA database (dry run unless APPLY=1 CONFIRM=synthetic-actualize-demo)"
+  task seed_actualize_demo: :environment do
+    apply = ENV["APPLY"] == "1" && ENV.fetch("DRY_RUN", "0") == "0"
+    puts JSON.pretty_generate(DemoSchoolSeed.new(apply: apply, confirm: ENV["CONFIRM"]).run)
+  rescue DemoSchoolSeed::Refused => error
+    puts JSON.generate(status: "refused", reason: error.reason, detail: error.message)
+    abort "Demo school seed refused; nothing written"
+  end
 end

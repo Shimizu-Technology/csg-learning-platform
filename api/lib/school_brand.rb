@@ -6,6 +6,11 @@ module SchoolBrand
   # Also the fixed name of the CSG school record (School::CSG_NAME), which
   # SCHOOL_NAME does not change.
   DEFAULT_NAME = "Code School of Guam".freeze
+  # The platform every school runs on. Separate from school names: CSG never
+  # shows it; other schools show it only as "<school> via <platform>" in sender
+  # names and the small signed-in byline below (docs/SCHOOLS.md).
+  DEFAULT_PLATFORM_NAME = "Hafa Class".freeze
+  DEFAULT_PLATFORM_OPERATOR = "Shimizu Technology".freeze
 
   def self.configure(env = ENV)
     {
@@ -16,7 +21,12 @@ module SchoolBrand
       support_email: env["SUPPORT_EMAIL"].presence || "codeschoolofguam@gmail.com",
       site_url: public_url(env, "SCHOOL_SITE_URL", "https://codeschoolofguam.com/"),
       app_url: public_url(env, "SCHOOL_APP_URL", "https://learn.codeschoolofguam.com", origin: true).delete_suffix("/"),
-      sender_name: env["EMAIL_SENDER_NAME"]&.strip.presence
+      sender_name: env["EMAIL_SENDER_NAME"]&.strip.presence,
+      platform_name: env["PLATFORM_NAME"]&.strip.presence || DEFAULT_PLATFORM_NAME,
+      # "Hafa Class by Shimizu Technology": shown small to non-CSG schools only.
+      platform_byline: env["PLATFORM_BYLINE"]&.strip.presence ||
+        "#{env['PLATFORM_NAME']&.strip.presence || DEFAULT_PLATFORM_NAME} by #{DEFAULT_PLATFORM_OPERATOR}",
+      platform_support_email: env["PLATFORM_SUPPORT_EMAIL"]&.strip.presence || "support@shimizu-technology.com"
     }
   end
 
@@ -39,9 +49,19 @@ module SchoolBrand
   # Existing sender variables may already contain a display name. Preserve it
   # unless EMAIL_SENDER_NAME explicitly requests a replacement.
   def self.email_sender
-    sender = ENV["RESEND_FROM_EMAIL"].presence || ENV["MAILER_FROM_EMAIL"].presence
+    sender = configured_sender
     return sender if sender.blank? || ENV["EMAIL_SENDER_NAME"].blank?
 
-    Mail::Address.new(sender).tap { |mail| mail.display_name = current.sender_name }.format
+    with_display_name(sender, current.sender_name)
+  end
+
+  # The deployment's From mailbox (with any configured display name), or nil.
+  def self.configured_sender
+    ENV["RESEND_FROM_EMAIL"].presence || ENV["MAILER_FROM_EMAIL"].presence
+  end
+
+  # Same mailbox, new display name; Mail quotes and escapes it.
+  def self.with_display_name(sender, display_name)
+    Mail::Address.new(sender).tap { |mail| mail.display_name = display_name }.format
   end
 end

@@ -6881,6 +6881,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Previews the school resolved for the requesting admin, including the From line recipients see. */
         get: {
             parameters: {
                 query?: never;
@@ -6907,6 +6908,103 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolsResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schools/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SchoolBrandUpdateRequest"];
+                };
+            };
+            responses: {
+                /** @description SchoolResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolResponse"];
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/api/v1/cohorts/{id}/github_sync_health": {
@@ -10255,6 +10353,7 @@ export interface components {
             features: {
                 [key: string]: boolean;
             };
+            brand: components["schemas"]["SchoolBrand"];
         };
         SessionResponse: {
             school: components["schemas"]["SchoolConfig"];
@@ -14388,15 +14487,79 @@ export interface components {
             short_name: string;
             support_email: string;
             email_sender: string | null;
-            sender_name_override: string | null;
             time_zone: string;
             time_zone_label: string;
             site_url: string;
             app_url: string;
             frontend_origin: string | null;
+            sender_display_name: string;
+            /** @enum {string} */
+            source: "deployment" | "school";
+            school_id: number | null;
+            slug: string | null;
+            logo_url: string | null;
+            accent_color: string | null;
+            platform_name: string;
         };
         SchoolIdentityResponse: {
             school_identity: components["schemas"]["SchoolIdentity"];
+        };
+        /** @description The resolved school brand for this session (SchoolBranding). source "deployment" means the build/deployment brand (CSG today); "school" means one school's own brand. */
+        SchoolBrand: {
+            /** @enum {string} */
+            source: "deployment" | "school";
+            school_id: number | null;
+            slug: string | null;
+            name: string;
+            product_name: string;
+            abbreviation: string;
+            short_name: string;
+            support_email: string;
+            /** @description An https:// URL or an app path; null uses the build logo (deployment) or a letter tile (school). */
+            logo_url: string | null;
+            /** @description Lowercase #rrggbb brand accent (at least 3:1 on white) for marks and indicators; null keeps the build palette. */
+            accent_color: string | null;
+            /** @description The accent, darkened when needed so white text on it reaches 4.5:1; used for button fills and link text. */
+            action_color: string | null;
+            time_zone: string;
+            time_zone_label: string;
+            platform_name: string;
+            /** @description Small credit line non-CSG schools show ("Hafa Class by Shimizu Technology"). */
+            platform_byline: string;
+        };
+        /** @description A school's stored brand fields plus the brand they resolve to. CSG is not editable (its brand stays on the deployment settings). */
+        SchoolBrandRecord: {
+            id: number;
+            slug: string;
+            name: string;
+            short_name: string | null;
+            logo_url: string | null;
+            accent_color: string | null;
+            support_email: string | null;
+            email_sender_name: string | null;
+            time_zone: string;
+            editable: boolean;
+            brand: components["schemas"]["SchoolBrand"];
+            sender_display_name: string;
+            /** @description The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG. */
+            sender_mailbox: string | null;
+        };
+        SchoolsResponse: {
+            schools: components["schemas"]["SchoolBrandRecord"][];
+        };
+        SchoolResponse: {
+            school: components["schemas"]["SchoolBrandRecord"];
+        };
+        SchoolBrandUpdateRequest: {
+            school: {
+                name?: string;
+                short_name?: string | null;
+                logo_url?: string | null;
+                accent_color?: string | null;
+                support_email?: string | null;
+                email_sender_name?: string | null;
+                time_zone?: string;
+            };
         };
         CohortGithubSyncHealthBinding: {
             id: number;

@@ -5820,6 +5820,7 @@
     },
     "/api/v1/school_identity": {
       "get": {
+        "description": "Previews the school resolved for the requesting admin, including the From line recipients see.",
         "responses": {
           "200": {
             "description": "SchoolIdentityResponse",
@@ -5832,6 +5833,81 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/schools": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "SchoolsResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schools/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SchoolResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolBrandUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SchoolResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
       }
     },
     "/api/v1/cohorts/{id}/github_sync_health": {
@@ -15385,6 +15461,9 @@
             "additionalProperties": {
               "type": "boolean"
             }
+          },
+          "brand": {
+            "$ref": "#/components/schemas/SchoolBrand"
           }
         },
         "required": [
@@ -15395,7 +15474,8 @@
           "site_url",
           "time_zone",
           "time_zone_label",
-          "features"
+          "features",
+          "brand"
         ],
         "additionalProperties": false
       },
@@ -34053,12 +34133,6 @@
               "null"
             ]
           },
-          "sender_name_override": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "time_zone": {
             "type": "string"
           },
@@ -34076,6 +34150,43 @@
               "string",
               "null"
             ]
+          },
+          "sender_display_name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "school"
+            ]
+          },
+          "school_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform_name": {
+            "type": "string"
           }
         },
         "required": [
@@ -34085,12 +34196,18 @@
           "short_name",
           "support_email",
           "email_sender",
-          "sender_name_override",
           "time_zone",
           "time_zone_label",
           "site_url",
           "app_url",
-          "frontend_origin"
+          "frontend_origin",
+          "sender_display_name",
+          "source",
+          "school_id",
+          "slug",
+          "logo_url",
+          "accent_color",
+          "platform_name"
         ],
         "additionalProperties": false
       },
@@ -34103,6 +34220,256 @@
         },
         "required": [
           "school_identity"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolBrand": {
+        "type": "object",
+        "description": "The resolved school brand for this session (SchoolBranding). source \"deployment\" means the build/deployment brand (CSG today); \"school\" means one school's own brand.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "school"
+            ]
+          },
+          "school_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "abbreviation": {
+            "type": "string"
+          },
+          "short_name": {
+            "type": "string"
+          },
+          "support_email": {
+            "type": "string"
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An https:// URL or an app path; null uses the build logo (deployment) or a letter tile (school)."
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lowercase #rrggbb brand accent (at least 3:1 on white) for marks and indicators; null keeps the build palette."
+          },
+          "action_color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The accent, darkened when needed so white text on it reaches 4.5:1; used for button fills and link text."
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "time_zone_label": {
+            "type": "string"
+          },
+          "platform_name": {
+            "type": "string"
+          },
+          "platform_byline": {
+            "type": "string",
+            "description": "Small credit line non-CSG schools show (\"Hafa Class by Shimizu Technology\")."
+          }
+        },
+        "required": [
+          "source",
+          "school_id",
+          "slug",
+          "name",
+          "product_name",
+          "abbreviation",
+          "short_name",
+          "support_email",
+          "logo_url",
+          "accent_color",
+          "action_color",
+          "time_zone",
+          "time_zone_label",
+          "platform_name",
+          "platform_byline"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolBrandRecord": {
+        "type": "object",
+        "description": "A school's stored brand fields plus the brand they resolve to. CSG is not editable (its brand stays on the deployment settings).",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "short_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "support_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_sender_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "brand": {
+            "$ref": "#/components/schemas/SchoolBrand"
+          },
+          "sender_display_name": {
+            "type": "string"
+          },
+          "sender_mailbox": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG."
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "short_name",
+          "logo_url",
+          "accent_color",
+          "support_email",
+          "email_sender_name",
+          "time_zone",
+          "editable",
+          "brand",
+          "sender_display_name",
+          "sender_mailbox"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolsResponse": {
+        "type": "object",
+        "properties": {
+          "schools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchoolBrandRecord"
+            }
+          }
+        },
+        "required": [
+          "schools"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolResponse": {
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/SchoolBrandRecord"
+          }
+        },
+        "required": [
+          "school"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolBrandUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "school": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "short_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "logo_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "accent_color": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "support_email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "email_sender_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "time_zone": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "school"
         ],
         "additionalProperties": false
       },

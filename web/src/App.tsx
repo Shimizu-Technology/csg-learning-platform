@@ -4,9 +4,10 @@ import { NotFoundRoute } from './components/shared/NotFound'
 import { NoAccess } from './components/shared/NoAccess'
 import { RouteErrorBoundary } from './components/shared/AppErrorBoundary'
 import { CohortSettingsEntry } from './pages/admin/CohortSettingsEntry'
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react'
 import { createBrowserRouter, RouterProvider, Navigate, Routes, Route, useLocation } from 'react-router-dom'
 import { applySurface, invitationDestination } from './lib/brand'
+import { applySchoolFavicon, isSchoolBrandPending, useSchoolBrand } from './lib/schoolBrand'
 import { documentTitleForPath } from './lib/pageTitles'
 import { useAuthContext } from './contexts/AuthContext'
 import { HomePage } from './pages/Home'
@@ -93,11 +94,16 @@ function SuspendedRoute({ children }: { children: ReactNode }) {
 
 export function RouteTitle() {
   const location = useLocation()
+  // The school brand can arrive after the first render (session sync).
+  const { productName, logoSrc, accentColor } = useSchoolBrand()
+  const pending = isSchoolBrandPending()
 
-  useEffect(() => {
-    document.title = documentTitleForPath(location.pathname)
-    applySurface(location.pathname)
-  }, [location.pathname])
+  useLayoutEffect(() => {
+    delete document.documentElement.dataset.bootBrand
+    const surface = applySurface(location.pathname)
+    document.title = pending && surface === 'app' ? 'Loading…' : documentTitleForPath(location.pathname)
+    applySchoolFavicon(location.pathname)
+  }, [location.pathname, productName, logoSrc, accentColor, pending])
 
   return null
 }

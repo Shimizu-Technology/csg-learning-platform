@@ -419,6 +419,9 @@ instructor assignment. That bypass must become school-aware.
 | `rubrics#update` | `PATCH/PUT rubrics/:id` | admin | `require_admin!` | Any rubric by ID and its criteria | `legacy_unscoped` |
 | `safety_user_blocks#index` | `GET safety/user_blocks` | admin | `require_admin!` | Global user block relationships | `legacy_unscoped` |
 | `school_identities#show` | `GET school_identity` | admin | `require_admin!` | Deployment-wide SchoolBrand and frontend origin | `legacy_unscoped` |
+| `schools#index` | `GET schools` | platform owner | `require_platform_owner!` (admin on `OWNER_ADMIN_EMAILS`) | Every school's brand fields (W3-A) | `platform_global` |
+| `schools#show` | `GET schools/:id` | platform owner | `require_platform_owner!` | One school's brand fields | `platform_global` |
+| `schools#update` | `PATCH/PUT schools/:id` | platform owner | `require_platform_owner!`; CSG read-only | One non-CSG school's brand fields | `platform_global` |
 | `search#index` | `GET search` | signed-in | `RecordSearch#call` | Visible records by type; unpartitioned admin catalog and staff directory branches | `legacy_unscoped` |
 | `sessions#create` | `POST sessions` | signed-in | `authenticate_user! + current_user.enrollments` | Own identity/session and enrollment list plus singleton school settings | `legacy_unscoped` |
 | `staff_private_meeting_configs#create` | `POST staff/private_meeting_configs` | admin | `require_admin! + instructor.can_teach_cohort?` | Any cohort and its assigned instructor's meeting configuration | `legacy_unscoped` |

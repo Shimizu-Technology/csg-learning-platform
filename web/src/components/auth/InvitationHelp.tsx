@@ -1,4 +1,5 @@
-import { brand } from '../../lib/brand'
+import { mailtoHref } from '../../lib/mailto'
+import { publicBrand as brand } from '../../lib/brand'
 import { Mail, MailOpen } from 'lucide-react'
 import { AnchorButton, LinkButton } from '../ui/Button'
 import { PRODUCT_NAME, SCHOOL_NAME } from '../../lib/brand'
@@ -10,7 +11,7 @@ export const INVITATION_HELP_EMAIL = `${brand.supportEmail}`
  * invited sign-ups: explains how to use the invitation link instead of a dead end.
  */
 export function InvitationHelp() {
-  const subject = encodeURIComponent(`${PRODUCT_NAME} invitation`)
+  const subject = `${PRODUCT_NAME} invitation`
   return (
     <section aria-labelledby="invitation-help-title" className="rounded-md border border-brand-line bg-surface-raised p-6 sm:p-8">
       <span className="flex h-11 w-11 items-center justify-center rounded-md bg-primary-soft text-primary-ink">
@@ -26,7 +27,7 @@ export function InvitationHelp() {
         Can’t find it? Check spam or promotions for an email from {SCHOOL_NAME}, or ask us to send a new one.
       </p>
       <div className="mt-6 flex flex-col gap-3">
-        <AnchorButton href={`mailto:${INVITATION_HELP_EMAIL}?subject=${subject}`} variant="primary" size="lg" shape="brand" fullWidth>
+        <AnchorButton href={mailtoHref(INVITATION_HELP_EMAIL, subject)} variant="primary" size="lg" shape="brand" fullWidth>
           <Mail className="h-4 w-4" aria-hidden="true" />
           Ask for a new invitation
         </AnchorButton>

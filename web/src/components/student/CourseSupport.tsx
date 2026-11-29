@@ -1,4 +1,5 @@
 import { brand } from '../../lib/brand'
+import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -8,7 +9,6 @@ import { prefillCourseQuestion } from '../../lib/courseQuestion'
 import { useAuthContext } from '../../contexts/AuthContext'
 import type { LearnerCapabilities } from '../../types/api'
 import { AnchorButton, Button } from '../ui/Button'
-import { INVITATION_HELP_EMAIL } from '../auth/InvitationHelp'
 import { conversationPath } from '../../lib/routes'
 
 export function CourseSupport({ capabilities, cohortId, contextLabel, contextPath, buttonLabel = TERMS.messageInstructor }: {
@@ -53,6 +53,6 @@ export function CourseSupport({ capabilities, cohortId, contextLabel, contextPat
     {active ? <Button variant="secondary" disabled={opening} onClick={() => void openQuestion()}>{opening ? 'Opening conversation…' : buttonLabel}</Button>
       : <p>{capabilities?.support_expires_at ? `${TERMS.helpPeriod} end date: ${formatShortDate(capabilities.support_expires_at)}.` : 'Asking an instructor for help isn’t available for this course.'}</p>}
     {error && <p role="alert" className="text-danger-ink">{error}</p>}
-    {!active || error ? <AnchorButton variant="quiet" size="sm" href={`mailto:${INVITATION_HELP_EMAIL}?subject=${brand.schoolAbbreviation}%20Learn%20account%20support`}>{TERMS.contactSchool}</AnchorButton> : null}
+    {!active || error ? <AnchorButton variant="quiet" size="sm" href={mailtoHref(brand.supportEmail, `${brand.productName} account support`)}>{TERMS.contactSchool}</AnchorButton> : null}
   </div>
 }

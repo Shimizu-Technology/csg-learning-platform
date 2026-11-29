@@ -1,5 +1,6 @@
+import { mailtoHref } from '../../lib/mailto'
 import { NoAccess } from '../shared/NoAccess'
-import { brand, PRODUCT_NAME } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 import { Fragment, useState } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
@@ -77,7 +78,7 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
               </Button>
               <AnchorButton
                 variant="quiet"
-                href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${PRODUCT_NAME} account connection help`)}`}
+                href={mailtoHref(brand.supportEmail, `${brand.productName} account connection help`)}
               >
                 <Mail className="h-4 w-4" aria-hidden="true" />
                 Contact support
