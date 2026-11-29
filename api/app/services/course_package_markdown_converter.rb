@@ -5,6 +5,7 @@ require "pathname"
 require "securerandom"
 require "strscan"
 require "yaml"
+require_relative "course_package_media_validation"
 require_relative "video_segment_set"
 
 # Converts a Markdown course repository into a deterministic schema-v1 JSON
@@ -85,13 +86,15 @@ class CoursePackageMarkdownConverter
   VIDEO_SEGMENT_KEYS = %w[label start_seconds end_seconds required].freeze
 
   MEDIA_KEY_PATTERN = /video|s3|media_url/i
-  MEDIA_BODY_URI_PATTERN = /\b(?:https?|s3):\/\//i
-  MEDIA_BODY_S3_KEY_PATTERN = /(?:\A|[\s"'`(>=])\/?(?:content_videos|recordings|message_attachments|course_resource_uploads|uploads|videos)\/\S+/i
-  SECTION_BULLET_LINE = /\A {0,3}[-*](?:[ \t]+(.*)|\z)/
-  SECTION_TIMESTAMP_PREFIX = /\A[ \t]*\d+:\d/
+  MEDIA_BODY_URI_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_URI_PATTERN
+  MEDIA_BODY_S3_KEY_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_S3_KEY_PATTERN
+  SECTION_BULLET_LINE = /\A[-*+](?:[ \t]+(.*)|\z)/
+  SECTION_NESTED_BULLET_LINE = /\A[ \t]+[-*+]/
+  SECTION_RANGE_SIGNATURE = /\A[ \t]*(?:[-*+][ \t]+)?\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*\d+:\d+(?::\d+)?(?:\z|[ \t])/
   SECTION_RANGE_PATTERN = /\A([^\s\-–—]+)[ \t]*[-–—][ \t]*([^\s]+)(?:[ \t]+(.*))?\z/
   SECTION_TIMESTAMP_PATTERN = /\A(\d+):(\d{2})(?::(\d{2}))?\z/
   OPTIONAL_SUFFIX_PATTERN = /(?:\A|[ \t]+)\(optional\)\z/i
+  PLAIN_DECIMAL_SECONDS = /\A(?:0|[1-9][0-9]*)\z/
 
   FRONTMATTER_DELIMITER = /\A---[ \t]*\z/
   BLOCK_MULTILINE_OPEN = /\A {0,3}<!--\s*block\s*\z/
@@ -634,10 +637,6 @@ class CoursePackageMarkdownConverter
     body = trim_blank_lines(body_raw)
     validate_text!(body, TEXT_LIMIT, "block body", required: false, path: path, line: line)
 
-    if MEDIA_BLOCK_TYPES.include?(block_type) && media_reference_in_body?(body)
-      fail_at!("Media must be attached through the normal upload flow (leave video/recording blocks without media URLs or S3 keys)", path: path, line: line)
-    end
-
     video_segments, body = resolve_video_segments(
       attrs: attrs,
       block_key: key,
@@ -648,6 +647,10 @@ class CoursePackageMarkdownConverter
       line: line,
       body_start_line: body_start_line || line
     )
+
+    if MEDIA_BLOCK_TYPES.include?(block_type) && media_reference_in_body?(body)
+      fail_at!("Media must be attached through the normal upload flow (leave video/recording blocks without media URLs or S3 keys)", path: path, line: line)
+    end
 
     solution = resolve_solution(
       attrs: attrs,
@@ -882,7 +885,7 @@ class CoursePackageMarkdownConverter
         end
         fail_at!("Unterminated <!-- block ... --> marker", path: path, line: open_line) unless closed
 
-        attrs = parse_yaml_mapping(yaml_lines.join("\n"), path: path, line: open_line)
+        attrs = parse_yaml_mapping(yaml_lines.join("\n"), path: path, line: open_line, check_video_segments: true, yaml_start_line: open_line + 1)
         current_block = { attrs: attrs, body_lines: [], solution_lines: nil, state: :body, line: open_line, body_start_line: start_line + idx + 1 }
         blocks << current_block
         idx += 1
@@ -1080,7 +1083,7 @@ class CoursePackageMarkdownConverter
     if KV_ATTR_PREFIX.match?(trimmed)
       parse_kv_attrs(trimmed, path: path, line: line)
     elsif YAML_ATTR_PREFIX.match?(trimmed)
-      parse_yaml_mapping("{#{trimmed}}", path: path, line: line)
+      parse_yaml_mapping("{#{trimmed}}", path: path, line: line, check_video_segments: true)
     else
       fail_at!("Invalid <!-- block ... --> syntax: #{trimmed.inspect} (expected key=value pairs, YAML, or a block key)", path: path, line: line)
     end
@@ -1152,7 +1155,7 @@ class CoursePackageMarkdownConverter
     fail_at!("Unterminated YAML frontmatter (missing closing ---)", path: path, line: 1) if closing_idx.nil?
 
     yaml_text = lines[1...closing_idx].join("\n")
-    frontmatter = parse_yaml_mapping(yaml_text, path: path, line: 2)
+    frontmatter = parse_yaml_mapping(yaml_text, path: path, line: 2, check_video_segments: true)
     body_lines = lines[(closing_idx + 1)..] || []
     [ frontmatter, body_lines, closing_idx + 2 ]
   end
@@ -1185,11 +1188,12 @@ class CoursePackageMarkdownConverter
     parse_yaml_mapping(raw, path: rel, line: 1)
   end
 
-  def parse_yaml_mapping(text, path:, line:)
+  def parse_yaml_mapping(text, path:, line:, check_video_segments: false, yaml_start_line: nil)
     parsed = YAML.safe_load(text, permitted_classes: [ Date ], aliases: false, filename: path)
     unless parsed.is_a?(Hash)
       fail_at!("Expected a YAML mapping (key/value object)", path: path, line: line)
     end
+    validate_yaml_video_segment_scalars!(text, path: path, line: yaml_start_line || line) if check_video_segments
     parsed
   rescue Psych::SyntaxError => error
     err_line = error.line ? (line - 1 + error.line) : line
@@ -1200,6 +1204,70 @@ class CoursePackageMarkdownConverter
     fail_at!("Invalid YAML alias: #{error.message}", path: path, line: line)
   rescue Psych::DisallowedClass => error
     fail_at!("Unsupported YAML value: #{error.message}", path: path, line: line)
+  end
+
+  def validate_yaml_video_segment_scalars!(text, path:, line:)
+    doc = Psych.parse(text, filename: path)
+    root = doc&.root
+    return unless root.is_a?(Psych::Nodes::Mapping)
+
+    extract_video_segment_sequences(root).each do |sequence|
+      sequence.children.each_with_index do |item, idx|
+        next unless item.is_a?(Psych::Nodes::Mapping)
+
+        item.children.each_slice(2) do |key_node, val_node|
+          next unless key_node.is_a?(Psych::Nodes::Scalar)
+
+          field = key_node.value
+          next unless field == "start_seconds" || field == "end_seconds"
+
+          next if val_node.is_a?(Psych::Nodes::Scalar) &&
+            !val_node.quoted &&
+            val_node.tag.nil? &&
+            PLAIN_DECIMAL_SECONDS.match?(val_node.value)
+
+          err_line = val_node.respond_to?(:start_line) && val_node.start_line ? (line + val_node.start_line) : line
+          label = field.delete_suffix("_seconds")
+          got = val_node.is_a?(Psych::Nodes::Scalar) ? " (got #{val_node.value.inspect})" : ""
+          fail_at!(
+            "Recording section #{idx + 1} #{label} must be a non-negative whole number of plain decimal seconds#{got}; use the Markdown bullet list syntax ('- MM:SS–MM:SS Label') for clock times",
+            path: path,
+            line: err_line
+          )
+        end
+      end
+    end
+  end
+
+  def extract_video_segment_sequences(mapping)
+    sequences = []
+    mapping.children.each_slice(2) do |key_node, val_node|
+      next unless key_node.is_a?(Psych::Nodes::Scalar)
+
+      case key_node.value
+      when "video_segments"
+        sequences << val_node if val_node.is_a?(Psych::Nodes::Sequence)
+      when "blocks"
+        if val_node.is_a?(Psych::Nodes::Mapping)
+          val_node.children.each_slice(2) do |_block_key, block_node|
+            next unless block_node.is_a?(Psych::Nodes::Mapping)
+
+            block_node.children.each_slice(2) do |bk, bv|
+              sequences << bv if bk.is_a?(Psych::Nodes::Scalar) && bk.value == "video_segments" && bv.is_a?(Psych::Nodes::Sequence)
+            end
+          end
+        elsif val_node.is_a?(Psych::Nodes::Sequence)
+          val_node.children.each do |block_node|
+            next unless block_node.is_a?(Psych::Nodes::Mapping)
+
+            block_node.children.each_slice(2) do |bk, bv|
+              sequences << bv if bk.is_a?(Psych::Nodes::Scalar) && bk.value == "video_segments" && bv.is_a?(Psych::Nodes::Sequence)
+            end
+          end
+        end
+      end
+    end
+    sequences
   end
 
   def safe_read_utf8(file_path, context_path:, line: nil)
@@ -1350,7 +1418,7 @@ class CoursePackageMarkdownConverter
     inline_body.split("\n", -1).any? do |raw_line|
       next false if raw_line.strip.empty?
 
-      SECTION_BULLET_LINE.match?(raw_line) || SECTION_TIMESTAMP_PREFIX.match?(raw_line)
+      SECTION_RANGE_SIGNATURE.match?(raw_line)
     end
   end
 
@@ -1363,9 +1431,13 @@ class CoursePackageMarkdownConverter
 
       line_no = body_start_line + offset
       section_num = raw_segments.size + 1
+      if SECTION_NESTED_BULLET_LINE.match?(raw_line)
+        fail_at!("Nested recording section #{section_num} is not supported (remove leading indentation)", path: path, line: line_no)
+      end
+
       bullet_match = SECTION_BULLET_LINE.match(raw_line)
       unless bullet_match
-        fail_at!("Invalid recording section line (expected '- MM:SS–MM:SS Label' or '- H:MM:SS–H:MM:SS Label')", path: path, line: line_no)
+        fail_at!("Invalid recording section #{section_num} (expected '- MM:SS–MM:SS Label' or '- H:MM:SS–H:MM:SS Label')", path: path, line: line_no)
       end
 
       content = bullet_match[1].to_s.strip
@@ -1455,10 +1527,13 @@ class CoursePackageMarkdownConverter
 
   def normalize_video_segments!(raw_segments, path:, default_line:, section_lines: nil)
     raw_segments.each_with_index do |segment, idx|
-      next unless segment.is_a?(Hash) && media_reference_in_body?(segment["label"])
+      next unless segment.is_a?(Hash)
+
+      label_error = CoursePackageMediaValidation.section_label_error(segment["label"], section_number: idx + 1)
+      next unless label_error
 
       err_line = section_lines ? (section_lines[idx] || default_line) : default_line
-      fail_at!("Media must be attached through the normal upload flow (leave video/recording blocks without media URLs or S3 keys)", path: path, line: err_line)
+      fail_at!(label_error, path: path, line: err_line)
     end
     VideoSegmentSet.normalize_for_authoring(raw_segments)
   rescue ArgumentError => error
@@ -1494,9 +1569,7 @@ class CoursePackageMarkdownConverter
   end
 
   def media_reference_in_body?(body)
-    return false if body.empty?
-
-    MEDIA_BODY_URI_PATTERN.match?(body) || MEDIA_BODY_S3_KEY_PATTERN.match?(body)
+    CoursePackageMediaValidation.media_reference?(body)
   end
 
   def validate_byte_limit!(json, path:)

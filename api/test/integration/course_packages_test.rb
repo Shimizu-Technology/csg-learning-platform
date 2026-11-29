@@ -115,6 +115,55 @@ class CoursePackagesTest < ActionDispatch::IntegrationTest
     assert JSON.parse(response.body).dig("import", "unchanged")
   end
 
+  test "both legacy JSON and base64 transports reject [null] video_segments and NUL labels without mutating existing sections" do
+    @package["key"] = "null-segment-parity"
+    @package["modules"][0]["lessons"][0]["blocks"][0]["block_type"] = "recording"
+    @package["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [
+      { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 120, "required" => true }
+    ]
+
+    as_user(@admin) { post "/api/v1/course_packages", params: { package: @package }, headers: auth_headers, as: :json }
+    assert_response :created
+    curriculum = Curriculum.find(JSON.parse(response.body).dig("import", "curriculum_id"))
+    block = curriculum.modules.ordered.first.lessons.ordered.first.content_blocks.ordered.first
+
+    null_revision = @package.deep_dup
+    null_revision["revision"] = "2026-10-05"
+    null_revision["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [ nil ]
+    encoded_null = Base64.strict_encode64(JSON.generate(null_revision))
+
+    [ "/api/v1/course_packages/preview", "/api/v1/course_packages" ].each do |endpoint|
+      as_user(@admin) { post endpoint, params: { package: null_revision }, headers: auth_headers, as: :json }
+      assert_response :unprocessable_entity
+      assert_includes JSON.parse(response.body).fetch("errors").first, "Recording section 1 must be an object"
+
+      as_user(@admin) { post endpoint, params: { package_base64: encoded_null }, headers: auth_headers, as: :json }
+      assert_response :unprocessable_entity
+      assert_includes JSON.parse(response.body).fetch("errors").first, "Recording section 1 must be an object"
+    end
+
+    # Existing sections remain untouched (not cleared as [])
+    assert_equal [ { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 120, "required" => true } ], block.reload.metadata["video_segments"]
+
+    # Embedded NUL character in section label is rejected before saving over both transports
+    nul_label = @package.deep_dup
+    nul_label["revision"] = "2026-10-06"
+    nul_label["modules"][0]["lessons"][0]["blocks"][0]["video_segments"] = [
+      { "label" => "Intro\u0000Bad", "start_seconds" => 0, "end_seconds" => 120, "required" => true }
+    ]
+    encoded_nul = Base64.strict_encode64(JSON.generate(nul_label))
+
+    [ "/api/v1/course_packages/preview", "/api/v1/course_packages" ].each do |endpoint|
+      as_user(@admin) { post endpoint, params: { package: nul_label }, headers: auth_headers, as: :json }
+      assert_response :unprocessable_entity
+      assert_includes JSON.parse(response.body).fetch("errors").first, "NUL"
+
+      as_user(@admin) { post endpoint, params: { package_base64: encoded_nul }, headers: auth_headers, as: :json }
+      assert_response :unprocessable_entity
+      assert_includes JSON.parse(response.body).fetch("errors").first, "NUL"
+    end
+  end
+
   private
 
 

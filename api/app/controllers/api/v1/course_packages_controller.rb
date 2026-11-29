@@ -22,6 +22,17 @@ module Api
       private
 
       def importer
+        if json_request?
+          payload = raw_json_payload
+          return CoursePackageImporter.new(decoded_package(payload)) if payload.key?("package_base64")
+
+          raise ActionController::ParameterMissing, :package unless payload.key?("package")
+
+          package = payload["package"]
+          raise CoursePackageImporter::InvalidPackage, "Package must be an object" unless package.is_a?(Hash)
+          return CoursePackageImporter.new(package)
+        end
+
         return CoursePackageImporter.new(decoded_package) if params.key?(:package_base64)
 
         package = params.require(:package)
@@ -29,9 +40,29 @@ module Api
         CoursePackageImporter.new(package.to_unsafe_h)
       end
 
-      def decoded_package
-        raise CoursePackageImporter::InvalidPackage, "Choose one package format" if params.key?(:package)
-        encoded = params[:package_base64]
+      def json_request?
+        request.content_mime_type&.json?
+      end
+
+      def raw_json_payload
+        raw = request.raw_post
+        raise ActionController::ParameterMissing, :package if raw.blank?
+
+        utf8 = raw.dup.force_encoding(Encoding::UTF_8)
+        raise CoursePackageImporter::InvalidPackage, "Package must contain valid UTF-8 JSON" unless utf8.valid_encoding?
+
+        payload = JSON.parse(utf8)
+        raise CoursePackageImporter::InvalidPackage, "Package must be an object" unless payload.is_a?(Hash)
+        payload
+      rescue JSON::ParserError
+        raise CoursePackageImporter::InvalidPackage, "Package must contain valid JSON"
+      end
+
+      def decoded_package(payload = nil)
+        has_legacy = payload ? payload.key?("package") : params.key?(:package)
+        raise CoursePackageImporter::InvalidPackage, "Choose one package format" if has_legacy
+
+        encoded = payload ? payload["package_base64"] : params[:package_base64]
         max_encoded_bytes = ((CoursePackageImporter::MAX_BYTES + 2) / 3) * 4
         unless encoded.is_a?(String) && encoded.bytesize <= max_encoded_bytes
           raise CoursePackageImporter::InvalidPackage, "Encoded package is invalid or exceeds 2 MB"

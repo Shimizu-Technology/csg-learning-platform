@@ -1216,7 +1216,7 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
 
         * 1:05:00 — 1:12:30 Wrap-up Q&A (Optional)
         - 0:00 - 5:12 Intro - part 1
-        - 05:12–14:30 Core deep dive
+        + 05:12–14:30 Core deep dive
         - 05:12–14:30 Side note on same footage (OPTIONAL)
       MD
 
@@ -1340,28 +1340,40 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         'Invalid timestamp "1:60:00" in recording section 1'
       ],
       [
-        "non-numeric timestamp",
-        "- abc–05:00 Non numeric",
-        10,
-        'Invalid timestamp "abc" in recording section 1'
+        "non-numeric timestamp inside section list",
+        "- 00:00–05:00 Intro\n- abc–05:00 Non numeric",
+        11,
+        'Invalid timestamp "abc" in recording section 2'
       ],
       [
-        "missing end timestamp",
-        "- 00:00 Intro only",
+        "missing end timestamp inside section list",
+        "- 00:00–05:00 Intro\n- 05:00 Intro only",
+        11,
+        "Invalid recording section 2"
+      ],
+      [
+        "two-space nested timestamp bullet inside section list",
+        "- 00:00–05:00 Intro\n  - 01:00–02:00 Nested",
+        11,
+        "Nested recording section 2 is not supported"
+      ],
+      [
+        "lone nested timestamp bullet",
+        "  - 00:00–01:00 Nested",
         10,
-        "Invalid recording section 1"
+        "Nested recording section 1 is not supported"
       ],
       [
         "missing bullet prefix on timestamp line",
         "00:00–05:00 Forgot bullet",
         10,
-        "Invalid recording section line"
+        "Invalid recording section 1"
       ],
       [
         "stray prose line inside section list (no silent drop)",
         "- 00:00–05:00 Intro\nStray line without bullet",
         11,
-        "Invalid recording section line"
+        "Invalid recording section 2"
       ],
       [
         "more than 40 sections",
@@ -1372,8 +1384,26 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
       [
         "media URL hidden inside section label",
         "- 00:00–05:00 Watch https://vimeo.com/12345",
-        9,
+        10,
         "Media must be attached through the normal upload flow"
+      ],
+      [
+        "protocol-relative URL hidden inside section label",
+        "- 00:00–05:00 Watch //vimeo.com/123",
+        10,
+        "Media must be attached through the normal upload flow"
+      ],
+      [
+        "managed S3 key right after File: in section label",
+        "- 00:00–05:00 File:content_videos/550e8400-e29b-41d4-a716-446655440000/lesson.mp4",
+        10,
+        "Media must be attached through the normal upload flow"
+      ],
+      [
+        "NUL character inside section label",
+        "- 00:00–05:00 Bad\u0000Label",
+        10,
+        "Recording section 1 label cannot contain NUL characters"
       ]
     ]
 
@@ -1476,6 +1506,219 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
           CoursePackageMarkdownConverter.new(dir).call
         end
         assert_includes error.message, "Media must be attached through the normal upload flow"
+      end
+    end
+  end
+
+  test "keeps ordinary prose and bullet lists in recording blocks as body text and supports CRLF section lists" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-prose-recording.md", <<~MD)
+        ---
+        key: prose-recording
+        title: Recording With Ordinary Prose
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=agenda type=recording -->
+        - Budget and timing
+        - Live coding checklist
+
+        <!-- block key=note type=video -->
+        10:30 is when we pause.
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      agenda_block, note_block = package.dig("modules", 0, "lessons", 0, "blocks")
+      refute agenda_block.key?("video_segments")
+      assert_equal "- Budget and timing\n- Live coding checklist", agenda_block["body"]
+      refute note_block.key?("video_segments")
+      assert_equal "10:30 is when we pause.", note_block["body"]
+      assert_equal 1, CoursePackageImporter.new(package).preview[:lessons]
+    end
+
+    # CRLF section list produces byte-identical JSON to LF and accurate line numbers on errors
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      lesson_lf = <<~MD
+        ---
+        key: crlf-sections
+        title: CRLF Sections
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=recording type=recording -->
+        - 00:00–05:12 Intro
+        + 05:12–10:00 Walkthrough (optional)
+      MD
+
+      write_repo_file(dir, "modules/01-core/01-crlf.md", lesson_lf)
+      lf_json = CoursePackageMarkdownConverter.new(dir).to_json
+
+      write_repo_file(dir, "modules/01-core/01-crlf.md", lesson_lf.gsub("\n", "\r\n"))
+      crlf_json = CoursePackageMarkdownConverter.new(dir).to_json
+
+      assert_equal lf_json, crlf_json
+      parsed = JSON.parse(crlf_json)
+      assert_equal [
+        { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 312, "required" => true },
+        { "label" => "Walkthrough", "start_seconds" => 312, "end_seconds" => 600, "required" => false }
+      ], parsed.dig("modules", 0, "lessons", 0, "blocks", 0, "video_segments")
+      assert_equal "", parsed.dig("modules", 0, "lessons", 0, "blocks", 0, "body")
+
+      bad_crlf = lesson_lf.sub("+ 05:12–10:00 Walkthrough (optional)", "  - 05:12–10:00 Nested").gsub("\n", "\r\n")
+      write_repo_file(dir, "modules/01-core/01-crlf.md", bad_crlf)
+      error = assert_raises(CoursePackageMarkdownConverter::Error) do
+        CoursePackageMarkdownConverter.new(dir).call
+      end
+      assert_includes error.message, "modules/01-core/01-crlf.md:11"
+      assert_includes error.message, "Nested recording section 2"
+    end
+  end
+
+  test "rejects YAML sexagesimal clock strings and non-decimal seconds in structured video_segments" do
+    cases = [
+      [
+        "frontmatter unquoted MM:SS sexagesimal",
+        <<~MD,
+          ---
+          key: yaml-sexagesimal
+          title: YAML Sexagesimal
+          lesson_type: video
+          release_day: 0
+          required: true
+          video_segments:
+            - label: Intro
+              start_seconds: 0
+              end_seconds: 05:12
+          ---
+        MD
+        10
+      ],
+      [
+        "multi-block frontmatter blocks map sexagesimal",
+        <<~MD,
+          ---
+          key: yaml-blocks-sexagesimal
+          title: YAML Blocks Sexagesimal
+          lesson_type: video
+          release_day: 0
+          required: true
+          blocks:
+            recording:
+              video_segments:
+                - label: Intro
+                  start_seconds: 0
+                  end_seconds: 05:12
+          ---
+
+          <!-- block key=recording type=recording -->
+        MD
+        12
+      ],
+      [
+        "multiline block marker octal literal",
+        <<~MD,
+          ---
+          key: yaml-octal
+          title: YAML Octal
+          lesson_type: video
+          release_day: 0
+          required: true
+          ---
+
+          <!-- block
+          key: recording
+          block_type: recording
+          video_segments:
+            - label: Intro
+              start_seconds: 0
+              end_seconds: 010
+          -->
+        MD
+        15
+      ],
+      [
+        "quoted clock string in YAML",
+        <<~MD,
+          ---
+          key: yaml-quoted-clock
+          title: YAML Quoted Clock
+          lesson_type: video
+          release_day: 0
+          required: true
+          video_segments:
+            - label: Intro
+              start_seconds: 0
+              end_seconds: "05:12"
+          ---
+        MD
+        10
+      ],
+      [
+        "underscore integer literal in YAML",
+        <<~MD,
+          ---
+          key: yaml-underscore
+          title: YAML Underscore
+          lesson_type: video
+          release_day: 0
+          required: true
+          video_segments:
+            - label: Intro
+              start_seconds: 0
+              end_seconds: 1_000
+          ---
+        MD
+        10
+      ]
+    ]
+
+    cases.each do |description, markdown, expected_line|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-bad-yaml.md", markdown)
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error, "Expected failure for #{description}") do
+          CoursePackageMarkdownConverter.new(dir).call
+        end
+        assert_includes error.message, "modules/01-core/01-bad-yaml.md:#{expected_line}", "Wrong line for #{description}: #{error.message}"
+        assert_includes error.message, "plain decimal seconds"
+        assert_includes error.message, "Markdown bullet list syntax"
+      end
+    end
+  end
+
+  test "rejects protocol-relative URLs, File: S3 keys, and NUL in YAML video_segments labels" do
+    [
+      [ "Watch //vimeo.com/123", "Media must be attached through the normal upload flow" ],
+      [ "File:recordings/cohort_4/20261004120000_deadbeef_session.mp4", "Media must be attached through the normal upload flow" ],
+      [ "Intro\\u0000Part", "Recording section 1 label cannot contain NUL characters" ]
+    ].each do |label_yaml, expected_message|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-bad-label.md", <<~MD)
+          ---
+          key: bad-yaml-label
+          title: Bad YAML Label
+          lesson_type: video
+          release_day: 0
+          required: true
+          video_segments:
+            - label: "#{label_yaml}"
+              start_seconds: 0
+              end_seconds: 60
+          ---
+        MD
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error) do
+          CoursePackageMarkdownConverter.new(dir).call
+        end
+        assert_includes error.message, expected_message
       end
     end
   end

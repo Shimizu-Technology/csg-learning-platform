@@ -16,8 +16,9 @@ class CoursePackageImporter
     video_segments_review_method
     video_segments_reviewed_at
   ].freeze
-  MEDIA_BODY_URI_PATTERN = /\b(?:https?|s3):\/\//i
-  MEDIA_BODY_S3_KEY_PATTERN = /(?:\A|[\s"'`(>=])\/?(?:content_videos|recordings|message_attachments|course_resource_uploads|uploads|videos)\/\S+/i
+  SNAPSHOT_VERSION_PREFIX = "v2:".freeze
+  MEDIA_BODY_URI_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_URI_PATTERN
+  MEDIA_BODY_S3_KEY_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_S3_KEY_PATTERN
 
   def initialize(package)
     @package = package
@@ -109,11 +110,12 @@ class CoursePackageImporter
           "package_block_key" => block.fetch("key"),
           "course_package_key" => @package.fetch("key")
         )
-        metadata = metadata.except(*VIDEO_SEGMENT_METADATA_KEYS) unless block.key?("video_segments")
         record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: metadata)
         if block.key?("video_segments")
           normalized_segments = VideoSegmentSet.normalize_for_authoring(block["video_segments"])
-          if record.new_record? ||
+          if normalized_segments.empty?
+            record.metadata = record.metadata.except(*VIDEO_SEGMENT_METADATA_KEYS)
+          elsif record.new_record? ||
               record.metadata["video_segments"] != normalized_segments ||
               record.metadata["video_segments_version"] != VideoSegmentSet::CURRENT_VERSION
             record.author_video_sections(normalized_segments)
@@ -158,12 +160,32 @@ class CoursePackageImporter
   end
 
   def verify_imported_content!(curriculum)
-    unless curriculum.course_package_content_snapshot == curriculum_fingerprint(curriculum)
-      raise InvalidPackage, "Draft was edited after import; use the content editor to preserve those changes"
+    snapshot = curriculum.course_package_content_snapshot
+    if snapshot.present? && snapshot.start_with?(SNAPSHOT_VERSION_PREFIX)
+      unless snapshot == curriculum_fingerprint(curriculum)
+        raise InvalidPackage, "Draft was edited after import; use the content editor to preserve those changes"
+      end
+    else
+      unless snapshot == legacy_curriculum_fingerprint(curriculum)
+        raise InvalidPackage, "Draft was edited after import; use the content editor to preserve those changes"
+      end
+      verify_legacy_sections_not_overwritten!(curriculum)
     end
+    verify_section_credit_preserved!(curriculum)
   end
 
   def curriculum_fingerprint(curriculum)
+    "#{SNAPSHOT_VERSION_PREFIX}#{compute_curriculum_fingerprint(curriculum, include_video_segments: true)}"
+  end
+
+  def legacy_curriculum_fingerprint(curriculum)
+    compute_curriculum_fingerprint(curriculum, include_video_segments: false)
+  end
+
+  def compute_curriculum_fingerprint(curriculum, include_video_segments:)
+    package_metadata_keys = %w[package_lesson_key package_block_key course_package_key]
+    package_metadata_keys += [ "video_segments" ] if include_video_segments
+
     data = {
       curriculum: curriculum.attributes.slice("name", "description", "total_weeks"),
       rubrics: curriculum.rubrics.reload.order(:id).includes(:rubric_criteria).map do |rubric|
@@ -176,7 +198,7 @@ class CoursePackageImporter
             {
               lesson: lesson.attributes.slice("id", "title", "lesson_type", "position", "release_day", "required", "requires_submission", "archived_at"),
               blocks: lesson.content_blocks.order(:id).map do |block|
-                block.attributes.slice("id", "block_type", "position", "title", "body", "solution", "filename", "submission_type", "submission_config", "rubric_id").merge("package_keys" => block.metadata.slice("package_lesson_key", "package_block_key", "course_package_key", "video_segments"))
+                block.attributes.slice("id", "block_type", "position", "title", "body", "solution", "filename", "submission_type", "submission_config", "rubric_id").merge("package_keys" => block.metadata.slice(*package_metadata_keys))
               end
             }
           end
@@ -184,6 +206,86 @@ class CoursePackageImporter
       end
     }
     Digest::SHA256.hexdigest(JSON.generate(data))
+  end
+
+  def each_existing_block_revision(curriculum)
+    existing_modules = curriculum.modules.reload.includes(all_lessons: :content_blocks).index_by(&:course_package_key)
+    @package.fetch("modules").each do |mod_data|
+      mod = existing_modules[mod_data.fetch("key")]
+      next unless mod
+
+      existing_lessons = mod.all_lessons.index_by { |lesson| lesson.content_blocks.first&.metadata&.fetch("package_lesson_key", nil) }
+      mod_data.fetch("lessons").each do |lesson_data|
+        lesson = existing_lessons[lesson_data.fetch("key")]
+        next unless lesson
+
+        existing_blocks = lesson.content_blocks.index_by { |block| block.metadata["package_block_key"] }
+        lesson_data.fetch("blocks").each do |block_data|
+          record = existing_blocks[block_data.fetch("key")]
+          next unless record
+
+          yield lesson_data, block_data, record
+        end
+      end
+    end
+  end
+
+  def verify_legacy_sections_not_overwritten!(curriculum)
+    each_existing_block_revision(curriculum) do |lesson_data, block_data, record|
+      next unless existing_video_segments?(record)
+      next unless block_data.key?("video_segments") || !MEDIA_BLOCK_TYPES.include?(block_data.fetch("block_type"))
+
+      raise InvalidPackage, "Draft has staff-authored recording sections in lesson '#{lesson_data.fetch('key')}' block '#{block_data.fetch('key')}'; omit video_segments or use the content editor to preserve those changes"
+    end
+  end
+
+  def verify_section_credit_preserved!(curriculum)
+    each_existing_block_revision(curriculum) do |lesson_data, block_data, record|
+      existing_ranges = section_range_keys(record.metadata.to_h["video_segments"])
+      next if existing_ranges.empty?
+
+      incoming_ranges = if !MEDIA_BLOCK_TYPES.include?(block_data.fetch("block_type"))
+        []
+      elsif block_data.key?("video_segments")
+        section_range_keys(VideoSegmentSet.normalize_for_authoring(block_data["video_segments"]))
+      else
+        existing_ranges
+      end
+
+      removed_ranges = existing_ranges - incoming_ranges
+      next if removed_ranges.empty?
+
+      credited = credited_section_ranges(record.id)
+      protected_removed = (removed_ranges & credited).sort
+      next if protected_removed.empty?
+
+      raise InvalidPackage, "Cannot remove or change recording section range(s) with saved learner credit (#{protected_removed.join(', ')}) in lesson '#{lesson_data.fetch('key')}' block '#{block_data.fetch('key')}'"
+    end
+  end
+
+  def existing_video_segments?(record)
+    segments = record.metadata.to_h["video_segments"]
+    segments.is_a?(Array) && segments.any?
+  end
+
+  def section_range_keys(raw_segments)
+    return [] unless raw_segments.is_a?(Array) && raw_segments.any?
+
+    VideoSegmentSet.normalize(raw_segments).map do |segment|
+      "#{segment.fetch('start_seconds')}:#{segment.fetch('end_seconds')}"
+    end.uniq
+  rescue ArgumentError, TypeError
+    []
+  end
+
+  def credited_section_ranges(block_id)
+    Progress.where(content_block_id: block_id)
+      .where("completed_video_sections <> '{}'::jsonb")
+      .pluck(:completed_video_sections)
+      .flat_map { |by_source| by_source.is_a?(Hash) ? by_source.values : [] }
+      .flat_map { |keys| keys.is_a?(Array) ? keys : [] }
+      .select { |key| key.is_a?(String) }
+      .uniq
   end
 
   def validate!
@@ -263,9 +365,7 @@ class CoursePackageImporter
   end
 
   def media_reference_in_body?(body)
-    return false unless body.is_a?(String) && !body.empty?
-
-    MEDIA_BODY_URI_PATTERN.match?(body) || MEDIA_BODY_S3_KEY_PATTERN.match?(body)
+    CoursePackageMediaValidation.media_reference?(body)
   end
 
   def validate_video_segments!(segments, block_type:, lesson_key:, block_key:)
@@ -291,6 +391,9 @@ class CoursePackageImporter
       if segment.key?("label") && !segment["label"].is_a?(String)
         fail_with("Recording section #{index + 1} label must be a string (#{context})")
       end
+      if (label_error = CoursePackageMediaValidation.section_label_error(segment["label"], section_number: index + 1))
+        fail_with("#{label_error} (#{context})")
+      end
       if segment.key?("required") && ![ true, false ].include?(segment["required"])
         fail_with("Recording section #{index + 1} required must be true or false (#{context})")
       end
@@ -301,10 +404,7 @@ class CoursePackageImporter
       end
     end
 
-    normalized = VideoSegmentSet.normalize_for_authoring(segments)
-    if normalized.any? { |segment| media_reference_in_body?(segment["label"]) }
-      fail_with("Media must be attached through the normal upload flow")
-    end
+    VideoSegmentSet.normalize_for_authoring(segments)
   rescue ArgumentError => error
     fail_with("#{error.message} (#{context})")
   end

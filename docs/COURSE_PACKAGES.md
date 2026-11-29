@@ -12,7 +12,7 @@ Use `mon_thu` for Monday through Thursday. The first week uses offsets 0 through
 
 A project block can include `rubric: { title, description, criteria: [{ title, description }] }`. Criteria appear in the existing learner self-review and staff grading flow. Put public acceptance criteria there; keep private solutions in `solution`. Rubrics allow 1–12 criteria. Point weights can be stated in each criterion’s title/description; the importer does not invent numeric scoring rules or entitlements.
 
-A `video` or `recording` block can include `video_segments`: an ordered list of up to 40 timestamped sections matching `VideoSegmentSet` (v2), each `{ "label": string (≤120 chars), "start_seconds": integer ≥0, "end_seconds": integer > start_seconds, "required": boolean (defaults to true) }`. The importer saves them through the same `ContentBlock#author_video_sections` path the lesson editor uses, sorted chronologically by `start_seconds`. Section IDs are timestamp pairs (`start_seconds:end_seconds`), so re-importing unchanged ranges preserves existing learner section credit.
+A `video` or `recording` block can include `video_segments`: an ordered list of up to 40 timestamped sections matching `VideoSegmentSet` (v2), each `{ "label": string (≤120 chars), "start_seconds": integer ≥0, "end_seconds": integer > start_seconds, "required": boolean (defaults to true) }`. The importer saves them through the same `ContentBlock#author_video_sections` path the lesson editor uses, sorted chronologically by `start_seconds`. Section IDs are timestamp pairs (`start_seconds:end_seconds`), so re-importing unchanged ranges preserves existing learner section credit. Omitting `video_segments` on a revision keeps existing sections intact; passing an explicit empty list (`"video_segments": []`) clears them only when no learner progress references those ranges. Any revision that removes or alters a range with saved learner credit is rejected under block locks. Pre-upgrade draft snapshots that predate section tracking still accept revisions that omit `video_segments` (preserving staff-authored sections and upgrading the snapshot) while rejecting overwrites of those sections.
 
 Limits: 2 MB JSON, 20 modules, 250 total lessons, 20 blocks per lesson, 100,000 characters per body/solution, up to 40 recording sections per video/recording block (label ≤120 characters). An empty `video` block is a recording placeholder. `video_segments` is the only allowed `video*` key; raw media URLs, S3 keys, and provider references remain rejected (attach media in the normal authenticated upload flow).
 
@@ -78,13 +78,14 @@ Under any `video` or `recording` block (multi-block or single-block), authors ca
 - 1:02:10–1:15:00 Live debugging demo
 ```
 
-- Start each line with `- ` or `* `, followed by `<start>–<end> <label>`.
+- Start each line at column 0 with `- `, `* `, or `+ `, followed by `<start>–<end> <label>`.
 - Range separators accept hyphen (`-`), en-dash (`–`), or em-dash (`—`), with or without surrounding spaces.
 - Timestamps accept `mm:ss` (`0:00`, `05:12`, `90:00`) and `h:mm:ss` (`1:02:10`). Seconds (and minutes in `h:mm:ss`) must be two digits `00`–`59`.
 - Sections are Core (`required: true`) by default. Append `(optional)` (case-insensitive) at the end of a line to mark it Optional (`required: false`).
+- Ordinary prose or bullet lists without timestamp ranges (such as `- Budget and timing` or `10:30 is when we pause.`) stay literal block body text; section parsing starts only when a line matches the timestamp-range signature.
 - The converter emits `video_segments` in chronological order matching `VideoSegmentSet` v2 (`{ label, start_seconds, end_seconds, required }`) and leaves `body` empty so the list is not duplicated as prose.
-- Validation is strict — no lines are silently dropped. Missing labels, labels over 120 characters, bad timestamps, `end <= start`, more than 40 sections, stray non-section lines inside a section list, or `video_segments` on non-video/recording blocks fail with the lesson file path, line number, and section number.
-- Structured YAML `video_segments:` metadata (`[{ label, start_seconds, end_seconds, required }]`) is also accepted on `video`/`recording` blocks (cannot be combined with an inline section list on the same block). Raw media URLs, S3 keys, and other `video*` keys remain rejected.
+- Validation is strict — no lines are silently dropped. Missing labels, labels over 120 characters, embedded NUL characters, bad timestamps, `end <= start`, more than 40 sections, nested/indented bullets, stray non-section lines inside a section list, or `video_segments` on non-video/recording blocks fail with the lesson file path, line number, and section number.
+- Structured YAML `video_segments:` metadata (`[{ label, start_seconds, end_seconds, required }]`) is also accepted on `video`/`recording` blocks (cannot be combined with an inline section list on the same block). `start_seconds` and `end_seconds` in YAML must be plain non-negative decimal integers (not YAML sexagesimal clock strings like `05:12` or octal literals — use the Markdown bullet list syntax for clock times). Raw media URLs (including protocol-relative `//...`), managed S3 keys, and other `video*` keys remain rejected.
 
 ### Private staff solutions
 
