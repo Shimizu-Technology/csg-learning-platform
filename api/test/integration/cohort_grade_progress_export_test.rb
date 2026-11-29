@@ -59,13 +59,14 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     get csv_path
     assert_response :unauthorized
 
-    audit = ActivityEvent.where(event_type: "grade_progress_exported")
+    audit = ActivityEvent.where(event_type: %w[grade_progress_exported grade_progress_exported_with_former_learners])
     [ @student, @unrelated ].each do |viewer|
       as_user(viewer) do
         get cohort_path, headers: auth_headers
         assert_response :forbidden
         assert_denied_export
         assert_not response.parsed_body.key?("code")
+        assert_denied_export(params: { include_former_learners: "1" })
       end
     end
     assert_empty audit
@@ -88,17 +89,20 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     audit = ActivityEvent.where(event_type: "grade_progress_exported", actor: @admin, cohort: @cohort)
 
     as_user(@admin) do
-      [ {}, { include_former_learners: "0" } ].each do |params|
+      [ {}, { include_former_learners: "" }, { include_former_learners: "0" } ].each do |params|
         assert_difference -> { audit.where(evidence: "server_record").count }, 1 do
           assert_equal [ @enrollment.id.to_s ], download_csv(params: params).map { |row| row["Enrollment ID"] }.uniq
         end
       end
     end
+    as_user(@teacher) do
+      assert_equal [ @enrollment.id.to_s ], download_csv(params: { include_former_learners: "0" }).map { |row| row["Enrollment ID"] }.uniq
+    end
   end
 
   test "admins can include and audit archived learners only from the requested cohort" do
     enable_export
-    former = enroll(create_user("former"), status: :dropped)
+    former = enroll(create_user("former"))
     former.user.update!(first_name: "=Former", archived_at: Time.current)
     other = enroll(create_user("elsewhere"), cohort: @other_cohort)
     other.user.archive!
@@ -109,15 +113,73 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     former_rows = rows.select { |row| row["Enrollment ID"] == former.id.to_s }
     assert_equal [ "'=Former", "Archived", "A", "'+Former feedback" ], former_rows.first.values_at("Learner", "Enrollment status", "Grade", "Feedback")
     assert_equal [ "Archived" ], former_rows.map { |row| row["Enrollment status"] }.uniq
+    assert former_rows.all? { |row| row.values_at("Behind", "Weeks behind") == [ nil, nil ] }
     assert_equal [ "Active" ], rows.filter_map { |row| row["Enrollment status"] if row["Enrollment ID"] == @enrollment.id.to_s }.uniq
-    event = ActivityEvent.find_by!(event_type: "grade_progress_exported", actor: @admin, cohort: @cohort)
-    assert_equal "former_learners_included", event.evidence
+    type = "grade_progress_exported_with_former_learners"
+    event = ActivityEvent.find_by!(event_type: type, actor: @admin, cohort: @cohort)
+    assert_equal "server_record", event.evidence
+    as_user(@admin) do
+      get "/api/v1/activity_events", params: { feed: "cohort", cohort_id: @cohort.id, event_type: type }, headers: auth_headers
+      assert_response :success
+      feed_event = response.parsed_body.fetch("activity_events").sole
+      assert_equal [ event.id, type, "server_record", @cohort.id ], feed_event.values_at("id", "event_type", "evidence", "cohort_id")
+    end
+  end
+
+  test "both exports exclude active and archived learners with pending processing or completed deletion requests" do
+    enable_export
+    eligible = {}
+    [ false, true ].product(DataDeletionRequest.statuses.keys).each do |archived, status|
+      enrollment = enroll(create_user("deletion-#{archived}-#{status}"))
+      learner = enrollment.user
+      learner.archive! if archived
+      learner.data_deletion_requests.create!(status: status, retention_note: "Synthetic resolution")
+      eligible[archived] = enrollment.id.to_s if status == "declined"
+    end
+    # A later declined request leaves the completed request in force.
+    excluded = enroll(create_user("deletion-multiple"))
+    excluded.user.data_deletion_requests.create!(status: :completed, retention_note: "Synthetic resolution")
+    excluded.user.data_deletion_requests.create!(status: :declined, retention_note: "Synthetic resolution")
+
+    as_user(@admin) do
+      assert_equal [ @enrollment.id.to_s, eligible.fetch(false) ].sort,
+        download_csv.map { |row| row["Enrollment ID"] }.uniq.sort
+      assert_equal [ @enrollment.id.to_s, *eligible.values ].sort,
+        download_csv(params: { include_former_learners: "1" }).map { |row| row["Enrollment ID"] }.uniq.sort
+    end
+  end
+
+  test "includes a blank item row for an archived learner without assignments" do
+    enable_export
+    former = Enrollment.create!(user: create_user("former-without-items"), cohort: @cohort, status: :active)
+    former.user.archive!
+
+    rows = as_user(@admin) { download_csv(params: { include_former_learners: "1" }) }
+    row = rows.select { |item| item["Enrollment ID"] == former.id.to_s }.sole
+    assert_equal [ "Archived", nil, nil, nil, nil, nil ],
+      row.values_at("Enrollment status", "Module", "Item", "Status", "Behind", "Weeks behind")
+  end
+
+  test "rejects invalid former learner parameter values for admins and assigned instructors" do
+    enable_export
+    assert_no_difference -> { ActivityEvent.count } do
+      [ @admin, @teacher ].each do |viewer|
+        as_user(viewer) do
+          [ "true", "yes", " ", "01", [ "1" ], { "value" => "1" } ].each do |value|
+            get csv_path, params: { include_former_learners: value }, headers: auth_headers
+            assert_response :unprocessable_entity
+            assert_equal "include_former_learners must be empty, 0, or 1", response.parsed_body.fetch("error")
+            assert_nil response.headers["Content-Disposition"]
+          end
+        end
+      end
+    end
   end
 
   test "including former learners requires an admin and still requires both switches" do
     enable_export
     params = { include_former_learners: "1" }
-    assert_no_difference -> { ActivityEvent.where(event_type: "grade_progress_exported").count } do
+    assert_no_difference -> { ActivityEvent.count } do
       as_user(@teacher) { assert_denied_export(params: params) }
       assert_equal "Admin access required to include former learners", response.parsed_body.fetch("error")
 
@@ -220,6 +282,17 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
       "Enrollment status", "Module", "Item", "Status", "Course steps total", "Lessons total", "Item ID")
     assert_equal expired.id.to_s, rows.first["Enrollment ID"]
     assert_equal "Upcoming", rows.find { |row| row["Item ID"] == item.id.to_s }["Status"]
+  end
+
+  test "expired access blanks pace even for an enrollment with assigned work" do
+    enable_export
+    as_user(@admin) do
+      assert_includes %w[Yes No], download_csv.first["Behind"]
+      @enrollment.update!(access_expires_at: Time.current)
+      rows = download_csv
+      assert_equal 3, rows.size
+      assert rows.all? { |row| row.values_at("Enrollment status", "Behind", "Weeks behind") == [ "Expired", nil, nil ] }
+    end
   end
 
   test "uses the school learning zone and UTC disambiguates the Chicago fall DST transition" do

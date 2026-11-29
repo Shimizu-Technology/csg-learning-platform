@@ -140,6 +140,29 @@ class CohortGradingTest < ActionDispatch::IntegrationTest
     assert_equal true, exercise.fetch("submission_window").fetch("submissions_closed")
   end
 
+  test "gradebook no-attempt statuses honor saved completion, availability, and learner extensions" do
+    @exercise.update!(submission_type: :text_submission)
+    missed = @lesson.content_blocks.create!(title: "Missed practice", block_type: :exercise, position: 1, submission_type: :text_submission)
+    extended_lesson = @mod.lessons.create!(title: "Extended", position: 1, release_day: 0)
+    extended = extended_lesson.content_blocks.create!(title: "Extended practice", block_type: :exercise, position: 0, submission_type: :text_submission)
+    locked_lesson = @mod.lessons.create!(title: "Locked", position: 2, release_day: 14)
+    locked = locked_lesson.content_blocks.create!(title: "Locked practice", block_type: :exercise, position: 0, submission_type: :text_submission)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 1,
+      submissions_close_at: 1.hour.ago, created_by: @admin)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 3,
+      submissions_close_at: 1.hour.ago, created_by: @admin)
+    @enrollment.learner_extensions.create!(scope: "lesson", lesson: extended_lesson, submissions_close_at: 1.day.from_now,
+      reason: "Synthetic extension", granted_by: @admin, granted_at: Time.current)
+
+    as_user(@admin) do
+      get "/api/v1/cohorts/#{@cohort.id}/modules/#{@mod.id}/submissions", headers: auth_headers
+      assert_response :success
+      statuses = response.parsed_body.fetch("students").sole.fetch("statuses_without_attempt")
+      assert_equal [ "Marked complete (no submission)", "Missed (submissions closed)", "Not submitted", "Upcoming" ],
+        statuses.values_at(@exercise.id.to_s, missed.id.to_s, extended.id.to_s, locked.id.to_s)
+    end
+  end
+
   test "index exposes the exact submission version required by grading clients" do
     submission = Submission.create!(user: @student, enrollment: @enrollment, content_block: @exercise, text: "Ready for review")
 

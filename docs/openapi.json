@@ -6789,7 +6789,7 @@
     "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
       "get": {
         "summary": "Download a cohort's grades and progress as CSV",
-        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
+        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Every export excludes learners with a pending, processing, or completed data deletion request. A declined request alone does not exclude a learner. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A review-required step that was marked complete without an attempt is Marked complete (no submission). An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. Pace fields are blank for archived learners and expired access. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
         "parameters": [
           {
             "name": "cohort_id",
@@ -6803,10 +6803,11 @@
             "name": "include_former_learners",
             "in": "query",
             "required": false,
-            "description": "Set to 1 to include archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403.",
+            "description": "Set to 1 to include eligible archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403. Omitted, empty, and 0 select the default roster. Other values return 422.",
+            "allowEmptyValue": true,
             "schema": {
               "type": "string",
-              "enum": ["0", "1"],
+              "enum": ["", "0", "1"],
               "default": "0"
             }
           }
@@ -6819,6 +6820,41 @@
                 "schema": {
                   "type": "string",
                   "contentMediaType": "text/csv"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/modules/{module_id}/submissions": {
+      "get": {
+        "summary": "Get a cohort module's staff gradebook",
+        "description": "Returns the module exercises, submissions, and active learners. Each learner's statuses_without_attempt map uses exercise IDs as keys. Statuses use the learner's availability and effective submission cutoff, including extensions.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          },
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Module grading data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortModuleGradebook"
                 }
               }
             }
@@ -7281,6 +7317,40 @@
   },
   "components": {
     "schemas": {
+      "CohortModuleGradebook": {
+        "type": "object",
+        "required": ["students"],
+        "properties": {
+          "students": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["user_id", "statuses_without_attempt"],
+              "properties": {
+                "user_id": { "type": "integer" },
+                "statuses_without_attempt": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/GradeProgressStatusWithoutAttempt"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GradeProgressStatusWithoutAttempt": {
+        "type": "string",
+        "enum": [
+          "Marked complete (no submission)",
+          "Completed (no submission needed)",
+          "In progress",
+          "Upcoming",
+          "Not done yet",
+          "Missed (submissions closed)",
+          "Not submitted"
+        ]
+      },
       "CohortFile": {
         "type": "object",
         "properties": {
@@ -8890,8 +8960,7 @@
             "type": "string",
             "enum": [
               "server_record",
-              "player_reported",
-              "former_learners_included"
+              "player_reported"
             ]
           },
           "created_at": {
@@ -27741,8 +27810,7 @@
             "type": "string",
             "enum": [
               "server_record",
-              "player_reported",
-              "former_learners_included"
+              "player_reported"
             ]
           },
           "created_at": {

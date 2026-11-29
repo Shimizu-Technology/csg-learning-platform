@@ -40,6 +40,32 @@ const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(r
 const syncNotice = () => [...container.querySelectorAll('[role="status"]')].find((node) => node.textContent?.startsWith('Synced'))
 const button = (text: string) => [...container.querySelectorAll('button')].find((item) => item.textContent?.trim().startsWith(text))!
 
+it('uses server statuses for the grid, legend and by-student list', async () => {
+  const base = matrix()
+  const completed = 'Marked complete (no submission)'
+  const missed = 'Missed (submissions closed)'
+  const router = await render(matrix({
+    students: [{
+      ...base.students[0],
+      total_exercises: 3,
+      statuses_without_attempt: { 8: completed, 9: missed, 10: 'Not submitted' },
+    }],
+    exercises: ['Reflection', 'Practice', 'Extended practice'].map((title, index) => ({
+      ...base.exercises[0], id: 8 + index, title, filename: null, submission_window: { submissions_closed: true },
+    })),
+  }))
+  expect(container.querySelector('#grading-cell-20-8')?.getAttribute('title')).toBe(completed)
+  expect(container.querySelector('#grading-cell-20-9')?.getAttribute('title')).toBe(missed)
+  expect(container.querySelector('#grading-cell-20-10')?.getAttribute('title')).toBe('Not submitted')
+  expect(container.querySelector('[data-grid-legend]')?.textContent).toContain(completed)
+  expect(container.querySelector('[data-grid-legend]')?.textContent).toContain(missed)
+
+  await act(async () => { await router.navigate('/admin/cohorts/4/modules/2/grading?view=students&student=20') })
+  expect(button('Reflection').textContent).toContain(completed)
+  expect(button('Practice').textContent).toContain(missed)
+  expect(button('Extended practice').textContent).toContain('Not submitted')
+})
+
 it('names each student a sync could not finish, and why', async () => {
   await render()
   vi.spyOn(api, 'syncCohortModuleGithub').mockResolvedValue({ data: { synced: 3, students_processed: 2, errors: ['User 21: Student has no GitHub username'], failed_students: [{ user_id: 21, full_name: 'Blair Cruz', errors: ['Verify a repository binding before syncing this module'] }] }, error: null } as never)

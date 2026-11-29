@@ -4,14 +4,14 @@ class ActivityEvent < ApplicationRecord
     video_started video_completed recording_started recording_completed
     submission_created submission_updated submission_graded
     lesson_editing_granted lesson_editing_revoked curriculum_copied grade_progress_exported
+    grade_progress_exported_with_former_learners
   ].freeze
   # Staff audit events about content authoring (W5 PR 5.3 part 2). For grants
   # the actor is the admin and the subject is the instructor; a cohort copy
   # ("Make a copy for this cohort") names the staff member who made it as
   # both. They never describe a learner's own activity.
   CONTENT_TYPES = %w[lesson_editing_granted lesson_editing_revoked curriculum_copied].freeze
-  # For grade_progress_exported, server_record denotes the default roster.
-  EVIDENCE = %w[server_record player_reported former_learners_included].freeze
+  EVIDENCE = %w[server_record player_reported].freeze
   RECORD_TYPES = %w[ContentBlock Recording Submission].freeze
 
   belongs_to :actor, class_name: "User"

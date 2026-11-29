@@ -58,6 +58,7 @@ class CohortGradeProgressExport
 
   def each_enrollment_batch
     scope = @cohort.enrollments.joins(:user)
+      .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
     scope = scope.merge(User.not_archived) unless @include_former_learners
     # Keep the sorted IDs only. Learner records and projections are loaded a batch at a time.
     scope.reorder(LEARNER_NAME_ORDER, "enrollments.id").pluck("enrollments.id").each_slice(100) do |ids|
@@ -70,7 +71,7 @@ class CohortGradeProgressExport
     learner = enrollment.user
     identity = [ learner.full_name, learner.email, enrollment_status(enrollment) ]
     course = projection.overall
-    pace = projection.pace
+    pace = projection.pace unless learner.archived? || access_expired?(enrollment)
     course_values = [ course.fetch(:completed), course.fetch(:total), course.fetch(:percentage),
       course.fetch(:completed_lessons), course.fetch(:total_lessons), pace && (pace[:behind] ? "Yes" : "No"), pace&.fetch(:weeks_behind) ]
     context = [ @cohort.name, utc_time(@now), learner.id, enrollment.id ]
@@ -87,7 +88,12 @@ class CohortGradeProgressExport
           grade = attempt&.grade
           graded = grade && attempt.graded_at
           submitted = attempt&.created_at
-          status = status_for(attempt, projection.block_state(block), progress.available, submissions_closed, review_required?(block, enrollment))
+          status = if attempt
+            attempt_status(attempt)
+          else
+            GradeProgressStatus.without_attempt(state: projection.block_state(block), available: progress.available,
+              submissions_closed: submissions_closed, review_required: GradeProgressStatus.review_required?(block, enrollment, school: @school_features))
+          end
           yield [ *identity, mod.name, lesson.title, block.display_title(fallback: block.block_type.humanize),
             status, grade && Submission.grade_label(grade), grading_scale, grade && attempt.feedback, attempt&.num_submissions,
             progress.status.humanize, progress.completed_blocks, progress.total_blocks, *course_values,
@@ -103,33 +109,21 @@ class CohortGradeProgressExport
       nil, nil, nil, nil, @zone.tzinfo.identifier, nil, nil, nil, *context, nil, nil, nil ]
   end
 
-  def review_required?(block, enrollment)
-    block.gradable_work_block? &&
-      ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(block.submission_type_for(enrollment, school: @school_features))
-  end
-
-  # The latest attempt and manual block state are the same sources the gradebook uses.
-  def status_for(attempt, state, available, submissions_closed, review_required)
-    if attempt
-      return "Waiting for review" unless attempt.grade
-
-      return attempt.grade == "R" ? "Redo requested" : "Graded"
-    end
-    if state == LearnerProgress::BlockState::COMPLETE
-      return review_required ? "Marked complete (no submission)" : "Completed (no submission needed)"
-    end
-    return "In progress" if !review_required && state == LearnerProgress::BlockState::IN_PROGRESS
-    return "Upcoming" unless available
-    return "Not done yet" unless review_required
-
-    submissions_closed ? "Missed (submissions closed)" : "Not submitted"
-  end
-
   def enrollment_status(enrollment)
     return "Archived" if enrollment.user.archived?
-    return "Expired" if enrollment.status == "active" && enrollment.access_expires_at && enrollment.access_expires_at <= @now
+    return "Expired" if enrollment.status == "active" && access_expired?(enrollment)
 
     enrollment.status.humanize
+  end
+
+  def attempt_status(attempt)
+    return "Waiting for review" unless attempt.grade
+
+    attempt.grade == "R" ? "Redo requested" : "Graded"
+  end
+
+  def access_expired?(enrollment)
+    enrollment.access_expires_at && enrollment.access_expires_at <= @now
   end
 
   def local_time(time)

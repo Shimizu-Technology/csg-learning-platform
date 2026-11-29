@@ -7872,13 +7872,13 @@ export interface paths {
         };
         /**
          * Download a cohort's grades and progress as CSV
-         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
+         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Every export excludes learners with a pending, processing, or completed data deletion request. A declined request alone does not exclude a learner. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A review-required step that was marked complete without an attempt is Marked complete (no submission). An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. Pace fields are blank for archived learners and expired access. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
          */
         get: {
             parameters: {
                 query?: {
-                    /** @description Set to 1 to include archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403. */
-                    include_former_learners?: "0" | "1";
+                    /** @description Set to 1 to include eligible archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403. Omitted, empty, and 0 select the default roster. Other values return 422. */
+                    include_former_learners?: "" | "0" | "1";
                 };
                 header?: never;
                 path: {
@@ -7895,6 +7895,49 @@ export interface paths {
                     };
                     content: {
                         "text/csv": string;
+                    };
+                };
+                422: components["responses"]["422"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/modules/{module_id}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a cohort module's staff gradebook
+         * @description Returns the module exercises, submissions, and active learners. Each learner's statuses_without_attempt map uses exercise IDs as keys. Statuses use the learner's availability and effective submission cutoff, including extensions.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    module_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Module grading data */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortModuleGradebook"];
                     };
                 };
             };
@@ -8405,6 +8448,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CohortModuleGradebook: {
+            students: {
+                user_id: number;
+                statuses_without_attempt: {
+                    [key: string]: components["schemas"]["GradeProgressStatusWithoutAttempt"];
+                };
+            }[];
+        };
+        /** @enum {string} */
+        GradeProgressStatusWithoutAttempt: "Marked complete (no submission)" | "Completed (no submission needed)" | "In progress" | "Upcoming" | "Not done yet" | "Missed (submissions closed)" | "Not submitted";
         CohortFile: {
             id: number;
             cohort_id: number;
@@ -8815,7 +8868,7 @@ export interface components {
             /** @description Subject title when staff can open its destination; null otherwise. Learner personal history retains its existing labels. */
             record_label: null | string;
             /** @enum {string} */
-            evidence: "server_record" | "player_reported" | "former_learners_included";
+            evidence: "server_record" | "player_reported";
             created_at: string;
         };
         ActivityEventsResponse: {
@@ -12908,7 +12961,7 @@ export interface components {
             event_type: string;
             category: string | null;
             /** @enum {string} */
-            evidence: "server_record" | "player_reported" | "former_learners_included";
+            evidence: "server_record" | "player_reported";
             /** Format: date-time */
             created_at: string;
             actor: {

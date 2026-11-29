@@ -75,8 +75,12 @@ it('shows a busy button until the file finishes and announces the download', asy
   expect(button.getAttribute('aria-busy')).toBe('false')
 })
 
-it('lets admins include former learners by explicitly checking the option', async () => {
-  const fetchMock = vi.fn(async () => exportResponse('Learner,Grade\r\nSam,B\r\nTotal rows: 1\r\n'))
+it('disables the checked option while downloading and resets it after success', async () => {
+  const content = 'Learner,Grade\r\nSam,B\r\nTotal rows: 1\r\n'
+  let finish!: (response: Response) => void
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(exportResponse(content))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
   vi.stubGlobal('fetch', fetchMock)
   const button = (await render(true, true))!
   const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
@@ -92,6 +96,13 @@ it('lets admins include former learners by explicitly checking the option', asyn
     expect.stringMatching(/\/grade_progress\.csv\?include_former_learners=1$/),
     expect.any(Object),
   )
+  expect(checkbox.disabled).toBe(true)
+  expect(checkbox.checked).toBe(true)
+  expect(checkbox.labels?.[0].classList).toContain('cursor-not-allowed')
+  await act(async () => finish(exportResponse(content)))
+  expect(checkbox.checked).toBe(false)
+  expect(checkbox.disabled).toBe(false)
+  expect(checkbox.labels?.[0].classList).not.toContain('cursor-not-allowed')
   expect(saveBlob).toHaveBeenCalledTimes(2)
 })
 
