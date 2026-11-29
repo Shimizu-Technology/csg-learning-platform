@@ -34,7 +34,8 @@ class School < ApplicationRecord
   has_many :school_memberships, dependent: :restrict_with_error
   has_many :members, through: :school_memberships, source: :user
 
-  validates :name, presence: true, length: { maximum: 120 }
+  validates :name, presence: true, length: { maximum: 120 },
+    format: { without: /\p{Cc}/, message: "can't contain control characters" }
   validates :slug, presence: true, length: { in: 2..63 }, format: { with: SLUG_FORMAT }, uniqueness: true,
     exclusion: { in: RESERVED_SLUGS, message: "is reserved" }
   validates :time_zone, presence: true
@@ -79,7 +80,7 @@ class School < ApplicationRecord
   end
 
   # The accent itself when it reaches ACTION_CONTRAST on white, else the
-  # lightest darker shade that does ("#0b98d8" becomes "#0874a5").
+  # lightest darker shade that does ("#0b98d8" becomes "#0874a4").
   def self.action_color(hex)
     return nil unless hex&.match?(ACCENT_FORMAT)
 

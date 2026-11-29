@@ -71,9 +71,8 @@ module SchoolBranding
 
     # Invite subject, with the same rule as footer_names.
     def invite_subject
-      return "You're invited to #{name}" if !deployment? && product_name == name
-
-      "You're invited to #{product_name} at #{name}"
+      destination = !deployment? && product_name == name ? name : "#{product_name} at #{name}"
+      SchoolBranding.email_subject("You're invited to #{destination}")
     end
 
     def as_json(*)
@@ -82,6 +81,11 @@ module SchoolBranding
   end
 
   module_function
+
+  # Older records and deployment configuration can predate name validation.
+  def email_subject(value)
+    value.delete("\r\n")
+  end
 
   # The school whose brand applies to this person, or nil for the deployment brand.
   # Fails closed: until the CSG bootstrap has run (docs/SCHOOLS.md runbook),

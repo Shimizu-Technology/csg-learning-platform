@@ -51,6 +51,14 @@ class SchoolBrandingTest < ActiveSupport::TestCase
     assert_equal "Synthetic demo via Hafa Class", brand.sender_name
   end
 
+  test "invite subjects strip CR and LF from legacy school and deployment product names" do
+    @demo.update_column(:name, "Synthetic\r\n demo")
+    assert_equal "You're invited to Synthetic demo", SchoolBranding.for_school(@demo).invite_subject
+
+    deployment = SchoolBranding.deployment.with(name: "Code School\n of Guam", product_name: "CSG\r Learn")
+    assert_equal "You're invited to CSG Learn at Code School of Guam", deployment.invite_subject
+  end
+
   test "pending, paused and revoked memberships fall back to the deployment brand" do
     membership = @demo.school_memberships.create!(user: @person, role: "student")
     %w[pending paused revoked].each do |state|

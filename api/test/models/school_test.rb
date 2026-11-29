@@ -40,6 +40,15 @@ class SchoolTest < ActiveSupport::TestCase
     assert_equal %w[admin api app auth edit health new www], School::RESERVED_SLUGS
   end
 
+  test "school names reject control characters" do
+    [ "\r", "\n", "\t", "\0", "\u007f", "\u0085" ].each do |control|
+      school = School.new(name: "Actualize#{control} Academy", slug: "actualize", time_zone: "UTC")
+      assert_not school.valid?, control.inspect
+      assert_includes school.errors[:name], "can't contain control characters"
+    end
+    assert School.new(name: "Escuela Ñandú", slug: "actualize", time_zone: "UTC").valid?
+  end
+
   test "a slug cannot change after the school is created" do
     school = School.create!(name: "Synthetic", slug: "synthetic", time_zone: "UTC")
 

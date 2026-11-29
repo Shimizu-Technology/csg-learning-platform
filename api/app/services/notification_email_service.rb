@@ -3,6 +3,7 @@ require "cgi"
 class NotificationEmailService
   class DeliveryError < StandardError; end
   class ConfigurationError < DeliveryError; end
+  class DailyUnlockNotAttempted < DeliveryError; end
   class DailyUnlockRejected < DeliveryError; end
 
   class << self
@@ -22,16 +23,23 @@ class NotificationEmailService
     # same loaded assignments, avoiding a fresh enrollment lookup per recipient.
     # `school_brand` comes from the scheduler's batch load (SchoolBranding.for_users).
     def send_daily_unlock_for_enrollment(enrollment:, lessons:, on: LearningCalendar.today, school_brand: nil)
-      modules = enrollment.module_assignments.index_by(&:module_id)
-      assignments = enrollment.lesson_assignments.index_by(&:lesson_id)
-      lessons = lessons.uniq(&:id).select { |lesson| LessonReadAccess.readable?(enrollment, lesson, modules[lesson.module_id], assignments[lesson.id], on: on) }
-      return nil if lessons.empty?
+      begin
+        modules = enrollment.module_assignments.index_by(&:module_id)
+        assignments = enrollment.lesson_assignments.index_by(&:lesson_id)
+        lessons = lessons.uniq(&:id).select { |lesson| LessonReadAccess.readable?(enrollment, lesson, modules[lesson.module_id], assignments[lesson.id], on: on) }
+        return nil if lessons.empty?
 
-      deliver_daily_unlock(user: enrollment.user, cohort: enrollment.cohort, lessons: lessons, raise_rejection: true, school_brand: school_brand)
+        user = enrollment.user
+        cohort = enrollment.cohort
+      rescue StandardError => e
+        Rails.logger.error("[DailyUnlock] preflight_failed enrollment_id=#{enrollment.id} error_class=#{e.class.name}")
+        raise DailyUnlockNotAttempted, "Could not check daily unlock eligibility"
+      end
+      deliver_daily_unlock(user: user, cohort: cohort, lessons: lessons, raise_rejection: true, school_brand: school_brand)
     end
 
     def daily_unlock_subject(brand = SchoolBranding.deployment)
-      "New content unlocked - #{brand.name}"
+      SchoolBranding.email_subject("New content unlocked - #{brand.name}")
     end
 
     def daily_unlock_lesson_url(lesson, cohort)
@@ -48,25 +56,27 @@ class NotificationEmailService
     end
 
     def deliver_daily_unlock(user:, cohort:, lessons:, raise_rejection: false, school_brand: nil)
-      return false unless configured?
+      attempted = false
+      raise ConfigurationError, "Daily unlock email is not configured" unless configured?
 
       school_brand ||= brand(user)
-      return false unless (sender = sender_for(school_brand))
+      sender = school_brand.email_sender.presence
+      raise ConfigurationError, "No safe sender for school_id=#{school_brand.school_id}" unless sender
 
       lessons = lessons.uniq(&:id)
       lesson_list = lessons.map { |lesson| daily_unlock_lesson_item(lesson, cohort) }.join
 
-      response = Resend::Emails.send(
-        {
-          from: sender,
-          tags: [ { name: "application", value: "csg_learn" } ],
-          to: user.email,
-          subject: daily_unlock_subject(school_brand),
-          html: school_brand.paint_email(daily_unlock_html(
-            user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size, school_brand: school_brand
-          ))
-        }
-      )
+      payload = {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: user.email,
+        subject: daily_unlock_subject(school_brand),
+        html: school_brand.paint_email(daily_unlock_html(
+          user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size, school_brand: school_brand
+        ))
+      }
+      attempted = true
+      response = Resend::Emails.send(payload)
 
       Rails.logger.info(
         "[DailyUnlock] delivered recipient_user_id=#{user.id} lesson_count=#{lessons.size} " \
@@ -74,6 +84,15 @@ class NotificationEmailService
       )
       true
     rescue StandardError => e
+      unless attempted
+        reason = " reason=#{e.message}" if e.is_a?(ConfigurationError)
+        Rails.logger.error(
+          "[DailyUnlock] preflight_failed recipient_user_id=#{user.id} school_id=#{school_brand&.school_id} error_class=#{e.class.name}#{reason}"
+        )
+        raise DailyUnlockNotAttempted, e.message if raise_rejection
+        return false
+      end
+
       # resend 1.1.0 stores HTTP status in @code (no public reader); even its
       # 422/429 classes inherit ServerError, so classify by the actual status.
       code = e.instance_variable_get(:@code) if e.is_a?(Resend::Error)
@@ -100,7 +119,7 @@ class NotificationEmailService
           from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: "#{title} - #{school_brand.name}",
+          subject: SchoolBranding.email_subject("#{title} - #{school_brand.name}"),
           html: school_brand.paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential, school_brand: school_brand))
         }
       )
@@ -125,7 +144,7 @@ class NotificationEmailService
           from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: "Redo requested: #{content_block.display_title} - #{school_brand.name}",
+          subject: SchoolBranding.email_subject("Redo requested: #{content_block.display_title} - #{school_brand.name}"),
           html: school_brand.paint_email(redo_html(
             user: user, lesson: lesson,
             exercise_title: content_block.display_title,
@@ -158,7 +177,7 @@ class NotificationEmailService
           from: sender,
           **message.provider_application_tags,
           to: user.email,
-          subject: "#{message.author.full_name} mentioned you - #{school_brand.name}",
+          subject: SchoolBranding.email_subject("#{message.author.full_name} mentioned you - #{school_brand.name}"),
           html: school_brand.paint_email(mention_html(user: user, message: message, school_brand: school_brand))
         },
         options: { idempotency_key: "message-mention/#{message.id}/#{user.id}" }
@@ -190,7 +209,7 @@ class NotificationEmailService
           from: sender,
           **notification.provider_application_tags,
           to: user.email,
-          subject: "#{notification.title} - #{school_brand.name}",
+          subject: SchoolBranding.email_subject("#{notification.title} - #{school_brand.name}"),
           html: school_brand.paint_email(message_notification_html(user: user, message: message, notification: notification, school_brand: school_brand))
         },
         options: { idempotency_key: "message-notification/#{notification.id}" }
