@@ -215,6 +215,11 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
     window.clearTimeout(pending.timer)
     pendingWrite.current = null
   }, [])
+  // An emptied batch review (no feedback, no cards picked by hand) has nothing restored to mention.
+  // Declared before the restore below, so a restore in the same commit isn't cleared by stale state.
+  useEffect(() => {
+    if (!feedback.trim() && touched.current.size === 0) setRestored(null)
+  }, [feedback, selected])
   useEffect(() => {
     if (!staffId || !draftScope) return
     const loadKey = `${staffId}:${draftScope}:${activeGeneration}:${visit.current}`
@@ -223,13 +228,16 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
     flushPendingWrite()
     restoredLoads.current.add(loadKey)
     restoredLoad.current = loadKey
+    const scopeOwner = `${staffId}:${draftScope}`
     const stored = readBatchGradingDraft(staffId, draftScope)
-    if (!stored) return
-    const choices = Object.entries(stored.choices)
+    const choices = Object.entries(stored?.choices ?? {})
       .map(([id, choice]) => ({ id: Number(id), ...choice }))
       .filter((choice) => submissions.some((submission) => submission.id === choice.id && submission.updated_at === choice.updatedAt))
-    if (!stored.feedback.trim() && !choices.length) return
-    const scopeOwner = `${staffId}:${draftScope}`
+    if (!stored || (!stored.feedback.trim() && !choices.length)) {
+      // Nothing to put back on this exercise: what is typed from here on is new, not restored.
+      noticed.current.add(scopeOwner)
+      return
+    }
     if (!noticed.current.has(scopeOwner) || stored.feedback !== feedbackRef.current) {
       noticed.current.add(scopeOwner)
       setRestored({ scope: draftScope, savedAt: stored.savedAt })

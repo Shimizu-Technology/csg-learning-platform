@@ -16,6 +16,12 @@ import type { GradeChoice } from './gradingScale'
  */
 
 const KEY_PREFIX = 'csg:grading-draft:v1:'
+/**
+ * The staff member every open tab of this browser may write drafts for. Shared through
+ * localStorage, so a tab still showing the previous account can't write its drafts back after
+ * another tab signed out or signed in as someone else.
+ */
+export const GRADING_DRAFT_VIEWER_KEY = `${KEY_PREFIX}viewer`
 /** Drafts older than this are dropped when read. */
 export const GRADING_DRAFT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
 /** A draft bigger than this (serialized) isn't stored; the review still works. */
@@ -145,10 +151,25 @@ export function otherAttemptDrafts(userId: number, attemptKey: string, submissio
     .filter((draft): draft is GradingDraft => validDraft(draft) && draft.attemptKey === attemptKey && draft.submissionId !== submissionId && !expired(draft.savedAt, now))
 }
 
+/** True while this browser's shared viewer is still this staff member. */
+function sharedViewerIs(target: Storage, userId: number) {
+  try {
+    return target.getItem(GRADING_DRAFT_VIEWER_KEY) === String(userId)
+  } catch {
+    return false
+  }
+}
+
 function write(key: string, value: object, userId: number, scheduledIn: number) {
   if (scheduledIn !== generation || (activeViewer !== undefined && activeViewer !== userId)) return false
   const target = storage()
   if (!target) return false
+  if (activeViewer !== undefined && !sharedViewerIs(target, userId)) {
+    // Another tab signed out or switched accounts: this tab writes nothing more until a session
+    // names its viewer again.
+    activeViewer = null
+    return false
+  }
   let serialized: string
   try {
     serialized = JSON.stringify(value)
@@ -240,7 +261,31 @@ export function clearViewerGradingDrafts(userId: number | null) {
  */
 export function forgetAllGradingDrafts() {
   activeViewer = null
+  // The shared viewer key shares the prefix, so this removes it too.
   clearViewerGradingDrafts(null)
+}
+
+/**
+ * Starts a sign-out: forgets every draft now, and returns an undo for when the sign-out fails.
+ * The undo lets this viewer write again only if nothing has happened since (no other sign-out,
+ * session or clear); writes scheduled before the attempt stay dropped either way.
+ */
+export function beginGradingDraftSignOut(): () => void {
+  const previous = activeViewer
+  forgetAllGradingDrafts()
+  const after = generation
+  return () => {
+    if (activeViewer !== null || generation !== after) return
+    activeViewer = previous
+    const target = storage()
+    if (typeof previous !== 'number' || !target) return
+    try {
+      // Only when no other tab has named a viewer since; otherwise writes here stay off.
+      if (target.getItem(GRADING_DRAFT_VIEWER_KEY) === null) target.setItem(GRADING_DRAFT_VIEWER_KEY, String(previous))
+    } catch {
+      // Without the shared key, writes stay off; the review still works.
+    }
+  }
 }
 
 /** A session loaded for this staff member: only their drafts stay in this browser. */
@@ -248,6 +293,11 @@ export function setGradingDraftViewer(userId: number) {
   activeViewer = userId
   const own = `${KEY_PREFIX}${userId}:`
   userKeys(null).filter((key) => !key.startsWith(own)).forEach(clearKey)
+  try {
+    storage()?.setItem(GRADING_DRAFT_VIEWER_KEY, String(userId))
+  } catch {
+    // Without the shared key this tab writes no drafts; the review still works.
+  }
 }
 
 /** Tests only: back to "no session reported yet". */

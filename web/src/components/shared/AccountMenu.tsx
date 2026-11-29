@@ -6,6 +6,7 @@ import { Avatar } from '../ui/Avatar'
 import { useTheme } from '../../lib/theme'
 import { THEME_OPTIONS } from './ThemeChoice'
 import { signOutViewer } from '../../lib/signOutViewer'
+import { useToast } from '../../contexts/ToastContext'
 
 interface AccountMenuProps {
   name: string
@@ -28,6 +29,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
   const { signOut, openUserProfile } = useClerk()
+  const toast = useToast()
   const { user: clerkUser } = useUser()
   const photo = avatarUrl || (clerkUser?.hasImage ? clerkUser.imageUrl : null)
   const { preference, setPreference } = useTheme()
@@ -128,7 +130,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             ))}
           </div>
           <div className="my-1 border-t border-line" role="separator" />
-          <button role="menuitem" type="button" onClick={() => { close(); void signOutViewer(signOut) }} className={itemClass}>
+          <button role="menuitem" type="button" onClick={() => { close(); signOutViewer(signOut).catch(() => toast.error('Could not sign out. Try again.')) }} className={itemClass}>
             <LogOut className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign out
           </button>

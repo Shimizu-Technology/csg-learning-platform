@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuthContext } from './AuthContext'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
-import { gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
+import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
 
 const authState = vi.hoisted(() => ({
   isLoaded: true,
@@ -408,7 +408,7 @@ describe('AuthProvider grading drafts', () => {
     submissionId, baseUpdatedAt: '2026-11-16T00:00:00.000000Z', attemptKey: 'e1:8', attemptNumber: 1,
     feedback: 'Private review', criteria: {}, selectedGrade: 'B' as const, gradeSource: 'manual' as const, overrideReason: '',
   })
-  const gradingKeys = () => Object.keys(window.localStorage).filter((key) => key.startsWith('csg:grading-draft:'))
+  const gradingKeys = () => Object.keys(window.localStorage).filter((key) => key.startsWith('csg:grading-draft:') && key !== GRADING_DRAFT_VIEWER_KEY)
   let signOutProbe: (() => Promise<void>) | undefined
   function SignOutProbe() {
     const { signOut } = useAuthContext()

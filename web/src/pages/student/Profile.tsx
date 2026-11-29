@@ -280,7 +280,7 @@ export function Profile() {
               <UserCog className="h-4 w-4" aria-hidden="true" />
               Manage account
             </Button>
-            <Button variant="quiet" onClick={() => void signOutViewer(signOut)}>
+            <Button variant="quiet" onClick={() => { signOutViewer(signOut).catch(() => toast.error('Could not sign out. Try again.')) }}>
               <LogOut className="h-4 w-4" aria-hidden="true" />
               Sign out
             </Button>

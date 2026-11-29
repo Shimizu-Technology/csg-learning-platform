@@ -69,7 +69,7 @@ export function GradingDraftNotice({
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <span className="font-semibold">Review from {savedAt} set aside.</span> {message}
-          {stored.superseded && ' Your new edits now replace it in this browser, so copy anything you still need before leaving.'}
+          {stored.superseded && ' It is no longer stored in this browser, so copy anything you still need before leaving.'}
         </p>
       </div>
       <details className="group">

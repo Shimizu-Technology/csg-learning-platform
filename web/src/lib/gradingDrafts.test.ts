@@ -4,6 +4,7 @@ import {
   GRADING_DRAFT_MAX_AGE_MS,
   GRADING_DRAFT_MAX_BYTES,
   GRADING_DRAFT_MAX_COUNT,
+  GRADING_DRAFT_VIEWER_KEY,
   clearViewerGradingDrafts,
   forgetAllGradingDrafts,
   gradingDraftGeneration,
@@ -154,5 +155,52 @@ describe('grading drafts in this browser', () => {
     await signOutViewer(clerkSignOut)
     expect(clerkSignOut).toHaveBeenCalledWith({ redirectUrl: '/sign-in' })
     await expect(clerkSignOut.mock.results[0].value).resolves.toEqual([])
+  })
+
+  it('lets the viewer keep drafts again after a sign-out fails, without the writes scheduled before it', async () => {
+    setGradingDraftViewer(7)
+    writeGradingDraft(7, draft())
+    const scheduledBefore = gradingDraftGeneration()
+    const failure = new Error('Network down')
+    await expect(signOutViewer(vi.fn(async () => { throw failure }))).rejects.toBe(failure)
+    // The sign-out removed what was stored; those stay removed.
+    expect(readGradingDraft(7, 42)).toBeNull()
+    expect(writeGradingDraft(7, draft(), scheduledBefore)).toBe(false)
+    expect(window.localStorage.getItem(GRADING_DRAFT_VIEWER_KEY)).toBe('7')
+    expect(writeGradingDraft(7, draft(43))).toBe(true)
+  })
+
+  it('stays signed out for drafts when something else happened while the sign-out was failing', async () => {
+    setGradingDraftViewer(7)
+    let fail!: (error: Error) => void
+    const attempt = signOutViewer(() => new Promise((_resolve, reject) => { fail = reject }))
+    forgetAllGradingDrafts()
+    fail(new Error('Network down'))
+    await expect(attempt).rejects.toThrow('Network down')
+    expect(writeGradingDraft(7, draft())).toBe(false)
+  })
+
+  it('stops writing when another tab signs out or switches accounts', () => {
+    setGradingDraftViewer(7)
+    expect(window.localStorage.getItem(GRADING_DRAFT_VIEWER_KEY)).toBe('7')
+    expect(writeGradingDraft(7, draft(42))).toBe(true)
+    // Another tab signed out.
+    window.localStorage.removeItem(GRADING_DRAFT_VIEWER_KEY)
+    expect(writeGradingDraft(7, draft(43))).toBe(false)
+    // Writing stays off here even once the key reads 7 again, until this tab's session names its viewer.
+    window.localStorage.setItem(GRADING_DRAFT_VIEWER_KEY, '7')
+    expect(writeGradingDraft(7, draft(44))).toBe(false)
+    setGradingDraftViewer(7)
+    expect(writeGradingDraft(7, draft(44))).toBe(true)
+    // Another tab signed in as someone else.
+    window.localStorage.setItem(GRADING_DRAFT_VIEWER_KEY, '8')
+    expect(writeGradingDraft(7, draft(45))).toBe(false)
+    expect(readGradingDraft(7, 45)).toBeNull()
+  })
+
+  it('removes the shared viewer key with every draft on sign-out', () => {
+    setGradingDraftViewer(7)
+    forgetAllGradingDrafts()
+    expect(window.localStorage.getItem(GRADING_DRAFT_VIEWER_KEY)).toBeNull()
   })
 })

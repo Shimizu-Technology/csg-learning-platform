@@ -295,7 +295,7 @@ describe('grading drafts across a reload (GRD-01)', () => {
     act(() => window.dispatchEvent(new Event('pagehide')))
     expect(readGradingDraft(7, 42)).toMatchObject({ feedback: 'New thought', baseUpdatedAt: first.updated_at })
     const notice = container.querySelector('[data-grading-draft="set-aside"]')!
-    expect(notice.textContent).toContain('Your new edits now replace it in this browser')
+    expect(notice.textContent).toContain('It is no longer stored in this browser')
     expect(notice.textContent).toContain('Older review')
     // Hiding the notice never deletes the new review.
     await click('Hide')
@@ -317,6 +317,9 @@ describe('grading drafts across a reload (GRD-01)', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(readGradingDraft(7, 42)).toBeNull()
     expect(container.querySelector('[data-grading-draft="set-aside"]')?.textContent).toContain('Older review')
+    // Copy only from here: it can't be put back as a review once superseded.
+    expect(buttons().some((item) => item.textContent?.trim() === 'Use my draft on this version')).toBe(false)
+    expect(buttons().some((item) => item.textContent?.trim() === 'Copy text')).toBe(true)
   })
 
   it('lets a rubric-picked grade follow the restored ratings', async () => {

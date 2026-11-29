@@ -338,8 +338,8 @@ export function useSubmissionReview(
    * "Reload saved version — keep draft" after a conflict, the instructor has seen the newer work.
    */
   function restoreSetAsideDraft() {
-    if (!submission || storedDraft?.kind !== 'set_aside' || storedDraft.reason !== 'changed' || dirty || saving.current ||
-      conflict || isPreviousAttempt(submission)) return
+    if (!submission || storedDraft?.kind !== 'set_aside' || storedDraft.reason !== 'changed' || storedDraft.superseded || dirty ||
+      saving.current || conflict || isPreviousAttempt(submission)) return
     applyReview(draftReview(storedDraft.draft, submission))
     setStoredDraft({ kind: 'restored', savedAt: storedDraft.draft.savedAt })
   }

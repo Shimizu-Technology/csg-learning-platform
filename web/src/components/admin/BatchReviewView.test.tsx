@@ -506,4 +506,25 @@ describe('BatchReviewView drafts across a reload (GRD-01)', () => {
     expect(container.querySelector('[data-grading-draft]')).toBeNull()
     expect(window.localStorage.getItem(batchGradingDraftKey(8, scope))).not.toBeNull()
   })
+
+  it('drops the restored notice once the batch review is emptied', async () => {
+    await renderView(review())
+    await typeFeedback('Restore me')
+    await reloadView(review())
+    expect(container.querySelector('[data-grading-draft="restored"]')).not.toBeNull()
+    await typeFeedback('')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+    await typeFeedback('Typed again')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+  })
+
+  it('does not call freshly typed feedback restored after Refresh', async () => {
+    await renderView(review())
+    await typeFeedback('Brand new')
+    await act(async () => button('Refresh')!.click())
+    await settle()
+    await settle()
+    expect(feedbackInput().value).toBe('Brand new')
+    expect(container.querySelector('[data-grading-draft]')).toBeNull()
+  })
 })

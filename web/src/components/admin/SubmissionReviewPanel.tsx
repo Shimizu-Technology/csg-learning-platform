@@ -573,7 +573,7 @@ export function SubmissionReviewPanel({
           stored={review.storedDraft}
           studentName={submission.user_name}
           criterionTitles={Object.fromEntries((submission.rubric?.criteria || []).map((criterion) => [criterion.id, criterion.title]))}
-          canRestore={!review.dirty && !locked}
+          canRestore={!review.dirty && !locked && !(review.storedDraft.kind === 'set_aside' && review.storedDraft.superseded)}
           onDiscardRestored={() => void review.discardRestoredDraft()}
           onHideRestored={review.dismissStoredDraftNotice}
           onRestoreSetAside={review.restoreSetAsideDraft}
