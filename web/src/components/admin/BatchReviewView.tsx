@@ -6,6 +6,7 @@ import {
   Clock,
   ExternalLink,
   GitCommitHorizontal,
+  History,
   ListChecks,
   Loader2,
   RefreshCw,
@@ -21,6 +22,9 @@ import { waitingLabel, waitingTooLong } from '../../lib/gradingQueue'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import { useToast } from '../../contexts/ToastContext'
+import { useAuthContext } from '../../contexts/AuthContext'
+import { formatShortDateTime } from '../../lib/format'
+import { clearBatchGradingDraft, gradingDraftGeneration, readBatchGradingDraft, writeBatchGradingDraft } from '../../lib/gradingDrafts'
 import type { BatchReview, BatchReviewSubmission, BatchGradeSkippedItem } from '../../types/api'
 import { detectLanguage } from '../shared/CodeEditor'
 import { CodeBlock } from '../shared/CodeBlock'
@@ -34,6 +38,9 @@ import { Button } from '../ui/Button'
 import { checksSuggestedGrade } from './RunnerChecksCard'
 
 type CheckState = { status: 'queued' | 'running' } | { status: 'done'; run: CodeChecksRun }
+
+/** How long typing settles before the batch draft is copied to this browser. */
+const DRAFT_WRITE_DELAY_MS = 300
 
 interface Props {
   cohortId: number | null
@@ -67,6 +74,7 @@ interface Loaded {
 export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, onChooseExercise, onOpenReview, onExit, onBatchGraded, refreshToken = 0 }: Props) {
   const confirm = useConfirm()
   const toast = useToast()
+  const staffId = useAuthContext().user?.id ?? null
   // What was loaded, and for which scope. Cards show only while it matches the scope on screen,
   // so a change of cohort, filter or exercise never leaves another scope's work selectable.
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -91,10 +99,12 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
   const activeScope = useRef(scopeKey)
   const loadedGeneration = useRef(activeGeneration)
   const dataRef = useRef(data)
+  const feedbackRef = useRef(feedback)
   useEffect(() => {
     activeScope.current = scopeKey
     loadedGeneration.current = activeGeneration
     dataRef.current = data
+    feedbackRef.current = feedback
   })
 
   const load = useCallback(async (params: { cohortId: number | null; moduleId: number | null; lessonId: number | null; contentBlockId: number | null }) => {
@@ -149,7 +159,10 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
   }, [contentBlockId, exercise, onChooseExercise])
   // Clear shared feedback whenever switching cohort/filters/exercise so a draft never spills onto another exercise.
   const exerciseScope = `${baseScope}:${exercise?.content_block_id ?? contentBlockId ?? ''}`
+  // Each arrival on an exercise is a new visit: its stored batch draft is put back once per visit.
+  const visit = useRef(0)
   useEffect(() => {
+    visit.current += 1
     setFeedback('')
   }, [exerciseScope])
 
@@ -175,6 +188,115 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
   useEffect(() => {
     setSelected(new Set(submissions.filter((submission) => autoSelected(submission, undefined)).map((submission) => submission.id)))
   }, [submissions, autoSelected])
+
+  // The shared feedback and the cards ticked or unticked by hand are kept in this browser until
+  // they're approved or discarded, so a reload doesn't lose them. A card restores its choice only
+  // while it is the version it was chosen on; the API re-checks every item on approval anyway.
+  const draftScope = exercise && !exercise.has_rubric ? `${baseScope}:${exercise.content_block_id}` : null
+  // Restored once per staff member, scope, loaded snapshot and visit: Refresh, a reload after an
+  // approval with skipped work, or switching exercises and back all put the stored draft back
+  // instead of letting an empty screen overwrite it.
+  const restoredLoads = useRef(new Set<string>())
+  const restoredLoad = useRef<string | null>(null)
+  const noticed = useRef(new Set<string>())
+  const [restored, setRestored] = useState<{ scope: string; savedAt: number } | null>(null)
+  const pendingWrite = useRef<{ timer: number; run: () => void; key: string } | null>(null)
+  /** Writes a draft still waiting for typing to settle, for the scope it was typed in. */
+  const flushPendingWrite = useCallback(() => {
+    const pending = pendingWrite.current
+    if (!pending) return
+    window.clearTimeout(pending.timer)
+    pending.run()
+  }, [])
+  /** Drops a waiting write (all of them, or only one scope's) without writing it. */
+  const cancelPendingWrite = useCallback((key?: string) => {
+    const pending = pendingWrite.current
+    if (!pending || (key && pending.key !== key)) return
+    window.clearTimeout(pending.timer)
+    pendingWrite.current = null
+  }, [])
+  // An emptied batch review (no feedback, no cards picked by hand) has nothing restored to mention.
+  // Declared before the restore below, so a restore in the same commit isn't cleared by stale state.
+  useEffect(() => {
+    if (!feedback.trim() && touched.current.size === 0) setRestored(null)
+  }, [feedback, selected])
+  useEffect(() => {
+    if (!staffId || !draftScope) return
+    const loadKey = `${staffId}:${draftScope}:${activeGeneration}:${visit.current}`
+    if (restoredLoads.current.has(loadKey)) return
+    // The latest typing lands before the stored draft is read back.
+    flushPendingWrite()
+    restoredLoads.current.add(loadKey)
+    restoredLoad.current = loadKey
+    const scopeOwner = `${staffId}:${draftScope}`
+    const stored = readBatchGradingDraft(staffId, draftScope)
+    const choices = Object.entries(stored?.choices ?? {})
+      .map(([id, choice]) => ({ id: Number(id), ...choice }))
+      .filter((choice) => submissions.some((submission) => submission.id === choice.id && submission.updated_at === choice.updatedAt))
+    if (!stored || (!stored.feedback.trim() && !choices.length)) {
+      // Nothing to put back on this exercise: what is typed from here on is new, not restored.
+      noticed.current.add(scopeOwner)
+      return
+    }
+    if (!noticed.current.has(scopeOwner) || stored.feedback !== feedbackRef.current) {
+      noticed.current.add(scopeOwner)
+      setRestored({ scope: draftScope, savedAt: stored.savedAt })
+    }
+    setFeedback(stored.feedback)
+    choices.forEach((choice) => touched.current.add(choice.id))
+    setSelected((current) => {
+      const next = new Set(current)
+      choices.forEach((choice) => (choice.selected ? next.add(choice.id) : next.delete(choice.id)))
+      return next
+    })
+  }, [staffId, draftScope, submissions, activeGeneration, exerciseScope, flushPendingWrite])
+  useEffect(() => {
+    if (!staffId || !draftScope || restoredLoad.current !== `${staffId}:${draftScope}:${activeGeneration}:${visit.current}`) return
+    const key = `${staffId}:${draftScope}`
+    // A write still waiting from another scope lands there first.
+    if (pendingWrite.current && pendingWrite.current.key !== key) flushPendingWrite()
+    const choices = Object.fromEntries(
+      submissions
+        .filter((submission) => touched.current.has(submission.id))
+        .map((submission) => [submission.id, { selected: selected.has(submission.id), updatedAt: submission.updated_at }]),
+    )
+    const keep = Boolean(feedback.trim()) || Object.keys(choices).length > 0
+    // A sign-out before the timer fires cancels this write (gradingDraftGeneration).
+    const scheduledIn = gradingDraftGeneration()
+    const run = () => {
+      if (pendingWrite.current?.run === run) pendingWrite.current = null
+      if (keep) writeBatchGradingDraft(staffId, draftScope, { feedback, choices }, scheduledIn)
+      else clearBatchGradingDraft(staffId, draftScope)
+    }
+    if (pendingWrite.current) window.clearTimeout(pendingWrite.current.timer)
+    // No cleanup: a write still waiting when the exercise changes lands for its own exercise.
+    pendingWrite.current = { timer: window.setTimeout(run, DRAFT_WRITE_DELAY_MS), run, key }
+  }, [staffId, draftScope, submissions, feedback, selected, activeGeneration, flushPendingWrite])
+  // Closing the tab or leaving batch review writes a draft still waiting for typing to settle.
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPendingWrite)
+    return () => {
+      window.removeEventListener('pagehide', flushPendingWrite)
+      flushPendingWrite()
+    }
+  }, [flushPendingWrite])
+  async function discardRestored() {
+    if (!staffId || !draftScope) return
+    const ok = await confirm({
+      title: 'Discard the restored batch draft?',
+      description: 'Your feedback for everyone and the cards you picked by hand go back to the automated selection.',
+      confirmLabel: 'Discard draft',
+      cancelLabel: 'Keep it',
+      tone: 'danger',
+    })
+    if (!ok) return
+    cancelPendingWrite(`${staffId}:${draftScope}`)
+    clearBatchGradingDraft(staffId, draftScope)
+    touched.current = new Set()
+    setFeedback('')
+    setSelected(new Set(submissions.filter((submission) => autoSelected(submission, checks[submission.id])).map((submission) => submission.id)))
+    setRestored(null)
+  }
 
   // Run every card's checks in this browser, one submission at a time. A change of scope
   // cancels the loop, and results that arrive afterwards are dropped.
@@ -236,6 +358,9 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
     const snapshot = activeGeneration
     const loadGen = loadGeneration.current
     const scope = scopeKey
+    // The draft these cards and feedback came from, whatever is on screen when the answer arrives.
+    const draftStaff = staffId
+    const approvedDraftScope = draftScope
     const items = chosen.map((submission) => ({
       submission_id: submission.id,
       base_submission_updated_at: submission.updated_at,
@@ -269,13 +394,22 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
       const count = result.data.graded.length
       toast.success(`Approved ${count} ${count === 1 ? 'submission' : 'submissions'} as ${gradeName}${skippedItems.length ? ` · ${skippedItems.length} skipped` : ''}`)
       if (count) onBatchGraded?.()
+      // Approved: that draft goes even if the instructor has moved to another exercise meanwhile.
+      if (draftStaff && approvedDraftScope) {
+        cancelPendingWrite(`${draftStaff}:${approvedDraftScope}`)
+        clearBatchGradingDraft(draftStaff, approvedDraftScope)
+      }
+      if (activeScope.current === scope) {
+        touched.current = new Set()
+        setFeedback('')
+        setRestored(null)
+      }
     } else {
       toast.error(result.error || 'Could not approve these submissions.')
     }
     // Refresh whenever the same snapshot is still on screen (including after returning from a cancelled switch).
     if (loadedGeneration.current !== snapshot || activeScope.current !== scope) return
     setSkipped({ scope, items: skippedItems })
-    if (result.data) setFeedback('')
     if (result.data || skippedItems.length) await reload()
   }
 
@@ -337,6 +471,18 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
         </div>
       )}
 
+      {restored && restored.scope === draftScope && (feedback.trim() || touched.current.size > 0) && (
+        <div role="status" data-grading-draft="restored" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-info-line bg-info-soft px-3 py-2 text-sm text-info-ink">
+          <History className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <p className="min-w-0 flex-1">
+            <span className="font-semibold">Restored your unsaved batch review</span> from {formatShortDateTime(new Date(restored.savedAt))}: your feedback for everyone and the cards you picked. Nothing is approved until you approve it.
+          </p>
+          <div className="-my-1 ml-auto flex w-full flex-wrap justify-end gap-1 sm:w-auto">
+            <Button variant="quiet" size="sm" onClick={() => void discardRestored()} disabled={approving}>Discard draft</Button>
+            <Button variant="quiet" size="sm" onClick={() => setRestored(null)}>Hide</Button>
+          </div>
+        </div>
+      )}
       {!exercise ? (
         <EmptyState icon={CheckCheck} title="Nothing waiting for review" description="New work appears here as students submit it." />
       ) : exercise.has_rubric ? (
