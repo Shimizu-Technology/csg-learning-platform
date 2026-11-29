@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { NoAccess } from '../shared/NoAccess'
 import { brand } from '../../lib/brand'
 import { Fragment, useState } from 'react'
@@ -77,7 +78,7 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
               </Button>
               <AnchorButton
                 variant="quiet"
-                href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} account connection help`)}`}
+                href={mailtoHref(brand.supportEmail, `${brand.productName} account connection help`)}
               >
                 <Mail className="h-4 w-4" aria-hidden="true" />
                 Contact support

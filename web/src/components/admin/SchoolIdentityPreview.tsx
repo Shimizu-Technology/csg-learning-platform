@@ -75,9 +75,11 @@ export function SchoolIdentityPreview() {
 
         {/* Visual brand header preview */}
         <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-surface-sunken p-4 sm:p-5">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-line bg-surface-raised p-2">
-            <SchoolMark size={48} />
-          </div>
+          {brand.source === 'school' ? <SchoolMark size={56} /> : (
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-line bg-surface-raised p-2">
+              <SchoolMark size={48} />
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-base font-bold text-ink [overflow-wrap:anywhere]">{brand.schoolName}</p>
@@ -269,7 +271,7 @@ function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSav
   return (
     <form onSubmit={(event) => void save(event)} className="space-y-4 rounded-2xl border border-line p-4" aria-labelledby={`${formId}-title`}>
       <div className="flex flex-wrap items-center gap-3">
-        <SchoolBrandSwatch accent={draft.accent_color} name={draft.short_name || draft.name} logo={logo || null} />
+        <SchoolBrandSwatch actionColor={action} name={draft.short_name || draft.name} logo={logo || null} />
         <div className="min-w-0 flex-1">
           <h3 id={`${formId}-title`} className="font-bold text-ink [overflow-wrap:anywhere]">{school.name}</h3>
           <p className="text-xs text-ink-muted">Sender: {school.sender_display_name} · {school.brand.time_zone_label}</p>
@@ -278,7 +280,7 @@ function SchoolBrandForm({ school, onSaved }: { school: SchoolBrandRecord; onSav
       <dl className="grid gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-xs sm:grid-cols-[7rem_minmax(0,1fr)]" aria-live="polite">
         <dt className="font-semibold text-ink-muted">Email from</dt>
         <dd className="font-mono text-ink [overflow-wrap:anywhere]" data-testid="sender-preview">"{senderName}" &lt;{school.sender_mailbox ?? 'not configured'}&gt;</dd>
-        <dt className="font-semibold text-ink-muted">Colours</dt>
+        <dt className="font-semibold text-ink-muted">Colors</dt>
         <dd className="flex flex-wrap items-center gap-3 text-ink">
           {accent && action ? (
             <>
@@ -324,8 +326,7 @@ function ColorChip({ color, label }: { color: string; label: string }) {
   )
 }
 
-function SchoolBrandSwatch({ accent, name, logo }: { accent: string; name: string; logo: string | null }) {
-  const color = /^#[0-9a-fA-F]{6}$/.test(accent.trim()) ? accent.trim() : undefined
+function SchoolBrandSwatch({ actionColor, name, logo }: { actionColor: string | null; name: string; logo: string | null }) {
   if (logo) {
     return (
       <span aria-hidden="true" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-logo-tile p-1 ring-1 ring-line">
@@ -334,7 +335,7 @@ function SchoolBrandSwatch({ accent, name, logo }: { accent: string; name: strin
     )
   }
   return (
-    <span aria-hidden="true" style={color ? { backgroundColor: color } : undefined} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-action-primary text-lg font-bold text-on-action">
+    <span aria-hidden="true" style={actionColor ? { backgroundColor: actionColor } : undefined} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-action-primary text-lg font-bold text-on-action">
       {name.trim().charAt(0).toUpperCase()}
     </span>
   )

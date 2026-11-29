@@ -2,8 +2,7 @@
  * A school's colour tokens from its brand accent (Hafa Class W3-A). Pure, so
  * tokens.test.ts can check every contrast rule for any accent.
  *
- * - The accent itself marks tiles and indicators (the API accepts it at 3:1
- *   on white).
+ * - Indicators use the accent where it reaches 3:1 on their surfaces.
  * - Light theme: the action fill and link ink darken the accent to 5.1:1 on
  *   white (the same steps as School.action_color in Rails, so mail and app
  *   agree), and further if any light surface they sit on would drop below
@@ -86,7 +85,7 @@ export function schoolPalette(accent: string): SchoolPalette {
     soft: lightSoft,
     softLine: mix(accent, '#ffffff', 0.7),
     softInk: firstShade((step) => darken(ink, step + 3), (shade) => contrast(shade, lightSoft) >= TEXT_CONTRAST, '#000000'),
-    indicator: contrast(accent, '#ffffff') >= UI_CONTRAST ? accent : ink,
+    indicator: firstShade((step) => darken(accent, step), (shade) => minContrast(shade, lightSurfaces) >= UI_CONTRAST, ink),
   }
 
   // Dark theme: white text keeps 4.5:1 and the fill keeps 3:1 on the dark surface.

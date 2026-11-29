@@ -11,10 +11,8 @@ import type { components } from '../types/api.generated'
  * sign-in and legal pages keep `publicBrand`. Colour tokens apply on the app
  * surface only (index.css `data-school-brand`).
  *
- * The last session's brand is remembered per identity: a reload on an app page
- * stays neutral (no school, no CSG) until the signed-in Clerk user is known,
- * then uses the hint only if it belongs to that user. Sign-out, an account
- * switch, a failed session and a sign-out in another tab all clear it.
+ * index.html may use a matching hint in the boot shell. Once React starts,
+ * only the current Rails session can apply a school brand.
  */
 export type SessionSchoolBrand = components['schemas']['SchoolBrand']
 
@@ -82,8 +80,8 @@ function writeHint(hint: Hint | null) {
 
 const currentDocument = () => (typeof document === 'undefined' ? undefined : document)
 
-function assign(school: BrandFields | null, doc = currentDocument()) {
-  pending = false
+function assign(school: BrandFields | null, doc = currentDocument(), awaitingSession = false) {
+  pending = awaitingSession
   if (school) {
     Object.assign(brand, {
       source: 'school', schoolName: school.name, productName: school.product_name, schoolShortName: school.short_name,
@@ -144,32 +142,37 @@ export function resetSchoolBrand(doc = currentDocument()) {
 export function beginSchoolBrandSignOut(doc = currentDocument()): () => void {
   const hint = readHint()
   const school = brand.source === 'school' ? currentFields() : null
+  const wasPending = pending
   resetSchoolBrand(doc)
+  const signOutVersion = version
   return () => {
-    if (school) assign(school, doc)
+    if (version !== signOutVersion) return
+    if (school || wasPending) assign(school, doc, wasPending)
     if (hint) writeHint(hint)
   }
 }
 
-/** Startup, before the first render: an app page with a remembered brand stays neutral until identity is known. */
-export function startSchoolBrand(pathname: string) {
-  if (surfaceForPath(pathname) !== 'app' || !readHint()) return
-  pending = true
-  notify()
-}
-
-/** Clerk knows the user: use the hint only if it is theirs; otherwise drop it. */
-export function resolveSchoolBrandIdentity(subject: string, doc = currentDocument()) {
-  const hint = readHint()
-  if (hint && hint.subject === identityTag(subject)) {
-    assign(hint.brand, doc)
-  } else {
-    if (hint) writeHint(null)
-    if (pending || brand.source === 'school') assign(null, doc)
+/** Clear the boot shell's presentation before React starts. */
+export function startSchoolBrand(pathname: string, doc = currentDocument()) {
+  if (surfaceForPath(pathname) !== 'app') return
+  if (doc) {
+    doc.documentElement.dataset.bootBrand = 'neutral'
+    doc.getElementById('boot-shell')?.removeAttribute('data-branded')
+    doc.title = 'Loading…'
   }
+  awaitSchoolBrandSession(doc)
 }
 
-/** True while a reload waits to learn whose brand the hint was. */
+export function awaitSchoolBrandSession(doc = currentDocument()) {
+  assign(null, doc, true)
+}
+
+/** Cached pages may have missed a sign-out or account switch in another tab. */
+export function schoolBrandNeedsRecheck(subject: string) {
+  return (pending || brand.source === 'school') && readHint()?.subject !== identityTag(subject)
+}
+
+/** True until the current Rails session resolves. */
 export function isSchoolBrandPending() {
   return pending
 }
@@ -190,21 +193,35 @@ function pickFields(school: SessionSchoolBrand): BrandFields {
 // A sign-out (or account switch) in another tab removes the hint: follow it here.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key === SCHOOL_BRAND_HINT_KEY && event.newValue === null && brand.source === 'school') assign(null)
-    if (event.key === null && brand.source === 'school') assign(null)
+    if (brand.source === 'school' && (event.key === null || (event.key === SCHOOL_BRAND_HINT_KEY && event.newValue === null))) {
+      awaitSchoolBrandSession()
+    }
   })
 }
 
 /** The school's tab icon on signed-in app pages; the build's icon everywhere else. */
-const originalIcons = new Map<HTMLLinkElement, string>()
+const ICON_ATTRIBUTES = ['href', 'type', 'sizes'] as const
+type IconAttributes = Record<(typeof ICON_ATTRIBUTES)[number], string | null>
+const originalIcons = new WeakMap<HTMLLinkElement, IconAttributes>()
+const neutralIcon = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E'
 export function applySchoolFavicon(pathname: string, doc: Document = document) {
-  const links = Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]'))
-  links.forEach((link) => { if (!originalIcons.has(link)) originalIcons.set(link, link.getAttribute('href') || '') })
-  const school = brand.source === 'school' && surfaceForPath(pathname) === 'app'
-  const href = school ? (brand.logoSrc || initialTile(brand.schoolShortName || brand.schoolName, brand.accentColor ? schoolPalette(brand.accentColor).light.action : '#334155')) : null
-  links.forEach((link) => {
-    const next = href ?? originalIcons.get(link) ?? ''
-    if (link.getAttribute('href') !== next) link.setAttribute('href', next)
+  const app = surfaceForPath(pathname) === 'app'
+  const href = app && pending ? neutralIcon : app && brand.source === 'school'
+    ? brand.logoSrc || initialTile(brand.schoolShortName || brand.schoolName, brand.accentColor ? schoolPalette(brand.accentColor).light.action : '#334155')
+    : null
+  doc.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]').forEach((link) => {
+    let original = originalIcons.get(link)
+    if (!original) {
+      original = { href: link.getAttribute('href'), type: link.getAttribute('type'), sizes: link.getAttribute('sizes') }
+      originalIcons.set(link, original)
+    }
+    const next = href ? { href, type: null, sizes: null } : original
+    for (const attribute of ICON_ATTRIBUTES) {
+      const value = next[attribute]
+      if (link.getAttribute(attribute) === value) continue
+      if (value === null) link.removeAttribute(attribute)
+      else link.setAttribute(attribute, value)
+    }
   })
 }
 

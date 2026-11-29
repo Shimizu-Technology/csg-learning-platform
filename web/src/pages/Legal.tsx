@@ -1,3 +1,4 @@
+import { mailtoHref } from '../lib/mailto'
 import { useAuthContext } from '../contexts/AuthContext'
 import { useStudentExperience } from '../lib/studentExperience'
 import { publicBrand as brand } from '../lib/brand'
@@ -52,7 +53,7 @@ export function PrivacyPolicyPage() {
   return (
     <LegalShell eyebrow="Privacy" title="Privacy policy" intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
       <h2>Who operates {brand.productName}</h2>
-      <p>{brand.operatorName} operates {brand.productName}, on the web and in the {brand.schoolName} mobile app, for {brand.schoolName}. Privacy questions may be sent to <a href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
+      <p>{brand.operatorName} operates {brand.productName}, on the web and in the {brand.schoolName} mobile app, for {brand.schoolName}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
 
       <h2>Information we handle</h2>
       <ul>
@@ -110,7 +111,7 @@ export function TermsPage() {
       <p>You may stop using the app or request account deletion. {brand.schoolName} may restrict or end access when enrollment ends, these terms are violated, or action is reasonably necessary to protect the community or service. Applicable learning, safety, and legal records may be retained as described in the Privacy Policy.</p>
 
       <h2>Contact</h2>
-      <p>Questions or appeals can be sent to <a href={`mailto:${privacyEmail}`}>{privacyEmail}</a>.</p>
+      <p>Questions or appeals can be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
     </LegalShell>
   )
 }
@@ -123,7 +124,7 @@ export function AccountDeletionPage() {
 
       <h2>Request by email</h2>
       <p>Email us from the address connected to your {brand.schoolAbbreviation} account. Include the full name and email address on the account. Do not send a password, sign-in code, government ID, or other unnecessary sensitive information.</p>
-      <p><AnchorButton variant="primary" size="lg" className="not-prose no-underline" href={`mailto:${privacyEmail}?subject=${encodeURIComponent(`${PRODUCT_NAME} account deletion request`)}`}><Mail className="h-4 w-4" aria-hidden="true" />Email a deletion request</AnchorButton></p>
+      <p><AnchorButton variant="primary" size="lg" className="not-prose no-underline" href={mailtoHref(privacyEmail, `${PRODUCT_NAME} account deletion request`)}><Mail className="h-4 w-4" aria-hidden="true" />Email a deletion request</AnchorButton></p>
 
       <h2>What happens next</h2>
       <p>We will verify account ownership, confirm the scope, and process the request. Personal data associated with the account will be deleted unless a limited record must be retained for academic records, security, fraud prevention, dispute resolution, safeguarding, or another legal obligation. If retention is required, we will explain the category and reason.</p>

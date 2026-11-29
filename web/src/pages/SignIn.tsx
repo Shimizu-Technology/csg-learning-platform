@@ -1,3 +1,4 @@
+import { mailtoHref } from '../lib/mailto'
 import { publicBrand as brand } from '../lib/brand'
 import { SignIn, SignUp, useClerk, useUser } from '@clerk/clerk-react'
 import { signUpModeFrom } from '../lib/clerkSignUpMode'
@@ -59,7 +60,7 @@ function AuthShell({
           {children}
           <p className="mt-5 text-center text-sm leading-6 text-ink-secondary">
             Trouble signing in? Email{' '}
-            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
+            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={mailtoHref(SUPPORT_EMAIL)}>{SUPPORT_EMAIL}</a>
           </p>
         </div>
       </main>
@@ -149,7 +150,7 @@ function AccessDeniedCard() {
           {signingOut ? 'Signing out…' : 'Use a different account'}
         </Button>
         <AnchorButton
-          href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`${PRODUCT_NAME} account access help`)}`}
+          href={mailtoHref(SUPPORT_EMAIL, `${PRODUCT_NAME} account access help`)}
           size="lg"
           shape="brand"
           variant="quiet"
@@ -164,7 +165,7 @@ function AccessDeniedCard() {
 }
 
 function CourseSignUpUnavailable({ signInUrl }: { signInUrl: string }) {
-  const subject = encodeURIComponent(`${PRODUCT_NAME} course enrollment help`)
+  const subject = `${PRODUCT_NAME} course enrollment help`
   return (
     <section aria-labelledby="course-signup-unavailable-title" className="rounded-md border border-brand-line bg-surface-raised p-6 sm:p-8">
       <h2 id="course-signup-unavailable-title" className="font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink">
@@ -177,7 +178,7 @@ function CourseSignUpUnavailable({ signInUrl }: { signInUrl: string }) {
         <LinkButton to={signInUrl} size="lg" shape="brand" fullWidth>
           Sign in to continue
         </LinkButton>
-        <AnchorButton href={`mailto:${SUPPORT_EMAIL}?subject=${subject}`} variant="secondary" size="lg" shape="brand" fullWidth>
+        <AnchorButton href={mailtoHref(SUPPORT_EMAIL, subject)} variant="secondary" size="lg" shape="brand" fullWidth>
           <Mail className="h-4 w-4" aria-hidden="true" />
           Contact support
         </AnchorButton>

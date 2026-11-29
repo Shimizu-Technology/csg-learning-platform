@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { SchoolMark } from '../../components/brand/SchoolMark'
+import { PlatformByline } from '../../components/brand/PlatformByline'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import type { CohortStudent, CohortStudentView as CohortStudentViewData, StudentProgressResponse } from '../../types/api'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
@@ -232,7 +233,11 @@ function PreviewShell({
           </div>
         </div>
         <div className="px-4 pb-3 text-center">
-          <span className="text-xs text-ink-muted">Built by <span className="font-medium">{brand.operatorName}</span></span>
+          {brand.source === 'school' && brand.platformByline ? (
+            <PlatformByline byline={brand.platformByline} url={brand.operatorUrl} />
+          ) : (
+            <span className="text-xs text-ink-muted">Built by <span className="font-medium">{brand.operatorName}</span></span>
+          )}
         </div>
       </aside>
 

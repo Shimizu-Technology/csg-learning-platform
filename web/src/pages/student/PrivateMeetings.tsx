@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarDays, ChevronDown, Clock3, ExternalLink, MessageCircle, RefreshCw, Video, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
-import { brand, SUPPORT_EMAIL } from '../../lib/brand'
+import { brand } from '../../lib/brand'
 import { cancelConsequence, currentBookingForWeek, formatLocalMeetingHint, formatMeetingTime, meetingDurationMinutes, isWeekBookingClosed, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useToast } from '../../contexts/ToastContext'
@@ -69,7 +69,7 @@ export function PrivateMeetings() {
     setOpeningMessages(false)
     const conversationId = response.data?.direct_conversation?.id
     if (!conversationId) {
-      toast.error(`We couldn't open your conversation with ${contactName}. Please try again or contact ${brand.schoolAbbreviation} at ${SUPPORT_EMAIL}.`)
+      toast.error(`We couldn't open your conversation with ${contactName}. Please try again or contact ${brand.schoolAbbreviation} at ${brand.supportEmail}.`)
       return
     }
     navigate(conversationPath({ type: 'dm', id: conversationId }))
@@ -238,7 +238,7 @@ export function PrivateMeetings() {
               const canceled = Boolean(booking && ['canceled', 'cancelled'].includes(booking.status))
               const meetingOver = booking ? canceled || Date.parse(booking.ends_at) <= Date.now() : false
               const cohortCanMessage = messageContactId(cohort) !== null
-              const helpFallback = `Contact ${brand.schoolAbbreviation} at ${SUPPORT_EMAIL}`
+              const helpFallback = `Contact ${brand.schoolAbbreviation} at ${brand.supportEmail}`
               return (
                 <article key={week} id={`meeting-${cohort.id}-${week}`} tabIndex={-1} data-booked={booking ? 'true' : undefined} className={`min-w-0 rounded-2xl border p-5 ${destination.cohortId === cohort.id && destination.week === week ? 'ring-2 ring-action-primary' : ''} ${booking ? 'border-line bg-surface-raised shadow-raised' : 'border-line bg-surface-raised'}`}>
                   {targetBooking && <p className="mb-3 text-sm font-semibold text-ink-secondary">Booking {targetBooking.id} · {targetBooking.status === 'canceled' ? 'Canceled' : 'From your update'} · {formatMeetingTime(targetBooking.starts_at, cohort.timezone)}</p>}
@@ -331,7 +331,7 @@ export function PrivateMeetings() {
       {hasMatchingCohorts && (
         hasMessageableContact
           ? <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? <TextButton onClick={() => void messageInstructor()} disabled={openingMessages}>Message your instructor</TextButton>.</p>
-          : <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? Contact {brand.schoolAbbreviation} at {SUPPORT_EMAIL} for scheduling help.</p>
+          : <p className="text-sm leading-relaxed text-ink-secondary">Need a different time? Contact {brand.schoolAbbreviation} at {brand.supportEmail} for scheduling help.</p>
       )}
     </div>
   )

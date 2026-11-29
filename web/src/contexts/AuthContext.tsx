@@ -1,7 +1,7 @@
 import { brand } from '../lib/brand'
 import { configureSchoolTime } from '../lib/schoolTime'
-import { applySchoolBrand, resetSchoolBrand, resolveSchoolBrandIdentity } from '../lib/schoolBrand'
-import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react'
+import { applySchoolBrand, awaitSchoolBrandSession, isSchoolBrandPending, resetSchoolBrand, schoolBrandNeedsRecheck, SCHOOL_BRAND_HINT_KEY, useSchoolBrand } from '../lib/schoolBrand'
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useAuth, useUser } from '@clerk/clerk-react'
 import { api, clearApiCache, setApiCacheScope, setAuthTokenGetter } from '../lib/api'
@@ -60,8 +60,9 @@ export function useAuthContext() {
 }
 
 function ClerkAuthProvider({ children }: { children: ReactNode }) {
-  const { getToken, isLoaded, isSignedIn, signOut: clerkSignOut } = useAuth()
+  const { getToken, isLoaded, isSignedIn, userId, sessionId, signOut: clerkSignOut } = useAuth()
   const { user: clerkUser } = useUser()
+  useSchoolBrand()
   const [user, setUser] = useState<UserData | null>(null)
   const [schoolFeatures, setSchoolFeatures] = useState<Record<string, boolean>>({})
   const [enrollments, setEnrollments] = useState<SessionEnrollment[]>([])
@@ -69,9 +70,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [sessionErrorCode, setSessionErrorCode] = useState<string | null>(null)
   const [accessDenied, setAccessDenied] = useState(false)
-  const clerkUserId = clerkUser?.id
+  const clerkUserId = isSignedIn ? userId ?? clerkUser?.id : null
   const cacheScopeRef = useRef<string | null>(null)
-  const clerkUserIdRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
   const sessionRequestGenerationRef = useRef(0)
 
@@ -85,27 +85,27 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     })
   }, [getToken])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
     if (!scope && cacheScopeRef.current) {
       clearApiCache(cacheScopeRef.current)
     }
     if (scope !== cacheScopeRef.current) forgetViewerSummaries()
-    // Another account (or none) in this browser: the last one's school brand goes first.
-    if (cacheScopeRef.current && scope !== cacheScopeRef.current) resetSchoolBrand()
     cacheScopeRef.current = scope
-    clerkUserIdRef.current = clerkUserId ?? null
     setApiCacheScope(scope)
-    // Identity known: a remembered brand applies only if it is this user's.
-    if (clerkUserId) resolveSchoolBrandIdentity(clerkUserId)
-  }, [clerkUserId])
+    if (isSignedIn) {
+      awaitSchoolBrandSession()
+      setIsLoading(true)
+    }
+    return () => { sessionRequestGenerationRef.current += 1 }
+  }, [clerkUserId, isSignedIn, sessionId])
 
-  const syncSession = useCallback(async () => {
-    if (!isSignedIn) return false
+  const syncSession = useCallback(async (forceTokenRefresh = false) => {
+    if (!isSignedIn || !clerkUserId) return false
     const requestGeneration = ++sessionRequestGenerationRef.current
 
     try {
-      const res = await api.createSession()
+      const res = await api.createSession({ forceTokenRefresh })
       if (requestGeneration !== sessionRequestGenerationRef.current) return false
       if (res.data?.user) {
         if (applicationUserIdRef.current !== res.data.user.id) {
@@ -119,7 +119,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         applicationUserIdRef.current = res.data.user.id
         configureSchoolTime(res.data.school)
         // Before the shell renders: this person's school name, logo and accent (or the build brand).
-        applySchoolBrand(res.data.school?.brand, clerkUserIdRef.current)
+        applySchoolBrand(res.data.school?.brand, clerkUserId)
         setSchoolFeatures(res.data.school?.features || {})
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)
@@ -161,8 +161,10 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       // error during "Check again" does not bounce the user off AccessDeniedCard.
       setSessionError(err instanceof Error ? err.message : `Could not connect to your ${brand.schoolAbbreviation} account.`)
       return false
+    } finally {
+      if (requestGeneration === sessionRequestGenerationRef.current) setIsLoading(false)
     }
-  }, [isSignedIn])
+  }, [clerkUserId, isSignedIn])
 
   useEffect(() => {
     if (!isLoaded) return
@@ -188,8 +190,31 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    syncSession().finally(() => setIsLoading(false))
-  }, [isLoaded, isSignedIn, clerkUserId, syncSession])
+    void syncSession()
+  }, [isLoaded, isSignedIn, sessionId, syncSession])
+
+  useEffect(() => {
+    if (!isLoaded || !clerkUserId) return
+    const recheck = () => {
+      awaitSchoolBrandSession()
+      setIsLoading(true)
+      void syncSession(true)
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && (isSchoolBrandPending() || schoolBrandNeedsRecheck(clerkUserId))) recheck()
+    }
+    const onStorage = (event: StorageEvent) => {
+      // A failed sign-out in another tab can put the hint back. Recheck Rails
+      // to recover the neutral shell, without applying the hint in React.
+      if (event.key === SCHOOL_BRAND_HINT_KEY && event.newValue && isSchoolBrandPending() && !schoolBrandNeedsRecheck(clerkUserId)) recheck()
+    }
+    window.addEventListener('pageshow', onPageShow)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [clerkUserId, isLoaded, syncSession])
 
   const signOut = useCallback(async () => {
     if (clerkSignOut) await signOutViewer(clerkSignOut)
@@ -199,7 +224,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         isSignedIn: isSignedIn ?? false,
-        isLoading: !isLoaded || isLoading,
+        isLoading: !isLoaded || isLoading || isSchoolBrandPending(),
         user,
         enrollments,
         schoolFeatures,

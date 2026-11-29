@@ -9,6 +9,7 @@ import { X, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Bell } from 'lucide
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { SchoolMark } from '../brand/SchoolMark'
+import { PlatformByline } from '../brand/PlatformByline'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
 import { lockBodyScroll } from '../../lib/bodyScrollLock'
@@ -680,16 +681,5 @@ export function Layout({ children }: LayoutProps) {
       )}
       <CommandPalette key={user?.id} open={commandPaletteOpen} isStaff={Boolean(isStaff)} onClose={closeCommandPalette} />
     </div>
-  )
-}
-
-/** "Hafa Class by Shimizu Technology": the platform credit other schools see; links to the operator when configured. */
-function PlatformByline({ byline, url, touch = false }: { byline: string; url: string; touch?: boolean }) {
-  // In the phone drawer the link gets a full 44 px tap target.
-  const size = touch ? 'inline-flex min-h-11 items-center px-2' : 'inline-block py-2'
-  return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={`${size} text-xs text-ink-muted transition-colors hover:text-ink`}>{byline}</a>
-  ) : (
-    <span className={`${size} text-xs text-ink-muted`}>{byline}</span>
   )
 }

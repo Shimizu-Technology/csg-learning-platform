@@ -45,7 +45,7 @@ function Root() {
 
 // index.html already set data-theme; this keeps it in step with the OS and other tabs.
 initTheme()
-// A reload on an app page with a remembered school brand stays neutral until we know whose it is.
+// The boot hint ends here. The mounted app waits for its Rails session.
 startSchoolBrand(window.location.pathname)
 
 createRoot(document.getElementById('root')!).render(

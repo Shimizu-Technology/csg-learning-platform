@@ -73,21 +73,22 @@
         if (scheme) scheme.setAttribute('content', theme);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', isPublic ? (dark ? '#11100d' : '#faf7f0') : (dark ? '#151a22' : '#ffffff'));
-        // Keep in sync with src/lib/schoolBrand.ts (hint key, identityTag). On app pages a remembered
-        // school brand is used only when it belongs to the signed-in Clerk user (the __session token's
-        // subject); otherwise the boot shell stays neutral and names no school.
+        // Keep in sync with src/lib/schoolBrand.ts (hint key, identityTag). The hint can style
+        // this boot shell only, using the Clerk session cookie to match the viewer.
         if (!isPublic) {
           try {
             var hint = JSON.parse(window.localStorage.getItem('csg-learn:school-brand') || 'null');
             if (hint && hint.brand && typeof hint.brand.name === 'string') {
-              var subject = null;
+              var subjects = new Set();
               document.cookie.split('; ').forEach(function (cookie) {
-                if (subject || !/^__session(_[^=]+)?=/.test(cookie)) return;
+                if (!/^__session(_[^=]+)?=/.test(cookie)) return;
                 try {
                   var part = cookie.slice(cookie.indexOf('=') + 1).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-                  subject = JSON.parse(atob(part)).sub || null;
+                  var claims = JSON.parse(atob(part));
+                  if (typeof claims.sub === 'string' && (typeof claims.exp !== 'number' || claims.exp * 1000 > Date.now())) subjects.add(claims.sub);
                 } catch (e) {}
               });
+              var subject = subjects.size === 1 ? subjects.values().next().value : null;
               var tag = null;
               if (subject) {
                 var hash = 0x811c9dc5;

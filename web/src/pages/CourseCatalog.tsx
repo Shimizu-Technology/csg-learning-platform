@@ -1,3 +1,4 @@
+import { mailtoHref } from '../lib/mailto'
 import { reviewTiming } from '../lib/reviewCopy'
 import { usePublicCatalogAvailability } from '../lib/usePublicCatalogAvailability'
 import { pageTitle } from '../lib/glossary'
@@ -190,7 +191,7 @@ export function CourseCatalog() {
         {!returning && selectedId && !loading && !offerings.some((offering) => offering.id === selectedId) && (
           <p role="status" className="mt-8 rounded-2xl border border-line bg-surface-raised p-4 text-sm text-ink-secondary">
             This course is not currently listed.{' '}
-            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent('Course enrollment help')}`}>
+            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={mailtoHref(brand.supportEmail, 'Course enrollment help')}>
               Contact {brand.schoolAbbreviation}
             </a>{' '}
             if you need help enrolling.
@@ -287,7 +288,7 @@ export function CourseCatalog() {
                         {purchaseError ? (
                           <>
                             We couldn’t check your purchases. Try again or{' '}
-                            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent('Checkout status help')}`}>
+                            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={mailtoHref(brand.supportEmail, 'Checkout status help')}>
                               contact {brand.schoolAbbreviation}
                             </a>{' '}
                             before trying checkout.
@@ -303,7 +304,7 @@ export function CourseCatalog() {
                       <Button size="lg" shape="brand" disabled>Class full</Button>
                       <p className="mt-3 text-sm leading-6 text-ink-secondary">
                         This class is full. Email{' '}
-                        <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={`mailto:${brand.supportEmail}`}>
+                        <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={mailtoHref(brand.supportEmail)}>
                           {brand.supportEmail}
                         </a>{' '}
                         to join the waitlist or ask about the next session.

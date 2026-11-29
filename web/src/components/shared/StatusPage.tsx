@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { FileQuestion, Mail, ShieldAlert } from 'lucide-react'
 import { useId } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -24,7 +25,7 @@ export function StatusPage({ variant }: { variant: 'not-found' | 'no-access' }) 
         {canGoBack && <Button variant="secondary" className="min-h-11" onClick={() => navigate(-1)}>Back</Button>}
         {missing && !signedInWithAccess && (
           <AnchorButton
-            href={`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} help`)}`}
+            href={mailtoHref(brand.supportEmail, `${brand.productName} help`)}
             variant="quiet"
             className="min-h-11"
           >

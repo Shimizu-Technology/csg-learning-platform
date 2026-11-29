@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Check, Loader2, LogOut, ShieldCheck } from 'lucide-react'
@@ -104,7 +105,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
           </section>
           <p className="mt-5 text-center text-sm leading-6 text-ink-secondary">
             Need help? Email{' '}
-            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={`mailto:${brand.supportEmail}`}>{brand.supportEmail}</a>
+            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={mailtoHref(brand.supportEmail)}>{brand.supportEmail}</a>
           </p>
         </div>
       </main>

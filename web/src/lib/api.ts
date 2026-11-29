@@ -191,14 +191,15 @@ async function fetchApi<T>(
   endpoint: string,
   options: RequestInit = {},
   requireAuth: boolean = true,
-  timeoutMs: number = REQUEST_TIMEOUT_MS
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+  forceTokenRefresh = false
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
   const canRetry = method === 'GET' || method === 'HEAD';
   const cacheScope = apiCacheScope;
   const canUseCache = requireAuth && method === 'GET' && options.cache !== 'no-store' && Boolean(cacheScope);
   const maxAttempts = canRetry ? 3 : 2;
-  let shouldForceTokenRefresh = false;
+  let shouldForceTokenRefresh = forceTokenRefresh;
   let didRetryUnauthorized = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -589,8 +590,8 @@ export const api = {
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number) =>
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
-  createSession: () =>
-    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }),
+  createSession: ({ forceTokenRefresh = false } = {}) =>
+    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh),
   updatePresence: () =>
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),
 

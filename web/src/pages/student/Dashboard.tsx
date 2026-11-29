@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { reviewTiming } from '../../lib/reviewCopy'
@@ -201,7 +202,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         icon={BookOpen}
         title="No course yet"
         description={`Choose a course or contact ${brand.schoolName} for help getting started.`}
-        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<a className="app-link inline-flex min-h-11 items-center" href={`mailto:${brand.supportEmail}`}>Contact {brand.schoolAbbreviation}</a></>}
+        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<a className="app-link inline-flex min-h-11 items-center" href={mailtoHref(brand.supportEmail)}>Contact {brand.schoolAbbreviation}</a></>}
       />
     )
   }
@@ -271,8 +272,8 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               action={<>{data.support_instructor_id ? <Button onClick={async () => {
                 const result = await api.createDirectConversation({ cohort_id: data.cohort!.id, user_ids: [data.support_instructor_id!] })
                 if (result.data) navigate(conversationPath({ type: 'dm', id: result.data.direct_conversation.id }))
-                else window.location.href = `mailto:${brand.supportEmail}`
-              }}>Message staff</Button> : <AnchorButton href={`mailto:${brand.supportEmail}`}>Message staff</AnchorButton>}
+                else window.location.href = mailtoHref(brand.supportEmail)
+              }}>Message staff</Button> : <AnchorButton href={mailtoHref(brand.supportEmail)}>Message staff</AnchorButton>}
               {pausedNext && <LinkButton variant="secondary" to={previewLessonPath ? previewLessonPath(pausedNext.id) : paths.lesson(pausedNext.id)}>Read lesson<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}</>}
             />
           ) : library ? (

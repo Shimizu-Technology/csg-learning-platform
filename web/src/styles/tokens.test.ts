@@ -243,6 +243,7 @@ describe('school palette contrast', () => {
     expect(paletteContrast(light.softInk, light.soft)).toBeGreaterThanOrEqual(4.5)
     expect(paletteLuminance(light.hover)).toBeLessThanOrEqual(paletteLuminance(light.action))
     expect(paletteContrast(light.indicator, '#ffffff')).toBeGreaterThanOrEqual(3)
+    expect(paletteContrast(light.indicator, light.soft)).toBeGreaterThanOrEqual(3)
   })
 
   it.each(ACCENTS)('%s: dark fills keep white text at 4.5:1 and stand out 3:1 from the dark surface; hover lightens', (accent) => {

@@ -8,7 +8,7 @@ import { pageTitle, TERMS } from './glossary'
 import { documentTitleForPath } from './pageTitles'
 import {
   applySchoolBrand, applySchoolFavicon, beginSchoolBrandSignOut, identityTag, isSchoolBrandPending, resetSchoolBrand,
-  resolveSchoolBrandIdentity, safeLogoUrl, SCHOOL_BRAND_HINT_KEY, startSchoolBrand, type SessionSchoolBrand,
+  awaitSchoolBrandSession, safeLogoUrl, SCHOOL_BRAND_HINT_KEY, startSchoolBrand, type SessionSchoolBrand,
 } from './schoolBrand'
 import { signOutViewer } from './signOutViewer'
 
@@ -61,24 +61,23 @@ describe('school brand', () => {
     }
   })
 
-  it('a reload stays neutral until identity is known, then uses only that user\'s hint', () => {
+  it('drops the boot styling and waits for Rails even when the hint matches the viewer', () => {
     applySchoolBrand(demo, 'user_wren')
-    Object.assign(brand, publicBrand, { source: 'deployment', accentColor: null, actionColor: null })
+    document.documentElement.dataset.bootBrand = 'school'
+    document.title = 'Actualize'
     startSchoolBrand('/privacy')
     expect(isSchoolBrandPending()).toBe(false)
     startSchoolBrand('/dashboard')
     expect(isSchoolBrandPending()).toBe(true)
+    expect(document.title).toBe('Loading…')
+    expect(document.documentElement.style.getPropertyValue('--school-accent')).toBe('')
+    expect(brand.source).toBe('deployment')
+    expect(hint()?.brand.name).toBe('Actualize')
 
-    resolveSchoolBrandIdentity('user_someone_else')
+    applySchoolBrand({ ...demo, name: 'School B', product_name: 'School B' }, 'user_wren')
     expect(isSchoolBrandPending()).toBe(false)
-    expect(brand.schoolName).toBe('Code School of Guam')
-    expect(hint()).toBeNull()
-
-    applySchoolBrand(demo, 'user_wren')
-    Object.assign(brand, publicBrand, { source: 'deployment', accentColor: null, actionColor: null })
-    startSchoolBrand('/dashboard')
-    resolveSchoolBrandIdentity('user_wren')
-    expect(brand.schoolName).toBe('Actualize')
+    expect(brand.schoolName).toBe('School B')
+    expect(hint()?.brand.name).toBe('School B')
   })
 
   it('signOutViewer clears the brand before Clerk runs, and restores it if sign-out fails', async () => {
@@ -102,36 +101,56 @@ describe('school brand', () => {
     applySchoolBrand(demo, 'user_wren')
     window.dispatchEvent(new StorageEvent('storage', { key: SCHOOL_BRAND_HINT_KEY, oldValue: '{}', newValue: null }))
     expect(brand.source).toBe('deployment')
+    expect(isSchoolBrandPending()).toBe(true)
   })
 
-  it('ignores a corrupt or old-format hint', () => {
+  it('ignores a failed sign-out rollback after a newer session or viewer starts', () => {
+    applySchoolBrand(demo, 'user_wren')
+    const undoAfterSession = beginSchoolBrandSignOut()
+    applySchoolBrand({ ...demo, name: 'School B' }, 'user_wren')
+    undoAfterSession()
+    expect(brand.schoolName).toBe('School B')
+    expect(hint()?.brand.name).toBe('School B')
+
+    const undoAfterViewer = beginSchoolBrandSignOut()
+    awaitSchoolBrandSession()
+    undoAfterViewer()
+    expect(isSchoolBrandPending()).toBe(true)
+    expect(hint()).toBeNull()
+  })
+
+  it('uses the same neutral loading state with absent, corrupt and old-format hints', () => {
+    startSchoolBrand('/dashboard')
+    expect(isSchoolBrandPending()).toBe(true)
     localStorage.setItem(SCHOOL_BRAND_HINT_KEY, '{not json')
     startSchoolBrand('/dashboard')
-    expect(isSchoolBrandPending()).toBe(false)
+    expect(isSchoolBrandPending()).toBe(true)
     localStorage.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify({ name: 'Actualize', support_email: 'x@example.com' }))
     startSchoolBrand('/dashboard')
-    expect(isSchoolBrandPending()).toBe(false)
+    expect(isSchoolBrandPending()).toBe(true)
   })
 
   it('shows the school tab icon on signed-in pages and restores the build icon elsewhere', () => {
-    document.head.innerHTML = '<link rel="icon" href="/favicon.ico"><link rel="icon" type="image/png" href="/favicon-32x32.png">'
-    const icons = () => Array.from(document.querySelectorAll('link[rel~="icon"]')).map((link) => link.getAttribute('href'))
+    document.head.innerHTML = '<link rel="icon" sizes="any" href="/favicon.ico"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">'
+    const icons = () => Array.from(document.querySelectorAll('link[rel~="icon"]'))
+    const attributes = () => icons().map((link) => ['href', 'type', 'sizes'].map((attribute) => link.getAttribute(attribute)))
+    const originals = [['/favicon.ico', null, 'any'], ['/favicon-32x32.png', 'image/png', '32x32']]
     applySchoolFavicon('/dashboard')
-    expect(icons()).toEqual(['/favicon.ico', '/favicon-32x32.png'])
+    expect(attributes()).toEqual(originals)
 
     applySchoolBrand(demo, 'user_wren')
     applySchoolFavicon('/dashboard')
-    expect(icons().every((href) => href?.startsWith('data:image/svg+xml,'))).toBe(true)
-    expect(decodeURIComponent(icons()[0] || '')).toContain('>A</text>')
+    expect(attributes().every(([href, type, sizes]) => href?.startsWith('data:image/svg+xml,') && type === null && sizes === null)).toBe(true)
+    expect(decodeURIComponent(attributes()[0][0] || '')).toContain('>A</text>')
     applySchoolFavicon('/privacy')
-    expect(icons()).toEqual(['/favicon.ico', '/favicon-32x32.png'])
+    expect(attributes()).toEqual(originals)
 
-    applySchoolBrand({ ...demo, logo_url: '/qa-demo-brand/actualize-logo.png' }, 'user_wren')
+    applySchoolBrand({ ...demo, logo_url: 'https://example.com/logo.svg' }, 'user_wren')
     applySchoolFavicon('/dashboard')
-    expect(icons()).toEqual(['/qa-demo-brand/actualize-logo.png', '/qa-demo-brand/actualize-logo.png'])
+    expect(attributes()).toEqual([['https://example.com/logo.svg', null, null], ['https://example.com/logo.svg', null, null]])
     resetSchoolBrand()
     applySchoolFavicon('/dashboard')
-    expect(icons()).toEqual(['/favicon.ico', '/favicon-32x32.png'])
+    expect(attributes()).toEqual(originals)
   })
 
   it('index.html reads the same hint key and identity hash before the bundle loads', () => {
