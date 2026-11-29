@@ -304,7 +304,7 @@ failed lookups, not new notifications. Dry/skip/overlap actual counts are zero.
 school date, last attempted time and saved `last_result` with those counts,
 including failed attempts. Dry runs and skips do not overwrite stored results.
 Render history supplies whole-tick attempts. Keep `/health` database-free and
-Render's health path unchanged; no API response shape or client types change.
+use `/api/v1/ready` for the aggregate scheduler freshness signal described below.
 
 #### Activation pre-check and optional approved follow-up baseline
 
@@ -550,23 +550,104 @@ when Solid Queue is enabled, requires a current worker heartbeat and a ready
 queue no older than `QUEUE_READINESS_MAX_READY_AGE_SECONDS` (default: 300).
 
 Render must use `/health`, never `/api/v1/ready`, for its automatic health
-check. Use `/api/v1/ready` only during deployment verification and incident
-diagnosis.
+check. Use `/api/v1/ready` for the GitHub backstop, deployment verification and
+incident diagnosis.
 
-The `Production Health` GitHub Actions workflow also checks both endpoints every
-hour. It requires `status: ok`, `database: ok`, and `queue: not_required`.
-That exact queue assertion detects an accidental return to Solid Queue before a
-worker has been intentionally activated. The workflow can also be run manually:
+### Production monitoring
 
-```bash
-gh workflow run production-health.yml
-```
+The `Production Health` GitHub Actions workflow is configured for minute 17 of
+each UTC hour. Since Nov 19, 2026, observed scheduled runs have been roughly 6–12
+hours apart. On Nov 29, for example, runs started at 00:36 and 08:44 UTC.
+GitHub can delay or drop scheduled runs and automatically disables schedules in
+public repositories after 60 days without repository activity. Treat this
+workflow as a backstop. Use a separate monitor for timely paging.
+[00:36 run](https://github.com/Shimizu-Technology/csg-learning-platform/actions/runs/46207225152) · [08:44 run](https://github.com/Shimizu-Technology/csg-learning-platform/actions/runs/46244048408) · [GitHub schedule behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
-Run the same monitor locally with:
+The job summary records the school name, probed URL, duration and result on
+every row. Add a school by adding an entry to the workflow's
+`HEALTH_CHECK_TARGETS` JSON array with `name`, `webUrl`, `healthUrl` and
+`readinessUrl`. CSG Learn probes the web origin and the Cloudflare-fronted API
+origin from Netlify's `VITE_API_URL`.
+
+| Signal | What must pass |
+| --- | --- |
+| Web app | `https://learn.codeschoolofguam.com/` returns HTTP 200 with the app root and a hashed JavaScript entry. The entry must also return HTTP 200 with nonempty JavaScript. This catches Netlify outage pages served with HTTP 200 and missing bundles that fall back to HTML. |
+| API liveness | `https://learn-api.codeschoolofguam.com/health` returns `status: ok`. |
+| API readiness | `https://learn-api.codeschoolofguam.com/api/v1/ready` returns `status: ok`, `database: ok`, and `queue: not_required` for current inline production. |
+| Scheduler freshness | The same readiness response reports `scheduler.status: ok`. The signal uses the older of the last successful hourly `scheduled_updates` and `expo_push_receipts` checkpoints. An age of 135 minutes or more, a missing success, or an unreadable checkpoint fails the signal. |
+
+HTTP probes allow up to three attempts with a 15-second timeout per attempt
+and waits of 5 seconds before the second try and 15 seconds before the third.
+The web timeout covers fetching both the HTML and the bundle. The web duration
+includes retries. Scheduler freshness measures completion of the two checkpoint
+tasks. A stale scheduler leaves the readiness HTTP status and dependency checks
+intact. If the readiness request fails, the scheduler row reports that it could
+not read a checkpoint.
+
+A red run identifies the failed signals in its job summary. GitHub delivers
+scheduled failure email to one user if that user's settings allow it. That is
+normally the last editor of the cron expression, or the creator if the schedule
+has never changed. Re-enabling the workflow can transfer ownership. A manual
+dispatch notifies its initiator. GitHub's scheduled notification has no second
+recipient for backup coverage.
+[GitHub workflow notifications](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs)
+
+#### 3 a.m. first response
+
+| Signal | Student impact | Open first | First three checks | Guardrails |
+| --- | --- | --- | --- | --- |
+| Web app | Students may see a hosting error or a blank page before sign-in. | [Netlify project `csg-learn` deploys](https://app.netlify.com/projects/csg-learn/deploys) | 1. Check the failing root or asset path in the job summary. <br>2. Check the active production deploy and whether it contains that asset. <br>3. Check the team credit balance and suspension notices under **Usage & billing**. | Avoid repeated deploys during a usage suspension. Confirm a bad release before rolling it back. |
+| API liveness | The web shell may load while sign-in and API-dependent pages fail. | [Render web service `csg-learn-api`](https://dashboard.render.com/web/srv-d6gp7nnkijhs73f2c0qg) | 1. Review service health and recent deploy events. <br>2. Check application logs for boot failures or restarts. <br>3. Compare the public `/health` with `https://csg-learn-api.onrender.com/health`. If only the public path fails, check Cloudflare DNS, TLS and edge events. | Keep Render's health check on `/health`. Preserve Cloudflare protections while diagnosing the edge path. |
+| API readiness | The server can answer while lessons, submissions or progress fail to load or save. | [Neon Console](https://console.neon.tech/) → CSG Learn production project for `database=failed`. [Render `csg-learn-api`](https://dashboard.render.com/web/srv-d6gp7nnkijhs73f2c0qg) first for a queue mismatch or transport failure. | 1. Read the HTTP status, `database` and `queue` in the summary. <br>2. Check Neon production branch availability, compute and connections for a DB failure. <br>3. Check Render logs and the configured queue mode for a queue failure. Compare public and direct Render `/health` if readiness was unreachable. | Avoid running migrations, seeds, or switching queue modes while diagnosing. |
+| Scheduler freshness | Scheduled Updates can publish late and push receipt reconciliation can lag. | [Render Dashboard](https://dashboard.render.com/) → cron job `csg-learning-platform-scheduled-jobs`. | 1. Check the latest run time, whether a run is still active, and its exit status. <br>2. Check the `[ScheduledTick]` log for task errors and compare with read-only `bin/rails scheduled:status` from the API service. <br>3. Check [Expo Status](https://status.expo.dev/) when the push-receipt checkpoint is stale, before treating it as a scheduler failure. | Never manually trigger the Render cron while a run is active. Render cancels the active run on a manual trigger. |
+
+If the first three checks don't explain the failure, or the fix needs a deploy,
+rollback, cron trigger or database action, stop and call Leon.
+
+#### Alert routing for Leon to approve
+
+- Use an external uptime monitor every five minutes on
+  `https://learn.codeschoolofguam.com/` and
+  `https://learn-api.codeschoolofguam.com/health`. Check the web shell as well
+  as its HTTP status. `/health` does not touch PostgreSQL, so this cadence
+  will not wake Neon. Route push or SMS to Leon and a named backup, and email
+  `admin@shimizu-technology.com` as the shared alert inbox.
+- Enable Render's native cron failure notifications on
+  `csg-learning-platform-scheduled-jobs`. `scheduled:tick` exits 1 when any
+  task fails. [Render failure notifications](https://render.com/docs/notifications)
+- Use Netlify team usage alerts. Confirm who receives them and that Leon and
+  the backup can act on a low credit balance or payment problem. [Netlify usage alerts](https://docs.netlify.com/manage/accounts-and-billing/billing/billing-for-credit-based-plans/monitor-usage-for-credit-based-plans/)
+
+#### Backup access before Dec 10, 2026
+
+Leon and the named backup should confirm the backup can sign in using their
+own account and MFA, and can open each of these views.
+
+- **Netlify** — `csg-learn` deploys and the owning team's Usage & billing.
+- **Render** — `csg-learn-api` events and logs, plus
+  `csg-learning-platform-scheduled-jobs` history, logs and notification settings.
+- **Neon** — CSG Learn production branch, compute and connection metrics.
+- **Cloudflare** — `codeschoolofguam.com` DNS, SSL/TLS and edge events.
+- **GitHub** — `Shimizu-Technology/csg-learning-platform` Actions, workflow
+  summaries and the runbook. Verify shared alert inbox access with the backup.
+
+#### Rehearsal
+
+Rehearse locally without making network requests. The tests run the real CLI
+against synthetic responses and assert the exit code and all four summary rows.
+An all-healthy run exits 0. Hosting outage, missing bundle, timeout, API and
+stale or missing checkpoint cases exit 1.
 
 ```bash
 node --test scripts/production-health-check.test.mjs
-node scripts/production-health-check.mjs
+```
+
+After the API deploy exposes the scheduler field, dispatch a live verification
+from the default branch. A probe that runs during the rollout can report the
+field as missing until Render has deployed the API change.
+
+```bash
+gh workflow run production-health.yml --ref main
 ```
 
 ### Manual Deploy
@@ -655,10 +736,13 @@ Rules for future migration PRs:
 
 ### Rails Console (Production)
 
-Access via Render Shell:
+Open the Shell for `csg-learn-api`. Its configured service root is `api`.
+If the shell opens at the repository root, `cd api` first. Confirm the Rails
+launcher is present before starting the console.
+
 ```bash
-cd /rails
-bin/rails console
+pwd
+test -x bin/rails && bundle exec rails console
 ```
 
 ---
