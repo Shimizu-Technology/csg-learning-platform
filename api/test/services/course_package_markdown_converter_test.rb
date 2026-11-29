@@ -1328,34 +1328,16 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         'Invalid timestamp "00:99" in recording section 1'
       ],
       [
-        "single-digit seconds",
-        "- 0:5–05:00 Bad format",
-        10,
-        'Invalid timestamp "0:5" in recording section 1'
-      ],
-      [
         "bad hours minutes >= 60",
         "- 1:60:00–2:00:00 Bad minutes",
         10,
         'Invalid timestamp "1:60:00" in recording section 1'
       ],
       [
-        "non-numeric start timestamp inside section list",
-        "- 00:00–05:00 Intro\n- abc–05:00 Non numeric",
-        11,
-        'Invalid timestamp "abc" in recording section 2'
-      ],
-      [
-        "non-numeric end timestamp inside section list",
-        "- 00:00–05:00 Intro\n- 05:00–oops Non numeric end",
-        11,
-        'Invalid timestamp "oops" in recording section 2'
-      ],
-      [
-        "missing end timestamp inside section list",
-        "- 00:00–05:00 Intro\n- 05:00 Intro only",
-        11,
-        "Invalid recording section 2"
+        "standalone letter O typo in timestamp",
+        "- 05:OO–10:OO Demo",
+        10,
+        'Invalid timestamp "05:OO" in recording section 1'
       ],
       [
         "two-space nested timestamp bullet inside section list",
@@ -2188,25 +2170,156 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
     end
   end
 
+  test "keeps non-intent prose bullets in every state and accepts non-nested fences after indented intro bullets" do
+    prose_examples = [
+      "- 10:30 — break",
+      "- 10:00 to 11:00 lab",
+      "- v1:2 upgrade",
+      "- v1:2–v2:0 upgrade",
+      "- 1:00–2:00pm office hours",
+      "- 1:00–2:00 PM office hours",
+      "- Rewatch 00:30–01:00 and write down the command.",
+      "- Budget and timing",
+      "10:30 is when we pause."
+    ]
+    expected_segments = [
+      { "label" => "Intro", "start_seconds" => 0, "end_seconds" => 60, "required" => true }
+    ]
+
+    prose_examples.each_with_index do |example, index|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-prose-states-#{index}.md", <<~MD)
+          ---
+          key: prose-states-#{index}
+          title: Prose States #{index}
+          lesson_type: video
+          release_day: 0
+          required: true
+          ---
+
+          <!-- block key=before-list type=recording -->
+          #{example}
+
+          - 0:00–1:00 Intro
+
+          <!-- block key=immediately-after-list type=recording -->
+          - 0:00–1:00 Intro
+          #{example}
+
+          <!-- block key=after-trailing-prose type=recording -->
+          - 0:00–1:00 Intro
+
+          Trailing note.
+          #{example}
+        MD
+
+        package = CoursePackageMarkdownConverter.new(dir).call
+        before_block, immediate_block, trailing_block = package.dig("modules", 0, "lessons", 0, "blocks")
+
+        assert_equal expected_segments, before_block["video_segments"], "Wrong segments (before) for #{example.inspect}"
+        assert_equal example, before_block["body"], "Wrong body (before) for #{example.inspect}"
+
+        assert_equal expected_segments, immediate_block["video_segments"], "Wrong segments (immediately after list) for #{example.inspect}"
+        assert_equal example, immediate_block["body"], "Wrong body (immediately after list) for #{example.inspect}"
+
+        assert_equal expected_segments, trailing_block["video_segments"], "Wrong segments (after trailing prose) for #{example.inspect}"
+        assert_equal "Trailing note.\n#{example}", trailing_block["body"], "Wrong body (after trailing prose) for #{example.inspect}"
+      end
+    end
+
+    # Column-0 fence after an indented intro bullet and fence shallower than open section item are accepted
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-non-nested-fences.md", <<~MD)
+        ---
+        key: non-nested-fences
+        title: Non Nested Fences
+        lesson_type: video
+        release_day: 0
+        required: true
+        ---
+
+        <!-- block key=col0-after-indented-intro type=recording -->
+          - Indented intro bullet
+
+        - 0:00–1:00 Intro
+
+        ```ruby
+        puts "column 0 fence"
+        ```
+
+        <!-- block key=shallower-than-wider-section type=recording -->
+        - Intro bullet
+
+        -   0:00–1:00 Intro
+
+          ```ruby
+          puts "shallower than section content column"
+          ```
+
+        <!-- block key=col0-after-aside type=recording -->
+        - 0:00–1:00 Intro
+          > Aside
+
+        ```ruby
+        puts "column 0 fence after aside"
+        ```
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      col0_block, shallower_block, col0_after_aside_block = package.dig("modules", 0, "lessons", 0, "blocks")
+
+      assert_equal expected_segments, col0_block["video_segments"]
+      assert_equal "  - Indented intro bullet\n\n```ruby\nputs \"column 0 fence\"\n```", col0_block["body"]
+
+      assert_equal expected_segments, shallower_block["video_segments"]
+      assert_equal "- Intro bullet\n\n  ```ruby\n  puts \"shallower than section content column\"\n  ```", shallower_block["body"]
+
+      assert_equal expected_segments, col0_after_aside_block["video_segments"]
+      assert_equal "  > Aside\n\n```ruby\nputs \"column 0 fence after aside\"\n```", col0_after_aside_block["body"]
+
+      assert_equal 1, CoursePackageImporter.new(package).preview[:lessons]
+    end
+  end
+
   test "rejects malformed final range typos, fences nested under timestamp items, and NUL bytes in preserved text" do
     cases = [
       [
-        "malformed final range with uppercase O for zero",
-        "- 00:00–05:00 Intro\n- 05:OO–10:OO Demo",
+        "malformed final range with uppercase O for zero immediately after section list",
+        "- 0:00–1:00 Intro\n- 05:OO–10:OO Demo",
         11,
         'Invalid timestamp "05:OO" in recording section 2'
       ],
       [
-        "malformed final range with lowercase o for zero",
-        "- 00:00–05:00 Intro\n- 05:oo–10:oo Demo",
+        "malformed final range with lowercase o for zero immediately after section list",
+        "- 0:00–1:00 Intro\n- 05:oo–10:oo Demo",
         11,
         'Invalid timestamp "05:oo" in recording section 2'
       ],
       [
-        "malformed final range with other character typos",
-        "- 00:00–05:00 Intro\n- 05:0x–10:0y Demo",
+        "missing space before label immediately after section list",
+        "- 0:00–1:00 Intro\n- 0:00–1:00Intro",
         11,
-        'Invalid timestamp "05:0x" in recording section 2'
+        'Invalid timestamp "1:00Intro" in recording section 2'
+      ],
+      [
+        "malformed final range with uppercase O after trailing prose",
+        "- 0:00–1:00 Intro\n\nTrailing prose.\n\n- 05:OO–10:OO Demo",
+        14,
+        "Recording section 2 cannot appear after trailing text"
+      ],
+      [
+        "missing space before label after trailing prose",
+        "- 0:00–1:00 Intro\n\nTrailing prose.\n\n- 0:00–1:00Intro",
+        14,
+        "Recording section 2 cannot appear after trailing text"
+      ],
+      [
+        "valid section after trailing prose",
+        "- 0:00–1:00 Intro\n\nTrailing prose.\n\n- 0:00–1:00 Intro",
+        14,
+        "Recording section 2 cannot appear after trailing text"
       ],
       [
         "fence nested directly under a timestamp item",
@@ -2221,9 +2334,15 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
         "move the code block outside the section list, or into the block's body:"
       ],
       [
-        "indented fence after wider section bullet that would attach to an earlier intro bullet",
-        "- Intro bullet\n\n-   00:00–05:00 Intro\n\n  ```ruby\n  puts 1\n  ```",
-        14,
+        "blockquote indented under a timestamp item followed by a nested fence after blank line",
+        "- 00:00–05:00 Intro\n  > Aside\n\n  ```ruby\n  puts 1\n  ```",
+        13,
+        "move the code block outside the section list, or into the block's body:"
+      ],
+      [
+        "blockquote indented under a timestamp item followed immediately by a nested fence",
+        "- 00:00–05:00 Intro\n  > Aside\n  ```ruby\n  puts 1\n  ```",
+        12,
         "move the code block outside the section list, or into the block's body:"
       ],
       [

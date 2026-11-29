@@ -92,17 +92,9 @@ class CoursePackageMarkdownConverter
   MEDIA_BODY_S3_KEY_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_S3_KEY_PATTERN
   SECTION_BULLET_LINE = /\A[-*+](?:[ \t]+(.*)|\z)/
   SECTION_NESTED_BULLET_LINE = /\A[ \t]+[-*+]/
-  SECTION_RANGE_SIGNATURE = /\A[ \t]*(?:[-*+][ \t]+)?\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))(?:\z|[ \t])/
-  SECTION_BULLET_INTENT_SIGNATURE = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))/
-  SECTION_CLOCK_AMPM_BULLET = /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?(?i:[ \t]*(?:am|pm)\b|[ \t]*[-–—][ \t]*\d+:\d+(?::\d+)?[ \t]*(?:am|pm)\b)/
-  SECTION_TIME_LIKE_TOKEN = /(?:(?=[^\s\-–—\/]*\d)[^\s\-–—:\/]{1,3}:[^\s\-–—:\/]{1,3}(?::[^\s\-–—:\/]{1,3})?|[0-9OoIl]{1,2}:[0-9OoIl]{2}(?::[0-9OoIl]{2})?)/
-  SECTION_TIMESTAMP_RANGE_LIKE_BULLET = /\A[ \t]*[-*+][ \t]+#{SECTION_TIME_LIKE_TOKEN}[ \t]*[-–—][ \t]*#{SECTION_TIME_LIKE_TOKEN}(?!(?i:[ \t]*(?:am|pm)\b))/
-  SECTION_MALFORMED_BULLET_PATTERNS = [
-    /\A[ \t]*[-*+][ \t]+\d+:\d{2}(?::\d{2})?(?:\z|[ \t])/,
-    /\A[ \t]*[-*+][ \t]+\d+:\d+(?::\d+)?[ \t]*[-–—]/,
-    /\A[ \t]*[-*+][ \t]+[^\s\-–—]+[ \t]*[-–—][ \t]*(?>\d+:\d+(?::\d+)?)(?!(?i:[ \t]*(?:am|pm)\b))(?:\z|[ \t])/,
-    SECTION_TIMESTAMP_RANGE_LIKE_BULLET
-  ].freeze
+  SECTION_TIME_TOKEN = /\d{1,2}:[0-9Oo]{2}(?::[0-9Oo]{2})?/
+  SECTION_RANGE_SIGNATURE = /\A[ \t]*#{SECTION_TIME_TOKEN}[ \t]*[-–—][ \t]*(?>#{SECTION_TIME_TOKEN})(?!(?i:[ \t]*(?:am|pm)\b))(?:\z|[ \t])/
+  SECTION_BULLET_INTENT_SIGNATURE = /\A[ \t]*[-*+][ \t]*#{SECTION_TIME_TOKEN}[ \t]*[-–—][ \t]*(?>#{SECTION_TIME_TOKEN})(?!(?i:[ \t]*(?:am|pm)\b))/
   SECTION_RANGE_PATTERN = /\A([^\s\-–—]+)[ \t]*[-–—][ \t]*([^\s]+)(?:[ \t]+(.*))?\z/
   SECTION_TIMESTAMP_PATTERN = /\A(\d+):(\d{2})(?::(\d{2}))?\z/
   OPTIONAL_SUFFIX_PATTERN = /(?:\A|[ \t]+)\(optional\)\z/i
@@ -1439,18 +1431,6 @@ class CoursePackageMarkdownConverter
     SECTION_RANGE_SIGNATURE.match?(raw_line) || SECTION_BULLET_INTENT_SIGNATURE.match?(raw_line)
   end
 
-  def timestamp_range_like_bullet?(raw_line)
-    return false if SECTION_CLOCK_AMPM_BULLET.match?(raw_line)
-
-    SECTION_TIMESTAMP_RANGE_LIKE_BULLET.match?(raw_line)
-  end
-
-  def malformed_section_bullet_in_list?(raw_line)
-    return false if SECTION_CLOCK_AMPM_BULLET.match?(raw_line)
-
-    SECTION_MALFORMED_BULLET_PATTERNS.any? { |pattern| pattern.match?(raw_line) }
-  end
-
   def wrapped_label_continuation_line?(raw_line)
     return false unless /\A[ \t]+\S/.match?(raw_line)
 
@@ -1470,26 +1450,25 @@ class CoursePackageMarkdownConverter
     list_indents = []
 
     inline_body.split("\n", -1).each_with_index do |raw_line, offset|
-      pre_line_list_indents = list_indents.dup
-
       if fence_char
         if closing_fence?(raw_line, fence_char, fence_len, fence_base_indent)
           fence_char = nil
           fence_len = 0
           fence_base_indent = 0
         end
-        yield raw_line, offset, true, false, 0, 0, pre_line_list_indents, list_indents.last
+        yield raw_line, offset, true, false, 0, list_indents.last
         next
       end
 
       if (fence = update_list_containers_and_detect_fence(raw_line, list_indents))
         fence_char, fence_len, fence_base_indent = fence
         fence_cols, = split_leading_whitespace(raw_line)
-        yield raw_line, offset, true, true, fence_base_indent, fence_cols, pre_line_list_indents, list_indents.last
+        yield raw_line, offset, true, true, fence_cols, list_indents.last
         next
       end
 
-      yield raw_line, offset, false, false, 0, 0, pre_line_list_indents, list_indents.last
+      line_cols, = split_leading_whitespace(raw_line)
+      yield raw_line, offset, false, false, line_cols, list_indents.last
     end
   end
 
@@ -1500,12 +1479,11 @@ class CoursePackageMarkdownConverter
     trailing_lines = []
     pending_blank_lines = []
     post_section_blank_lines = []
-    intro_list_indents = []
-    current_section_list_indent = nil
+    open_section_content_indent = nil
     can_continue_label = false
     state = :before_sections
 
-    each_inline_body_line_with_fence_state(inline_body) do |raw_line, offset, in_fence, opening_fence, fence_base_indent, fence_cols, pre_line_list_indents, post_line_list_indent|
+    each_inline_body_line_with_fence_state(inline_body) do |raw_line, offset, in_fence, opening_fence, line_cols, post_line_list_indent|
       line_no = body_start_line + offset
       section_num = raw_segments.size + 1
 
@@ -1523,22 +1501,20 @@ class CoursePackageMarkdownConverter
       end
 
       if in_fence
+        if opening_fence && open_section_content_indent && line_cols >= open_section_content_indent
+          fail_at!(
+            "Fenced code block cannot be nested under a recording section; move the code block outside the section list, or into the block's body:",
+            path: path,
+            line: line_no
+          )
+        end
+
+        open_section_content_indent = nil if opening_fence
+
         case state
         when :before_sections
           intro_lines << raw_line
         when :in_sections
-          if opening_fence && nested_section_or_intro_fence?(
-            fence_base_indent: fence_base_indent,
-            fence_cols: fence_cols,
-            current_section_list_indent: current_section_list_indent,
-            intro_list_indents: intro_list_indents
-          )
-            fail_at!(
-              "Fenced code block cannot be nested under a recording section; move the code block outside the section list, or into the block's body:",
-              path: path,
-              line: line_no
-            )
-          end
           state = :after_sections
           can_continue_label = false
           post_section_blank_lines = pending_blank_lines.dup
@@ -1553,8 +1529,7 @@ class CoursePackageMarkdownConverter
       case state
       when :before_sections
         if !raw_line.strip.empty? && section_intent_line?(raw_line)
-          intro_list_indents = pre_line_list_indents
-          current_section_list_indent = post_line_list_indent
+          open_section_content_indent = post_line_list_indent
           state = :in_sections
           can_continue_label = true
           raw_segments << parse_section_line!(raw_line, section_num: section_num, path: path, line_no: line_no)
@@ -1569,15 +1544,16 @@ class CoursePackageMarkdownConverter
           next
         end
 
-        if section_intent_line?(raw_line) || malformed_section_bullet_in_list?(raw_line)
+        if section_intent_line?(raw_line)
           pending_blank_lines.clear
-          current_section_list_indent = post_line_list_indent
+          open_section_content_indent = post_line_list_indent
           can_continue_label = true
           raw_segments << parse_section_line!(raw_line, section_num: section_num, path: path, line_no: line_no)
           section_lines << line_no
         elsif can_continue_label && wrapped_label_continuation_line?(raw_line)
           append_wrapped_section_label!(raw_segments.last, raw_line)
         else
+          open_section_content_indent = nil if open_section_content_indent && line_cols < open_section_content_indent
           state = :after_sections
           can_continue_label = false
           post_section_blank_lines = pending_blank_lines.dup
@@ -1585,12 +1561,15 @@ class CoursePackageMarkdownConverter
           trailing_lines << raw_line
         end
       when :after_sections
-        if !raw_line.strip.empty? && (section_intent_line?(raw_line) || timestamp_range_like_bullet?(raw_line))
-          fail_at!(
-            "Recording section #{section_num} cannot appear after trailing text (keep all recording sections in one contiguous list)",
-            path: path,
-            line: line_no
-          )
+        if !raw_line.strip.empty?
+          open_section_content_indent = nil if open_section_content_indent && line_cols < open_section_content_indent
+          if section_intent_line?(raw_line)
+            fail_at!(
+              "Recording section #{section_num} cannot appear after trailing text (keep all recording sections in one contiguous list)",
+              path: path,
+              line: line_no
+            )
+          end
         end
         trailing_lines << raw_line
       end
@@ -1609,7 +1588,7 @@ class CoursePackageMarkdownConverter
     end
 
     if !in_fence && state == :in_sections
-      if section_intent_line?(raw_line) || malformed_section_bullet_in_list?(raw_line) || raw_line.match?(/\A[ \t\u0000]+\z/)
+      if section_intent_line?(raw_line) || raw_line.match?(/\A[ \t\u0000]+\z/)
         fail_at!("Recording section #{section_num} label cannot contain NUL characters", path: path, line: line_no)
       elsif can_continue_label && wrapped_label_continuation_line?(raw_line)
         fail_at!("Recording section #{current_section_num} label cannot contain NUL characters", path: path, line: line_no)
@@ -1617,14 +1596,6 @@ class CoursePackageMarkdownConverter
     end
 
     fail_at!("Block body cannot contain NUL characters", path: path, line: line_no)
-  end
-
-  def nested_section_or_intro_fence?(fence_base_indent:, fence_cols:, current_section_list_indent:, intro_list_indents:)
-    return true if fence_base_indent > 0 && fence_cols >= fence_base_indent
-    return true if current_section_list_indent && fence_cols >= current_section_list_indent
-    return true if intro_list_indents.any? && fence_cols >= intro_list_indents.first
-
-    false
   end
 
   def append_wrapped_section_label!(segment, raw_line)
