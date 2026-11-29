@@ -18,6 +18,8 @@ interface VideoPlayerProps {
   stopAtSeconds?: number | null
   onStopAtReached?: (progress: VideoProgressData | null) => void
   onPlaybackSample?: PlaybackSample
+  onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void
+  onUserSeek?: (seconds: number) => void
   trackProgress?: boolean
   anchorProgress?: boolean
   /** Bind page-level K/J/L/M/F playback shortcuts (use only when one primary player is on the page). */
@@ -39,7 +41,7 @@ type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null;
 type FullscreenContainer = HTMLDivElement & { webkitRequestFullscreen?: () => void }
 type FullscreenVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void }
 
-export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStreamUrl, onSaveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, trackProgress = true, anchorProgress = false, enablePageShortcuts = false }, ref) {
+export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStreamUrl, onSaveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, onUserSeek, trackProgress = true, anchorProgress = false, enablePageShortcuts = false }, ref) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const totalWatchedRef = useRef(initialTotalWatched)
@@ -54,6 +56,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const stopAtSecondsRef = useRef(stopAtSeconds)
   const onStopAtReachedRef = useRef(onStopAtReached)
   const onPlaybackSampleRef = useRef(onPlaybackSample)
+  const onPlaybackStateChangeRef = useRef(onPlaybackStateChange)
+  const onUserSeekRef = useRef(onUserSeek)
   const playbackRateRef = useRef(1)
   const anchoredRef = useRef(false)
   const skipPauseSaveRef = useRef(false)
@@ -62,7 +66,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     stopAtSecondsRef.current = stopAtSeconds
     onStopAtReachedRef.current = onStopAtReached
     onPlaybackSampleRef.current = onPlaybackSample
-  }, [onPlaybackSample, onStopAtReached, stopAtSeconds])
+    onPlaybackStateChangeRef.current = onPlaybackStateChange
+    onUserSeekRef.current = onUserSeek
+  }, [onPlaybackSample, onPlaybackStateChange, onStopAtReached, onUserSeek, stopAtSeconds])
 
   const [streamUrl, setStreamUrl] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -187,6 +193,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       lastTimeRef.current = video.currentTime
       lastTickAtRef.current = performance.now()
       setCurrentTime(video.currentTime)
+      onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: !video.paused && !video.ended })
       if (pendingSeek?.play) void video.play()
     }
     const sample = (playing: boolean) => {
@@ -203,6 +210,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       lastTimeRef.current = now
       lastTickAtRef.current = tickNow
       setCurrentTime(now)
+      onPlaybackStateChangeRef.current?.({ currentTime: now, playing: !video.paused && !video.ended })
       const stopAt = stopAtSecondsRef.current
       if (stopAt !== null && !video.seeking && now >= stopAt) {
         stopAtSecondsRef.current = null
@@ -210,6 +218,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           skipPauseSaveRef.current = true
           video.pause()
         }
+        onPlaybackStateChangeRef.current?.({ currentTime: now, playing: false })
         onStopAtReachedRef.current?.(normalizedProgress(now, totalWatchedRef.current, video.duration))
         return true
       }
@@ -224,9 +233,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       }
       lastTickAtRef.current = performance.now()
       setPlaying(true)
+      onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: true })
     }
     const handlePause = () => {
       setPlaying(false)
+      onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: false })
       // Persist immediately on pause so closing the tab or navigating away
       // right after stopping doesn't lose up to one full 10s autosave window.
       if (skipPauseSaveRef.current || video.ended || sourceChangePendingRef.current) {
@@ -258,6 +269,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     }
     const handleEnded = () => {
       setPlaying(false)
+      onPlaybackStateChangeRef.current?.({ currentTime: video.currentTime, playing: false })
       if (!sample(true)) {
         if (stopAtSecondsRef.current !== null) {
           stopAtSecondsRef.current = null
@@ -310,6 +322,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     video.addEventListener('canplay', handleCanPlay)
     video.addEventListener('volumechange', handleVolumeChange)
     video.addEventListener('ratechange', handleRateChange)
+
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA && (!hasRestoredInitialPosition.current || pendingSeekRef.current)) {
+      handleLoaded()
+    }
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoaded)
@@ -436,6 +452,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     lastTickAtRef.current = performance.now()
     video.currentTime = target
     setCurrentTime(target)
+    onUserSeekRef.current?.(target)
+    onPlaybackStateChangeRef.current?.({ currentTime: target, playing: !video.paused && !video.ended })
   }
 
   const skip = (seconds: number) => {

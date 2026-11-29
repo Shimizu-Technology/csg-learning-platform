@@ -1,4 +1,4 @@
-import { firstCoreSegmentStart, formatVideoDuration, formatVideoTimestamp, isVideoSegmentSeekPosition, normalizeVideoSegments, segmentPlaybackStart, totalVideoSegmentSeconds, videoSegmentKey } from '../video-segments';
+import { activeVideoSegmentAt, firstCoreSegmentStart, formatVideoDuration, formatVideoTimestamp, isVideoSegmentSeekPosition, normalizeVideoSegments, segmentPlaybackStart, totalVideoSegmentSeconds, videoSegmentKey } from '../video-segments';
 
 describe('video segments', () => {
   const segments = normalizeVideoSegments({ video_segments: [
@@ -40,5 +40,18 @@ describe('video segments', () => {
 
     expect(isVideoSegmentSeekPosition(300, earlier)).toBe(false);
     expect(isVideoSegmentSeekPosition(10, earlier)).toBe(true);
+  });
+
+  it('finds the active section for the current playback position', () => {
+    const ordered = [
+      { label: 'Setup', start_seconds: 0, end_seconds: 60, required: true },
+      { label: 'Walkthrough', start_seconds: 60, end_seconds: 120, required: true },
+      { label: 'Q&A', start_seconds: 150, end_seconds: 210, required: false },
+    ];
+    expect(activeVideoSegmentAt(ordered, 0)?.label).toBe('Setup');
+    expect(activeVideoSegmentAt(ordered, 60)?.label).toBe('Walkthrough');
+    expect(activeVideoSegmentAt(ordered, 130)).toBeNull();
+    expect(activeVideoSegmentAt(ordered, 180)?.label).toBe('Q&A');
+    expect(activeVideoSegmentAt(ordered, 210)).toBeNull();
   });
 });

@@ -108,6 +108,15 @@ export const DISCARD_DRAFT_CONFIRMATION = {
   tone: 'danger' as const,
 }
 
+/** Deleting a review draft that was set aside on load (it no longer matched the work on screen). */
+export const DISCARD_SET_ASIDE_DRAFT_CONFIRMATION = {
+  title: 'Delete the set-aside review?',
+  description: 'It is removed from this browser and cannot be brought back. Copy anything you still need first.',
+  confirmLabel: 'Delete draft',
+  cancelLabel: 'Keep it',
+  tone: 'danger' as const,
+}
+
 /** Shown in the grade bar when Redo is chosen with no written feedback (U-0.4, decision 2). */
 export const REDO_NEEDS_FEEDBACK = 'Write feedback before choosing Redo, so the student knows what to change.'
 

@@ -37,6 +37,7 @@ const renderLessonPreview = (markdown: string) => <MarkdownRenderer content={mar
 
 interface BlockCardProps {
   block: BlockDraft
+  solutionRevision: number
   index: number
   total: number
   lessonId: number
@@ -61,7 +62,7 @@ interface BlockCardProps {
 }
 
 export function BlockCard({
-  block, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
+  block, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
 }: BlockCardProps) {
   const id = useId()
@@ -331,7 +332,7 @@ export function BlockCard({
         )}
         {/* The code editor lives in a dialog: Monaco can't survive its card being moved in the DOM. */}
         <Modal open={solutionOpen} onClose={() => setSolutionOpen(false)} size="xl" title={`Solution for ${block.title.trim() || label.toLowerCase()}`} subtitle="Staff only. Students never see it." footer={<Button onClick={() => setSolutionOpen(false)}>Done</Button>}>
-          {solutionOpen && <CodeEditor ariaLabel="Solution code" value={block.solution} onChange={(solution) => onChange({ solution })} language={detectLanguage(block.filename)} minHeight={320} />}
+          {solutionOpen && <CodeEditor ariaLabel="Solution code" value={block.solution} resetKey={solutionRevision} onChange={(solution) => onChange({ solution })} language={detectLanguage(block.filename)} minHeight={320} />}
         </Modal>
 
         {block.block_type === 'checkpoint' && (
