@@ -601,6 +601,9 @@ recipient for backup coverage.
 | API readiness | The server can answer while lessons, submissions or progress fail to load or save. | [Neon Console](https://console.neon.tech/) → CSG Learn production project for `database=failed`. [Render `csg-learn-api`](https://dashboard.render.com/web/srv-d6gp7nnkijhs73f2c0qg) first for a queue mismatch or transport failure. | 1. Read the HTTP status, `database` and `queue` in the summary. <br>2. Check Neon production branch availability, compute and connections for a DB failure. <br>3. Check Render logs and the configured queue mode for a queue failure. Compare public and direct Render `/health` if readiness was unreachable. | Avoid running migrations, seeds, or switching queue modes while diagnosing. |
 | Scheduler freshness | Scheduled Updates can publish late and push receipt reconciliation can lag. | [Render Dashboard](https://dashboard.render.com/) → cron job `csg-learning-platform-scheduled-jobs`. | 1. Check the latest run time, whether a run is still active, and its exit status. <br>2. Check the `[ScheduledTick]` log for task errors and compare with read-only `bin/rails scheduled:status` from the API service. <br>3. Check [Expo Status](https://status.expo.dev/) when the push-receipt checkpoint is stale, before treating it as a scheduler failure. | Never manually trigger the Render cron while a run is active. Render cancels the active run on a manual trigger. |
 
+If the first three checks don't explain the failure, or the fix needs a deploy,
+rollback, cron trigger or database action, stop and call Leon.
+
 #### Alert routing for Leon to approve
 
 - Use an external uptime monitor every five minutes on
