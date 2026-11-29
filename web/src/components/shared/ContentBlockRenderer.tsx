@@ -27,6 +27,47 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
     return 'Redo requested. Read the feedback and update your work.'
   })()
 
+  const hasBodyText = Boolean(block.body?.trim())
+  const hasFilename = Boolean(block.filename?.trim())
+  const hasGradedSubmission = Boolean(latestSubmission?.grade) || controller.submissions.some((submission) => submission.grade)
+  const hasStaffSolution = Boolean(isStaff && block.solution)
+  const isMinimalManualComplete = Boolean(
+    completionInFooter &&
+    usesManualExerciseCompletion &&
+    !hasBodyText &&
+    !hasFilename &&
+    !hasGradedSubmission &&
+    !hasStaffSolution
+  )
+
+  if (isMinimalManualComplete) {
+    return (
+      <div
+        data-minimal-manual-complete=""
+        className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-line bg-surface-sunken/60 px-4 py-2.5"
+      >
+        <div className="text-ink-muted">{blockIcons[block.block_type]}</div>
+        <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
+          {header.typeLabel && <span className="font-semibold text-ink">{header.typeLabel}</span>}
+          {header.typeLabel && header.title && <span className="text-ink-muted"> · </span>}
+          {header.title && <span className={header.typeLabel ? 'text-ink-muted' : 'font-semibold text-ink'}>{header.title}</span>}
+        </span>
+        {workLocked && (
+          readOnly ? <span className="text-xs font-semibold text-ink-muted">Review only</span> : <StatusBadge status="closed" />
+        )}
+        <div className="ml-auto">
+          {isStaff ? (
+            <span className="text-xs font-semibold text-ink-muted">Preview</span>
+          ) : !readOnly ? (
+            isCompleted
+              ? <span role="img" aria-label="Exercise complete"><CheckCircle2 className="h-5 w-5 text-success-ink" aria-hidden="true" /></span>
+              : <span role="img" aria-label="Exercise not complete yet"><Circle className="h-5 w-5 text-ink-muted" aria-hidden="true" /></span>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="app-surface overflow-hidden">
       <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface-sunken/60 px-4 py-2">

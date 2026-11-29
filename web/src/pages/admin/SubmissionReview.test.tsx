@@ -945,4 +945,31 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
     await click('Meets')
     expect(liveStatus().textContent).toBe('All rubric items rated')
   })
+
+  it('collapses feedback tools behind a single mobile toggle, avoids chip truncation, and resets on navigation (B-P2-4)', async () => {
+    await render('/admin/grading?submission=42')
+    const bar = container.querySelector('[data-grade-bar]')!
+    expect(bar.className).toContain('[html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]')
+
+    const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
+    const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.getAttribute('aria-controls')).toBe(tools.id)
+    expect(tools.className).toContain('hidden sm:flex')
+
+    // Opening reveals the tools on phones without truncating snippet chips.
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(tools.className).not.toContain('hidden sm:flex')
+    expect(tools.className).toContain('flex')
+    const snippetChip = tools.querySelector<HTMLButtonElement>('[aria-label="Reusable snippets"] button')!
+    expect(snippetChip.className).toContain('shrink-0')
+    expect(snippetChip.className).toContain('whitespace-nowrap')
+
+    // Navigating to the next submission collapses the mobile tools drawer again.
+    await click('Next')
+    const nextToggle = container.querySelector<HTMLButtonElement>('[data-grade-bar] button[aria-label="Feedback tools"]')!
+    expect(nextToggle.getAttribute('aria-expanded')).toBe('false')
+  })
 })

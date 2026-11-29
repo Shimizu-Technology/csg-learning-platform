@@ -28,17 +28,24 @@ const interactive = 'transition-colors duration-150 hover:bg-surface-sunken focu
 function Trailing({ row, linked }: { row: RelatedRow; linked: boolean }) {
   const hasCount = typeof row.count === 'number'
   return (
-    <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-ink-muted">
-      {row.value && <span className={row.attention && !hasCount ? 'text-warning-ink' : ''}>{row.value}</span>}
+    <span className="ml-auto inline-flex max-w-[55%] min-w-0 shrink items-center gap-1.5 text-xs font-semibold tabular-nums text-ink-muted">
+      {row.value && (
+        <span
+          className={`min-w-0 truncate ${row.attention && !hasCount ? 'text-warning-ink' : ''}`}
+          title={row.value}
+        >
+          {row.value}
+        </span>
+      )}
       {hasCount && (
         <span
-          className={`inline-flex min-w-6 justify-center rounded-full border px-1.5 py-0.5 ${row.count === 0 ? 'border-transparent text-ink-muted' : row.attention ? 'border-warning-line bg-warning-soft text-warning-ink' : 'border-line bg-surface-sunken text-ink-secondary'}`}
+          className={`inline-flex min-w-6 shrink-0 justify-center rounded-full border px-1.5 py-0.5 ${row.count === 0 ? 'border-transparent text-ink-muted' : row.attention ? 'border-warning-line bg-warning-soft text-warning-ink' : 'border-line bg-surface-sunken text-ink-secondary'}`}
           data-related-count=""
         >
           {row.count}
         </span>
       )}
-      {linked && <ChevronRight className="h-4 w-4 text-ink-muted" aria-hidden="true" />}
+      {linked && <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}
     </span>
   )
 }

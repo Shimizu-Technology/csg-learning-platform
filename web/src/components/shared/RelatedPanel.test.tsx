@@ -171,4 +171,21 @@ describe('RelatedPanel', () => {
     act(() => container.querySelector<HTMLButtonElement>('button')!.click())
     expect(retry).toHaveBeenCalledOnce()
   })
+
+  it('truncates long trailing row values so they cannot clip past the panel', () => {
+    const longModule = 'Week 1 - Foundations and Interactive Prework Exercises'
+    render(
+      <RelatedPanel
+        rows={relatedRows(
+          { type: 'submission', id: 812, context, items: [item('module_grid', { value: longModule, cohort_id: 3, module_id: 7 })] },
+          options(),
+        )}
+      />,
+    )
+    const moduleRow = container.querySelector('[data-related-row="module_grid:module"]')!
+    const valueSpan = moduleRow.querySelector<HTMLSpanElement>(`span[title="${longModule}"]`)!
+    expect(valueSpan).toBeTruthy()
+    expect(valueSpan.className).toContain('truncate')
+    expect(valueSpan.parentElement?.className).toContain('min-w-0')
+  })
 })

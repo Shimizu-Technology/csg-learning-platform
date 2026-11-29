@@ -847,6 +847,70 @@ it('labels a manual-complete filename as an exercise reference only for On learn
   expect(render(false)).toContain('practice.rb')
 })
 
+describe('empty manual-complete exercise in v2 lessons (S23-P2-8)', () => {
+  const emptyManualBlock = {
+    id: 109,
+    block_type: 'exercise',
+    position: 3,
+    title: 'Reflect',
+    body: null,
+    video_url: null,
+    filename: null,
+    submission_type: 'manual_complete',
+    metadata: {},
+  }
+
+  it.each([null, '', '   \n\t  '])('renders a minimal title row without an empty card shell when completionInFooter is true and body is %j', (body) => {
+    const html = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer block={{ ...emptyManualBlock, body }} cohortId={2} completionInFooter />
+      </StudentExperienceProvider>,
+    )
+    expect(html).toContain('data-minimal-manual-complete=""')
+    expect(html).toContain('Exercise')
+    expect(html).toContain('Reflect')
+    expect(html).toContain('Exercise not complete yet')
+    expect(html).not.toContain('app-surface')
+    expect(html).not.toContain('p-4 lg:p-6')
+  })
+
+  it('shows the completed indicator in the minimal title row once completed', () => {
+    const html = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer
+          block={{ ...emptyManualBlock, progress: { status: 'completed', completed_at: '2026-11-30T00:00:00Z' } }}
+          cohortId={2}
+          completionInFooter
+        />
+      </StudentExperienceProvider>,
+    )
+    expect(html).toContain('data-minimal-manual-complete=""')
+    expect(html).toContain('Exercise complete')
+  })
+
+  it('keeps the full card shell when body or filename is present or when completionInFooter is false', () => {
+    const withBody = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer block={{ ...emptyManualBlock, body: 'Write down two takeaways.' }} cohortId={2} completionInFooter />
+      </StudentExperienceProvider>,
+    )
+    const withFile = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer block={{ ...emptyManualBlock, filename: 'notes.md' }} cohortId={2} completionInFooter />
+      </StudentExperienceProvider>,
+    )
+    const withoutFooter = renderToStaticMarkup(
+      <StudentExperienceProvider v2={false}>
+        <ContentBlockRenderer block={emptyManualBlock} cohortId={2} />
+      </StudentExperienceProvider>,
+    )
+    for (const html of [withBody, withFile, withoutFooter]) {
+      expect(html).not.toContain('data-minimal-manual-complete=""')
+      expect(html).toContain('app-surface')
+    }
+  })
+})
+
 describe('Google Drive and external link recordings (B-P0-1)', () => {
   afterEach(() => vi.restoreAllMocks())
 
