@@ -2,67 +2,104 @@ require "test_helper"
 require "rake"
 
 class SchoolsTaskTest < ActiveSupport::TestCase
+  FLAGS = %w[APPLY DRY_RUN CONFIRM].freeze
+
   setup do
     Rails.application.load_tasks unless Rake::Task.task_defined?("schools:bootstrap_csg")
     @task = Rake::Task["schools:bootstrap_csg"]
-    @env = ENV.to_h.slice("APPLY", "DRY_RUN", "CONFIRM")
-    %w[APPLY DRY_RUN CONFIRM].each { |key| ENV.delete(key) }
+    @env = ENV.to_h.slice(*FLAGS)
+    FLAGS.each { |key| ENV.delete(key) }
   end
 
   teardown do
-    %w[APPLY DRY_RUN CONFIRM].each { |key| ENV.delete(key) }
+    FLAGS.each { |key| ENV.delete(key) }
     @env.each { |key, value| ENV[key] = value }
   end
 
-  test "the task is a dry run unless APPLY=1 and then creates CSG once" do
-    output, = capture_io { invoke }
-    assert_equal "would_create", JSON.parse(output)["status"]
+  test "the task is a dry run by default and applies once with APPLY=1 and the confirmation" do
+    assert_equal "would_create", run_task["status"]
     assert_equal 0, School.count
 
-    ENV["APPLY"] = "1"
-    ENV["DRY_RUN"] = "1"
-    capture_io { invoke }
-    assert_equal 0, School.count, "DRY_RUN=1 wins over APPLY=1"
+    set(APPLY: "1", CONFIRM: CsgSchoolBootstrap::CONFIRMATION, DRY_RUN: "1")
+    assert_equal "would_create", run_task["status"], "DRY_RUN=1 wins over APPLY=1"
+    assert_equal 0, School.count
 
-    ENV.delete("DRY_RUN")
-    output, = capture_io { invoke }
-    assert_equal "created", JSON.parse(output)["status"]
-    output, = capture_io { invoke }
-    assert_equal "already_present", JSON.parse(output)["status"]
+    set(DRY_RUN: "0")
+    assert_equal "created", run_task["status"]
+    assert_equal "already_present", run_task["status"]
     assert_equal [ 1 ], School.pluck(:id)
   end
 
-  test "production applies only with the explicit confirmation" do
-    ENV["APPLY"] = "1"
-    previous = Rails.env
-    Rails.env = "production"
+  test "every apply needs the exact confirmation, in any environment" do
+    set(APPLY: "1")
+    assert_refused("confirmation_missing")
 
-    error = assert_raises(SystemExit) { capture_io { invoke } }
-    assert_equal 1, error.status
+    set(CONFIRM: "yes")
+    assert_refused("confirmation_missing")
     assert_equal 0, School.count
-
-    ENV["CONFIRM"] = CsgSchoolBootstrap::PRODUCTION_CONFIRMATION
-    output, = capture_io { invoke }
-    assert_equal "created", JSON.parse(output)["status"]
-  ensure
-    Rails.env = previous
   end
 
-  test "a refusal exits nonzero and writes nothing" do
+  test "a production dry run without the confirmation writes nothing" do
+    with_rails_env("production") do
+      assert_equal "would_create", run_task["status"]
+      set(APPLY: "1")
+      assert_refused("confirmation_missing")
+    end
+    assert_equal 0, School.count
+  end
+
+  test "flag values other than empty, 0 or 1 abort before any query" do
+    [ { APPLY: "true" }, { APPLY: "yes" }, { DRY_RUN: "false" }, { APPLY: "1", DRY_RUN: "no" } ].each do |flags|
+      FLAGS.each { |key| ENV.delete(key) }
+      set(**flags, CONFIRM: CsgSchoolBootstrap::CONFIRMATION)
+      assert_refused("invalid_flag")
+    end
+    assert_equal 0, School.count
+  end
+
+  test "a bootstrap refusal exits nonzero and writes nothing" do
     now = Time.current
     School.insert!({ id: 1, name: "Code School of Guam", slug: "csg", time_zone: "UTC", created_at: now, updated_at: now })
-    ENV["APPLY"] = "1"
+    set(APPLY: "1", CONFIRM: CsgSchoolBootstrap::CONFIRMATION)
 
-    error = assert_raises(SystemExit) { capture_io { invoke } }
-
-    assert_equal 1, error.status
+    assert_refused("attribute_drift")
     assert_equal "UTC", School.csg.time_zone
   end
 
   private
 
+  def set(**values)
+    values.each { |key, value| ENV[key.to_s] = value }
+  end
+
+  def run_task
+    output, = capture_io { invoke }
+    JSON.parse(output)
+  end
+
+  # abort raises SystemExit, so capture the streams by hand to read the refusal.
+  def assert_refused(reason)
+    streams = [ $stdout, $stderr ]
+    $stdout, $stderr = StringIO.new, StringIO.new
+    error = assert_raises(SystemExit) { invoke }
+    output = $stdout.string
+    $stdout, $stderr = streams
+    assert_equal 1, error.status
+    assert_equal reason, JSON.parse(output.lines.last)["reason"]
+  ensure
+    $stdout, $stderr = streams if streams
+  end
+
   def invoke
     @task.reenable
     @task.invoke
+  end
+
+  def with_rails_env(name)
+    previous = Rails.env
+    Rails.env = name
+    yield
+  ensure
+    Rails.env = previous
   end
 end

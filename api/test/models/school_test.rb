@@ -24,11 +24,29 @@ class SchoolTest < ActiveSupport::TestCase
     assert_not school.valid?
     assert_includes school.errors[:name], "can't be blank"
     assert_includes school.errors[:slug], "is invalid"
-    assert_includes school.errors[:time_zone], "must be an IANA time zone such as Pacific/Guam"
+    assert_includes school.errors[:time_zone], "must be an IANA time zone such as America/Chicago or Pacific/Guam"
     assert_not School.new(name: "X" * 121, slug: "x", time_zone: "UTC").valid?
     %w[-lead trail- double--dash a].each do |slug|
       assert_not School.new(name: "Demo", slug: slug, time_zone: "UTC").valid?, slug
     end
+  end
+
+  test "route-like slugs are reserved" do
+    School::RESERVED_SLUGS.each do |slug|
+      school = School.new(name: "Reserved", slug: slug, time_zone: "UTC")
+      assert_not school.valid?, slug
+      assert_includes school.errors[:slug], "is reserved"
+    end
+    assert_equal %w[admin api app auth edit health new www], School::RESERVED_SLUGS
+  end
+
+  test "a slug cannot change after the school is created" do
+    school = School.create!(name: "Synthetic", slug: "synthetic", time_zone: "UTC")
+
+    school.slug = "synthetic-renamed"
+    assert_not school.valid?
+    assert_includes school.errors[:slug], "cannot change after the school is created"
+    assert school.reload.update(name: "Synthetic renamed"), "other fields stay editable"
   end
 
   test "the csg slug and ID 1 are reserved for Code School of Guam" do

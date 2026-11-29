@@ -1,12 +1,13 @@
 # Creates Code School of Guam as school 1 (Hafa Class wave 1). Run only through
-# `bin/rails schools:bootstrap_csg`, never from a migration or seed, so the
-# data step stays a separate, approved operation.
+# `bundle exec rails schools:bootstrap_csg`, never from a migration or seed, so
+# the data step stays a separate, approved operation.
 #
 # Deterministic and repeat-safe: a dry run (the default) writes nothing; an
-# applied run creates the row once and later runs report `already_present`.
-# Any row that already claims ID 1 or the `csg` slug with a different identity,
-# name or time zone is refused rather than overwritten. It never reads or
-# writes users, roles or memberships.
+# applied run inserts ID 1 explicitly once and later runs report
+# `already_present`. It never touches the ID sequence, which the migration
+# starts at 2. Any row that already claims ID 1 or the `csg` slug with a
+# different identity, name or time zone is refused rather than overwritten. It
+# reads and writes only `schools`: never users, roles or memberships.
 class CsgSchoolBootstrap
   class Refused < StandardError
     attr_reader :reason
@@ -17,18 +18,27 @@ class CsgSchoolBootstrap
     end
   end
 
-  PRODUCTION_CONFIRMATION = "csg-school-1".freeze
+  CONFIRMATION = "csg-school-1".freeze
   REQUIRED_CONSTRAINT = "schools_csg_is_id_1".freeze
   LOCK_KEY = "hafa_class_csg_school_bootstrap".freeze
-  SEQUENCE = "pg_get_serial_sequence('schools', 'id')::regclass".freeze
+  # Catalog lookups only: to_regclass and pg_constraint never raise for a
+  # missing table, so a partial schema cannot abort the surrounding transaction.
+  READINESS = <<~SQL.freeze
+    SELECT to_regclass('schools') IS NOT NULL AS schools,
+      to_regclass('school_memberships') IS NOT NULL AS school_memberships,
+      EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = '#{REQUIRED_CONSTRAINT}' AND contype = 'c' AND conrelid = to_regclass('schools')
+      ) AS guard_constraint
+  SQL
 
   def initialize(apply: false)
     @apply = apply
   end
 
   def run
+    check_schema!
     School.transaction do
-      check_schema!
       connection.execute("SELECT pg_advisory_xact_lock(hashtext(#{connection.quote(LOCK_KEY)}))") if @apply
 
       existing = School.find_by(id: School::CSG_ID)
@@ -43,7 +53,6 @@ class CsgSchoolBootstrap
         else
           "would_create"
         end
-      advance_sequence! if @apply
 
       report(status)
     end
@@ -56,9 +65,11 @@ class CsgSchoolBootstrap
   end
 
   def check_schema!
-    return if connection.table_exists?(:schools) && connection.check_constraint_exists?(:schools, name: REQUIRED_CONSTRAINT)
+    readiness = connection.select_one(READINESS).transform_values { |value| ActiveModel::Type::Boolean.new.cast(value) }
+    missing = readiness.reject { |_name, present| present }.keys
+    return if missing.empty?
 
-    raise Refused.new("schema_not_ready", "schools table or #{REQUIRED_CONSTRAINT} is missing; run the reviewed migration first")
+    raise Refused.new("schema_not_ready", "missing #{missing.join(', ')}; run the reviewed migration first")
   end
 
   def check_collisions!(existing)
@@ -78,20 +89,9 @@ class CsgSchoolBootstrap
     raise Refused.new("attribute_drift", drift.join("; ")) if drift.any?
   end
 
-  # Generated IDs must start after the explicit ID 1. Never moves backwards, so
-  # it is safe beside a concurrent insert that already drew a value.
-  def advance_sequence!
-    connection.select_value(<<~SQL)
-      SELECT setval(#{SEQUENCE}, GREATEST(
-        COALESCE((SELECT MAX(id) FROM schools), #{School::CSG_ID}),
-        COALESCE(pg_sequence_last_value(#{SEQUENCE}), #{School::CSG_ID})
-      ), true)
-    SQL
-  end
-
-  # pg_sequence_last_value is NULL until the sequence first hands out a value.
+  # Reads the sequence without advancing it.
   def next_generated_id
-    connection.select_value("SELECT COALESCE(pg_sequence_last_value(#{SEQUENCE}) + 1, 1)")
+    connection.select_value("SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM schools_id_seq")
   end
 
   def report(status)
@@ -102,8 +102,7 @@ class CsgSchoolBootstrap
       school: school&.slice(:id, :name, :slug, :time_zone),
       expected: { id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: School::CSG_TIME_ZONE },
       next_generated_id: next_generated_id,
-      schools_count: School.count,
-      school_memberships_count: SchoolMembership.count
+      schools_count: School.count
     }
   end
 end

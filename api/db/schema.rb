@@ -2044,4 +2044,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_130000) do
   add_foreign_key "workspace_memberships", "users"
   add_foreign_key "workspace_memberships", "workspaces"
   add_foreign_key "workspaces", "cohorts"
+
+  # Schools ID 1 is reserved for CSG and assigned explicitly (schools_csg_is_id_1).
+  execute "ALTER SEQUENCE schools_id_seq START WITH 2 RESTART WITH 2"
 end
