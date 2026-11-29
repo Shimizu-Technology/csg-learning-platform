@@ -470,7 +470,7 @@ export interface CohortModule {
   submission_windows?: SubmissionWindowStatus[];
 }
 
-export interface CohortDetail extends CohortSummary {
+export interface CohortDetail extends CohortSummary, Pick<CohortSettingsFields, 'grade_progress_csv_available'> {
   features?: Record<string, boolean>;
   instructor_assigned?: boolean;
   students: CohortStudent[];

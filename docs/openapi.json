@@ -6776,6 +6776,35 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
+      "get": {
+        "summary": "Download a cohort's grades and progress as CSV",
+        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "UTF-8 CSV with headers and a byte order mark",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "text/csv"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/files/export_zip": {
       "get": {
         "summary": "Download a folder as a ZIP",
@@ -22963,6 +22992,10 @@
                   "type": "boolean"
                 },
                 "description": "Feature-switch map; feature names can evolve."
+              },
+              "grade_progress_csv_available": {
+                "type": "boolean",
+                "description": "Whether this viewer can download the cohort's grades and progress."
               },
               "name": {
                 "type": "string"
