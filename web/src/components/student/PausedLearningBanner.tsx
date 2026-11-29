@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { useEffect, useState } from 'react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { api } from '../../lib/api'
@@ -31,7 +32,7 @@ export function PausedLearningBanner({ cohortId, pausedSince }: { cohortId?: num
       <p className="mt-1">You can still use the lessons, recordings, and resources available when you paused and read your past feedback.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <LinkButton variant="secondary" to={`/my-work?${cohortId ? `cohort_id=${cohortId}&` : ''}tab=graded`}>View past work</LinkButton>
-        <AnchorButton variant="secondary" href={`mailto:${brand.supportEmail}?subject=Resuming%20my%20course`}>Ask about resuming</AnchorButton>
+        <AnchorButton variant="secondary" href={mailtoHref(brand.supportEmail, 'Resuming my course')}>Ask about resuming</AnchorButton>
       </div>
     </section>
   )

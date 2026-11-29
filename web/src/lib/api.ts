@@ -191,14 +191,15 @@ async function fetchApi<T>(
   endpoint: string,
   options: RequestInit = {},
   requireAuth: boolean = true,
-  timeoutMs: number = REQUEST_TIMEOUT_MS
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+  forceTokenRefresh = false
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
   const canRetry = method === 'GET' || method === 'HEAD';
   const cacheScope = apiCacheScope;
   const canUseCache = requireAuth && method === 'GET' && options.cache !== 'no-store' && Boolean(cacheScope);
   const maxAttempts = canRetry ? 3 : 2;
-  let shouldForceTokenRefresh = false;
+  let shouldForceTokenRefresh = forceTokenRefresh;
   let didRetryUnauthorized = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -525,6 +526,8 @@ export type PublicCourse = components['schemas']['PublicCourse'];
 export type FeatureSettingsData = components['schemas']['FeatureSettingsData'];
 export type FeatureSwitchChangesResponse = components['schemas']['FeatureSwitchChangesResponse'];
 export type SchoolIdentityResponse = components['schemas']['SchoolIdentityResponse'];
+export type SchoolBrandRecord = components['schemas']['SchoolBrandRecord'];
+export type SchoolBrandUpdate = components['schemas']['SchoolBrandUpdateRequest']['school'];
 export type CohortGithubSyncHealthResponse = components['schemas']['CohortGithubSyncHealthResponse'];
 export type BulkEnrollmentResult = { row: number; email: string; status: string; user_id?: number; enrollment_id?: number; error?: string; invitation_status?: string | null }
 export type BulkEnrollmentState = { enrolled: number; invited: number; results: BulkEnrollmentResult[] }
@@ -573,6 +576,8 @@ export const api = {
   getFeatureSwitchChanges: (cohortId?: number) => fetchApi<FeatureSwitchChangesResponse>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings/changes` : '/api/v1/feature_settings/changes', { cache: 'no-store' }),
   saveFeatureSettings: (data: { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
   getSchoolIdentity: () => fetchApi<SchoolIdentityResponse>('/api/v1/school_identity', { cache: 'no-store' }),
+  getSchools: () => fetchApi<components['schemas']['SchoolsResponse']>('/api/v1/schools', { cache: 'no-store' }),
+  updateSchoolBrand: (id: number, school: SchoolBrandUpdate) => fetchApi<components['schemas']['SchoolResponse']>(`/api/v1/schools/${id}`, { method: 'PATCH', body: JSON.stringify({ school }) }),
   // Auth
   getCourseOfferings: () =>
     fetchApi<{ public_catalog_mode?: 'automatic' | 'always' | 'hidden'; offerings: PublicCourse[] }>('/api/v1/course_offerings', {}, false),
@@ -585,8 +590,8 @@ export const api = {
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number) =>
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
-  createSession: () =>
-    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }),
+  createSession: ({ forceTokenRefresh = false } = {}) =>
+    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh),
   updatePresence: () =>
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),
 
@@ -682,8 +687,11 @@ export const api = {
     if (options.folder) query.set('folder', options.folder);
     return fetchBlob(`/api/v1/cohorts/${cohortId}/files/export_zip?${query.toString()}`, 'files.zip');
   },
-  exportCohortGradeProgressCsv: (cohortId: number) =>
-    fetchBlob(`/api/v1/cohorts/${cohortId}/grade_progress.csv`, `cohort-${cohortId}-grades.csv`),
+  exportCohortGradeProgressCsv: (cohortId: number, includeFormerLearners = false) =>
+    fetchBlob(
+      `/api/v1/cohorts/${cohortId}/grade_progress.csv${queryString({ include_former_learners: includeFormerLearners ? 1 : undefined })}`,
+      `cohort-${cohortId}-grades.csv`,
+    ),
   getCurriculumFiles: (curriculumId: number) =>
     fetchApi<components['schemas']['CurriculumFilesResponse']>(`/api/v1/curricula/${curriculumId}/files`, { cache: 'no-store' }),
   createCurriculumFileUpload: (curriculumId: number, data: components['schemas']['CurriculumFileUploadInput']) =>

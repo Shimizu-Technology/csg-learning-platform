@@ -84,14 +84,16 @@ module Api
       end
 
       # Running cohorts this instructor teaches with meetings switched on that
-      # they don't host. Self-paced courses have no meetings.
+      # they don't host. Unconfigured self-paced courses stay out; configured
+      # self-paced courses hosted by someone else appear so co-instructors know
+      # who to ask.
       def other_cohorts(hosted_cohort_ids)
         return [] if current_user.admin?
 
         school = FeatureSwitches.school
         staff_cohort_scope.visible_cohorts.where(status: %i[upcoming active]).where.not(id: hosted_cohort_ids)
           .includes(private_meeting_config: :instructor).order(:start_date, :id).to_a
-          .reject { |cohort| cohort.self_paced? || !FeatureSwitches.for(cohort: cohort, school: school)["private_meetings"] }
+          .reject { |cohort| !FeatureSwitches.for(cohort: cohort, school: school)["private_meetings"] || (cohort.self_paced? && !cohort.private_meeting_config&.enabled?) }
           .map do |cohort|
             host = cohort.private_meeting_config&.instructor
             { id: cohort.id, name: cohort.name, host: host && { id: host.id, full_name: host.full_name } }

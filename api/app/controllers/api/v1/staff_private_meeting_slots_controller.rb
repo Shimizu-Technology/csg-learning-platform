@@ -10,6 +10,10 @@ module Api
       def create
         config = PrivateMeetingConfig.find_by!(cohort_id: params.require(:cohort_id))
         return render_forbidden("This class belongs to another instructor") unless can_manage?(config)
+        unless PrivateMeetingScheduler.cohort_open_for_scheduling?(config.cohort)
+          render json: { error: "Meeting times can only be published for upcoming or active cohorts" }, status: :unprocessable_entity
+          return
+        end
 
         raw_start = params.require(:starts_at).to_s
         unless Iso8601TimeInput.explicit_offset?(raw_start)

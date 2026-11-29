@@ -1,3 +1,4 @@
+import { connectYouTubePlayback } from '../../lib/youtubePlayback'
 import { PausedLearningBanner, useSelectedCoursePaused } from '../../components/student/PausedLearningBanner'
 import { PageHeader, ScopeControl, cohortScopeOptions } from '../../components/ui/PageHeader'
 import { activityReturnPath } from '../../lib/routes'
@@ -793,14 +794,21 @@ export function Recordings() {
 
 function LegacyPlayer({ recording }: { recording: LegacyRecording }) {
   const youtubeId = extractYouTubeId(recording.url)
+  const userId = useAuthContext().user?.id
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    if (!youtubeId || !iframeRef.current) return
+    return connectYouTubePlayback(iframeRef.current, recording.id, userId)
+  }, [recording.id, userId, youtubeId])
   if (youtubeId) {
     return (
       <div className="space-y-4">
         <div className="relative w-full overflow-hidden rounded-2xl border border-line bg-media" style={{ paddingBottom: '56.25%' }}>
           <iframe
+            ref={iframeRef}
             key={youtubeId}
             className="absolute inset-0 h-full w-full"
-            src={`https://www.youtube-nocookie.com/embed/${youtubeId}?rel=0&modestbranding=1`}
+            src={`https://www.youtube-nocookie.com/embed/${youtubeId}?rel=0&modestbranding=1&enablejsapi=1&origin=${window.location.origin}`}
             title={recording.title}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen

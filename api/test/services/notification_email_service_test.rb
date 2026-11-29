@@ -66,6 +66,28 @@ class NotificationEmailServiceTest < ActiveSupport::TestCase
     %w[RESEND_API_KEY RESEND_FROM_EMAIL PUBLIC_FRONTEND_URL].each { |key| ENV[key] = originals&.[](key) }
   end
 
+  test "daily unlock and nudge transport strip CR and LF from a legacy school name" do
+    originals = ENV.to_h.slice("RESEND_API_KEY", "RESEND_FROM_EMAIL")
+    ENV["RESEND_API_KEY"] = "re_test"
+    ENV["RESEND_FROM_EMAIL"] = SchoolBranding::SCHOOL_FROM_MAILBOX
+    original_send = Resend::Emails.method(:send)
+    sent = []
+    Resend::Emails.define_singleton_method(:send) { |params, options: {}| sent << params; { id: "unlock" } }
+    user, cohort, lessons = daily_unlock_records(cohort_name: "Synthetic", titles: [ "Open today" ])
+    CsgSchoolBootstrap.new(apply: true).run
+    school = School.create!(name: "Synthetic School", slug: "synthetic-school", time_zone: "UTC")
+    school.school_memberships.create!(user: user, role: "student", state: "active")
+    school.update_column(:name, "Synthetic\r\n School")
+
+    assert NotificationEmailService.send_daily_unlock(user: user, cohort: cohort, lessons: lessons)
+    assert NotificationEmailService.send_learner_nudge(user: user, cohort: cohort, title: "Keep going", body: "Check your course",
+                                                        path: "/dashboard", essential: false)
+    assert_equal [ "New content unlocked - Synthetic School", "Keep going - Synthetic School" ], sent.pluck(:subject)
+  ensure
+    Resend::Emails.define_singleton_method(:send, original_send) if original_send
+    %w[RESEND_API_KEY RESEND_FROM_EMAIL].each { |key| ENV[key] = originals&.[](key) }
+  end
+
   test "mention delivery uses a stable provider idempotency key" do
     curriculum = Curriculum.create!(name: "Reliable Mention Email")
     cohort = Cohort.create!(curriculum: curriculum, name: "Mention Provider Cohort", start_date: Date.current, status: :active)

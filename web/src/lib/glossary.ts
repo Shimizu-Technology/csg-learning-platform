@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, SCHOOL_NAME, brand } from './brand'
+import { brand, type Brand } from './brand'
 
 /**
  * One name per concept (redesign README §2). Use these in UI copy, page
@@ -24,7 +24,8 @@ export const TERMS = {
   viewResponse: 'View response',
   /** How long a self-paced learner can ask an instructor for help. */
   helpPeriod: 'Help period',
-  contactSchool: `Contact ${brand.schoolAbbreviation}`,
+  // Getters: the signed-in school brand can replace the build brand after load.
+  get contactSchool() { return `Contact ${brand.schoolAbbreviation}` },
   messages: 'Messages',
   support: 'Support',
   followUpPlan: 'Follow-up plan',
@@ -56,7 +57,7 @@ export const TERMS = {
   viewAsStudent: 'View as student',
   markComplete: 'Mark complete',
   classChat: 'Class chat',
-  alumniLibrary: `${brand.schoolAbbreviation} Alumni library`,
+  get alumniLibrary() { return `${brand.schoolAbbreviation} Alumni library` },
   editLesson: 'Edit lesson',
 } as const
 
@@ -69,8 +70,10 @@ export function gradeLabel(grade: string | null | undefined): string {
 }
 
 /** Browser tab title: the page name, then "· CSG Learn" (README §2). The landing page names the school. */
-export function pageTitle(page?: string | null): string {
-  return page && page !== PRODUCT_NAME ? `${page} · ${PRODUCT_NAME}` : `${PRODUCT_NAME} · ${SCHOOL_NAME}`
+export function pageTitle(page?: string | null, source: Pick<Brand, 'productName' | 'schoolName'> = brand): string {
+  const { productName, schoolName } = source
+  if (page && page !== productName) return `${page} · ${productName}`
+  return productName === schoolName ? productName : `${productName} · ${schoolName}`
 }
 
 /**

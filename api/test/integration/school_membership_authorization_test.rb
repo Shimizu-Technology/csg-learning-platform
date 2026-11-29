@@ -6,7 +6,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   setup do
     @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "PLATFORM_OWNER_USER_ID", "OWNER_ADMIN_EMAILS")
     @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
-    @actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    @actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago", accent_color: "#0f766e")
     @admin = account("school-admin", role: :student)
     @peer = account("school-peer", role: :student, first_name: "Private name")
     @foreign = account("foreign-admin", role: :admin)
@@ -49,6 +49,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal "student", body.dig("user", "role")
     assert_equal false, body.dig("user", "is_staff")
     assert_equal "America/Chicago", body.dig("school", "time_zone")
+    assert_equal [ @actualize.id, "#0f766e" ], body.dig("school", "brand").values_at("school_id", "accent_color")
 
     post "/api/v1/sessions", headers: auth(@foreign)
     assert_response :ok
@@ -158,7 +159,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal "Cannot remove the last active school admin", body["error"]
   end
 
-  test "staff detail and brand select their own school" do
+  test "staff detail selects its own school" do
     get "/api/v1/team_members/#{@peer.id}", headers: auth(@admin, "csg")
     assert_response :ok
     assert_equal "instructor", body.dig("team_member", "role")
@@ -168,21 +169,43 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :not_found
     get "/api/v1/team_members/#{@foreign.id}", headers: auth(@foreign, "actualize")
     assert_response :ok
+  end
+
+  test "identity previews the implicitly resolved admin school and ignores selectors" do
     get "/api/v1/school_identity", headers: auth(@admin, "csg")
-    assert_response :ok
-    assert_equal "csg", body.dig("school_identity", "slug")
-    get "/api/v1/school_identity", headers: auth(@admin, "actualize")
     assert_response :forbidden
-    get "/api/v1/school_identity", headers: auth(@foreign, "actualize")
+    assert_equal "school_selection_required", body["code"]
+
+    get "/api/v1/school_identity", params: { school_id: @csg.id, slug: "csg" }, headers: auth(@foreign, "csg")
     assert_response :ok
-    assert_equal "Actualize", body.dig("school_identity", "name")
+    assert_equal [ @actualize.id, "Actualize", "#0f766e" ], body.fetch("school_identity").values_at("school_id", "name", "accent_color")
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    get "/api/v1/school_identity", headers: auth(@admin)
+    assert_response :ok
+    assert_equal [ School::CSG_ID, "csg", "deployment" ], body.fetch("school_identity").values_at("school_id", "slug", "source")
+  end
+
+  test "activated brand editing requires the platform account grant" do
+    ENV["OWNER_ADMIN_EMAILS"] = @foreign.email
+    get "/api/v1/schools", headers: auth(@foreign)
+    assert_response :forbidden
+
+    get "/api/v1/schools/#{@actualize.id}", headers: auth(@owner)
+    assert_response :ok
+    assert_equal @actualize.id, body.dig("school", "brand", "school_id")
+
+    patch "/api/v1/schools/#{@actualize.id}", params: { school: { short_name: "AC" } }, headers: auth(@owner), as: :json
+    assert_response :ok
+    assert_equal "AC", @actualize.reload.short_name
   end
 
   test "scoped identity keeps an app URL when the frontend origin is unconfigured" do
     original_resolve = FrontendUrlResolver.method(:resolve)
     FrontendUrlResolver.define_singleton_method(:resolve) { nil }
 
-    get "/api/v1/school_identity", headers: auth(@admin, "csg")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    get "/api/v1/school_identity", headers: auth(@admin)
     assert_response :ok
     assert_equal SchoolBrand.current.app_url, body.dig("school_identity", "app_url")
     assert_nil body.dig("school_identity", "frontend_origin")
@@ -399,13 +422,14 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal "school_action_unavailable", body["code"]
   end
 
-  test "flag off keeps legacy response bytes independent of memberships and selectors" do
+  test "flag off keeps legacy response bytes when memberships change without changing branding" do
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     @foreign.update!(handle: "legacy_viewer", editor_mode: "markdown")
     travel_to Time.utc(2026, 11, 30, 12) do
       with_fake_handoff do
+        csg_membership = @csg.school_memberships.create!(user: @foreign, role: :admin, state: :active)
         baseline = legacy_api_responses(auth(@foreign))
-        @csg.school_memberships.create!(user: @foreign, role: :student, state: :paused)
+        csg_membership.update!(state: :paused, role: :student)
         @actualize.school_memberships.find_by!(user: @foreign).update!(state: :revoked, role: :student)
         assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
       end

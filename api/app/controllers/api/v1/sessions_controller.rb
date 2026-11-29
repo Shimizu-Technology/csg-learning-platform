@@ -12,8 +12,10 @@ module Api
 
         return render_scoped_session if current_school_context
 
+        brand = current_school_brand
+
         render json: {
-          school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: SchoolSetting.current.public_catalog_mode, name: SchoolBrand.current.name, product_name: SchoolBrand.current.product_name, support_email: SchoolBrand.current.support_email, site_url: SchoolBrand.current.site_url, time_zone: Rails.application.config.x.school.time_zone, time_zone_label: Rails.application.config.x.school.time_zone_label },
+          school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: SchoolSetting.current.public_catalog_mode, name: brand.name, product_name: brand.product_name, support_email: brand.support_email, site_url: brand.site_url, time_zone: brand.time_zone, time_zone_label: brand.time_zone_label, brand: brand.as_json },
           user: user_json(current_user),
           enrollments: session_enrollments(current_user.enrollments)
         }
@@ -27,8 +29,10 @@ module Api
         context = current_school_context
         setting = current_school_setting
         features = FeatureSwitches.for_setting(setting)
+        brand = current_school_brand
         render json: {
-          school: current_school_brand.slice(:name, :product_name, :support_email, :site_url, :time_zone, :time_zone_label).merge(
+          school: brand.to_h.slice(:name, :product_name, :support_email, :site_url, :time_zone, :time_zone_label).merge(
+            brand: brand.as_json,
             id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features),
             public_catalog_mode: setting&.public_catalog_mode || "hidden"
           ),

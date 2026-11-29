@@ -1,3 +1,4 @@
+import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { reviewTiming } from '../../lib/reviewCopy'
@@ -7,7 +8,6 @@ import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, BookOpen, Clock, Lock, CalendarDays, CheckCircle2, RotateCcw, RefreshCw, WifiOff, Link2, ExternalLink, MessageCircle, Hourglass, Pin } from 'lucide-react'
-import { SUPPORT_EMAIL } from '../../lib/brand'
 import { api } from '../../lib/api'
 import { takeDashboardRequest } from '../../lib/dashboardRequest'
 import { useAuthContext } from '../../contexts/AuthContext'
@@ -202,7 +202,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         icon={BookOpen}
         title="No course yet"
         description={`Choose a course or contact ${brand.schoolName} for help getting started.`}
-        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<a className="app-link inline-flex min-h-11 items-center" href={`mailto:${SUPPORT_EMAIL}`}>Contact {brand.schoolAbbreviation}</a></>}
+        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<a className="app-link inline-flex min-h-11 items-center" href={mailtoHref(brand.supportEmail)}>Contact {brand.schoolAbbreviation}</a></>}
       />
     )
   }
@@ -272,8 +272,8 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               action={<>{data.support_instructor_id ? <Button onClick={async () => {
                 const result = await api.createDirectConversation({ cohort_id: data.cohort!.id, user_ids: [data.support_instructor_id!] })
                 if (result.data) navigate(conversationPath({ type: 'dm', id: result.data.direct_conversation.id }))
-                else window.location.href = `mailto:${SUPPORT_EMAIL}`
-              }}>Message staff</Button> : <AnchorButton href={`mailto:${SUPPORT_EMAIL}`}>Message staff</AnchorButton>}
+                else window.location.href = mailtoHref(brand.supportEmail)
+              }}>Message staff</Button> : <AnchorButton href={mailtoHref(brand.supportEmail)}>Message staff</AnchorButton>}
               {pausedNext && <LinkButton variant="secondary" to={previewLessonPath ? previewLessonPath(pausedNext.id) : paths.lesson(pausedNext.id)}>Read lesson<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}</>}
             />
           ) : library ? (
@@ -349,11 +349,18 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
 
       {!paused && weeklyPlan?.enrolled && !courseNotOpen && <WeeklyPlanCard plan={weeklyPlan} hideRedos={showFeedbackCard} />}
 
-      {data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled && (
+      {((!paused && data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled) || data.has_upcoming_private_meeting) && (
         <Link to={data.cohort?.id ? `/meetings?cohort_id=${data.cohort.id}` : '/meetings'} className="pressable group flex min-h-16 items-center justify-between gap-4 rounded-2xl border border-line bg-surface-raised px-4 py-3 shadow-raised hover:border-line-strong sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" aria-hidden="true" /></span>
-            <div className="min-w-0"><p className="font-semibold text-ink">Your meetings</p><p className="text-sm text-ink-muted">See your weekly one-to-one schedule and available times.</p></div>
+            <div className="min-w-0">
+              <p className="font-semibold text-ink">Your meetings</p>
+              <p className="text-sm text-ink-muted">
+                {!paused && data.capabilities?.features?.private_meetings !== false && data.private_meetings_enabled
+                  ? 'See your weekly one-to-one schedule and available times.'
+                  : 'View, join, or cancel your scheduled one-to-one meeting.'}
+              </p>
+            </div>
           </div>
           <ArrowRight className="h-5 w-5 shrink-0 text-ink-muted transition-transform duration-[180ms] group-hover:translate-x-0.5" aria-hidden="true" />
         </Link>

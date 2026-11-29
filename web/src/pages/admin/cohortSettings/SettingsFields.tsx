@@ -240,7 +240,7 @@ export function SettingsFields({ settings }: { settings: CohortSettingsControlle
               value={editGithubOrganization}
               onChange={(e) => setEditGithubOrganization(e.target.value)}
               disabled={saving}
-              placeholder="e.g. Code-School-of-Guam-Alumni"
+              placeholder="e.g. your-school-github-org"
               className="app-control w-full max-w-md"
             />
           </div>

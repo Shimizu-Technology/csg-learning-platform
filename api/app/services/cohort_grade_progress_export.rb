@@ -19,10 +19,11 @@ class CohortGradeProgressExport
   SQL
   GRADING_SCALES = { "letter_abc_redo" => "A / B / C / Redo", "pass_redo" => "Pass / Redo" }.freeze
 
-  def initialize(cohort, school_features:, now: Time.current)
+  def initialize(cohort, school_features:, now: Time.current, include_former_learners: false)
     @cohort = cohort
     @school_features = school_features
     @now = now
+    @include_former_learners = include_former_learners
     @zone = Time.find_zone!(LearningCalendar.time_zone)
   end
 
@@ -56,7 +57,9 @@ class CohortGradeProgressExport
   private
 
   def each_enrollment_batch
-    scope = @cohort.enrollments.joins(:user).merge(User.not_archived)
+    scope = @cohort.enrollments.joins(:user)
+      .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
+    scope = scope.merge(User.not_archived) unless @include_former_learners
     # Keep the sorted IDs only. Learner records and projections are loaded a batch at a time.
     scope.reorder(LEARNER_NAME_ORDER, "enrollments.id").pluck("enrollments.id").each_slice(100) do |ids|
       by_id = scope.where(id: ids).includes(:user).index_by(&:id)
@@ -68,7 +71,7 @@ class CohortGradeProgressExport
     learner = enrollment.user
     identity = [ learner.full_name, learner.email, enrollment_status(enrollment) ]
     course = projection.overall
-    pace = projection.pace
+    pace = projection.pace unless learner.archived? || access_expired?(enrollment)
     course_values = [ course.fetch(:completed), course.fetch(:total), course.fetch(:percentage),
       course.fetch(:completed_lessons), course.fetch(:total_lessons), pace && (pace[:behind] ? "Yes" : "No"), pace&.fetch(:weeks_behind) ]
     context = [ @cohort.name, utc_time(@now), learner.id, enrollment.id ]
@@ -79,12 +82,18 @@ class CohortGradeProgressExport
       projection.content.lessons_for(mod).sort_by { |lesson| [ lesson.position, lesson.release_day, lesson.id ] }.each do |lesson|
         progress = projection.lesson_progress(lesson)
         due = progress.submission_window.fetch(:submissions_close_at)
+        submissions_closed = progress.submission_window.fetch(:submissions_closed)
         lesson.completion_blocks.sort_by { |block| [ block.position, block.id ] }.each do |block|
           attempt = block.gradable_work_block? ? projection.latest_submissions[block.id] : nil
           grade = attempt&.grade
           graded = grade && attempt.graded_at
           submitted = attempt&.created_at
-          status = status_for(attempt, projection.block_state(block), progress.available, due, review_required?(block, enrollment))
+          status = if attempt
+            attempt_status(attempt)
+          else
+            GradeProgressStatus.without_attempt(state: projection.block_state(block), available: progress.available,
+              submissions_closed: submissions_closed, review_required: GradeProgressStatus.review_required?(block, enrollment, school: @school_features))
+          end
           yield [ *identity, mod.name, lesson.title, block.display_title(fallback: block.block_type.humanize),
             status, grade && Submission.grade_label(grade), grading_scale, grade && attempt.feedback, attempt&.num_submissions,
             progress.status.humanize, progress.completed_blocks, progress.total_blocks, *course_values,
@@ -100,32 +109,21 @@ class CohortGradeProgressExport
       nil, nil, nil, nil, @zone.tzinfo.identifier, nil, nil, nil, *context, nil, nil, nil ]
   end
 
-  def review_required?(block, enrollment)
-    block.gradable_work_block? &&
-      ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(block.submission_type_for(enrollment, school: @school_features))
-  end
-
-  # The latest attempt and manual block state are the same sources the gradebook uses.
-  def status_for(attempt, state, available, due, review_required)
-    if attempt
-      return "Waiting for review" unless attempt.grade
-
-      return attempt.grade == "R" ? "Redo requested" : "Graded"
-    end
-    unless review_required
-      return "Completed (no submission needed)" if state == LearnerProgress::BlockState::COMPLETE
-      return "In progress" if state == LearnerProgress::BlockState::IN_PROGRESS
-    end
-    return "Upcoming" unless available
-    return "Not done yet" unless review_required
-
-    due && due < @now ? "Overdue" : "Not submitted"
-  end
-
   def enrollment_status(enrollment)
-    return "Expired" if enrollment.status == "active" && enrollment.access_expires_at && enrollment.access_expires_at <= @now
+    return "Archived" if enrollment.user.archived?
+    return "Expired" if enrollment.status == "active" && access_expired?(enrollment)
 
     enrollment.status.humanize
+  end
+
+  def attempt_status(attempt)
+    return "Waiting for review" unless attempt.grade
+
+    attempt.grade == "R" ? "Redo requested" : "Graded"
+  end
+
+  def access_expired?(enrollment)
+    enrollment.access_expires_at && enrollment.access_expires_at <= @now
   end
 
   def local_time(time)

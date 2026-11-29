@@ -3990,6 +3990,22 @@
         }
       }
     },
+    "/api/v1/private_meetings": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "PrivateMeetingsResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateMeetingsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/staff/private_meetings": {
       "get": {
         "responses": {
@@ -5804,6 +5820,7 @@
     },
     "/api/v1/school_identity": {
       "get": {
+        "description": "Previews the school resolved for the requesting admin, including the From line recipients see.",
         "responses": {
           "200": {
             "description": "SchoolIdentityResponse",
@@ -5816,6 +5833,81 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/schools": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "SchoolsResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schools/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SchoolResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolBrandUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SchoolResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
       }
     },
     "/api/v1/cohorts/{id}/github_sync_health": {
@@ -6789,7 +6881,7 @@
     "/api/v1/cohorts/{cohort_id}/grade_progress.csv": {
       "get": {
         "summary": "Download a cohort's grades and progress as CSV",
-        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
+        "description": "Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Every export excludes learners with a pending, processing, or completed data deletion request. A declined request alone does not exclude a learner. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A review-required step that was marked complete without an attempt is Marked complete (no submission). An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. Pace fields are blank for archived learners and expired access. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.",
         "parameters": [
           {
             "name": "cohort_id",
@@ -6797,6 +6889,18 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "include_former_learners",
+            "in": "query",
+            "required": false,
+            "description": "Set to 1 to include eligible archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403. Omitted, empty, and 0 select the default roster. Other values return 422.",
+            "allowEmptyValue": true,
+            "schema": {
+              "type": "string",
+              "enum": ["", "0", "1"],
+              "default": "0"
             }
           }
         ],
@@ -6808,6 +6912,48 @@
                 "schema": {
                   "type": "string",
                   "contentMediaType": "text/csv"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The former learners parameter has an invalid value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/modules/{module_id}/submissions": {
+      "get": {
+        "summary": "Get a cohort module's staff gradebook",
+        "description": "Returns the module exercises, submissions, and active learners. Each learner's statuses_without_attempt map uses exercise IDs as keys. Statuses use the learner's availability and effective submission cutoff, including extensions.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          },
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Module grading data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortModuleGradebook"
                 }
               }
             }
@@ -7270,6 +7416,37 @@
   },
   "components": {
     "schemas": {
+      "CohortModuleGradebook": {
+        "type": "object",
+        "required": ["students"],
+        "properties": {
+          "students": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["user_id", "statuses_without_attempt"],
+              "properties": {
+                "user_id": { "type": "integer" },
+                "statuses_without_attempt": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "enum": [
+                      "Marked complete (no submission)",
+                      "Completed (no submission needed)",
+                      "In progress",
+                      "Upcoming",
+                      "Not done yet",
+                      "Missed (submissions closed)",
+                      "Not submitted"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "CohortFile": {
         "type": "object",
         "properties": {
@@ -15296,6 +15473,9 @@
           },
           "slug": {
             "type": "string"
+          },
+          "brand": {
+            "$ref": "#/components/schemas/SchoolBrand"
           }
         },
         "required": [
@@ -15306,7 +15486,8 @@
           "site_url",
           "time_zone",
           "time_zone_label",
-          "features"
+          "features",
+          "brand"
         ],
         "additionalProperties": false
       },
@@ -18042,6 +18223,10 @@
             "type": "boolean",
             "description": "Present for enrolled student dashboards."
           },
+          "has_upcoming_private_meeting": {
+            "type": "boolean",
+            "description": "Present for enrolled student dashboards; true when the learner has a confirmed private meeting whose ends_at is in the future."
+          },
           "course_access": {
             "description": "Present for enrolled student dashboards.",
             "type": "object",
@@ -20330,6 +20515,13 @@
           },
           "curriculum_name": {
             "type": "string"
+          },
+          "private_meetings_enabled": {
+            "type": "boolean"
+          },
+          "has_upcoming_private_meeting": {
+            "type": "boolean",
+            "description": "True when the learner has a confirmed private meeting in this cohort whose ends_at is in the future."
           },
           "available_features": {
             "type": "object",
@@ -24919,6 +25111,178 @@
           "instructor_id",
           "instructor_name",
           "available"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateMeetingBooking": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "cohort_id": {
+            "type": "integer"
+          },
+          "instructor_name": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "zoom_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "week_number": {
+            "type": "integer"
+          },
+          "reschedule_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "cohort_id",
+          "instructor_name",
+          "starts_at",
+          "ends_at",
+          "zoom_url",
+          "status",
+          "week_number",
+          "reschedule_count"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateMeetingCohort": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "start_date": {
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instructor_id": {
+            "type": "integer"
+          },
+          "instructor_name": {
+            "type": "string"
+          },
+          "message_instructor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Contact the learner is permitted to message for scheduling help, or null when no contact is available."
+          },
+          "message_instructor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display name for message_instructor_id, or null when no contact is available."
+          },
+          "booking_enabled": {
+            "type": "boolean",
+            "description": "False when new bookings and reschedules are unavailable and only existing upcoming bookings remain visible to join or cancel."
+          },
+          "weeks": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "duration_minutes": {
+            "type": "integer"
+          },
+          "reschedule_cutoff_hours": {
+            "type": "integer"
+          },
+          "max_student_changes": {
+            "type": "integer"
+          },
+          "bookable_week_numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateMeetingBooking"
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateMeetingSlot"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "start_date",
+          "end_date",
+          "instructor_id",
+          "instructor_name",
+          "weeks",
+          "timezone",
+          "duration_minutes",
+          "reschedule_cutoff_hours",
+          "max_student_changes",
+          "bookable_week_numbers",
+          "bookings",
+          "slots"
+        ],
+        "additionalProperties": false
+      },
+      "PrivateMeetingsResponse": {
+        "type": "object",
+        "properties": {
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivateMeetingCohort"
+            }
+          }
+        },
+        "required": [
+          "cohorts"
         ],
         "additionalProperties": false
       },
@@ -33797,12 +34161,6 @@
               "null"
             ]
           },
-          "sender_name_override": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "time_zone": {
             "type": "string"
           },
@@ -33821,10 +34179,41 @@
               "null"
             ]
           },
+          "sender_display_name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "school"
+            ]
+          },
           "school_id": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform_name": {
             "type": "string"
           }
         },
@@ -33835,12 +34224,18 @@
           "short_name",
           "support_email",
           "email_sender",
-          "sender_name_override",
           "time_zone",
           "time_zone_label",
           "site_url",
           "app_url",
-          "frontend_origin"
+          "frontend_origin",
+          "sender_display_name",
+          "source",
+          "school_id",
+          "slug",
+          "logo_url",
+          "accent_color",
+          "platform_name"
         ],
         "additionalProperties": false
       },
@@ -33853,6 +34248,256 @@
         },
         "required": [
           "school_identity"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolBrand": {
+        "type": "object",
+        "description": "The resolved school brand for this session (SchoolBranding). source \"deployment\" means the build/deployment brand (CSG today); \"school\" means one school's own brand.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "school"
+            ]
+          },
+          "school_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "abbreviation": {
+            "type": "string"
+          },
+          "short_name": {
+            "type": "string"
+          },
+          "support_email": {
+            "type": "string"
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An https:// URL or an app path; null uses the build logo (deployment) or a letter tile (school)."
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lowercase #rrggbb brand accent (at least 3:1 on white) for marks and indicators; null keeps the build palette."
+          },
+          "action_color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The accent, darkened when needed so white text on it reaches 4.5:1; used for button fills and link text."
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "time_zone_label": {
+            "type": "string"
+          },
+          "platform_name": {
+            "type": "string"
+          },
+          "platform_byline": {
+            "type": "string",
+            "description": "Small credit line non-CSG schools show (\"Hafa Class by Shimizu Technology\")."
+          }
+        },
+        "required": [
+          "source",
+          "school_id",
+          "slug",
+          "name",
+          "product_name",
+          "abbreviation",
+          "short_name",
+          "support_email",
+          "logo_url",
+          "accent_color",
+          "action_color",
+          "time_zone",
+          "time_zone_label",
+          "platform_name",
+          "platform_byline"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolBrandRecord": {
+        "type": "object",
+        "description": "A school's stored brand fields plus the brand they resolve to. CSG is not editable (its brand stays on the deployment settings).",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "short_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "support_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_sender_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "brand": {
+            "$ref": "#/components/schemas/SchoolBrand"
+          },
+          "sender_display_name": {
+            "type": "string"
+          },
+          "sender_mailbox": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG."
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "short_name",
+          "logo_url",
+          "accent_color",
+          "support_email",
+          "email_sender_name",
+          "time_zone",
+          "editable",
+          "brand",
+          "sender_display_name",
+          "sender_mailbox"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolsResponse": {
+        "type": "object",
+        "properties": {
+          "schools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchoolBrandRecord"
+            }
+          }
+        },
+        "required": [
+          "schools"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolResponse": {
+        "type": "object",
+        "properties": {
+          "school": {
+            "$ref": "#/components/schemas/SchoolBrandRecord"
+          }
+        },
+        "required": [
+          "school"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolBrandUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "school": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "short_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "logo_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "accent_color": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "support_email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "email_sender_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "time_zone": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "school"
         ],
         "additionalProperties": false
       },

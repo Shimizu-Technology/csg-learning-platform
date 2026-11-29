@@ -68,6 +68,7 @@
   --color-primary-soft: var(--csg-primary-soft);
   --color-primary-soft-line: var(--csg-primary-soft-line);
   --color-primary-soft-ink: var(--csg-primary-soft-ink);
+  --color-logo-tile: var(--csg-logo-tile);
   --color-on-solid: var(--csg-on-solid);
   --color-success-ink: var(--csg-success-ink);
   --color-success-soft: var(--csg-success-soft);
@@ -144,6 +145,8 @@
   --csg-primary-soft: #fbf4f4;
   --csg-primary-soft-line: #ebc5c6;
   --csg-primary-soft-ink: #842225;
+  /* Behind a school's logo mark in both themes: client marks are drawn for light backgrounds. */
+  --csg-logo-tile: #ffffff;
 
   /* Status: -ink text/icons, -soft tinted fills, -line tinted borders, -solid dots and bars */
   /* Icons and short labels on a -solid status fill */
@@ -242,6 +245,7 @@
     --csg-primary-soft: #2a1a1c;
     --csg-primary-soft-line: #5c2a2c;
     --csg-primary-soft-ink: #f4b9ba;
+    --csg-logo-tile: #ffffff;
     --csg-on-solid: #0c0f14;
   --csg-success-ink: #5fd38d;
     --csg-success-soft: #0f2419;
@@ -307,6 +311,7 @@
   --csg-primary-soft: #2a1a1c;
   --csg-primary-soft-line: #5c2a2c;
   --csg-primary-soft-ink: #f4b9ba;
+  --csg-logo-tile: #ffffff;
   --csg-on-solid: #0c0f14;
   --csg-success-ink: #5fd38d;
   --csg-success-soft: #0f2419;
@@ -343,6 +348,49 @@
   --csg-brand-line-strong: #48423a;
   --csg-shadow-raised: 0 0 0 1px rgb(255 255 255 / 0.02);
   --csg-shadow-overlay: 0 16px 48px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+/* A school's own colours on the signed-in app. lib/schoolBrand.ts sets
+   data-school-brand and the --school-<theme>-* tokens from
+   lib/schoolPalette.ts, which holds each one to its contrast rule (fills and
+   ink at 4.5:1 or better on every surface they sit on, dark fills at 3:1
+   against the dark surface). Public and sign-in pages keep the build palette. */
+:root[data-school-brand="school"][data-surface="app"] {
+  --csg-primary: var(--school-light-action);
+  --csg-primary-hover: var(--school-light-hover);
+  --csg-primary-pressed: var(--school-light-pressed);
+  --csg-primary-ink: var(--school-light-ink);
+  --csg-primary-soft: var(--school-light-soft);
+  --csg-primary-soft-line: var(--school-light-soft-line);
+  --csg-primary-soft-ink: var(--school-light-soft-ink);
+  --csg-surface-selected: var(--school-light-soft);
+  --brand-ruby: var(--school-light-indicator);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-school-brand="school"][data-surface="app"]:not([data-theme="light"]) {
+    --csg-primary: var(--school-dark-action);
+    --csg-primary-hover: var(--school-dark-hover);
+    --csg-primary-pressed: var(--school-dark-pressed);
+    --csg-primary-ink: var(--school-dark-ink);
+    --csg-primary-soft: var(--school-dark-soft);
+    --csg-primary-soft-line: var(--school-dark-soft-line);
+    --csg-primary-soft-ink: var(--school-dark-soft-ink);
+    --csg-surface-selected: var(--school-dark-soft);
+    --brand-ruby: var(--school-dark-indicator);
+  }
+}
+
+:root[data-school-brand="school"][data-surface="app"][data-theme="dark"] {
+  --csg-primary: var(--school-dark-action);
+  --csg-primary-hover: var(--school-dark-hover);
+  --csg-primary-pressed: var(--school-dark-pressed);
+  --csg-primary-ink: var(--school-dark-ink);
+  --csg-primary-soft: var(--school-dark-soft);
+  --csg-primary-soft-line: var(--school-dark-soft-line);
+  --csg-primary-soft-ink: var(--school-dark-soft-ink);
+  --csg-surface-selected: var(--school-dark-soft);
+  --brand-ruby: var(--school-dark-indicator);
 }
 
 html {
@@ -1010,6 +1058,22 @@ details[open] > :not(summary) {
 
 .md-editor-surface--composer {
   min-height: 48px;
+}
+
+@media (max-width: 639.98px) {
+  .md-editor-surface--compact {
+    min-height: 44px;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .md-editor-surface--compact p:first-child {
+    margin-top: 0;
+  }
+
+  .md-editor-surface--compact p:last-child {
+    margin-bottom: 0;
+  }
 }
 
 @media (min-width: 640px) {

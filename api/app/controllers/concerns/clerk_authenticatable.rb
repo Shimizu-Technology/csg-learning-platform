@@ -314,12 +314,7 @@ module ClerkAuthenticatable
   end
 
   def owner_admin_email?(email)
-    return false if SchoolContext.enabled?
-
-    normalized = email.to_s.strip.downcase
-    return false if normalized.blank?
-
-    ENV.fetch("OWNER_ADMIN_EMAILS", "").split(",").map { |entry| entry.to_s.strip.downcase }.include?(normalized)
+    !SchoolContext.enabled? && PlatformOwner.email?(email)
   end
 
   def allow_open_signup?

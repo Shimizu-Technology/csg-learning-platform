@@ -23,3 +23,18 @@ export function formatVideoTime(value: number) {
     ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
     : `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
+
+export const PLAYBACK_RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+export function isPlaybackRate(rate: unknown): rate is number {
+  return typeof rate === 'number' && rate >= 0.25 && rate <= 2;
+}
+
+export function clampPlaybackRate(rate: number): number {
+  if (!Number.isFinite(rate)) return 1;
+  return Math.max(0.25, Math.min(2, rate));
+}
+
+export function nearestHostedPlaybackRate(rate: number) {
+  return PLAYBACK_RATES.reduce((best, candidate) =>
+    Math.abs(candidate - rate) < Math.abs(best - rate) ? candidate : best);
+}

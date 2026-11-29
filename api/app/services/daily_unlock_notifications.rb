@@ -68,6 +68,9 @@ class DailyUnlockNotifications
     deliveries = candidates(now)
     return if deliveries.empty?
 
+    # Resolve every recipient's brand before reserving anything. A failed
+    # lookup leaves all recipients eligible for the next attempt.
+    brands = SchoolBranding.for_users(deliveries.map { |delivery| delivery[:enrollment].user })
     # Reserve a recipient/day and its lesson identities in one short primary
     # transaction. A partial task retry must not send newly released content to
     # somebody who already received (or ambiguously attempted) today's digest.
@@ -94,7 +97,8 @@ class DailyUnlockNotifications
       next if lessons.empty?
 
       begin
-        result = NotificationEmailService.send_daily_unlock_for_enrollment(enrollment: enrollment, lessons: lessons, on: today)
+        result = NotificationEmailService.send_daily_unlock_for_enrollment(enrollment: enrollment, lessons: lessons, on: today,
+                                                                             school_brand: brands[enrollment.user_id])
         if result.nil?
           released.concat(lessons.map { |lesson| claim_key(enrollment, lesson) })
           released << digest_key(enrollment, today)
@@ -102,9 +106,9 @@ class DailyUnlockNotifications
         else
           metrics[result ? :sent : :failed] += 1
         end
-      rescue NotificationEmailService::DailyUnlockRejected
-        # A definite provider rejection never reached a learner. Release only
-        # this invocation's claims, in one bulk statement after all recipients.
+      rescue NotificationEmailService::DailyUnlockNotAttempted, NotificationEmailService::DailyUnlockRejected
+        # Delivery could not have reached the learner. Release this invocation's
+        # claims in one bulk statement after all recipients.
         released.concat(lessons.map { |lesson| claim_key(enrollment, lesson) })
         released << digest_key(enrollment, today)
         released_lessons += lessons.size

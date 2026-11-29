@@ -9,8 +9,8 @@ module Api
 
       def create
         cohort = Cohort.find(params.require(:cohort_id))
-        if cohort.self_paced?
-          render json: { error: "Self-paced courses do not include private meetings" }, status: :unprocessable_entity
+        unless PrivateMeetingScheduler.cohort_open_for_scheduling?(cohort)
+          render json: { error: "Private meetings can only be set up for upcoming or active cohorts" }, status: :unprocessable_entity
           return
         end
         instructor = User.find(params.require(:instructor_id))

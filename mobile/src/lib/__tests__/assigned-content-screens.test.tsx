@@ -3,6 +3,9 @@ import { SUPPORT_EMAIL } from '@/lib/config';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { StudentDashboard, WeeklyPlan } from '@/lib/types';
 import { demoDashboard } from '@/lib/demo-learning';
+import { booking, cohort as meetingCohort } from '@/lib/meeting-test-fixtures';
+import type { PrivateMeetingsResponse } from '@/lib/private-meetings';
+import { configureSchoolTime } from '@/lib/school-time';
 
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 
@@ -11,6 +14,7 @@ const mockCreateDm = jest.fn();
 const mockAlert = jest.fn();
 jest.mock('@/lib/alerts', () => ({ themedAlert: { alert: (...args: unknown[]) => mockAlert(...args) } }));
 let mockWeeklyPlan: WeeklyPlan | null = null;
+let mockMeetings: PrivateMeetingsResponse | undefined;
 const mockDashboard: StudentDashboard = {
   ...demoDashboard,
   overall_progress: { completed: 0, total: 1, percentage: 0 },
@@ -25,7 +29,7 @@ const mockDashboard: StudentDashboard = {
 };
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
-jest.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: jest.fn(), isPending: false }), useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({ data: queryKey[2] === 'dashboard' ? { dashboard: mockDashboard } : mockWeeklyPlan ? { weekly_plan: mockWeeklyPlan } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false }) }));
+jest.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: jest.fn(), isPending: false }), useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled: boolean }) => ({ data: queryKey[2] === 'dashboard' ? { dashboard: mockDashboard } : queryKey[2] === 'private-meetings' ? (enabled ? mockMeetings : undefined) : mockWeeklyPlan ? { weekly_plan: mockWeeklyPlan } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false }) }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: { createCohortDm: mockCreateDm }, user: { id: 1, is_staff: false }, enrollments: [] }) }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohortId: 1 }) }));
@@ -41,7 +45,7 @@ import TodayScreen from '../../app/(app)/(tabs)/index';
 
 const initialCohort = mockDashboard.cohort;
 const initialModules = mockDashboard.modules;
-beforeEach(() => { mockPush.mockClear(); mockCreateDm.mockReset(); mockAlert.mockClear(); mockWeeklyPlan = null; mockDashboard.action_items = []; mockDashboard.modules = initialModules; mockDashboard.enrollment_status = 'active'; mockDashboard.personal_plan = null; mockDashboard.cohort = initialCohort; });
+beforeEach(() => { mockPush.mockClear(); mockCreateDm.mockReset(); mockAlert.mockClear(); mockWeeklyPlan = null; mockMeetings = undefined; mockDashboard.action_items = []; mockDashboard.modules = initialModules; mockDashboard.enrollment_status = 'active'; mockDashboard.personal_plan = null; mockDashboard.cohort = initialCohort; mockDashboard.private_meetings_enabled = false; mockDashboard.has_upcoming_private_meeting = false; });
 it('native Learn renders and opens a lesson-only parent module using projected counts', () => {
   const screen = render(<LearnScreen />);
   expect(screen.getByText('0 of 1 lessons')).toBeTruthy();
@@ -217,4 +221,65 @@ it('preserves the learning path for alumni with an active personal plan', () => 
   expect(screen.getByText('Learning path')).toBeTruthy();
   expect(screen.getByText('0 of 1 lessons')).toBeTruthy();
   expect(screen.queryByText('Alumni library')).toBeNull();
+});
+
+it('shows duration-neutral meetings entry on Today with cohort scope and hides it when paused or disabled', () => {
+  mockDashboard.private_meetings_enabled = true;
+  const screen = render(<TodayScreen />);
+  expect(screen.queryByText(/60-minute|Zoom hour/i)).toBeNull();
+  fireEvent.press(screen.getByTestId('book-private-hour'));
+  expect(mockPush).toHaveBeenCalledWith(`/meetings?cohort_id=${initialCohort!.id}`);
+  screen.unmount();
+
+  mockDashboard.enrollment_status = 'paused';
+  const pausedScreen = render(<TodayScreen />);
+  expect(pausedScreen.queryByTestId('book-private-hour')).toBeNull();
+  pausedScreen.unmount();
+
+  mockDashboard.enrollment_status = 'active';
+  mockDashboard.private_meetings_enabled = false;
+  mockDashboard.has_upcoming_private_meeting = false;
+  const disabledScreen = render(<TodayScreen />);
+  expect(disabledScreen.queryByTestId('book-private-hour')).toBeNull();
+  disabledScreen.unmount();
+
+  mockPush.mockClear();
+  mockDashboard.has_upcoming_private_meeting = true;
+  const upcomingScreen = render(<TodayScreen />);
+  expect(upcomingScreen.getByText('Your scheduled meeting')).toBeTruthy();
+  fireEvent.press(upcomingScreen.getByTestId('book-private-hour'));
+  expect(mockPush).toHaveBeenCalledWith(`/meetings?cohort_id=${initialCohort!.id}`);
+  upcomingScreen.unmount();
+  mockDashboard.has_upcoming_private_meeting = false;
+});
+
+it.each([
+  [true, 'Pacific/Guam', 'Wed, Dec 2, 6:00 AM ChST'],
+  [false, undefined, 'Tue, Dec 1, 2:00 PM CST'],
+])('shows the booked time with booking enabled=%s and meeting time zone=%s', (enabled, timezone, expectedTime) => {
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-30T12:00:00Z'));
+  configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CT' });
+  mockDashboard.private_meetings_enabled = enabled;
+  mockDashboard.has_upcoming_private_meeting = true;
+  const cohortId = initialCohort!.id;
+  const confirmed = { ...booking, cohort_id: cohortId, starts_at: '2026-12-01T20:00:00Z', ends_at: '2026-12-01T20:30:00Z' };
+  mockMeetings = { cohorts: [
+    { ...meetingCohort, id: 999, bookings: [{ ...confirmed, id: 99, cohort_id: 999 }] },
+    { ...meetingCohort, id: cohortId, timezone, bookings: [
+      { ...confirmed, id: 5, status: 'canceled', starts_at: '2026-12-01T19:00:00Z' },
+      { ...confirmed, id: 6, starts_at: '2026-12-02T20:00:00Z', ends_at: '2026-12-02T20:30:00Z' },
+      confirmed,
+    ] },
+  ] };
+  try {
+    const screen = render(<TodayScreen />);
+    expect(screen.getByText('Your scheduled meeting')).toBeTruthy();
+    expect(screen.getByText(expectedTime)).toBeTruthy();
+    expect(screen.queryByText('Book your weekly meeting')).toBeNull();
+    fireEvent.press(screen.getByTestId('book-private-hour'));
+    expect(mockPush).toHaveBeenCalledWith(`/meetings?cohort_id=${cohortId}`);
+  } finally {
+    configureSchoolTime();
+    clock.mockRestore();
+  }
 });

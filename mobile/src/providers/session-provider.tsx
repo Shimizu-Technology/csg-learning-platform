@@ -1,3 +1,4 @@
+import { clearPlaybackRate } from '@/lib/playback-rate';
 import { clearIncomingLink } from '@/lib/incoming-link';
 import { clearHeldNotifications } from '@/lib/held-notification';
 import { configureSchoolTime } from '../lib/school-time';
@@ -127,6 +128,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             clearUserConversationStorage(cleanupUserId, cleanup),
             clearUserSubmissionDrafts(cleanupUserId, cleanup),
             clearUserLessonEditorDrafts(cleanupUserId, cleanup),
+            clearPlaybackRate(cleanup),
           ].map((operation) => operation.catch(() => undefined)));
         }
         if (!isCurrentRefresh()) return;
@@ -194,6 +196,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           clearUserConversationStorage(cleanupUserId, cleanup),
           clearUserSubmissionDrafts(cleanupUserId, cleanup),
           clearUserLessonEditorDrafts(cleanupUserId, cleanup),
+          clearPlaybackRate(cleanup),
         ].map((operation) => operation.catch(() => undefined)));
       }
       await AsyncStorage.multiRemove(keys).catch(() => undefined);

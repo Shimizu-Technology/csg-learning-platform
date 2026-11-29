@@ -7,7 +7,9 @@ import { originLabel } from '../../lib/recordOrigin'
 import { usePageFade } from '../../lib/motion'
 import { X, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Bell } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
-import { brand, LOGO_SRC, PRODUCT_NAME } from '../../lib/brand'
+import { useSchoolBrand } from '../../lib/schoolBrand'
+import { SchoolMark } from '../brand/SchoolMark'
+import { PlatformByline } from '../brand/PlatformByline'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
 import { lockBodyScroll } from '../../lib/bodyScrollLock'
@@ -24,7 +26,7 @@ import { IconButton } from '../ui/Button'
 import { useKeyboardAwareViewport } from '../../lib/visualViewport'
 import { shellNavigation } from '../../lib/shellNavigation'
 
-function mobileHeaderTitle(pathname: string, search: string): string {
+function mobileHeaderTitle(pathname: string, search: string, productName: string): string {
   const normalized = pathname.replace(/\/+$/, '') || '/'
   if (normalized === '/resources') return 'Resources'
   if (normalized === '/my-work') return 'My work'
@@ -33,7 +35,7 @@ function mobileHeaderTitle(pathname: string, search: string): string {
   if (normalized === '/admin/settings') return 'Settings'
   if (normalized === '/admin/content/submission-audit') return 'Submission audit'
   if (/^\/messages\/dm\/\d+$/.test(normalized)) return 'Messages'
-  return originLabel(`${pathname}${search}`) || PRODUCT_NAME
+  return originLabel(`${pathname}${search}`) || productName
 }
 
 interface LayoutProps {
@@ -41,6 +43,7 @@ interface LayoutProps {
 }
 
 export function Layout({ children }: LayoutProps) {
+  const brand = useSchoolBrand()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -58,8 +61,9 @@ export function Layout({ children }: LayoutProps) {
   /** The inbox list itself, which carries its own workspace switcher; a phone conversation view hides that list. */
   const isMessagesListRoute = /^\/messages\/?$/.test(location.pathname)
   const isStaffWorkspaceRoute = /^\/admin\/cohorts\/[1-9]\d*(?:\/|$)/.test(location.pathname)
-  // Messages pins its composer; staff forms hide pinned chrome while iOS pans the visual viewport.
-  useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute)
+  const isStaffGradingRoute = /^\/admin\/(?:grading|submissions)(?:\/|$)/.test(location.pathname)
+  // Messages pins its composer; staff forms and grading bars hide pinned chrome while iOS pans the visual viewport.
+  useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute || isStaffGradingRoute)
   const { user, enrollments, isLoading, schoolFeatures } = useAuthContext()
   const { selectedCohort, cohorts } = useCohortContext()
   const [unreadCount, setUnreadCount] = useState(0)
@@ -369,7 +373,7 @@ export function Layout({ children }: LayoutProps) {
   })
   const bottomNav = navItems.filter((item) => (isStaff ? ['/admin', '/admin/grading', '/admin/support', '/messages'] : ['/dashboard', '/materials', '/my-work', '/messages']).includes(item.to.split('?')[0]))
   const showsMobileCohortSwitcher = !isStaff && !isMessagesListRoute && (cohorts?.length ?? 0) > 1
-  const mobileRouteTitle = mobileHeaderTitle(location.pathname, location.search)
+  const mobileRouteTitle = mobileHeaderTitle(location.pathname, location.search, brand.productName)
   const pageContentClassName = isMessagesRoute
     ? 'h-full p-0 lg:p-4'
     : 'py-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:py-6 sm:pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] lg:p-8'
@@ -463,8 +467,8 @@ export function Layout({ children }: LayoutProps) {
       <header aria-hidden={sidebarOpen || undefined} inert={sidebarOpen} className="hide-with-keyboard sticky top-0 z-40 flex h-14 items-center gap-2 overflow-x-clip border-b border-line bg-surface-raised pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] lg:hidden">
         {/* The bottom bar's More is the one way into the drawer on phones and tablets. */}
         <Link to={homePath} className="pressable flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl px-1 sm:justify-start" aria-label="Go to Today">
-          <img src={LOGO_SRC} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-md object-contain" />
-          <span className="hidden truncate font-bold tracking-tight text-ink sm:inline">{PRODUCT_NAME}</span>
+          <SchoolMark size={32} />
+          <span className="hidden truncate font-bold tracking-tight text-ink sm:inline">{brand.productName}</span>
         </Link>
         {/* The Messages list has its own workspace switcher in its header: one switcher per screen (U-4.11).
             A phone conversation view hides that list, so the top bar keeps its switcher there. */}
@@ -500,8 +504,8 @@ export function Layout({ children }: LayoutProps) {
         >
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-line pl-4 pr-2">
             <Link to={homePath} onClick={() => closeMobileSidebar(false)} className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg" aria-label="Go to Today">
-              <img src={LOGO_SRC} alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-md object-contain" />
-              <span className="truncate font-semibold text-ink">{PRODUCT_NAME}</span>
+              <SchoolMark size={28} />
+              <span className="truncate font-semibold text-ink">{brand.productName}</span>
             </Link>
             <IconButton ref={closeButtonRef} label="Close navigation" onClick={() => closeMobileSidebar()}>
               <X className="h-5 w-5" aria-hidden="true" />
@@ -515,6 +519,7 @@ export function Layout({ children }: LayoutProps) {
           </nav>
           <div className="border-t border-line p-3">
             <AccountMenu name={user?.full_name || user?.email || 'Your account'} role={user?.role} avatarUrl={user?.avatar_url} onNavigate={() => closeMobileSidebar()} />
+            {brand.source === 'school' && brand.platformByline && <p className="pt-1 text-center"><PlatformByline byline={brand.platformByline} url={brand.operatorUrl} touch /></p>}
           </div>
         </div>
       </div>
@@ -529,8 +534,8 @@ export function Layout({ children }: LayoutProps) {
             className={`flex min-h-11 items-center rounded-lg text-ink ${collapsed ? 'min-w-11 justify-center' : 'min-w-0 gap-2'}`}
             aria-label="Go to Today"
           >
-            <img src={LOGO_SRC} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-md object-contain" />
-            {!collapsed && <span className="truncate font-bold tracking-tight text-ink">{PRODUCT_NAME}</span>}
+            <SchoolMark size={32} />
+            {!collapsed && <span className="truncate font-bold tracking-tight text-ink">{brand.productName}</span>}
           </Link>
         </div>
         {!isStaff && (cohorts?.length ?? 0) > 1 && (
@@ -609,7 +614,10 @@ export function Layout({ children }: LayoutProps) {
           </div>
           {!collapsed && (
             <div className="px-4 pb-3 text-center">
-              {brand.operatorUrl ? (
+              {/* Other schools show the platform byline here; CSG keeps its operator credit, unchanged. */}
+              {brand.source === 'school' && brand.platformByline ? (
+                <PlatformByline byline={brand.platformByline} url={brand.operatorUrl} />
+              ) : brand.operatorUrl ? (
                 <a
                   href={brand.operatorUrl}
                   target="_blank"

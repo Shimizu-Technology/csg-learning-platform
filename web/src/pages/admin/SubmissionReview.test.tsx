@@ -945,4 +945,93 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
     await click('Meets')
     expect(liveStatus().textContent).toBe('All rubric items rated')
   })
+
+  it('collapses feedback tools behind a single mobile toggle, avoids chip truncation, and resets on navigation (B-P2-4)', async () => {
+    await render('/admin/grading?submission=42')
+    const bar = container.querySelector('[data-grade-bar]')!
+    expect(bar.className).toContain('[html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]')
+
+    const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
+    const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.getAttribute('aria-controls')).toBe(tools.id)
+    expect(tools.className).toContain('hidden sm:flex')
+
+    // Opening reveals the tools on phones without truncating snippet chips.
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(tools.className).not.toContain('hidden sm:flex')
+    expect(tools.className).toContain('flex')
+    const snippetChip = tools.querySelector<HTMLButtonElement>('[aria-label="Reusable snippets"] button')!
+    expect(snippetChip.className).toContain('shrink-0')
+    expect(snippetChip.className).toContain('whitespace-nowrap')
+
+    // Navigating to the next submission collapses the mobile tools drawer again.
+    await click('Next')
+    const nextToggle = container.querySelector<HTMLButtonElement>('[data-grade-bar] button[aria-label="Feedback tools"]')!
+    expect(nextToggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('matches desktop top-to-bottom DOM order (tools then editor) at sm+ and places tools after the toggle below sm', async () => {
+    let smUp = true
+    const listeners = new Set<() => void>()
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 640px)' ? smUp : false,
+      media: query,
+      addEventListener: (_event: string, listener: () => void) => { listeners.add(listener) },
+      removeEventListener: (_event: string, listener: () => void) => { listeners.delete(listener) },
+    })) as unknown as typeof window.matchMedia
+
+    await render('/admin/grading?submission=42')
+    const bar = container.querySelector('[data-grade-bar]')!
+    const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
+    const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    const editor = bar.querySelector<HTMLTextAreaElement>('textarea[id]')!
+    const gradeA = [...bar.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'A')!
+
+    // Desktop (sm+): DOM order matches visual order (tools -> editor -> Grade A) with no flex order trick.
+    expect(tools.className).not.toContain('order-1')
+    expect(toggle.closest('div')?.className).not.toContain('order-2')
+    expect(tools.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(editor.compareDocumentPosition(gradeA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const desktopFocusables = [
+      ...bar.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'),
+    ].filter((el) => !el.className.split(/\s+/).includes('sm:hidden'))
+    const firstDesktopTool = tools.querySelector<HTMLElement>('button:not(:disabled)')!
+    expect(desktopFocusables.indexOf(firstDesktopTool)).toBeGreaterThanOrEqual(0)
+    expect(desktopFocusables.indexOf(firstDesktopTool)).toBeLessThan(desktopFocusables.indexOf(editor))
+    expect(desktopFocusables.indexOf(editor)).toBeLessThan(desktopFocusables.indexOf(gradeA))
+
+    // Type feedback, then resize below sm: editor keeps its draft while reordering for mobile focus flow.
+    await input('overall', 'Keep this draft across resize.')
+    smUp = false
+    await act(async () => { listeners.forEach((listener) => listener()) })
+    expect(bar.querySelector<HTMLTextAreaElement>('textarea[id]')?.value).toBe('Keep this draft across resize.')
+
+    const mobileToggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
+    const mobileTools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    const mobileGradeA = [...bar.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'A')!
+    expect(mobileToggle.getAttribute('aria-controls')).toBe(mobileTools.id)
+    expect(mobileToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(mobileTools.className).toContain('hidden sm:flex')
+    expect(mobileTools.className).toContain('order-1 sm:order-none')
+    expect(mobileToggle.closest('div')?.className).toContain('order-2 sm:order-none')
+
+    // Mobile DOM order: editor -> toggle -> tools region -> grade A.
+    expect(mobileToggle.compareDocumentPosition(mobileTools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mobileTools.compareDocumentPosition(mobileGradeA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Expand Feedback tools on <sm and confirm Tab from the toggle lands directly on the first tool before Grade A.
+    await act(async () => mobileToggle.click())
+    expect(mobileToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(mobileTools.className).not.toContain('hidden sm:flex')
+    const mobileFocusables = [...bar.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
+    const toggleIndex = mobileFocusables.indexOf(mobileToggle)
+    const firstMobileTool = mobileTools.querySelector<HTMLElement>('button:not(:disabled)')!
+    const gradeAIndex = mobileFocusables.indexOf(mobileGradeA)
+    expect(toggleIndex).toBeGreaterThanOrEqual(0)
+    expect(mobileFocusables[toggleIndex + 1]).toBe(firstMobileTool)
+    expect(gradeAIndex).toBeGreaterThan(toggleIndex + 1)
+  })
 })

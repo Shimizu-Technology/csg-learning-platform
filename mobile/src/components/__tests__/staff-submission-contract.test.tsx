@@ -3,6 +3,7 @@ import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import { act, cleanup, fireEvent, render } from '@testing-library/react-native';
 import { themedAlert } from '@/lib/alerts';
 import { demoStaffSubmissions } from '@/lib/demo-staff';
+import { learningKeys } from '@/lib/learning';
 import StaffSubmissionScreen from '../../app/(app)/staff/submission/[id]';
 
 const mockPush = jest.fn();
@@ -257,6 +258,38 @@ describe('restored drafts and grades off the current scale', () => {
     await act(async () => {});
     return screen;
   }
+
+  it.each([false, true])('checks the exact draft revision against the refreshed submission after a cold restore (changed=%s)', async (changed) => {
+    const hydrated = { ...passSubmission, updated_at: '2026-10-22T00:00:00.123000Z' };
+    const current = changed ? { ...passSubmission, updated_at: '2026-10-22T00:00:00.123457Z' } : passSubmission;
+    const savedDraft = draft({ grade_source: 'rubric' });
+    storage.loadGradingDraft.mockResolvedValue(savedDraft);
+    storage.gradingDraftMatches.mockImplementation((saved, version) => saved.base_submission_updated_at === version);
+    let resolveSubmission!: (data: { submission: typeof current }) => void;
+    mockApi.submission.mockReturnValue(new Promise((resolve) => { resolveSubmission = resolve; }));
+    mockApi.feedbackSnippets.mockResolvedValue({ feedback_snippets: [] });
+    mockApi.gradeSubmission.mockResolvedValue({ submission: { ...current, grade: 'P' } });
+    const client = new QueryClient({ defaultOptions: {
+      queries: { retry: false, staleTime: 60_000, gcTime: Infinity },
+      mutations: { retry: false, gcTime: Infinity },
+    } });
+    clients.push(client);
+    client.setQueryData(learningKeys.submission(7, 41), { submission: hydrated });
+    const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
+    expect(storage.loadGradingDraft).not.toHaveBeenCalled();
+    await act(async () => { resolveSubmission({ submission: current }); });
+    expect(screen.getByDisplayValue('Draft feedback')).toBeTruthy();
+    expect(storage.gradingDraftMatches).toHaveBeenCalledWith(savedDraft, current.updated_at);
+    if (changed) {
+      expect(screen.getByText(/This submission changed after the draft was saved/)).toBeTruthy();
+      expect(screen.getByLabelText('Save Pass')).toBeDisabled();
+    } else {
+      expect(screen.queryByText(/This submission changed after the draft was saved/)).toBeNull();
+      expect(screen.getByLabelText('Save Pass')).toBeEnabled();
+      await act(async () => { fireEvent.press(screen.getByLabelText('Save Pass')); });
+      expect(mockApi.gradeSubmission).toHaveBeenCalledWith(41, 'P', 'Draft feedback', passSubmission.updated_at, expect.any(Array));
+    }
+  });
 
   it('keeps a restored rubric-picked grade following the ratings', async () => {
     storage.loadGradingDraft.mockResolvedValue(draft({ grade_source: 'rubric' }));

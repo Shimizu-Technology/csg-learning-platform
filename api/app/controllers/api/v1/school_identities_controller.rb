@@ -7,20 +7,12 @@ module Api
       include AuthenticatedRateLimits
       before_action :require_admin!
 
+      # Admins may preview the brand resolved from their own session. This
+      # endpoint takes no school selector and shows only brand fields and the
+      # recipient-visible From line. The platform owner API handles school edits.
       def show
-        if current_school_context
-          context = current_school_context
-          identity = current_school_brand
-          frontend_origin = FrontendUrlResolver.resolve
-          return render json: { school_identity: identity.slice(:name, :product_name, :abbreviation, :short_name, :support_email,
-            :email_sender, :time_zone, :time_zone_label, :site_url).merge(
-            school_id: context.school_id, slug: context.school_slug,
-            sender_name_override: identity[:sender_name], app_url: frontend_origin || SchoolBrand.current.app_url,
-            frontend_origin: frontend_origin
-          ) }
-        end
-
-        brand = SchoolBrand.current
+        brand = current_school_brand
+        frontend_origin = FrontendUrlResolver.resolve
         render json: {
           school_identity: {
             name: brand.name,
@@ -28,16 +20,26 @@ module Api
             abbreviation: brand.abbreviation,
             short_name: brand.short_name,
             support_email: brand.support_email,
-            email_sender: SchoolBrand.email_sender,
-            sender_name_override: brand.sender_name,
-            time_zone: Rails.application.config.x.school.time_zone,
-            time_zone_label: Rails.application.config.x.school.time_zone_label,
+            email_sender: brand.email_sender,
+            sender_display_name: brand.sender_display_name,
+            time_zone: brand.time_zone,
+            time_zone_label: brand.time_zone_label,
             site_url: brand.site_url,
-            app_url: brand.app_url,
-            frontend_origin: FrontendUrlResolver.resolve
+            app_url: (frontend_origin if current_school_context) || SchoolBrand.current.app_url,
+            frontend_origin: frontend_origin,
+            source: brand.source,
+            school_id: brand.school_id,
+            slug: brand.slug,
+            logo_url: brand.logo_url,
+            accent_color: brand.accent_color,
+            platform_name: brand.platform_name
           }
         }
       end
+
+      private
+
+      def school_selector = nil
     end
   end
 end

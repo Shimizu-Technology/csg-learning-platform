@@ -5052,6 +5052,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/private_meetings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description PrivateMeetingsResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PrivateMeetingsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/private_meetings": {
         parameters: {
             query?: never;
@@ -6846,6 +6881,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Previews the school resolved for the requesting admin, including the From line recipients see. */
         get: {
             parameters: {
                 query?: never;
@@ -6872,6 +6908,103 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolsResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schools/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SchoolBrandUpdateRequest"];
+                };
+            };
+            responses: {
+                /** @description SchoolResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolResponse"];
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/api/v1/cohorts/{id}/github_sync_health": {
@@ -7872,11 +8005,14 @@ export interface paths {
         };
         /**
          * Download a cohort's grades and progress as CSV
-         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
+         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. By default, archived learners are excluded. Every export excludes learners with a pending, processing, or completed data deletion request. A declined request alone does not exclude a learner. Returns one row per included learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A review-required step that was marked complete without an attempt is Marked complete (no submission). An available review-required step with no submission or recorded completion is Missed (submissions closed) once its submission window closes. Pace fields are blank for archived learners and expired access. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Set to 1 to include eligible archived learners with Enrollment status Archived. Admin only. Assigned instructors requesting 1 receive 403. Omitted, empty, and 0 select the default roster. Other values return 422. */
+                    include_former_learners?: "" | "0" | "1";
+                };
                 header?: never;
                 path: {
                     cohort_id: number;
@@ -7892,6 +8028,57 @@ export interface paths {
                     };
                     content: {
                         "text/csv": string;
+                    };
+                };
+                /** @description The former learners parameter has an invalid value. */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRequestError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/modules/{module_id}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a cohort module's staff gradebook
+         * @description Returns the module exercises, submissions, and active learners. Each learner's statuses_without_attempt map uses exercise IDs as keys. Statuses use the learner's availability and effective submission cutoff, including extensions.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    module_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Module grading data */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortModuleGradebook"];
                     };
                 };
             };
@@ -8402,6 +8589,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CohortModuleGradebook: {
+            students: {
+                user_id: number;
+                statuses_without_attempt: {
+                    [key: string]: "Marked complete (no submission)" | "Completed (no submission needed)" | "In progress" | "Upcoming" | "Not done yet" | "Missed (submissions closed)" | "Not submitted";
+                };
+            }[];
+        };
         CohortFile: {
             id: number;
             cohort_id: number;
@@ -10160,6 +10355,7 @@ export interface components {
             };
             id?: number;
             slug?: string;
+            brand: components["schemas"]["SchoolBrand"];
         };
         SessionResponse: {
             school: components["schemas"]["SchoolConfig"];
@@ -10797,6 +10993,8 @@ export interface components {
             enrolled?: boolean;
             /** @description Present for enrolled student dashboards. */
             private_meetings_enabled?: boolean;
+            /** @description Present for enrolled student dashboards; true when the learner has a confirmed private meeting whose ends_at is in the future. */
+            has_upcoming_private_meeting?: boolean;
             /** @description Present for enrolled student dashboards. */
             course_access?: {
                 course_delivery: "program" | "guided" | "self_paced";
@@ -11295,6 +11493,9 @@ export interface components {
             status?: string;
             cohort_type?: string;
             curriculum_name?: string;
+            private_meetings_enabled?: boolean;
+            /** @description True when the learner has a confirmed private meeting in this cohort whose ends_at is in the future. */
+            has_upcoming_private_meeting?: boolean;
             available_features?: {
                 recordings: boolean;
                 resources: boolean;
@@ -12257,6 +12458,42 @@ export interface components {
             instructor_id: number;
             instructor_name: string;
             available: boolean;
+        };
+        PrivateMeetingBooking: {
+            id: number;
+            cohort_id: number;
+            instructor_name: string;
+            starts_at: string;
+            ends_at: string;
+            zoom_url: string | null;
+            status: string;
+            week_number: number;
+            reschedule_count: number;
+        };
+        PrivateMeetingCohort: {
+            id: number;
+            name: string;
+            start_date: string;
+            end_date: string | null;
+            instructor_id: number;
+            instructor_name: string;
+            /** @description Contact the learner is permitted to message for scheduling help, or null when no contact is available. */
+            message_instructor_id?: number | null;
+            /** @description Display name for message_instructor_id, or null when no contact is available. */
+            message_instructor_name?: string | null;
+            /** @description False when new bookings and reschedules are unavailable and only existing upcoming bookings remain visible to join or cancel. */
+            booking_enabled?: boolean;
+            weeks: number;
+            timezone: string;
+            duration_minutes: number;
+            reschedule_cutoff_hours: number;
+            max_student_changes: number;
+            bookable_week_numbers: number[];
+            bookings: components["schemas"]["PrivateMeetingBooking"][];
+            slots: components["schemas"]["PrivateMeetingSlot"][];
+        };
+        PrivateMeetingsResponse: {
+            cohorts: components["schemas"]["PrivateMeetingCohort"][];
         };
         StaffPrivateMeetingBooking: {
             id: number;
@@ -14254,17 +14491,79 @@ export interface components {
             short_name: string;
             support_email: string;
             email_sender: string | null;
-            sender_name_override: string | null;
             time_zone: string;
             time_zone_label: string;
             site_url: string;
             app_url: string;
             frontend_origin: string | null;
-            school_id?: number;
-            slug?: string;
+            sender_display_name: string;
+            /** @enum {string} */
+            source: "deployment" | "school";
+            school_id: number | null;
+            slug: string | null;
+            logo_url: string | null;
+            accent_color: string | null;
+            platform_name: string;
         };
         SchoolIdentityResponse: {
             school_identity: components["schemas"]["SchoolIdentity"];
+        };
+        /** @description The resolved school brand for this session (SchoolBranding). source "deployment" means the build/deployment brand (CSG today); "school" means one school's own brand. */
+        SchoolBrand: {
+            /** @enum {string} */
+            source: "deployment" | "school";
+            school_id: number | null;
+            slug: string | null;
+            name: string;
+            product_name: string;
+            abbreviation: string;
+            short_name: string;
+            support_email: string;
+            /** @description An https:// URL or an app path; null uses the build logo (deployment) or a letter tile (school). */
+            logo_url: string | null;
+            /** @description Lowercase #rrggbb brand accent (at least 3:1 on white) for marks and indicators; null keeps the build palette. */
+            accent_color: string | null;
+            /** @description The accent, darkened when needed so white text on it reaches 4.5:1; used for button fills and link text. */
+            action_color: string | null;
+            time_zone: string;
+            time_zone_label: string;
+            platform_name: string;
+            /** @description Small credit line non-CSG schools show ("Hafa Class by Shimizu Technology"). */
+            platform_byline: string;
+        };
+        /** @description A school's stored brand fields plus the brand they resolve to. CSG is not editable (its brand stays on the deployment settings). */
+        SchoolBrandRecord: {
+            id: number;
+            slug: string;
+            name: string;
+            short_name: string | null;
+            logo_url: string | null;
+            accent_color: string | null;
+            support_email: string | null;
+            email_sender_name: string | null;
+            time_zone: string;
+            editable: boolean;
+            brand: components["schemas"]["SchoolBrand"];
+            sender_display_name: string;
+            /** @description The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG. */
+            sender_mailbox: string | null;
+        };
+        SchoolsResponse: {
+            schools: components["schemas"]["SchoolBrandRecord"][];
+        };
+        SchoolResponse: {
+            school: components["schemas"]["SchoolBrandRecord"];
+        };
+        SchoolBrandUpdateRequest: {
+            school: {
+                name?: string;
+                short_name?: string | null;
+                logo_url?: string | null;
+                accent_color?: string | null;
+                support_email?: string | null;
+                email_sender_name?: string | null;
+                time_zone?: string;
+            };
         };
         CohortGithubSyncHealthBinding: {
             id: number;

@@ -6,7 +6,7 @@ import { booking, cohort, now } from '@/lib/meeting-test-fixtures';
 import type { PrivateMeetingCohort } from '@/lib/private-meetings';
 import MeetingsScreen from '../../app/(app)/meetings';
 
-const mockRouter = { push: jest.fn(), back: jest.fn(), canGoBack: () => true };
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => true };
 let mockConnected = true;
 let mockStaff = false;
 let mockAdmin = false;
@@ -174,4 +174,31 @@ it('drops invalid meeting parameters instead of forwarding them', async () => {
   const { screen } = show();
   fireEvent.press(screen.getByText('Manage on web'));
   await waitFor(() => expect(mockHandoff).toHaveBeenCalledWith(mockApi, '/admin/meetings?cohort_id=2'));
+});
+
+it('shows a single useful empty state for a scoped cohort without meetings and links to other courses when available', async () => {
+  mockParams = { cohort_id: '99' };
+  mockCohorts = [];
+  const { screen } = show();
+  await waitFor(() => expect(screen.getByText('This cohort doesn’t offer meetings.')).toBeTruthy());
+  expect(screen.queryByText(/No meetings are available for your courses/)).toBeNull();
+  fireEvent.press(screen.getByText('Open Messages'));
+  expect(mockRouter.push).toHaveBeenCalledWith('/messages');
+  screen.unmount();
+
+  mockCohorts = [{ ...cohort }];
+  const withOther = show();
+  await waitFor(() => expect(withOther.screen.getByText('This cohort doesn’t offer meetings.')).toBeTruthy());
+  fireEvent.press(withOther.screen.getByText('View meetings for your other courses'));
+  expect(mockRouter.replace).toHaveBeenCalledWith('/meetings');
+});
+
+it('messages message_instructor_id when self-paced host differs from the permitted support instructor', async () => {
+  mockCohorts = [{ ...cohort, instructor_id: 7, instructor_name: 'Meeting Host', message_instructor_id: 42, message_instructor_name: 'Support Coach', slots: [] }];
+  mockApi.createCohortDm.mockResolvedValue({ direct_conversation: { id: 77 } });
+  const { screen } = show();
+  await waitFor(() => expect(screen.getByLabelText('Message your instructor for Python Fundamentals')).toBeEnabled());
+  fireEvent.press(screen.getByLabelText('Message your instructor for Python Fundamentals'));
+  await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith('/conversation/dm/77'));
+  expect(mockApi.createCohortDm).toHaveBeenCalledWith(2, [42]);
 });

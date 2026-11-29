@@ -7,7 +7,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { DashboardData, WeeklyPlan } from '../../types/api'
-vi.mock('../../lib/brand', async (importOriginal) => ({ ...await importOriginal<typeof import('../../lib/brand')>(), SUPPORT_EMAIL: 'configured-support@example.com' }))
+vi.mock('../../lib/brand', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../lib/brand')>()
+  return { ...original, brand: { ...original.brand, supportEmail: 'configured-support@example.com' } }
+})
 
 import { brand } from '../../lib/brand'
 import { Dashboard } from './Dashboard'
@@ -339,6 +342,16 @@ it('hides disabled Today meeting and update cards even when the payload has data
   const html = renderToStaticMarkup(<MemoryRouter><Dashboard previewData={data} previewWeeklyPlan={previewWeeklyPlan} disableStaffRedirect /></MemoryRouter>);
   expect(html).not.toContain('Hidden update');
   expect(html).not.toContain('Book your weekly');
+
+  const pausedWithMeetings: DashboardData = { ...previewData, cohort: { ...previewData.cohort!, cohort_type: 'standard' }, enrollment_status: 'paused', private_meetings_enabled: true,
+    capabilities: { live_support: false, can_submit: false, read_only: true, support_mode: 'none', access_expires_at: null, support_expires_at: null, support_instructor_id: null, features: { private_meetings: true } } };
+  const pausedHtml = renderToStaticMarkup(<MemoryRouter><Dashboard previewData={pausedWithMeetings} previewWeeklyPlan={previewWeeklyPlan} disableStaffRedirect /></MemoryRouter>);
+  expect(pausedHtml).not.toContain('Your meetings');
+
+  const disabledWithUpcoming: DashboardData = { ...data, private_meetings_enabled: false, has_upcoming_private_meeting: true };
+  const upcomingHtml = renderToStaticMarkup(<MemoryRouter><Dashboard previewData={disabledWithUpcoming} previewWeeklyPlan={previewWeeklyPlan} disableStaffRedirect /></MemoryRouter>);
+  expect(upcomingHtml).toContain('Your meetings');
+  expect(upcomingHtml).toContain('View, join, or cancel your scheduled one-to-one meeting.');
 });
 
 it('links each Today update and its cohort as records that keep the cohort and return to Today (L-1.5, L-1.9, L-2.9)', () => {

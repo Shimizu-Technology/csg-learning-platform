@@ -6,11 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuthContext } from './AuthContext'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
 import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
+import { brand } from '../lib/brand'
+import { applySchoolBrand, identityTag, isSchoolBrandPending, resetSchoolBrand, SCHOOL_BRAND_HINT_KEY, type SessionSchoolBrand } from '../lib/schoolBrand'
+import { readPlaybackRate, rememberPlaybackRate } from '../lib/playbackRate'
 
 const authState = vi.hoisted(() => ({
   isLoaded: true,
   isSignedIn: true,
   clerkUserId: 'clerk-user',
+  authUserId: undefined as string | undefined,
   signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
 const createSession = vi.hoisted(() => vi.fn())
@@ -20,6 +24,7 @@ vi.mock('@clerk/clerk-react', () => ({
     getToken: vi.fn().mockResolvedValue('token'),
     isLoaded: authState.isLoaded,
     isSignedIn: authState.isSignedIn,
+    userId: authState.authUserId,
     signOut: authState.signOut,
   }),
   useUser: () => ({ user: authState.clerkUserId ? { id: authState.clerkUserId } : null }),
@@ -69,6 +74,8 @@ afterEach(() => {
   authState.isLoaded = true
   authState.isSignedIn = true
   authState.clerkUserId = 'clerk-user'
+  authState.authUserId = undefined
+  resetSchoolBrand()
   createSession.mockReset()
   setPostHogIdentity.mockReset()
   clearRecordSummaryCache.mockReset()
@@ -76,6 +83,78 @@ afterEach(() => {
 })
 
 describe('AuthProvider session lifecycle', () => {
+  const schoolA: SessionSchoolBrand = {
+    source: 'school', school_id: 2, slug: 'school-a', name: 'School A', product_name: 'School A',
+    abbreviation: 'A', short_name: 'School A', support_email: 'a@example.com', logo_url: null,
+    accent_color: '#0b98d8', action_color: '#0874a4', time_zone: 'America/Chicago', time_zone_label: 'CST',
+    platform_name: 'Hafa Class', platform_byline: 'Hafa Class by Shimizu Technology',
+  }
+  const schoolB: SessionSchoolBrand = { ...schoolA, school_id: 3, slug: 'school-b', name: 'School B', product_name: 'School B' }
+  const sessionWith = (school: SessionSchoolBrand, clerkId?: string) => ({
+    data: { user: { id: 41, clerk_id: clerkId, role: 'student' }, enrollments: [], school: { brand: school } },
+    error: null,
+  })
+  const mountSession = async () => {
+    container = document.createElement('div')
+    root = createRoot(container)
+    await act(async () => { root?.render(<AuthProvider><SessionProbe onUser={() => undefined} /></AuthProvider>) })
+  }
+
+  it('uses the useAuth identity before useUser hydrates and waits for the new school from Rails', async () => {
+    authState.authUserId = 'clerk-user'
+    authState.clerkUserId = ''
+    applySchoolBrand(schoolA, 'clerk-user')
+    let resolveSession: (value: ReturnType<typeof sessionWith>) => void
+    createSession.mockReturnValue(new Promise((resolve) => { resolveSession = resolve }))
+
+    await mountSession()
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(isSchoolBrandPending()).toBe(true)
+    expect(brand.source).toBe('deployment')
+    expect(JSON.parse(localStorage.getItem(SCHOOL_BRAND_HINT_KEY) || 'null')?.brand.name).toBe('School A')
+
+    await act(async () => { resolveSession(sessionWith(schoolB)) })
+    expect(isSchoolBrandPending()).toBe(false)
+    expect(brand.schoolName).toBe('School B')
+    expect(JSON.parse(localStorage.getItem(SCHOOL_BRAND_HINT_KEY) || 'null')).toMatchObject({
+      subject: identityTag('clerk-user'), brand: { name: 'School B' },
+    })
+  })
+
+  it.each([null, 'other-user'])('rechecks a cached school page when the hint belongs to %s', async (otherUser) => {
+    let resolveSession: (value: ReturnType<typeof sessionWith>) => void
+    const session = new Promise<ReturnType<typeof sessionWith>>((resolve) => { resolveSession = resolve })
+    createSession.mockResolvedValueOnce(sessionWith(schoolA)).mockReturnValueOnce(session)
+    await mountSession()
+    expect(brand.schoolName).toBe('School A')
+    if (otherUser) localStorage.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify({ subject: identityTag(otherUser), brand: schoolB }))
+    else localStorage.removeItem(SCHOOL_BRAND_HINT_KEY)
+
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })) })
+    expect(createSession).toHaveBeenCalledTimes(1)
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: true })
+    expect(isSchoolBrandPending()).toBe(true)
+    expect(brand.source).toBe('deployment')
+
+    await act(async () => { resolveSession(sessionWith(schoolB, 'clerk-school-b')) })
+    expect(isSchoolBrandPending()).toBe(false)
+    expect(brand.schoolName).toBe('School B')
+    expect(JSON.parse(localStorage.getItem(SCHOOL_BRAND_HINT_KEY) || 'null')).toMatchObject({
+      subject: identityTag('clerk-school-b'), brand: { name: 'School B' },
+    })
+  })
+
+  it('keeps CSG chrome during session loading when there is no matching hint', async () => {
+    createSession.mockReturnValue(new Promise(() => {}))
+    localStorage.setItem(SCHOOL_BRAND_HINT_KEY, JSON.stringify({ subject: identityTag('other-user'), brand: schoolA }))
+
+    await mountSession()
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(isSchoolBrandPending()).toBe(false)
+    expect(brand.productName).toBe('CSG Learn')
+  })
+
   it('keeps session enrollments available for cohort-aware navigation', async () => {
     createSession.mockResolvedValue({
       data: {
@@ -353,6 +432,8 @@ describe('AuthProvider lesson editor backups', () => {
     root = createRoot(container)
     await render()
 
+    window.localStorage.setItem('csg:playback-rate:v1:41', '1.75')
+    window.localStorage.setItem('csg:playback-rate:v1:77', '0.9')
     window.localStorage.setItem(localDraftKey(41, 2), JSON.stringify(backup))
     window.localStorage.setItem(localDraftKey(41, 3), JSON.stringify(backup))
     window.localStorage.setItem(localDraftKey(77, 2), JSON.stringify(backup))
@@ -370,6 +451,8 @@ describe('AuthProvider lesson editor backups', () => {
     expect(window.localStorage.getItem(localDraftKey(41, 4))).toBeNull()
     expect(window.localStorage.getItem(localDraftKey(77, 2))).not.toBeNull()
     expect(window.localStorage.getItem('csg:unrelated')).toBe('kept')
+    expect(window.localStorage.getItem('csg:playback-rate:v1:41')).toBeNull()
+    expect(window.localStorage.getItem('csg:playback-rate:v1:77')).toBe('0.9')
   })
 
   it('removes every lesson backup when the viewer signs out before their session loads', async () => {
@@ -448,6 +531,31 @@ describe('AuthProvider grading drafts', () => {
     expect(gradingKeys()).toEqual([])
   })
 
+  it('allows new draft writes after rejected sign-out while keeping all speeds cleared', async () => {
+    createSession.mockResolvedValue(session(41))
+    container = document.createElement('div')
+    root = createRoot(container)
+    const error = new Error('Clerk is unavailable')
+    authState.signOut = vi.fn(async () => {
+      expect(readPlaybackRate(41)).toBe(1)
+      expect(writeGradingDraft(41, draft(3))).toBe(false)
+      rememberPlaybackRate(41, 2)
+      throw error
+    })
+    await render()
+    expect(writeGradingDraft(41, draft(2))).toBe(true)
+    const scheduledIn = gradingDraftGeneration()
+    rememberPlaybackRate(41, 1.5)
+    rememberPlaybackRate(77, 0.9)
+
+    await act(async () => { await expect(signOutProbe?.()).rejects.toBe(error) })
+    expect(gradingKeys()).toEqual([])
+    expect(writeGradingDraft(41, draft(3), scheduledIn)).toBe(false)
+    expect(writeGradingDraft(41, draft(3))).toBe(true)
+    expect(readPlaybackRate(41)).toBe(1)
+    expect(readPlaybackRate(77)).toBe(1)
+  })
+
   it('removes every grading draft when Clerk is signed out before a session loads', async () => {
     writeGradingDraft(41, draft(2))
     writeGradingDraft(77, draft(3))
@@ -471,28 +579,36 @@ describe('AuthProvider grading drafts', () => {
     expect(writeGradingDraft(77, draft(5))).toBe(true)
   })
 
-  it('removes the previous staff member\'s drafts when another account signs in place', async () => {
+  it('removes the previous staff member\'s drafts and speed when another account signs in place', async () => {
     createSession.mockResolvedValueOnce(session(41))
     container = document.createElement('div')
     root = createRoot(container)
     await render()
     writeGradingDraft(41, draft(2))
+    rememberPlaybackRate(41, 1.5)
+    rememberPlaybackRate(42, 0.9)
     authState.clerkUserId = 'other-clerk-user'
     createSession.mockResolvedValueOnce(session(42))
     await render()
     expect(gradingKeys()).toEqual([])
     expect(writeGradingDraft(41, draft(2))).toBe(false)
     expect(writeGradingDraft(42, draft(2))).toBe(true)
+    expect(readPlaybackRate(41)).toBe(1)
+    expect(readPlaybackRate(42)).toBe(0.9)
   })
 
-  it('removes every grading draft when access is denied', async () => {
+  it('removes every grading draft and saved speed when access is denied', async () => {
     writeGradingDraft(41, draft(2))
     writeGradingDraft(77, draft(3))
+    rememberPlaybackRate(41, 1.5)
+    rememberPlaybackRate(77, 0.9)
     createSession.mockResolvedValue({ data: null, error: 'No access', status: 403, errorCode: 'account_not_authorized' })
     container = document.createElement('div')
     root = createRoot(container)
     await render()
     expect(gradingKeys()).toEqual([])
     expect(writeGradingDraft(41, draft(2))).toBe(false)
+    expect(readPlaybackRate(41)).toBe(1)
+    expect(readPlaybackRate(77)).toBe(1)
   })
 })

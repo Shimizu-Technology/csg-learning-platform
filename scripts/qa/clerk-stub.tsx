@@ -4,9 +4,10 @@ if (requested && /^[1-9][0-9]{0,5}$/.test(requested)) sessionStorage.setItem('qa
 const id = sessionStorage.getItem('qa_user')
 const getToken = async () => id ? `test_token_${id}` : null
 const user = id ? { id: `qa_${id}`, hasImage: false, imageUrl: '', firstName: 'QA' } : null
-export const useAuth = () => ({ isLoaded: true, isSignedIn: !!id, getToken })
+async function signOut() { sessionStorage.removeItem('qa_user'); location.href = '/' }
+export const useAuth = () => ({ isLoaded: true, isSignedIn: !!id, getToken, signOut })
 export const useUser = () => ({ isLoaded: true, isSignedIn: !!id, user })
-export const useClerk = () => ({ openUserProfile() {}, async signOut() { sessionStorage.removeItem('qa_user'); location.href = '/' } })
+export const useClerk = () => ({ openUserProfile() {}, signOut })
 export const ClerkProvider = ({ children }: { children: ReactNode }) => children
 export const ClerkFailed = () => null
 export const ClerkLoading = () => null

@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const viewer = vi.hoisted(() => ({ user: null as { id: number } | null }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => viewer }))
 vi.mock('./LazyMarkdownEditor', async () => ({ LazyMarkdownEditor: (await import('./MarkdownEditor')).MarkdownEditor }))
 vi.mock('../../contexts/ToastContext', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() }),
@@ -35,6 +37,7 @@ const vimeo = vi.hoisted(() => ({
   create: vi.fn(),
   handlers: new Map<string, (event: { seconds: number; duration: number; playbackRate: number }) => void>(),
   pause: vi.fn(async () => undefined),
+  setPlaybackRate: vi.fn(async (rate: number) => rate),
   destroy: vi.fn(async () => undefined),
 }))
 vi.mock('@vimeo/player', () => ({
@@ -45,12 +48,14 @@ vi.mock('@vimeo/player', () => ({
     setCurrentTime = async () => undefined
     ready = async () => undefined
     play = async () => undefined
+    setPlaybackRate = vimeo.setPlaybackRate
     pause = vimeo.pause
     destroy = vimeo.destroy
   },
 }))
 
 import { ContentBlockRenderer } from './ContentBlockRenderer'
+import { readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
 import { api } from '../../lib/api'
 import { StudentExperienceProvider } from '../../lib/studentExperience'
 
@@ -468,10 +473,67 @@ describe('linked recording compatibility and recovery', () => {
   afterEach(() => {
     vimeo.create.mockClear()
     vimeo.handlers.clear()
+    viewer.user = null
     vimeo.pause.mockClear()
     vimeo.destroy.mockClear()
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it.each([false, true])('tries the saved Vimeo speed and accepts a learner change (rate unavailable=%s)', async (unavailable) => {
+    viewer.user = { id: 117 }
+    rememberPlaybackRate(117, 0.9)
+    vimeo.setPlaybackRate.mockClear()
+    if (unavailable) vimeo.setPlaybackRate.mockRejectedValueOnce(new Error('Playback speed disabled'))
+    const root = createRoot(document.createElement('div'))
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+      expect(vimeo.setPlaybackRate).toHaveBeenCalledWith(0.9)
+      expect(readPlaybackRate(117)).toBe(0.9)
+      if (!unavailable) {
+        vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 0.9 })
+        vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 1.5 })
+        expect(readPlaybackRate(117)).toBe(1.5)
+      }
+    } finally {
+      act(() => root.unmount())
+      localStorage.clear()
+    }
+  })
+
+  it.each(['event', 'snapshot', 'rejected'])('handles YouTube restore with %s before the first manual pick', async (ack) => {
+    viewer.user = { id: 117 }
+    rememberPlaybackRate(117, 1.75)
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={{ ...block, video_url: 'https://youtu.be/abcdef12345' }} cohortId={2} />))
+      const frame = container.querySelector('iframe')!
+      const postMessage = vi.spyOn(frame.contentWindow!, 'postMessage')
+      const deliver = (data: object, origin = 'https://www.youtube.com') =>
+        window.dispatchEvent(new MessageEvent('message', { origin, source: frame.contentWindow, data }))
+      const initial = { event: 'initialDelivery', info: { availablePlaybackRates: [1, 1.5, 2] } }
+      deliver(initial, 'https://example.invalid')
+      expect(postMessage).not.toHaveBeenCalled()
+      deliver(initial)
+      expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [1.5] }), 'https://www.youtube.com')
+      // YouTube can report the old rate before applying setPlaybackRate.
+      deliver({ event: 'infoDelivery', info: { playbackRate: 1 } })
+      if (ack === 'snapshot') deliver({ event: 'infoDelivery', info: { playbackRate: 1.5 } })
+      if (ack !== 'rejected') deliver({ event: 'onPlaybackRateChange', info: 1.5 })
+      expect(readPlaybackRate(117)).toBe(1.75)
+      const manualRate = ack === 'rejected' ? 1 : 2
+      deliver({ event: 'infoDelivery', info: { playbackRate: manualRate } })
+      expect(readPlaybackRate(117)).toBe(1.75)
+      deliver({ event: 'onPlaybackRateChange', info: manualRate })
+      expect(readPlaybackRate(117)).toBe(manualRate)
+      deliver({ event: 'onPlaybackRateChange', info: 2.5 })
+      expect(readPlaybackRate(117)).toBe(manualRate)
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+      localStorage.clear()
+    }
   })
 
   it.each([['http', false], ['http', true], ['https', false]])('preserves source-less Vimeo completion (%s, readOnly=%s)', async (protocol, readOnly) => {
@@ -845,6 +907,70 @@ it('labels a manual-complete filename as an exercise reference only for On learn
   expect(render(true)).toContain('Work in your own editor. Nothing to upload here.')
   expect(render(false)).not.toContain('Exercise file:')
   expect(render(false)).toContain('practice.rb')
+})
+
+describe('empty manual-complete exercise in v2 lessons (S23-P2-8)', () => {
+  const emptyManualBlock = {
+    id: 109,
+    block_type: 'exercise',
+    position: 3,
+    title: 'Reflect',
+    body: null,
+    video_url: null,
+    filename: null,
+    submission_type: 'manual_complete',
+    metadata: {},
+  }
+
+  it.each([null, '', '   \n\t  '])('renders a minimal title row without an empty card shell when completionInFooter is true and body is %j', (body) => {
+    const html = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer block={{ ...emptyManualBlock, body }} cohortId={2} completionInFooter />
+      </StudentExperienceProvider>,
+    )
+    expect(html).toContain('data-minimal-manual-complete=""')
+    expect(html).toContain('Exercise')
+    expect(html).toContain('Reflect')
+    expect(html).toContain('Exercise not complete yet')
+    expect(html).not.toContain('app-surface')
+    expect(html).not.toContain('p-4 lg:p-6')
+  })
+
+  it('shows the completed indicator in the minimal title row once completed', () => {
+    const html = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer
+          block={{ ...emptyManualBlock, progress: { status: 'completed', completed_at: '2026-11-30T00:00:00Z' } }}
+          cohortId={2}
+          completionInFooter
+        />
+      </StudentExperienceProvider>,
+    )
+    expect(html).toContain('data-minimal-manual-complete=""')
+    expect(html).toContain('Exercise complete')
+  })
+
+  it('keeps the full card shell when body or filename is present or when completionInFooter is false', () => {
+    const withBody = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer block={{ ...emptyManualBlock, body: 'Write down two takeaways.' }} cohortId={2} completionInFooter />
+      </StudentExperienceProvider>,
+    )
+    const withFile = renderToStaticMarkup(
+      <StudentExperienceProvider v2>
+        <ContentBlockRenderer block={{ ...emptyManualBlock, filename: 'notes.md' }} cohortId={2} completionInFooter />
+      </StudentExperienceProvider>,
+    )
+    const withoutFooter = renderToStaticMarkup(
+      <StudentExperienceProvider v2={false}>
+        <ContentBlockRenderer block={emptyManualBlock} cohortId={2} />
+      </StudentExperienceProvider>,
+    )
+    for (const html of [withBody, withFile, withoutFooter]) {
+      expect(html).not.toContain('data-minimal-manual-complete=""')
+      expect(html).toContain('app-surface')
+    }
+  })
 })
 
 describe('Google Drive and external link recordings (B-P0-1)', () => {

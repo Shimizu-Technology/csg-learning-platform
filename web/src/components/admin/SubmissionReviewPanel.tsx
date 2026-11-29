@@ -14,6 +14,7 @@ import {
   Info,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { trimBlankLines } from '../../lib/messageFormat'
@@ -29,6 +30,7 @@ import {
 import { formatShortDateTime } from '../../lib/format'
 import { gradeLabel, humanize } from '../../lib/glossary'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
+import { useMediaQuery } from '../../lib/useMediaQuery'
 import type { FeedbackSnippet, RubricRating, Submission } from '../../types/api'
 import { Button } from '../ui/Button'
 import { Badge, type BadgeTone } from '../ui/Badge'
@@ -176,7 +178,9 @@ export function SubmissionReviewPanel({
   // A held grade or step key opens the next review; its auto-repeats must not grade that one too.
   const freshKey = useFreshKeyGate(submissionId)
   const feedbackId = useId()
+  const feedbackToolsId = useId()
   const overrideNoteId = useId()
+  const isSmUp = useMediaQuery('(min-width: 640px)')
   const panelElement = useRef<HTMLElement>(null)
   const gradeControls = useRef<HTMLDivElement>(null)
   const feedbackEditor = useRef<MarkdownEditorHandle>(null)
@@ -249,6 +253,7 @@ export function SubmissionReviewPanel({
   const alive = useRef(true)
   const [snippets, setSnippets] = useState<FeedbackSnippet[]>([])
   const [savingSnippet, setSavingSnippet] = useState(false)
+  const [feedbackToolsOpen, setFeedbackToolsOpen] = useState(false)
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState<string | null>(null)
   const [issue, setIssue] = useState<{
@@ -267,6 +272,7 @@ export function SubmissionReviewPanel({
   useEffect(() => {
     setRetryDeliveryError(null)
     setCheckError(null)
+    setFeedbackToolsOpen(false)
     cancelVoice()
   }, [submissionId, cancelVoice])
   useEffect(() => {
@@ -461,6 +467,102 @@ export function SubmissionReviewPanel({
     ['GitHub issue', submission.github_issue_url],
     ['GitHub code', submission.github_code_url],
   ].filter((item): item is [string, string] => Boolean(item[1]))
+  const hasFeedbackTools = snippets.length > 0 || Boolean(feedback.trim()) || voice.supported
+  // At sm+ desktop widths, DOM order matches the top-to-bottom visual order (tools, then editor) so Tab never jumps upward.
+  // Below sm, the editor + Feedback tools toggle precede the collapsible tools region in DOM order so Enter on Feedback tools followed by Tab reaches the first tool, while flex order keeps the expanded tools above the editor row.
+  const feedbackEditorRow = (
+    <div
+      key="feedback-editor"
+      className={`${isSmUp ? '' : 'order-2 sm:order-none '}flex items-start gap-1.5 sm:block`}
+    >
+      <div className="min-w-0 flex-1">
+        <label htmlFor={feedbackId} className="sr-only">
+          Overall feedback
+        </label>
+        <MarkdownEditor
+          ref={feedbackEditor}
+          id={feedbackId}
+          label="Overall feedback"
+          value={feedback}
+          onChange={review.setFeedback}
+          placeholder={`Feedback for ${submission.user_name?.split(' ')[0] || 'the student'}`}
+          disabled={grading || conflict || isPreviousAttempt(submission)}
+          minHeight={44}
+          maxHeight={160}
+          compactToolbar
+        />
+      </div>
+      {hasFeedbackTools && (
+        <Button
+          variant={feedbackToolsOpen ? 'secondary' : 'quiet'}
+          size="sm"
+          className="min-h-11 shrink-0 border border-line-strong px-2.5 sm:hidden"
+          aria-expanded={feedbackToolsOpen}
+          aria-controls={feedbackToolsId}
+          aria-label="Feedback tools"
+          title="Snippets and voice dictation"
+          onClick={() => setFeedbackToolsOpen((open) => !open)}
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+          <span aria-hidden="true">Tools</span>
+        </Button>
+      )}
+    </div>
+  )
+  const feedbackToolsRow = hasFeedbackTools ? (
+    <div
+      key="feedback-tools"
+      id={feedbackToolsId}
+      data-feedback-tools=""
+      className={`${isSmUp ? '' : 'order-1 sm:order-none '}${feedbackToolsOpen ? 'flex' : 'hidden sm:flex'} flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2`}
+    >
+      <div
+        role="group"
+        aria-label="Reusable snippets"
+        className={`min-w-0 gap-2 overflow-x-auto [scrollbar-width:none] sm:flex sm:flex-1 ${snippets.length > 0 ? 'flex' : 'hidden'}`}
+      >
+        {snippets.map((snippet) => (
+          <Button
+            key={snippet.id}
+            variant="secondary"
+            size="sm"
+            className="shrink-0 whitespace-nowrap"
+            title={snippet.body}
+            onClick={() => {
+              review.setFeedback((current) => appendFeedbackSnippet(current, snippet.body))
+              void api.useFeedbackSnippet(snippet.id)
+            }}
+          >
+            {snippet.title}
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 sm:contents">
+        <VoiceDraftButton
+          state={voice.state}
+          supported={voice.supported}
+          disabled={locked}
+          label="Dictate feedback"
+          showLabel
+          onClick={() => void voice.start()}
+        />
+        {(snippets.length > 0 || feedback.trim()) && (
+          <Button
+            variant="quiet"
+            size="sm"
+            className="min-w-11 shrink-0"
+            disabled={!feedback.trim() || savingSnippet}
+            onClick={() => void saveSnippet()}
+            title="Save draft as reusable snippet"
+            aria-label={savingSnippet ? 'Saving snippet' : 'Save snippet'}
+          >
+            <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+            <span>{savingSnippet ? 'Saving snippet' : 'Save snippet'}</span>
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : null
 
   return (
     <section
@@ -870,72 +972,17 @@ export function SubmissionReviewPanel({
       <div
         ref={gradeControls}
         data-grade-bar=""
-        className={`sticky z-20 -mx-2 space-y-1.5 rounded-2xl border border-line bg-surface-raised p-2 shadow-overlay sm:-mx-1 sm:space-y-3 sm:p-3 ${
+        className={`sticky z-20 -mx-2 space-y-1.5 rounded-2xl border border-line bg-surface-raised px-2 py-1.5 shadow-overlay sm:-mx-1 sm:space-y-3 sm:p-3 ${
           footerOffset === 'shell'
-            ? 'bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))] lg:bottom-3 [html[data-keyboard=open]_&]:bottom-0'
+            ? 'bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))] lg:bottom-3 [html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]'
             : 'bottom-0'
         }`}
       >
         {/* Feedback is always in view, phones included: no grade is saved without passing it. */}
         <fieldset disabled={locked} className="min-w-0 space-y-1.5 border-0 p-0 sm:space-y-2">
-          {(snippets.length > 0 || feedback.trim() || voice.supported) && (
-            <div className="flex items-center gap-2">
-              <div role="group" aria-label="Reusable snippets" className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none]">
-                {snippets.map((snippet) => (
-                  <Button
-                    key={snippet.id}
-                    variant="secondary"
-                    size="sm"
-                    className="shrink-0"
-                    title={snippet.body}
-                    onClick={() => {
-                      review.setFeedback((current) => appendFeedbackSnippet(current, snippet.body))
-                      void api.useFeedbackSnippet(snippet.id)
-                    }}
-                  >
-                    {snippet.title}
-                  </Button>
-                ))}
-              </div>
-              <VoiceDraftButton
-                state={voice.state}
-                supported={voice.supported}
-                disabled={locked}
-                label="Dictate feedback"
-                showLabel
-                onClick={() => void voice.start()}
-              />
-              {(snippets.length > 0 || feedback.trim()) && (
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  className="min-w-11 shrink-0"
-                  disabled={!feedback.trim() || savingSnippet}
-                  onClick={() => void saveSnippet()}
-                  title="Save draft as reusable snippet"
-                  aria-label={savingSnippet ? 'Saving snippet' : 'Save snippet'}
-                >
-                  <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">{savingSnippet ? 'Saving snippet' : 'Save snippet'}</span>
-                </Button>
-              )}
-            </div>
-          )}
-          <label htmlFor={feedbackId} className="sr-only">
-            Overall feedback
-          </label>
-          <MarkdownEditor
-            ref={feedbackEditor}
-            id={feedbackId}
-            label="Overall feedback"
-            value={feedback}
-            onChange={review.setFeedback}
-            placeholder={`Feedback for ${submission.user_name?.split(' ')[0] || 'the student'}`}
-            disabled={grading || conflict || isPreviousAttempt(submission)}
-            minHeight={44}
-            maxHeight={160}
-            compactToolbar
-          />
+          <div className="flex flex-col gap-1.5 sm:gap-2">
+            {isSmUp ? [feedbackToolsRow, feedbackEditorRow] : [feedbackEditorRow, feedbackToolsRow]}
+          </div>
           <VoiceDraftPanel
             state={voice.state}
             durationMillis={voice.durationMillis}
@@ -952,7 +999,7 @@ export function SubmissionReviewPanel({
             onDismiss={voice.dismissReview}
           />
         </fieldset>
-        <div aria-live="assertive" aria-atomic="true">
+        <div aria-live="assertive" aria-atomic="true" className={error ? undefined : 'mt-0!'}>
           {error && (
             <div
               role="alert"
@@ -1033,7 +1080,7 @@ export function SubmissionReviewPanel({
               <span className="min-w-0">{REDO_POSTS_TO_GITHUB}</span>
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <div role="group" aria-label="Grade" className={`grid min-w-0 flex-1 gap-1.5 sm:flex-none sm:gap-2 ${passScale ? 'grid-cols-2' : 'grid-cols-4'} ${unratedCount ? 'basis-full sm:basis-auto' : ''}`}>
               {gradeChoices.map((value) => {
                 const isSelected = selectedGrade === value

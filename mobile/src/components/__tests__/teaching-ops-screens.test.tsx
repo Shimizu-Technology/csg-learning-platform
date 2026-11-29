@@ -165,6 +165,20 @@ it('opens learner, exact record, and cohort separately from the cohort feed', as
   expect(screen.queryByText('Sign-ins')).toBeNull();
 });
 
+it('labels both kinds of grade export in the cohort activity feed', async () => {
+  mockParams = { feed: 'cohort', cohort_id: '2' };
+  mockApi.activityEvents.mockResolvedValue({
+    activity_events: ['grade_progress_exported', 'grade_progress_exported_with_former_learners'].map((event_type, index) => ({
+      ...event, id: 14 + index, event_type, subject_user: event.actor, subject_user_id: event.actor.id,
+      record_id: null, record_type: null, record_label: null, destination: null,
+    })),
+    next_before_id: null,
+  });
+  const screen = render(<ActivityScreen />, { wrapper: Wrapper });
+  expect(await screen.findByText('Exported grades (CSV)')).toBeTruthy();
+  expect(screen.getByText('Exported grades including former learners (CSV)')).toBeTruthy();
+});
+
 it('preserves learner/category/time filters in route params and paginates within the same scope', async () => {
   mockParams = { feed: 'cohort', cohort_id: '2', learner_id: '20', category: 'work', days: '7' };
   mockApi.activityEvents.mockImplementation((params) => Promise.resolve({ activity_events: params.before_id ? [{ ...event, id: 9, record_label: 'Earlier work' }] : [event, { ...event, id: 8, record_label: 'Old work', created_at: '2020-01-01' }], next_before_id: params.before_id ? null : 8 }));

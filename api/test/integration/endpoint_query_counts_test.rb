@@ -84,6 +84,10 @@ class EndpointQueryCountsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "accessible cohorts for a student" do
+    assert_flat_queries(@student, :get, "/api/v1/cohorts/accessible")
+  end
+
   test "staff dashboard across cohorts" do
     assert_flat_queries(@instructor, :get, "/api/v1/dashboard")
   end

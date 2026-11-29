@@ -43,10 +43,11 @@ class ApplicationController < ActionController::API
     end
 
     SchoolContext::Request.context = SchoolContext.resolve(user: current_user,
-      selector: request.headers[SchoolContext::SELECTOR_HEADER], optional: school_access == :optional, invitation: school_invitation_token)
+      selector: school_selector, optional: school_access == :optional, invitation: school_invitation_token)
   end
 
   def account_only_action? = false
+  def school_selector = request.headers[SchoolContext::SELECTOR_HEADER]
   def school_invitation_token = nil
   def current_school_context = SchoolContext.current
 
@@ -68,21 +69,9 @@ class ApplicationController < ActionController::API
   end
 
   def current_school_brand
-    context = current_school_context
-    brand = SchoolBrand.current
-    return brand.slice(:name, :product_name, :abbreviation, :short_name, :support_email, :site_url,
-      :time_zone, :time_zone_label, :sender_name).merge(email_sender: SchoolBrand.email_sender) unless context && !context.csg?
+    return SchoolBranding.for(current_user) unless current_school_context
 
-    school = School.find(context.school_id)
-    if defined?(SchoolBranding)
-      selected = SchoolBranding.for_school(school)
-      return selected.to_h.merge(email_sender: selected.email_sender)
-    end
-
-    # The branding stack adds optional presentation fields. The base schema
-    # already provides a school's own identity and IANA zone.
-    { name: school.name, product_name: school.name, abbreviation: school.name, short_name: school.name,
-      support_email: "", site_url: "", email_sender: nil, time_zone: school.time_zone, time_zone_label: SchoolTime.label(TZInfo::Timezone.get(school.time_zone)) }
+    SchoolBranding.for_school(School.find(current_school_context.school_id))
   end
 
   def render_rate_limit(window)

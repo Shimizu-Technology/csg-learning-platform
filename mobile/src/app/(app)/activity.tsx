@@ -17,6 +17,8 @@ import { useSession } from '@/providers/session-provider';
 
 const categories = [{ id: '', label: 'All' }, { id: 'account', label: 'Sign-ins' }, { id: 'learning', label: 'Learning' }, { id: 'work', label: 'Work' }];
 const labels: Record<string, string> = {
+  grade_progress_exported: 'Exported grades (CSV)',
+  grade_progress_exported_with_former_learners: 'Exported grades including former learners (CSV)',
   account_signed_in: 'Signed in', checkpoint_completed: 'Marked complete', checkpoint_reopened: 'Marked not complete',
   video_started: 'Started a lesson video', video_completed: 'Completed a lesson video', recording_started: 'Started a class recording',
   recording_completed: 'Completed a class recording', submission_created: 'Submitted work', submission_updated: 'Updated submitted work', submission_graded: 'Graded submitted work',

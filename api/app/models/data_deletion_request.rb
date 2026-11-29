@@ -16,6 +16,7 @@ class DataDeletionRequest < ApplicationRecord
   validate :resolution_note_present
 
   scope :recent_first, -> { order(created_at: :desc, id: :desc) }
+  scope :excluding_from_grade_exports, -> { where(status: %i[pending processing completed]) }
 
   private
 

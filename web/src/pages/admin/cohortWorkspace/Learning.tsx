@@ -13,20 +13,22 @@ import type { CohortDetail } from '../../../types/api'
 
 type LearningCohort = Pick<CohortDetail, 'id' | 'curriculum_id' | 'curriculum_name' | 'modules' | 'grade_progress_csv_available'>
 
-function DownloadGrades({ cohortId }: { cohortId: number }) {
+function DownloadGrades({ cohortId, isAdmin }: { cohortId: number; isAdmin: boolean }) {
   const [downloading, setDownloading] = useState(false)
+  const [includeFormerLearners, setIncludeFormerLearners] = useState(false)
   const toast = useToast()
 
   async function downloadGrades() {
     setDownloading(true)
     try {
-      const result = await api.exportCohortGradeProgressCsv(cohortId)
+      const result = await api.exportCohortGradeProgressCsv(cohortId, isAdmin && includeFormerLearners)
       if (!result.data) throw new Error(result.error || 'Could not download grades.')
       const { blob, filename } = result.data
       const trailer = (await blob.slice(-128).text()).match(/(?:^|\r\n)(Total rows: \d+\r\n)$/)?.[1]
       if (!trailer) throw new Error('The grades CSV was incomplete. Try again.')
       // The trailer only proves the file is complete; drop it so spreadsheets see learner rows only.
       saveBlob(blob.slice(0, blob.size - trailer.length, blob.type), filename)
+      setIncludeFormerLearners(false)
       toast.success('Grades CSV downloaded.')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not download grades.')
@@ -36,14 +38,28 @@ function DownloadGrades({ cohortId }: { cohortId: number }) {
   }
 
   return (
-    <Button variant="secondary" onClick={() => void downloadGrades()} disabled={downloading} aria-busy={downloading}>
-      <Download className="h-4 w-4" aria-hidden="true" />
-      {downloading ? 'Downloading grades…' : 'Download grades (CSV)'}
-    </Button>
+    <div className="flex flex-wrap items-center gap-x-3">
+      <Button variant="secondary" onClick={() => void downloadGrades()} disabled={downloading} aria-busy={downloading}>
+        <Download className="h-4 w-4" aria-hidden="true" />
+        {downloading ? 'Downloading grades…' : 'Download grades (CSV)'}
+      </Button>
+      {isAdmin && (
+        <label className={`inline-flex min-h-11 items-center gap-2 text-sm ${downloading ? 'cursor-not-allowed text-ink-muted' : 'text-ink-secondary'}`}>
+          <input
+            type="checkbox"
+            className="size-4 shrink-0 accent-action-primary"
+            checked={includeFormerLearners}
+            disabled={downloading}
+            onChange={(event) => setIncludeFormerLearners(event.target.checked)}
+          />
+          Include former learners
+        </label>
+      )}
+    </div>
   )
 }
 
-export function Learning({ cohort, canConfigure }: { cohort: LearningCohort; canConfigure: boolean }) {
+export function Learning({ cohort, isAdmin }: { cohort: LearningCohort; isAdmin: boolean }) {
   return (
     <div className="space-y-4">
       <section className="app-surface-muted flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -58,12 +74,12 @@ export function Learning({ cohort, canConfigure }: { cohort: LearningCohort; can
           </p>
         </div>
         <div className="flex flex-wrap gap-2 xl:shrink-0">
-          {cohort.grade_progress_csv_available === true && <DownloadGrades cohortId={cohort.id} />}
+          {cohort.grade_progress_csv_available === true && <DownloadGrades key={cohort.id} cohortId={cohort.id} isAdmin={isAdmin} />}
           <LinkButton variant="secondary" to={cohortWatchProgressPath(cohort.id)}>
             <PlayCircle className="h-4 w-4" />
             Watch progress
           </LinkButton>
-          {canConfigure && (
+          {isAdmin && (
             <LinkButton to={cohortSettingsPath(cohort.id, 'curriculum')}>
               <Settings2 className="h-4 w-4" />
               Configure learning

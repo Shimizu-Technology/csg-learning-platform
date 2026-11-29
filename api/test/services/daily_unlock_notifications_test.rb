@@ -33,6 +33,42 @@ class DailyUnlockNotificationsTest < ActiveSupport::TestCase
     assert_includes @sent.first[:html], "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}"
   end
 
+  test "a brand lookup failure leaves claims available for a retry" do
+    original = SchoolBranding.method(:for_users)
+    SchoolBranding.define_singleton_method(:for_users) { |_users| raise ActiveRecord::ConnectionNotEstablished }
+    assert_no_difference("ScheduledNotificationAttempt.count") do
+      assert_raises(ActiveRecord::ConnectionNotEstablished) { DailyUnlockNotifications.new.call }
+    end
+    assert_empty @sent
+
+    SchoolBranding.define_singleton_method(:for_users, original)
+    2.times { DailyUnlockNotifications.new.call }
+    assert_equal @enrollment.user.email, @sent.sole.fetch(:to)
+    assert_includes @sent.sole.fetch(:html), @lesson.title
+  ensure
+    SchoolBranding.define_singleton_method(:for_users, original)
+  end
+
+  test "an unsafe school sender releases only its own claims, allowing a retry" do
+    CsgSchoolBootstrap.new(apply: true).run
+    school = School.create!(name: "Synthetic", slug: "synthetic", time_zone: "UTC")
+    outsider = enroll("synthetic")
+    school.school_memberships.create!(user: outsider.user, role: "student", state: "active")
+    metrics = {}
+
+    assert_raises(DailyUnlockNotifications::DeliveryFailed) { DailyUnlockNotifications.new.call(metrics: metrics) }
+    assert_equal [ 2, 1, 1, 1 ], metrics.values_at(:claimed, :sent, :failed, :released)
+    assert_equal [ @enrollment.user.email ], @sent.map { |message| message.fetch(:to) }
+    assert_equal 2, ScheduledNotificationAttempt.count
+    assert_not ScheduledNotificationAttempt.exists?(key: DailyUnlockNotifications.digest_key(outsider.id, LearningCalendar.today))
+    assert_not ScheduledNotificationAttempt.exists?(key: DailyUnlockNotifications.claim_key(outsider.id, @lesson.id))
+
+    ENV["RESEND_FROM_EMAIL"] = "CSG <#{SchoolBranding::SCHOOL_FROM_MAILBOX}>"
+    2.times { DailyUnlockNotifications.new.call }
+    assert_equal [ @enrollment.user.email, outsider.user.email ], @sent.map { |message| message.fetch(:to) }
+    assert_equal %("Synthetic via Hafa Class" <#{SchoolBranding::SCHOOL_FROM_MAILBOX}>), @sent.last.fetch(:from)
+  end
+
   test "lesson-only overrides, personal required scope, pauses, expired access and self-paced rules" do
     @enrollment.module_assignments.destroy_all
     @enrollment.lesson_assignments.create!(lesson: @lesson, unlock_date_override: LearningCalendar.today)

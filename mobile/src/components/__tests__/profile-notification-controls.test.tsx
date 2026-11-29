@@ -357,12 +357,29 @@ describe('ProfileScreen course-specific controls', () => {
     expect(render(<ProfileScreen />).queryAllByText(/GitHub/).length).toBeGreaterThan(0);
   });
 
-  it('opens private meeting booking in the app', () => {
+  it('opens private meeting booking in the app with duration-neutral wording and cohort scope', () => {
     mockDashboard = studentDashboard({ private_meetings_enabled: true });
     const screen = render(<ProfileScreen />);
-    fireEvent.press(screen.getByRole('button', { name: 'Book your weekly private hour' }));
-    expect(mockRouter.push).toHaveBeenCalledWith('/meetings');
+    expect(screen.queryByText(/60-minute|private hour/i)).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: 'Book your weekly meeting' }));
+    expect(mockRouter.push).toHaveBeenCalledWith('/meetings?cohort_id=1');
     expect(mockOpenWebPage).not.toHaveBeenCalled();
+
+    // Paused enrollments hide the meeting entry point even if cached flags are true.
+    mockDashboard = studentDashboard({ private_meetings_enabled: true, enrollment_status: 'paused' });
+    const pausedScreen = render(<ProfileScreen />);
+    expect(pausedScreen.queryByTestId('profile-book-private-hour')).toBeNull();
+
+    // An existing upcoming confirmed booking keeps the entry reachable when scheduling is disabled.
+    mockRouter.push.mockClear();
+    mockDashboard = studentDashboard({ private_meetings_enabled: false, has_upcoming_private_meeting: true, capabilities: { features: { private_meetings: false } } });
+    const upcomingScreen = render(<ProfileScreen />);
+    fireEvent.press(upcomingScreen.getByRole('button', { name: 'Your scheduled meeting' }));
+    expect(mockRouter.push).toHaveBeenCalledWith('/meetings?cohort_id=1');
+
+    mockDashboard = studentDashboard({ private_meetings_enabled: false, has_upcoming_private_meeting: false, capabilities: { features: { private_meetings: false } } });
+    const hiddenScreen = render(<ProfileScreen />);
+    expect(hiddenScreen.queryByTestId('profile-book-private-hour')).toBeNull();
   });
 });
 

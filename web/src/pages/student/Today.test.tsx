@@ -462,6 +462,36 @@ it.each([
   } finally { configureSchoolTime() }
 })
 
+it('shows Your meetings on Today when an upcoming booking exists with scheduling disabled, and hides it with no booking', async () => {
+  state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
+  const base = onDashboard(studentToday())
+  mocks.getDashboard.mockResolvedValue({
+    data: {
+      dashboard: {
+        ...base,
+        private_meetings_enabled: false,
+        has_upcoming_private_meeting: true,
+        capabilities: { ...base.capabilities, features: { ...base.capabilities?.features, private_meetings: false } },
+      },
+    },
+  })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(container.querySelector('a[href="/meetings?cohort_id=9"]')?.textContent).toContain('View, join, or cancel your scheduled meeting')
+
+  mocks.getDashboard.mockResolvedValue({
+    data: {
+      dashboard: {
+        ...base,
+        private_meetings_enabled: false,
+        has_upcoming_private_meeting: false,
+        capabilities: { ...base.capabilities, features: { ...base.capabilities?.features, private_meetings: false } },
+      },
+    },
+  })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(container.querySelector('a[href="/meetings?cohort_id=9"]')).toBeNull()
+})
+
 it('shows no deadline on Today for a self-paced cohort without submission windows or when closed', async () => {
   state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
   mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({ mode: 'self_paced' })) } })

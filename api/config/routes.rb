@@ -14,6 +14,7 @@ Rails.application.routes.draw do
       patch "cohorts/:cohort_id/feature_settings", to: "feature_settings#update"
       get "cohorts/:cohort_id/feature_settings/changes", to: "feature_settings#changes"
       resource :school_identity, only: :show
+      resources :schools, only: [ :index, :show, :update ]
       get "ready", to: "/readiness#show", as: :readiness_check
 
       namespace :home_base do
