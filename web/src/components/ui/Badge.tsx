@@ -18,12 +18,14 @@ interface BadgeProps {
   icon?: ReactNode
   children: ReactNode
   className?: string
+  multiline?: boolean
 }
 
-/** One badge: 12px / 600, sentence case, full-radius chip with an optional icon. */
-export function Badge({ tone = 'neutral', icon, children, className = '' }: BadgeProps) {
+/** One badge: 12px / 600, sentence case, with an optional icon. */
+export function Badge({ tone = 'neutral', icon, children, className = '', multiline = false }: BadgeProps) {
+  const shape = multiline ? 'whitespace-normal rounded-lg' : 'whitespace-nowrap rounded-full'
   return (
-    <span data-tone={tone} className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold leading-4 ${BADGE_TONES[tone]} ${className}`.trim()}>
+    <span data-tone={tone} className={`inline-flex shrink-0 items-center gap-1 ${shape} border px-2 py-0.5 text-xs font-semibold leading-4 ${BADGE_TONES[tone]} ${className}`.trim()}>
       {icon}
       {children}
     </span>

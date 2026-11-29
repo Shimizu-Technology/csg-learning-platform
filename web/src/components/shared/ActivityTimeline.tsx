@@ -1,5 +1,6 @@
 import { useStudentExperience } from '../../lib/studentExperience'
 import { activityDestination as activityPath } from '../../lib/activityDestination'
+import { GRADE_EXPORT_ACTIVITY_LABELS } from '../../lib/activityLabels'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Activity, RefreshCw } from 'lucide-react'
@@ -16,6 +17,7 @@ const categories = [
 ] as const
 
 const labels: Record<string, string> = {
+  ...GRADE_EXPORT_ACTIVITY_LABELS,
   account_signed_in: 'Signed in',
   checkpoint_completed: 'Marked complete',
   checkpoint_reopened: 'Marked not complete',
