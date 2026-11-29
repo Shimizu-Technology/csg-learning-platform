@@ -223,10 +223,10 @@ export default function TodayScreen() {
           const canBookMeetings = !paused && !library && dashboard.capabilities?.features?.private_meetings !== false && Boolean(dashboard.private_meetings_enabled);
           if (!canBookMeetings && !hasUpcomingMeeting) return null;
           const now = Date.now();
-          const booking = hasUpcomingMeeting ? meetingsQuery.data?.cohorts.find((cohort) => cohort.id === dashboard.cohort?.id)
-            ?.bookings.filter((item) => item.status === 'confirmed' && Date.parse(item.ends_at) > now)
-            .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0] : undefined;
-          const scheduledTime = booking ? formatCourseDateTime(booking.starts_at, { weekday: true, fallback: '' }) : '';
+          const meetingCohort = hasUpcomingMeeting ? meetingsQuery.data?.cohorts.find((cohort) => cohort.id === dashboard.cohort?.id) : undefined;
+          const booking = meetingCohort?.bookings.filter((item) => item.status === 'confirmed' && Date.parse(item.ends_at) > now)
+            .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0];
+          const scheduledTime = booking ? formatCourseDateTime(booking.starts_at, { weekday: true, fallback: '', timeZone: meetingCohort?.timezone }) : '';
           const title = hasUpcomingMeeting ? 'Your scheduled meeting' : 'Book your weekly meeting';
           const copy = hasUpcomingMeeting ? scheduledTime || 'View, join, or cancel your upcoming one-to-one meeting.' : 'Choose a time for your weekly one-to-one meeting.';
           const hint = hasUpcomingMeeting ? 'View your scheduled meeting in the app' : 'Choose your weekly meeting in the app';

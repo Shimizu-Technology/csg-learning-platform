@@ -253,7 +253,10 @@ it('shows duration-neutral meetings entry on Today with cohort scope and hides i
   mockDashboard.has_upcoming_private_meeting = false;
 });
 
-it.each([true, false])('shows the active cohort’s next confirmed meeting in school time when booking is enabled=%s', (enabled) => {
+it.each([
+  [true, 'Pacific/Guam', 'Wed, Dec 2, 6:00 AM ChST'],
+  [false, undefined, 'Tue, Dec 1, 2:00 PM CST'],
+])('shows the booked time with booking enabled=%s and meeting time zone=%s', (enabled, timezone, expectedTime) => {
   const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-30T12:00:00Z'));
   configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CT' });
   mockDashboard.private_meetings_enabled = enabled;
@@ -262,7 +265,7 @@ it.each([true, false])('shows the active cohort’s next confirmed meeting in sc
   const confirmed = { ...booking, cohort_id: cohortId, starts_at: '2026-12-01T20:00:00Z', ends_at: '2026-12-01T20:30:00Z' };
   mockMeetings = { cohorts: [
     { ...meetingCohort, id: 999, bookings: [{ ...confirmed, id: 99, cohort_id: 999 }] },
-    { ...meetingCohort, id: cohortId, bookings: [
+    { ...meetingCohort, id: cohortId, timezone, bookings: [
       { ...confirmed, id: 5, status: 'canceled', starts_at: '2026-12-01T19:00:00Z' },
       { ...confirmed, id: 6, starts_at: '2026-12-02T20:00:00Z', ends_at: '2026-12-02T20:30:00Z' },
       confirmed,
@@ -271,7 +274,7 @@ it.each([true, false])('shows the active cohort’s next confirmed meeting in sc
   try {
     const screen = render(<TodayScreen />);
     expect(screen.getByText('Your scheduled meeting')).toBeTruthy();
-    expect(screen.getByText('Tue, Dec 1, 2:00 PM CST')).toBeTruthy();
+    expect(screen.getByText(expectedTime)).toBeTruthy();
     expect(screen.queryByText('Book your weekly meeting')).toBeNull();
     fireEvent.press(screen.getByTestId('book-private-hour'));
     expect(mockPush).toHaveBeenCalledWith(`/meetings?cohort_id=${cohortId}`);

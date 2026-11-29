@@ -327,6 +327,107 @@ it.each([[1, 6, 0], [1.5, 7, 0], [1, 6, 1]])('checks section coverage at %sx wit
   }
 });
 
+it.each([
+  ['app picker', 2, 0.75, 250, 200],
+  ['native controls', 2, 0.75, 250, 200],
+  ['app picker', 1.5, 1, 1000, 750],
+  ['native controls', 1.5, 1, 1000, 750],
+] as const)('finishes a fully watched section after the %s slows playback from %sx to %sx', async (control, oldRate, nextRate, tickMs, changeMs) => {
+  const ref = createRef<NativeVideoPlayerHandle>();
+  const coverage = new SectionCoverage([{ label: 'Overview', start_seconds: 0, end_seconds: 8, required: true }]);
+  const finished: string[] = [];
+  const sample = jest.fn((from: number, to: number, watched: number) => finished.push(...coverage.observe(from, to, watched)));
+  const saveProgress = jest.fn().mockResolvedValue(undefined);
+  const screen = render(<NativeVideoPlayer ref={ref} title="Test" fetchStream={fetchStream} saveProgress={saveProgress} onPlaybackSample={sample} />);
+  await act(async () => {});
+  let now = 10_000;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+  const tick = (ms: number, rate: number) => {
+    const time = Math.min(8, mockPlayer.currentTime + ms * rate / 1000);
+    now += ms;
+    mockPlayer.currentTime = time;
+    mockListeners.timeUpdate({ currentTime: time } as never);
+  };
+  try {
+    act(() => mockListeners.sourceLoad({ duration: 100 } as never));
+    fireEvent.press(screen.getByRole('button', { name: 'Playback speed, 1 times' }));
+    fireEvent.press(screen.getByRole('radio', { name: `Play at ${oldRate} times speed` }));
+    act(() => {
+      ref.current!.seekTo(0, true, 8);
+      mockPlayer.playing = true;
+      mockListeners.playingChange({ isPlaying: true } as never);
+      tick(0, oldRate);
+      tick(tickMs, oldRate);
+    });
+    const beforeChange = mockPlayer.currentTime;
+    const atChange = beforeChange + changeMs * oldRate / 1000;
+    now += changeMs;
+    mockPlayer.currentTime = atChange;
+    if (control === 'app picker') {
+      fireEvent.press(screen.getByRole('button', { name: `Playback speed, ${oldRate} times` }));
+      fireEvent.press(screen.getByRole('radio', { name: `Play at ${nextRate} times speed` }));
+    }
+    act(() => {
+      mockPlayer.playbackRate = nextRate;
+      mockListeners.playbackRateChange({ playbackRate: nextRate } as never);
+    });
+    expect(sample).toHaveBeenLastCalledWith(beforeChange, atChange, atChange - beforeChange);
+    await act(async () => {
+      tick(tickMs - changeMs, nextRate);
+      while (mockPlayer.currentTime < 8) tick(tickMs, nextRate);
+    });
+    expect(finished).toEqual(['0:8']);
+    expect(sample.mock.calls.reduce((total, [, , watched]) => total + watched, 0)).toBeCloseTo(8);
+    expect(saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ last_position_seconds: 8, total_watched_seconds: 8 }));
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('carries a same-millisecond playback tail across pause and duplicate paused ticks', async () => {
+  const ref = createRef<NativeVideoPlayerHandle>();
+  const coverage = new SectionCoverage([{ label: 'Overview', start_seconds: 0, end_seconds: 8, required: true }]);
+  const finished: string[] = [];
+  const sample = jest.fn((from: number, to: number, watched: number) => finished.push(...coverage.observe(from, to, watched)));
+  const saveProgress = jest.fn().mockResolvedValue(undefined);
+  render(<NativeVideoPlayer ref={ref} title="Test" fetchStream={fetchStream} saveProgress={saveProgress} onPlaybackSample={sample} />);
+  await act(async () => {});
+  let now = 10_000;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+  const tick = (time: number, elapsed = 0) => {
+    now += elapsed;
+    mockPlayer.currentTime = time;
+    mockListeners.timeUpdate({ currentTime: time } as never);
+  };
+  try {
+    await act(async () => {
+      mockListeners.sourceLoad({ duration: 100 } as never);
+      ref.current!.seekTo(0, true, 8);
+      mockPlayer.playing = true;
+      mockListeners.playingChange({ isPlaying: true } as never);
+      tick(0);
+      for (let time = 1; time <= 6; time++) tick(time, 1000);
+      tick(6.0625);
+      mockPlayer.currentTime = 6.125;
+      mockPlayer.playing = false;
+      mockListeners.playingChange({ isPlaying: false } as never);
+      tick(6.125, 30_000);
+    });
+    expect(sample).toHaveBeenLastCalledWith(5, 6, 1);
+    await act(async () => {
+      mockPlayer.playing = true;
+      mockListeners.playingChange({ isPlaying: true } as never);
+      tick(6.375, 250);
+    });
+    expect(sample).toHaveBeenLastCalledWith(6, 6.375, 0.375);
+    await act(async () => tick(8, 1625));
+    expect(finished).toEqual(['0:8']);
+    expect(saveProgress).toHaveBeenLastCalledWith(expect.objectContaining({ last_position_seconds: 8, total_watched_seconds: 8 }));
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it.each(['app picker', 'native controls'])('keeps a newer choice from the %s when a stale saved rate arrives', async (control) => {
   const key = 'csg:playback-rate:v1:51';
   let finishRead!: (rate: string) => void;
