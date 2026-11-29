@@ -279,7 +279,9 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
 
   test "partial ownership never treats untagged teaching rows as assigned or visible" do
     unowned_module = @cohort.curriculum.modules.create!(name: "Untagged module")
+    CurriculumModule.where(id: unowned_module.id).update_all(school_id: nil)
     unowned_lesson = @mod.lessons.create!(title: "Untagged lesson")
+    Lesson.where(id: unowned_lesson.id).update_all(school_id: nil, curriculum_id: nil)
     @cohort.update!(content_defaults: @cohort.content_defaults.merge(unowned_module.id.to_s => { assigned: true }))
 
     learner = member(@csg, :student)
