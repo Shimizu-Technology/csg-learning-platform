@@ -1,4 +1,8 @@
-import { creditedPlaybackSeconds, formatVideoTime, normalizedProgress, resumePosition, streamRefreshDelay } from '../video-progress';
+import { clampPlaybackRate, creditedPlaybackSeconds, formatVideoTime, normalizedProgress, resumePosition, streamRefreshDelay } from '../video-progress';
+
+test.each([NaN, Infinity, -Infinity])('clamps non-finite speed %s to normal speed', (rate) => {
+  expect(clampPlaybackRate(rate)).toBe(1);
+});
 
 describe('video progress', () => {
   test('credits real playback at the active speed and rejects seeks', () => {

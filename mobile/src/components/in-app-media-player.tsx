@@ -10,9 +10,10 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { fonts } from '@/constants/csg-theme';
 import { openExternalPage } from '@/lib/external-links';
 import { embeddedMediaHtml, isAllowedMediaNavigation, resolveMediaSource } from '@/lib/media-source';
+import { rememberPlaybackRate, useSavedPlaybackRate } from '@/lib/playback-rate';
 import type { VideoProgressInput } from '@/lib/types';
 import { observedSectionSeconds, SeekSettlement, type PlaybackSample } from '@/lib/section-watch';
-import { creditedPlaybackSeconds, normalizedProgress, PROGRESS_SAVE_INTERVAL_MS } from '@/lib/video-progress';
+import { clampPlaybackRate, creditedPlaybackSeconds, normalizedProgress, PROGRESS_SAVE_INTERVAL_MS } from '@/lib/video-progress';
 import { NativeVideoPlayer, type NativeVideoPlayerHandle } from './native-video-player';
 
 interface InAppMediaPlayerProps {
@@ -25,6 +26,7 @@ interface InAppMediaPlayerProps {
   onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void;
   kind?: 'video' | 'recording';
   title: string;
+  userId?: number;
   completionSaved?: boolean;
   trackProgress?: boolean;
   url: string;
@@ -32,7 +34,7 @@ interface InAppMediaPlayerProps {
 
 export interface InAppMediaPlayerHandle { seekTo: (seconds: number, play?: boolean, stopAtSeconds?: number) => void }
 
-export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPlayerProps>(function InAppMediaPlayer({ initialPosition = 0, initialTotalWatched = 0, saveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, kind = 'video', title, completionSaved, trackProgress = false, url }, ref) {
+export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPlayerProps>(function InAppMediaPlayer({ initialPosition = 0, initialTotalWatched = 0, saveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, kind = 'video', title, completionSaved, trackProgress = false, url, userId }, ref) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const source = useMemo(() => resolveMediaSource(url), [url]);
@@ -42,6 +44,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
     return { stream_url: directPlaybackUrl, expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() };
   }, [directPlaybackUrl]);
   const [reloadKey, setReloadKey] = useState(0);
+  const savedRate = useSavedPlaybackRate(source?.type === 'embed' ? userId : undefined, `${url}:${reloadKey}`);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -118,6 +121,10 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
     } catch {
       return;
     }
+    if (message.type === 'playbackratechange') {
+      rememberPlaybackRate(userId, message.rate ?? NaN);
+      return;
+    }
     if (message.type !== 'progress' || !Number.isFinite(message.position) || !Number.isFinite(message.duration)) return;
 
     const position = Math.max(0, Number(message.position));
@@ -133,14 +140,15 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
       stopAtSecondsRef.current = null;
       onStopAtReachedRef.current?.();
     }
+    const rate = clampPlaybackRate(message.rate ?? 1);
     const observed = creditedPlaybackSeconds({
       previousTime: lastTimeRef.current,
       currentTime: position,
       elapsedWallSeconds: elapsed,
-      playbackRate: message.rate ?? 1,
+      playbackRate: rate,
       playing: !wait && !message.seeking && !message.buffering && (playing || previousPlaying || Boolean(message.ended)),
     });
-    const watched = observedSectionSeconds(observed, elapsed, message.rate ?? 1);
+    const watched = observedSectionSeconds(observed, elapsed, rate);
     totalWatchedRef.current += onPlaybackSampleRef.current ? watched : observed;
     onPlaybackSampleRef.current?.(lastTimeRef.current, position, watched);
     currentTimeRef.current = position;
@@ -181,7 +189,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
       lastSavedAtRef.current = now;
       enqueueProgress(Boolean(message.ended));
     }
-  }, [enqueueProgress]);
+  }, [enqueueProgress, userId]);
 
   useEffect(() => () => {
     const pending = normalizedProgress(currentTimeRef.current, totalWatchedRef.current, durationRef.current);
@@ -210,6 +218,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
     return <View style={styles.stack}>
       <NativeVideoPlayer
         ref={nativeVideoRef}
+        userId={userId}
         fetchStream={fetchDirectStream}
         initialPosition={initialPosition || source.startSeconds}
         initialTotalWatched={initialTotalWatched}
@@ -227,11 +236,11 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
   }
   if (source.type === 'external' || !source.playbackUrl) return <UnsupportedMedia kind={kind} title={title} url={source.originalUrl} />;
   const supportsProgress = source.provider === 'youtube' || source.provider === 'vimeo';
-  const html = embeddedMediaHtml(source, Math.max(initialEmbedPosition, source.startSeconds));
+  const html = embeddedMediaHtml(source, Math.max(initialEmbedPosition, source.startSeconds), savedRate ?? 1);
 
   return <View style={styles.shell}>
     <View style={styles.webWrap}>
-      <WebView
+      {savedRate !== null && <WebView
         ref={webViewRef}
         key={reloadKey}
         accessibilityLabel={`${title} ${source.providerLabel} player`}
@@ -254,7 +263,7 @@ export const InAppMediaPlayer = forwardRef<InAppMediaPlayerHandle, InAppMediaPla
         originWhitelist={['https://*', 'about:blank']}
         source={{ html, baseUrl: `${brand.appUrl}` }}
         style={styles.web}
-      />
+      />}
       {loading && <View pointerEvents="none" style={styles.overlay}><RefreshCw color={c.text.body} size={24} /><Text style={styles.overlayText}>Loading {source.providerLabel}…</Text></View>}
       {error && <View style={styles.overlay}><AlertCircle color={c.text.body} size={27} /><Text style={styles.errorTitle}>This video could not load here</Text><Text style={styles.errorCopy}>The host may have disabled embedded playback. You can retry or open the original.</Text><Button variant="secondary" accessibilityRole="button" accessibilityLabel="Retry in-app playback" onPress={() => setReloadKey((value) => value + 1)} style={styles.retry}><RefreshCw color={c.text.strong} size={16} /><Text style={styles.retryText}>Retry</Text></Button></View>}
     </View>

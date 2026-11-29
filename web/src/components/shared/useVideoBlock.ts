@@ -1,3 +1,6 @@
+import { useAuthContext } from '../../contexts/AuthContext'
+import { clampPlaybackRate, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { connectYouTubePlayback } from '../../lib/youtubePlayback'
 import { videoVersions, rememberedVersion } from '../../lib/videoVersions'
 import { getYouTubeId, getVimeoEmbed } from '../../lib/videoUrls'
 import Player, { type VimeoUrl } from '@vimeo/player'
@@ -23,6 +26,7 @@ type SourceReport = {
 }
 
 export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsContext, onProgressUpdate, isCompleted, setIsCompleted }: ContentBlockRendererProps & { isCompleted: boolean; setIsCompleted: React.Dispatch<React.SetStateAction<boolean>> }) {
+  const userId = useAuthContext().user?.id
   const versions = useMemo(() => videoVersions(block.metadata), [block.metadata])
   const [selectedVersion, setSelectedVersion] = useState(() => rememberedVersion(block.id, versions))
   const versionId = versions.some((v) => v.id === selectedVersion) ? selectedVersion : versions[0]?.id
@@ -243,7 +247,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     if (progress) saveBlockProgress(progress)
   }, [saveBlockProgress])
 
-  const sampleLinkedVideo = useCallback((seconds: number, duration: number, playing: boolean, rate: number, pause: () => void, ended = false, seeking = false) => {
+  const sampleLinkedVideo = useCallback((seconds: number, duration: number, playing: boolean, reportedRate: number, pause: () => void, ended = false, seeking = false) => {
     if (latestRef.current.assetKey !== assetKey) return
     onPlaybackStateChange({ currentTime: seconds, playing: playing && !ended })
     const at = performance.now()
@@ -257,6 +261,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     }
     if (!wait && last && !seeking) {
       const elapsed = (at - last.at) / 1000
+      const rate = clampPlaybackRate(reportedRate)
       const watched = observedSectionSeconds(creditedPlaybackSeconds({
         previousTime: last.seconds, currentTime: seconds, elapsedWallSeconds: elapsed, playbackRate: rate, playing: playing || ended,
       }), elapsed, rate)
@@ -296,6 +301,9 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     linkedBaselineRef.current = null
     linkedAnchored.current = false
     let rate = 1
+    let restoringRate: number | undefined
+    let disposed = false
+    let ready = false
     let playing = false
     let seeking = false
     let buffering = false
@@ -320,7 +328,19 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     })
     player.on('bufferstart', () => { buffering = true })
     player.on('bufferend', () => { buffering = false })
-    player.on('playbackratechange', ({ playbackRate }) => { rate = playbackRate })
+    player.on('playbackratechange', ({ playbackRate }) => {
+      rate = playbackRate
+      if (ready && !disposed && playbackRate !== restoringRate) rememberPlaybackRate(userId, playbackRate)
+      restoringRate = undefined
+    })
+    void player.ready().then(() => {
+      if (disposed) return
+      ready = true
+      const savedRate = readPlaybackRate(userId)
+      if (savedRate === rate) return
+      restoringRate = savedRate
+      return player.setPlaybackRate(savedRate)
+    }).catch(() => { restoringRate = undefined })
     player.on('timeupdate', sample)
     player.on('ended', (event) => {
       sample(event, true)
@@ -330,14 +350,16 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       void player.ready().then(() => player.setCurrentTime(initialVideoPosition)).catch(() => undefined)
     }
     return () => {
+      disposed = true
       vimeoPlayerRef.current = null
-      void player.destroy()
+      void player.destroy().catch(() => undefined)
     }
-  }, [block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source])
+  }, [block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
 
   useEffect(() => {
     if (block.s3_video_key || !block.video_url || !getYouTubeId(block.video_url)) return
     const iframe = ytIframeRef.current
+    if (!iframe) return
     linkedBaselineRef.current = null
     linkedAnchored.current = false
     let state = -1
@@ -365,37 +387,21 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
         }
       } else if (next === 1) finalized = false
     }
-    const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== 'https://www.youtube.com' || event.source !== iframe?.contentWindow) return
-      try {
-        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
-        if (data?.event === 'onStateChange' && String(data.id) === String(block.id)) {
-          stateChanged(data.info)
-        }
-        if (!['infoDelivery', 'initialDelivery'].includes(data?.event)) return
-        const info = data.info
-        if (Number.isFinite(info?.playbackRate)) rate = info.playbackRate
-        if (Number.isFinite(info?.duration)) duration = info.duration
-        if (Number.isFinite(info?.playerState) || state === 0) stateChanged(info.playerState ?? state)
-        if (Number.isFinite(info?.currentTime) && state !== 0) {
-          sampleLinkedVideo(info.currentTime, duration, state === 1, rate, pause)
-        }
-      } catch {
-        // Ignore non-JSON messages.
+    return connectYouTubePlayback(iframe, block.id, userId, (data) => {
+      if (data.event === 'onStateChange' && String(data.id) === String(block.id) && typeof data.info === 'number') {
+        stateChanged(data.info)
       }
-    }
-    const listen = () => {
-      iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: block.id }), 'https://www.youtube.com')
-      iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), 'https://www.youtube.com')
-    }
-    window.addEventListener('message', handleMessage)
-    iframe?.addEventListener('load', listen)
-    listen()
-    return () => {
-      window.removeEventListener('message', handleMessage)
-      iframe?.removeEventListener('load', listen)
-    }
-  }, [block.id, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source])
+      if (data.event === 'onPlaybackRateChange' && typeof data.info === 'number' && Number.isFinite(data.info)) rate = data.info
+      if (!['infoDelivery', 'initialDelivery'].includes(data.event)) return
+      const info = data.info as { playbackRate?: number; duration?: number; playerState?: number; currentTime?: number } | undefined
+      if (typeof info?.playbackRate === 'number' && Number.isFinite(info.playbackRate)) rate = info.playbackRate
+      if (typeof info?.duration === 'number' && Number.isFinite(info.duration)) duration = info.duration
+      if (Number.isFinite(info?.playerState) || state === 0) stateChanged(info?.playerState ?? state)
+      if (typeof info?.currentTime === 'number' && Number.isFinite(info.currentTime) && state !== 0) {
+        sampleLinkedVideo(info.currentTime, duration, state === 1, rate, pause)
+      }
+    })
+  }, [block.id, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
 
   const fetchBlockStreamUrl = useCallback(async () => {
     const res = await api.getContentBlockVideoStream(block.id, cohortId, versionId)

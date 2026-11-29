@@ -3,14 +3,173 @@
 import { act, createRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { clearPlaybackRate, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { signOutViewer } from '../../lib/signOutViewer'
 import { VideoPlayer, type VideoPlayerHandle } from './VideoPlayer'
+
+const viewer = vi.hoisted(() => ({ id: 17 }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: viewer }) }))
 
 describe('VideoPlayer section seeking', () => {
   const roots: ReturnType<typeof createRoot>[] = []
 
   afterEach(() => {
     roots.splice(0).forEach((root) => act(() => root.unmount()))
+    vi.useRealTimers()
     vi.restoreAllMocks()
+    localStorage.clear()
+    viewer.id = 17
+  })
+
+  it('applies all eight choices and restores the viewer speed on a different video', async () => {
+    const mount = async (title: string) => {
+      const container = document.createElement('div')
+      const root = createRoot(container)
+      roots.push(root)
+      await act(async () => root.render(<VideoPlayer title={title} fetchStreamUrl={async () => '/synthetic.mp4'} onSaveProgress={vi.fn()} />))
+      const video = container.querySelector('video')!
+      act(() => video.dispatchEvent(new Event('loadedmetadata')))
+      return { select: container.querySelector<HTMLSelectElement>('[aria-label="Playback speed"]')!, video }
+    }
+    const first = await mount('First lesson')
+    expect(Array.from(first.select.options, ({ value }) => Number(value))).toEqual([0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2])
+    act(() => {
+      first.select.value = '1.75'
+      first.select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(first.video.playbackRate).toBe(1.75)
+    expect(first.video.defaultPlaybackRate).toBe(1.75)
+    expect((await mount('Next lesson')).video.playbackRate).toBe(1.75)
+    viewer.id = 99
+    expect((await mount('Other learner')).video.playbackRate).toBe(1)
+  })
+
+  it('steps speed with ISO punctuation and skips composition, typing, modifiers and repeats', async () => {
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    roots.push(root)
+    try {
+      await act(async () => root.render(<>
+        <VideoPlayer title="Lesson" fetchStreamUrl={async () => '/synthetic.mp4'} onSaveProgress={vi.fn()} enablePageShortcuts />
+        <input /><textarea /><div contentEditable="plaintext-only" /><div data-code-editor><div tabIndex={0} /></div>
+      </>))
+      const video = container.querySelector('video')!
+      const announcement = container.querySelector('[aria-live="polite"]')
+      const press = (target: EventTarget, options: KeyboardEventInit = {}) =>
+        act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key: '>', shiftKey: true, bubbles: true, ...options })) })
+
+      press(document.body)
+      expect(video.playbackRate).toBe(1.1)
+      expect(announcement?.textContent).toBe('Playback speed 1.1×')
+      for (const target of container.querySelectorAll('input, textarea, [contenteditable], [data-code-editor] > div')) press(target)
+      for (const options of [{ isComposing: true }, { key: 'Process' }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }]) press(document.body, options)
+      expect(video.playbackRate).toBe(1.1)
+      press(container.querySelector('[tabindex="0"]')!, { key: '<', shiftKey: false, isComposing: true })
+      expect(video.playbackRate).toBe(1.1)
+      press(document.body, { key: '<', shiftKey: false })
+      expect(video.playbackRate).toBe(1)
+      for (let i = 0; i < 7; i += 1) press(document.body)
+      expect(video.playbackRate).toBe(2)
+      expect(announcement?.textContent).toBe('Playback speed 2×')
+      const select = container.querySelector('select')!
+      act(() => {
+        select.value = '1.5'
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(announcement?.textContent).toBe('')
+    } finally {
+      container.remove()
+    }
+  })
+
+  it('syncs external rates, clamps above 2× and ignores the loading reset', async () => {
+    rememberPlaybackRate(17, 1.5)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    roots.push(root)
+    const fetchStreamUrl = async () => '/synthetic.mp4'
+    const render = () => root.render(<VideoPlayer title="Synthetic" fetchStreamUrl={fetchStreamUrl} onSaveProgress={vi.fn()} />)
+    await act(async () => render())
+    const video = container.querySelector('video')!
+    const select = container.querySelector('select')!
+    const externalRate = (rate: number) => act(() => {
+      video.playbackRate = rate
+      video.dispatchEvent(new Event('ratechange'))
+    })
+    externalRate(1)
+    expect(readPlaybackRate(17)).toBe(1.5)
+    expect(select.value).toBe('1.5')
+    Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_METADATA })
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    externalRate(0.5)
+    expect(video.defaultPlaybackRate).toBe(0.5)
+    expect(select.value).toBe('0.5')
+    expect(readPlaybackRate(17)).toBe(0.5)
+    externalRate(3)
+    expect(video.playbackRate).toBe(2)
+    expect(video.defaultPlaybackRate).toBe(2)
+    expect(select.value).toBe('2')
+    expect(readPlaybackRate(17)).toBe(2)
+
+    viewer.id = 18
+    rememberPlaybackRate(18, 0.9)
+    await act(async () => render())
+    expect(video.playbackRate).toBe(0.9)
+    expect(video.defaultPlaybackRate).toBe(0.9)
+    expect(select.value).toBe('0.9')
+  })
+
+  it('keeps the saved 1.5× rate through a signed URL refresh', async () => {
+    vi.useFakeTimers()
+    rememberPlaybackRate(17, 1.5)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    roots.push(root)
+    const fetchStreamUrl = vi.fn<() => Promise<string>>()
+      .mockResolvedValueOnce('/synthetic.mp4?token=first')
+      .mockResolvedValueOnce('/synthetic.mp4?token=refresh')
+    await act(async () => root.render(<VideoPlayer title="Synthetic" fetchStreamUrl={fetchStreamUrl} onSaveProgress={vi.fn()} />))
+    const video = container.querySelector('video')!
+    Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_METADATA })
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    video.currentTime = 24
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(90 * 60 * 1000) })
+    expect(video.getAttribute('src')).toBe('/synthetic.mp4?token=refresh')
+    act(() => {
+      video.playbackRate = 1
+      video.dispatchEvent(new Event('ratechange'))
+    })
+    expect(readPlaybackRate(17)).toBe(1.5)
+    expect(container.querySelector('select')?.value).toBe('1.5')
+
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    expect(video.currentTime).toBe(24)
+    expect(video.playbackRate).toBe(1.5)
+    expect(video.defaultPlaybackRate).toBe(1.5)
+    expect(readPlaybackRate(17)).toBe(1.5)
+  })
+
+  it('sign-out clears saved playback rates before and after Clerk runs', async () => {
+    rememberPlaybackRate(17, 1.75)
+    rememberPlaybackRate(18, 0.9)
+    const signOut = vi.fn(async () => {
+      expect(readPlaybackRate(17)).toBe(1)
+      // An embedded player can report a final change mid sign-out.
+      rememberPlaybackRate(17, 2)
+    })
+    await signOutViewer(signOut)
+    expect(signOut).toHaveBeenCalledOnce()
+    expect(readPlaybackRate(17)).toBe(1)
+    expect(readPlaybackRate(18)).toBe(1)
+  })
+
+  it('clears one viewer’s playback rate without touching another’s', () => {
+    rememberPlaybackRate(17, 1.75)
+    rememberPlaybackRate(18, 0.9)
+    clearPlaybackRate(17)
+    expect(readPlaybackRate(17)).toBe(1)
+    expect(readPlaybackRate(18)).toBe(0.9)
   })
 
   it('ending after a seek saves observed credit only', async () => {

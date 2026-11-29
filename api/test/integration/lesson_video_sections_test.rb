@@ -176,6 +176,20 @@ class LessonVideoSectionsTest < ActionDispatch::IntegrationTest
     refute final.key?("section_retry_after_seconds")
   end
 
+  test "continuous double speed reports receive full credit through the hosted progress endpoint" do
+    @block.update!(metadata: { video_segments: [ { label: "Core recording", start_seconds: 0, end_seconds: 60, required: true } ] })
+    assert_equal 0, report(total: 0, position: 0).fetch("total_watched")
+    6.times do |tick|
+      travel 5.seconds
+      media_seconds = (tick + 1) * 10
+      ranges = media_seconds == 60 ? [ "0:60" ] : []
+      result = report(total: media_seconds, position: media_seconds, ranges: ranges)
+      assert_equal media_seconds, result.fetch("total_watched")
+      assert_equal ranges.present?, result.fetch("completed")
+    end
+    assert_equal [ "0:60" ], lesson_block.dig("progress", "completed_video_sections", @source)
+  end
+
   test "anchoring starts the credit clock and the first hosted duration stays authoritative" do
     @block.update!(s3_video_duration_seconds: nil,
       metadata: { video_segments: [ { label: "Long Core", start_seconds: 0, end_seconds: 55, required: true } ] })

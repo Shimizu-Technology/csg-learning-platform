@@ -5,19 +5,21 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useEventListener } from 'expo';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { AlertCircle, Check, RefreshCw } from 'lucide-react-native';
+import { AlertCircle, Check, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 
 import { fonts } from '@/constants/csg-theme';
+import { readPlaybackRate, rememberPlaybackRate } from '@/lib/playback-rate';
 import { observedSectionSeconds, SeekSettlement, type PlaybackSample } from '@/lib/section-watch';
 import type { VideoProgressInput } from '@/lib/types';
-import { creditedPlaybackSeconds, formatVideoTime, normalizedProgress, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
+import { creditedPlaybackSeconds, formatVideoTime, isPlaybackRate, nearestHostedPlaybackRate, normalizedProgress, PLAYBACK_RATES, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
 
 type StreamResponse = { stream_url: string; expires_at: string };
 
 interface NativeVideoPlayerProps {
   title: string;
+  userId?: number;
   initialPosition?: number;
   initialTotalWatched?: number;
   fetchStream: () => Promise<StreamResponse>;
@@ -31,11 +33,9 @@ interface NativeVideoPlayerProps {
   trackProgress?: boolean;
 }
 
-const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
-
 export interface NativeVideoPlayerHandle { seekTo: (seconds: number, play?: boolean, stopAt?: number) => void }
 
-export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideoPlayerProps>(function NativeVideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStream, saveProgress, onProgressSaved, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, completionSaved, trackProgress = true }, ref) {
+export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideoPlayerProps>(function NativeVideoPlayer({ title, userId, initialPosition = 0, initialTotalWatched = 0, fetchStream, saveProgress, onProgressSaved, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, completionSaved, trackProgress = true }, ref) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const [loading, setLoading] = useState(true);
@@ -46,13 +46,17 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const [currentTime, setCurrentTime] = useState(initialPosition);
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(1);
+  const [speedPickerOpen, setSpeedPickerOpen] = useState(false);
   const [completed, setCompleted] = useState(false);
   const initialPositionRef = useRef(initialPosition);
   const totalWatchedRef = useRef(initialTotalWatched);
   const currentTimeRef = useRef(initialPosition);
   const durationRef = useRef(0);
   const playingRef = useRef(false);
+  const playIntentRef = useRef(false);
   const rateRef = useRef(1);
+  const chosenRateRef = useRef(1);
+  const rateSelectionVersionRef = useRef(0);
   const lastTimeRef = useRef(initialPosition);
   const lastTickAtRef = useRef(0);
   const lastSavedAtRef = useRef(0);
@@ -97,6 +101,36 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     instance.showNowPlayingNotification = true;
   });
 
+  const applyRate = useCallback((rate: number) => {
+    chosenRateRef.current = rate;
+    rateRef.current = rate;
+    setRate(rate);
+    if (Math.abs(player.playbackRate - rate) < 0.001) return;
+    player.playbackRate = rate;
+    // Expo's iOS setter can start a paused AVPlayer when assigning its rate.
+    if (!playIntentRef.current) player.pause();
+  }, [player]);
+
+  useEffect(() => {
+    if (userId === undefined) {
+      applyRate(1);
+      return;
+    }
+    let current = true;
+    const selectionVersionAtLoad = rateSelectionVersionRef.current;
+    void readPlaybackRate(userId).then((savedRate) => {
+      if (current && rateSelectionVersionRef.current === selectionVersionAtLoad) {
+        applyRate(nearestHostedPlaybackRate(savedRate));
+      }
+    });
+    return () => { current = false; };
+  }, [applyRate, userId]);
+
+  const saveSelectedRate = (rate: number) => {
+    rateSelectionVersionRef.current += 1;
+    rememberPlaybackRate(userId, rate);
+  };
+
   const drainSaves = useCallback(async () => {
     if (savingRef.current) return;
     savingRef.current = true;
@@ -133,6 +167,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   const loadSource = useCallback(async (options?: { position?: number; shouldPlay?: boolean }) => {
     const position = options?.position ?? (durationRef.current > 0 ? currentTimeRef.current : initialPositionRef.current);
     const shouldPlay = options?.shouldPlay ?? playingRef.current;
+    playIntentRef.current = false;
     pendingRestoreRef.current = { position, shouldPlay };
     setLoading(true);
     setError(null);
@@ -166,18 +201,33 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
     const position = resumePosition(restore?.position ?? initialPositionRef.current, loadedDuration);
     if (pendingSectionSeek.current) pendingSectionSeek.current = new SeekSettlement(position);
     player.currentTime = position;
+    applyRate(chosenRateRef.current);
     currentTimeRef.current = position;
     lastTimeRef.current = position;
     lastTickAtRef.current = Date.now();
     pendingRestoreRef.current = null;
     pendingSeekRef.current = null;
     onPlaybackStateChangeRef.current?.({ currentTime: position, playing: Boolean(restore?.shouldPlay) });
-    if (restore?.shouldPlay) player.play();
+    if (restore?.shouldPlay) {
+      playIntentRef.current = true;
+      player.play();
+    }
   });
 
   useEventListener(player, 'playbackRateChange', ({ playbackRate }) => {
+    if (pendingRestoreRef.current || !Number.isFinite(playbackRate) || player.playbackRate !== playbackRate) return;
+    if (playbackRate > 2) {
+      applyRate(2);
+      saveSelectedRate(2);
+      return;
+    }
+    if (!isPlaybackRate(playbackRate)) return;
     rateRef.current = playbackRate;
-    setRate(playbackRate);
+    const displayedRate = Number(playbackRate.toFixed(2));
+    if (!isPlaybackRate(displayedRate) || displayedRate === chosenRateRef.current) return;
+    chosenRateRef.current = displayedRate;
+    setRate(displayedRate);
+    saveSelectedRate(displayedRate);
   });
 
   const observePlayback = (nextTime: number, ended = false) => {
@@ -213,6 +263,7 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       onStopAtReachedRef.current?.();
       if (!ended && playingRef.current) {
         skipPauseSave.current = true;
+        playIntentRef.current = false;
         player.pause();
       }
       enqueueProgress(ended);
@@ -227,6 +278,8 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
     setPlaying(isPlaying);
     playingRef.current = isPlaying;
+    // Expo reports playing as false while waiting for the buffer.
+    if (isPlaying || player.status !== 'loading') playIntentRef.current = isPlaying;
     onPlaybackStateChangeRef.current?.({ currentTime: player.currentTime ?? currentTimeRef.current, playing: isPlaying });
     if (isPlaying) {
       lastPlayingAtRef.current = Date.now();
@@ -272,7 +325,10 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
         lastTickAtRef.current = Date.now();
         return;
       }
-      if (!pipActiveRef.current && playingRef.current) player.pause();
+      if (!pipActiveRef.current && playingRef.current) {
+        playIntentRef.current = false;
+        player.pause();
+      }
       enqueueProgress(false);
     });
     return () => subscription.remove();
@@ -289,9 +345,9 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   }, [player]);
 
   const changeRate = (nextRate: number) => {
-    player.playbackRate = nextRate;
-    rateRef.current = nextRate;
-    setRate(nextRate);
+    applyRate(nextRate);
+    setSpeedPickerOpen(false);
+    saveSelectedRate(nextRate);
   };
 
   useImperativeHandle(ref, () => ({
@@ -314,7 +370,10 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       lastTimeRef.current = target;
       lastTickAtRef.current = Date.now();
       setCurrentTime(target);
-      if (shouldPlay) player.play();
+      if (shouldPlay) {
+        playIntentRef.current = true;
+        player.play();
+      }
     },
   }), [player]);
 
@@ -338,7 +397,17 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
       {error && !loading && <View style={styles.overlay}><AlertCircle color={c.text.body} size={26} /><Text style={styles.errorTitle}>Playback needs a reconnect</Text><Text numberOfLines={3} style={styles.errorCopy}>{error}</Text><Button variant="secondary" accessibilityRole="button" accessibilityLabel="Retry playback" onPress={() => void loadSource()} style={styles.retry}><RefreshCw color={c.text.strong} size={16} /><Text style={styles.retryText}>Retry</Text></Button></View>}
     </View>
     <View style={styles.statusRow}><Text style={styles.time}>{formatVideoTime(currentTime)} / {formatVideoTime(duration)}</Text>{!trackProgress ? <Text style={styles.sync}>Preview mode</Text> : (completionSaved ?? completed) ? <View style={styles.synced}><Check color={c.status.success.fg} size={13} /><Text style={styles.completeText}>Watched</Text></View> : <Text style={[styles.sync, syncError && !onPlaybackSample && styles.syncError]}>{syncError && !onPlaybackSample ? 'Progress will retry' : playing ? 'Watching' : onPlaybackSample ? 'Paused' : 'Progress saved'}</Text>}</View>
-    <View accessibilityRole="radiogroup" accessibilityLabel="Playback speed" style={styles.speedRow}>{SPEEDS.map((speed) => <Pressable key={speed} accessibilityRole="radio" accessibilityState={{ checked: rate === speed, selected: rate === speed }} accessibilityLabel={`Play at ${speed} times speed`} onPress={() => changeRate(speed)} style={[styles.speed, rate === speed && styles.speedActive]}><Text style={[styles.speedText, rate === speed && styles.speedTextActive]}>{speed}×</Text></Pressable>)}</View>
+    <View style={styles.speedControl}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Playback speed, ${rate} times`} accessibilityState={{ expanded: speedPickerOpen }} onPress={() => setSpeedPickerOpen((open) => !open)} style={[styles.speed, styles.speedTrigger]}>
+        <Text style={styles.speedText}>Playback speed · {rate}×</Text>
+        {speedPickerOpen ? <ChevronUp accessible={false} size={14} color={c.text.body} /> : <ChevronDown accessible={false} size={14} color={c.text.body} />}
+      </Pressable>
+      {speedPickerOpen && <View accessibilityRole="radiogroup" accessibilityLabel="Playback speed" style={styles.speedRow}>
+        {PLAYBACK_RATES.map((speed) => <Pressable key={speed} accessibilityRole="radio" accessibilityState={{ checked: rate === speed, selected: rate === speed }} accessibilityLabel={`Play at ${speed} times speed`} onPress={() => changeRate(speed)} style={[styles.speed, rate === speed && styles.speedActive]}>
+          <Text style={[styles.speedText, rate === speed && styles.speedTextActive]}>{speed}×</Text>
+        </Pressable>)}
+      </View>}
+    </View>
   </View>;
 });
 
@@ -358,8 +427,10 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   syncError: { color: c.status.danger.fg },
   synced: { backgroundColor: c.status.success.bg, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 3, flexDirection: 'row', alignItems: 'center', gap: 4 },
   completeText: { color: c.status.success.fg, fontFamily: fonts.bold, fontSize: 12 },
-  speedRow: { flexDirection: 'row', gap: 6, paddingHorizontal: 10, paddingBottom: 10 },
-  speed: { minWidth: 44, minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: c.border.subtle, alignItems: 'center', justifyContent: 'center', flex: 1 },
+  speedControl: { gap: 6, paddingHorizontal: 10, paddingBottom: 10 },
+  speedTrigger: { alignSelf: 'flex-start', flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
+  speedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  speed: { minWidth: 44, minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: c.border.subtle, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   speedActive: { borderColor: c.selection.indicator, backgroundColor: c.selection.bg, borderWidth: 2 },
   speedText: { color: c.text.body, fontFamily: fonts.bold, fontSize: 12 },
   speedTextActive: { color: c.text.strong, fontFamily: fonts.extraBold },

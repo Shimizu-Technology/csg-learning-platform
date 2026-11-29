@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuthContext } from './AuthContext'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
 import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
+import { readPlaybackRate, rememberPlaybackRate } from '../lib/playbackRate'
 
 const authState = vi.hoisted(() => ({
   isLoaded: true,
@@ -353,6 +354,8 @@ describe('AuthProvider lesson editor backups', () => {
     root = createRoot(container)
     await render()
 
+    window.localStorage.setItem('csg:playback-rate:v1:41', '1.75')
+    window.localStorage.setItem('csg:playback-rate:v1:77', '0.9')
     window.localStorage.setItem(localDraftKey(41, 2), JSON.stringify(backup))
     window.localStorage.setItem(localDraftKey(41, 3), JSON.stringify(backup))
     window.localStorage.setItem(localDraftKey(77, 2), JSON.stringify(backup))
@@ -370,6 +373,8 @@ describe('AuthProvider lesson editor backups', () => {
     expect(window.localStorage.getItem(localDraftKey(41, 4))).toBeNull()
     expect(window.localStorage.getItem(localDraftKey(77, 2))).not.toBeNull()
     expect(window.localStorage.getItem('csg:unrelated')).toBe('kept')
+    expect(window.localStorage.getItem('csg:playback-rate:v1:41')).toBeNull()
+    expect(window.localStorage.getItem('csg:playback-rate:v1:77')).toBe('0.9')
   })
 
   it('removes every lesson backup when the viewer signs out before their session loads', async () => {
@@ -448,6 +453,31 @@ describe('AuthProvider grading drafts', () => {
     expect(gradingKeys()).toEqual([])
   })
 
+  it('allows new draft writes after rejected sign-out while keeping all speeds cleared', async () => {
+    createSession.mockResolvedValue(session(41))
+    container = document.createElement('div')
+    root = createRoot(container)
+    const error = new Error('Clerk is unavailable')
+    authState.signOut = vi.fn(async () => {
+      expect(readPlaybackRate(41)).toBe(1)
+      expect(writeGradingDraft(41, draft(3))).toBe(false)
+      rememberPlaybackRate(41, 2)
+      throw error
+    })
+    await render()
+    expect(writeGradingDraft(41, draft(2))).toBe(true)
+    const scheduledIn = gradingDraftGeneration()
+    rememberPlaybackRate(41, 1.5)
+    rememberPlaybackRate(77, 0.9)
+
+    await act(async () => { await expect(signOutProbe?.()).rejects.toBe(error) })
+    expect(gradingKeys()).toEqual([])
+    expect(writeGradingDraft(41, draft(3), scheduledIn)).toBe(false)
+    expect(writeGradingDraft(41, draft(3))).toBe(true)
+    expect(readPlaybackRate(41)).toBe(1)
+    expect(readPlaybackRate(77)).toBe(1)
+  })
+
   it('removes every grading draft when Clerk is signed out before a session loads', async () => {
     writeGradingDraft(41, draft(2))
     writeGradingDraft(77, draft(3))
@@ -471,28 +501,36 @@ describe('AuthProvider grading drafts', () => {
     expect(writeGradingDraft(77, draft(5))).toBe(true)
   })
 
-  it('removes the previous staff member\'s drafts when another account signs in place', async () => {
+  it('removes the previous staff member\'s drafts and speed when another account signs in place', async () => {
     createSession.mockResolvedValueOnce(session(41))
     container = document.createElement('div')
     root = createRoot(container)
     await render()
     writeGradingDraft(41, draft(2))
+    rememberPlaybackRate(41, 1.5)
+    rememberPlaybackRate(42, 0.9)
     authState.clerkUserId = 'other-clerk-user'
     createSession.mockResolvedValueOnce(session(42))
     await render()
     expect(gradingKeys()).toEqual([])
     expect(writeGradingDraft(41, draft(2))).toBe(false)
     expect(writeGradingDraft(42, draft(2))).toBe(true)
+    expect(readPlaybackRate(41)).toBe(1)
+    expect(readPlaybackRate(42)).toBe(0.9)
   })
 
-  it('removes every grading draft when access is denied', async () => {
+  it('removes every grading draft and saved speed when access is denied', async () => {
     writeGradingDraft(41, draft(2))
     writeGradingDraft(77, draft(3))
+    rememberPlaybackRate(41, 1.5)
+    rememberPlaybackRate(77, 0.9)
     createSession.mockResolvedValue({ data: null, error: 'No access', status: 403, errorCode: 'account_not_authorized' })
     container = document.createElement('div')
     root = createRoot(container)
     await render()
     expect(gradingKeys()).toEqual([])
     expect(writeGradingDraft(41, draft(2))).toBe(false)
+    expect(readPlaybackRate(41)).toBe(1)
+    expect(readPlaybackRate(77)).toBe(1)
   })
 })
