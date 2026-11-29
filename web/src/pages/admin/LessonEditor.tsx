@@ -90,6 +90,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
   const [server, setServer] = useState<LessonBlockEditorResponse | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraftState] = useState<LessonDraft | null>(null)
+  const [solutionRevision, setSolutionRevision] = useState(0)
   const draftRef = useRef<LessonDraft | null>(null)
   const setDraft = useCallback((update: (current: LessonDraft) => LessonDraft) => {
     setDraftState((current) => {
@@ -163,6 +164,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
     const next = draftFromLesson(response.lesson, keys)
     draftRef.current = next
     setDraftState(next)
+    setSolutionRevision((revision) => revision + 1)
     setRubricDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => next.blocks.some((block) => block.key === key))))
     // Reload clean policies from the server while keeping unfinished or pending edits.
     setCheckPolicyEditors((current) => Object.fromEntries(Object.entries(current).filter(([id, editor]) =>
@@ -400,6 +402,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
     if (!restorable) return
     const restored = rekeyNewBlocks(restorable.draft)
     setDraft(() => restored)
+    setSolutionRevision((revision) => revision + 1)
     setRestorable(null)
     setAnnouncement('Restored your unsaved changes. Save to keep them.')
   }
@@ -849,6 +852,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
                 <Fragment key={block.key}>
                   <BlockCard
                     block={block}
+                    solutionRevision={solutionRevision}
                     index={index}
                     total={blocks.length}
                     lessonId={lessonId}

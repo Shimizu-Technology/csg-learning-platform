@@ -13,6 +13,7 @@ import { AuthWidgetStatus } from '../components/auth/AuthWidgetStatus'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib/courseIntent'
 import { hasInvitationTicket, PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
+import { signOutViewer } from '../lib/signOutViewer'
 
 const SUPPORT_EMAIL = `${brand.supportEmail}`
 
@@ -105,7 +106,7 @@ function AccessDeniedCard() {
   const handleSignOut = async () => {
     setSigningOut(true)
     try {
-      await signOut({ redirectUrl: '/sign-in' })
+      await signOutViewer(signOut)
     } finally {
       setSigningOut(false)
     }

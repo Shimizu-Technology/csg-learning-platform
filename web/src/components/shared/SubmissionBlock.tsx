@@ -14,6 +14,7 @@ import type { ContentBlockController } from './useContentBlockController'
 
 export function SubmissionBlock({ controller, ...props }: ContentBlockRendererProps & { controller: ContentBlockController }) {
   const { v2, setRevisionOpen, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
+  const { submissionTextRevision, resetStarterCode } = controller
   const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName } = props
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
@@ -147,6 +148,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 <CodeEditor
                   ariaLabel="Your code"
                   value={submissionText}
+                  resetKey={submissionTextRevision}
                   onChange={(value) => handleDraftChange(() => setSubmissionText(value))}
                   language={detectedLang}
                   minHeight={240}
@@ -159,7 +161,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               )}
               {canResetStarter && (
                 <div className="flex justify-end">
-                  <Button variant="quiet" size="sm" onClick={() => handleDraftChange(() => setSubmissionText(starterCode))}>
+                  <Button variant="quiet" size="sm" onClick={resetStarterCode}>
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     Reset starter code
                   </Button>

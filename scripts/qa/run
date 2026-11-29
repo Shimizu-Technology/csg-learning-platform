@@ -73,11 +73,14 @@ def start():
     if FILE.exists():
         raise RuntimeError('Existing QA state: run scripts/qa/run clean first')
     STATE.mkdir(exist_ok=True)
-    # QA_DB_TAG names the owning task in the database (csg_qa_<tag>_<pid>_<ts>).
+    # QA_DATABASE names the database outright; otherwise QA_DB_TAG adds the
+    # owning task's tag to the generated name (csg_qa_<tag>_<pid>_<ts>).
     tag = os.environ.get('QA_DB_TAG', '')
     if tag and not re.fullmatch(r'[a-z0-9_]{1,24}', tag):
         raise RuntimeError('QA_DB_TAG must be 1-24 lowercase letters, digits or underscores')
-    database = 'csg_qa_' + (tag + '_' if tag else '') + str(os.getpid()) + '_' + str(int(time.time()))
+    database = os.environ.get('QA_DATABASE') or ('csg_qa_' + (tag + '_' if tag else '') + str(os.getpid()) + '_' + str(int(time.time())))
+    if not re.fullmatch(r'csg_qa_[a-z0-9_]+', database):
+        raise RuntimeError(f'Invalid QA_DATABASE: {database}')
     state = {'created': False, 'database': database, 'api_port': port(), 'web_port': port(), 'processes': []}
     while state['web_port'] == state['api_port']:
         state['web_port'] = port()

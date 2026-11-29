@@ -43,7 +43,7 @@ export function ContentBlockRenderer(props: ContentBlockRendererProps) {
         <div className="ml-auto">
           {isStaff ? (
             <span className="text-xs font-semibold text-ink-muted">Preview</span>
-          ) : completionInFooter || readOnly ? null : usesManualExerciseCompletion && studentExperience.v2 ? (
+          ) : (completionInFooter && !controller.isExternalVideo) || readOnly ? null : usesManualExerciseCompletion && studentExperience.v2 ? (
             // One completion control per manual exercise (S-14): the button below. The header only shows where it stands.
             isCompleted
               ? <span role="img" aria-label="Exercise complete"><CheckCircle2 className="h-5 w-5 text-success-ink" aria-hidden="true" /></span>
