@@ -973,34 +973,65 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
     expect(nextToggle.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('places Feedback tools immediately after its toggle in DOM order so Tab reaches the first tool before Grade A', async () => {
+  it('matches desktop top-to-bottom DOM order (tools then editor) at sm+ and places tools after the toggle below sm', async () => {
+    let smUp = true
+    const listeners = new Set<() => void>()
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(min-width: 640px)' ? smUp : false,
+      media: query,
+      addEventListener: (_event: string, listener: () => void) => { listeners.add(listener) },
+      removeEventListener: (_event: string, listener: () => void) => { listeners.delete(listener) },
+    })) as unknown as typeof window.matchMedia
+
     await render('/admin/grading?submission=42')
     const bar = container.querySelector('[data-grade-bar]')!
     const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
     const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    const editor = bar.querySelector<HTMLTextAreaElement>('textarea[id]')!
     const gradeA = [...bar.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'A')!
 
-    expect(toggle.getAttribute('aria-controls')).toBe(tools.id)
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    // Collapsed tools are hidden on <sm phones (unfocusable via display: none) while keeping desktop visual order.
-    expect(tools.className).toContain('hidden sm:flex')
-    expect(tools.className).toContain('order-1')
-    expect(toggle.closest('div')?.className).toContain('order-2')
+    // Desktop (sm+): DOM order matches visual order (tools -> editor -> Grade A) with no flex order trick.
+    expect(tools.className).not.toContain('order-1')
+    expect(toggle.closest('div')?.className).not.toContain('order-2')
+    expect(tools.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(editor.compareDocumentPosition(gradeA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const desktopFocusables = [
+      ...bar.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'),
+    ].filter((el) => !el.className.split(/\s+/).includes('sm:hidden'))
+    const firstDesktopTool = tools.querySelector<HTMLElement>('button:not(:disabled)')!
+    expect(desktopFocusables.indexOf(firstDesktopTool)).toBeGreaterThanOrEqual(0)
+    expect(desktopFocusables.indexOf(firstDesktopTool)).toBeLessThan(desktopFocusables.indexOf(editor))
+    expect(desktopFocusables.indexOf(editor)).toBeLessThan(desktopFocusables.indexOf(gradeA))
 
-    // DOM order: toggle -> tools region -> grade A.
-    expect(toggle.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(tools.compareDocumentPosition(gradeA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Type feedback, then resize below sm: editor keeps its draft while reordering for mobile focus flow.
+    await input('overall', 'Keep this draft across resize.')
+    smUp = false
+    await act(async () => { listeners.forEach((listener) => listener()) })
+    expect(bar.querySelector<HTMLTextAreaElement>('textarea[id]')?.value).toBe('Keep this draft across resize.')
 
-    // Expand Feedback tools and confirm the very next focusable control after the toggle is the first tool.
-    await act(async () => toggle.click())
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(tools.className).not.toContain('hidden sm:flex')
-    const focusables = [...bar.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
-    const toggleIndex = focusables.indexOf(toggle)
-    const firstTool = tools.querySelector<HTMLElement>('button:not(:disabled)')!
-    const gradeAIndex = focusables.indexOf(gradeA)
+    const mobileToggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
+    const mobileTools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
+    const mobileGradeA = [...bar.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'A')!
+    expect(mobileToggle.getAttribute('aria-controls')).toBe(mobileTools.id)
+    expect(mobileToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(mobileTools.className).toContain('hidden sm:flex')
+    expect(mobileTools.className).toContain('order-1 sm:order-none')
+    expect(mobileToggle.closest('div')?.className).toContain('order-2 sm:order-none')
+
+    // Mobile DOM order: editor -> toggle -> tools region -> grade A.
+    expect(mobileToggle.compareDocumentPosition(mobileTools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mobileTools.compareDocumentPosition(mobileGradeA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // Expand Feedback tools on <sm and confirm Tab from the toggle lands directly on the first tool before Grade A.
+    await act(async () => mobileToggle.click())
+    expect(mobileToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(mobileTools.className).not.toContain('hidden sm:flex')
+    const mobileFocusables = [...bar.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
+    const toggleIndex = mobileFocusables.indexOf(mobileToggle)
+    const firstMobileTool = mobileTools.querySelector<HTMLElement>('button:not(:disabled)')!
+    const gradeAIndex = mobileFocusables.indexOf(mobileGradeA)
     expect(toggleIndex).toBeGreaterThanOrEqual(0)
-    expect(focusables[toggleIndex + 1]).toBe(firstTool)
+    expect(mobileFocusables[toggleIndex + 1]).toBe(firstMobileTool)
     expect(gradeAIndex).toBeGreaterThan(toggleIndex + 1)
   })
 })

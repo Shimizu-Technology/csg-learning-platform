@@ -21,7 +21,7 @@ interface RelatedPanelProps {
    */
   onNavigate?: (event: MouseEvent<HTMLAnchorElement>, to: string, state: unknown) => void
   className?: string
-  /** Truncate long trailing row values. Defaults to true on staff surfaces and v2 learner views, false on Off learner views. */
+  /** Truncate long trailing row values. Defaults to true on staff surfaces and v2 learner views, false on Off learner views and student-view previews unless explicitly passed. */
   truncateValues?: boolean
 }
 
@@ -78,8 +78,9 @@ function Trailing({ row, linked, truncateValues }: { row: RelatedRow; linked: bo
 export function RelatedPanel({ rows, loading = false, error, onRetry, returnLabel, onNavigate, className = '', truncateValues }: RelatedPanelProps) {
   const location = useLocation()
   const { v2 } = useStudentExperience()
-  const isStaffSurface = location.pathname.startsWith('/admin/') && !location.pathname.includes('/student-view')
-  const shouldTruncateValues = truncateValues ?? (isStaffSurface || v2)
+  const isStudentView = location.pathname.includes('/student-view')
+  const isStaffSurface = location.pathname.startsWith('/admin/') && !isStudentView
+  const shouldTruncateValues = truncateValues ?? (isStaffSurface || (!isStudentView && v2))
   const state = returnLabel ? listLinkState(location, returnLabel) : undefined
   const headingId = useId()
 

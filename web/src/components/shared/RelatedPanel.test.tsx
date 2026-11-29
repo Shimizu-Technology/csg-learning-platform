@@ -230,4 +230,39 @@ describe('RelatedPanel', () => {
     expect(onValue).toBeTruthy()
     expect(onValue.className).toContain('truncate')
   })
+
+  it('ignores stale cohort v2 state on student-view paths unless truncateValues is explicitly true', () => {
+    const learnerRows = relatedRows(
+      {
+        type: 'lesson',
+        id: 40,
+        view: 'learner',
+        context,
+        items: [item('your_work', { count: 1, value: 'redo_requested', content_block_id: 81, work_count: 1 })],
+      },
+      options({ viewer: { is_staff: false }, learnerLesson: (id, anchor) => `/lessons/${id}?cohort_id=3#${anchor}` }),
+    )
+
+    render(
+      <StudentExperienceProvider v2>
+        <RelatedPanel rows={learnerRows} truncateValues={false} />
+      </StudentExperienceProvider>,
+      '/admin/cohorts/3/student-view/lessons/40?student_id=9',
+    )
+    const offTrailing = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] a > span.ml-auto')!
+    expect(offTrailing.className).toBe('ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-ink-muted')
+    const offValue = offTrailing.querySelector<HTMLSpanElement>('span')!
+    expect(offValue.hasAttribute('title')).toBe(false)
+    expect(offValue.className).toBe('text-warning-ink')
+
+    render(
+      <StudentExperienceProvider v2={false}>
+        <RelatedPanel rows={learnerRows} truncateValues />
+      </StudentExperienceProvider>,
+      '/admin/cohorts/3/student-view/lessons/40?student_id=9',
+    )
+    const onValue = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] span[title="Redo requested"]')!
+    expect(onValue).toBeTruthy()
+    expect(onValue.className).toContain('truncate')
+  })
 })
