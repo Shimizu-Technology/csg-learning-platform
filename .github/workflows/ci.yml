@@ -290,18 +290,33 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions:
+      actions: read
     steps:
       - name: Require both pooler modes to pass when the suite runs
         env:
           RUN_FULL: ${{ needs.changes.outputs.run_full }}
           CHANGES: ${{ needs.changes.result }}
           POOLER: ${{ needs.test_pooler.result }}
+          GH_TOKEN: ${{ github.token }}
         working-directory: .
         run: |
           echo "changes=$CHANGES run_full=$RUN_FULL test_pooler=$POOLER"
           if [ "$CHANGES" != "success" ]; then exit 1; fi
-          if [ "$RUN_FULL" = "true" ] && [ "$POOLER" != "success" ]; then exit 1; fi
-          if [ "$RUN_FULL" != "true" ] && [ "$POOLER" != "skipped" ]; then exit 1; fi
+          if [ "$RUN_FULL" != "true" ]; then
+            [ "$POOLER" = "skipped" ] || exit 1
+            exit 0
+          fi
+          [ "$POOLER" = "success" ] || exit 1
+          # The matrix result can read success when one leg was cancelled before
+          # it started, so check each leg's own conclusion.
+          for mode in false true; do
+            conclusion=$(gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+              --jq ".jobs[] | select(.name == \"API / transaction pooler ($mode)\") | .conclusion")
+            echo "pooler ($mode)=$conclusion"
+            [ "$conclusion" = "success" ] || exit 1
+          done
 
   frontend:
     timeout-minutes: 15
