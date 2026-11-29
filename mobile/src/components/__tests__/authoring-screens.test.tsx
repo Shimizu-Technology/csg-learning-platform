@@ -10,8 +10,8 @@ import { useCohort } from '@/providers/cohort-provider';
 
 jest.mock('expo-network', () => ({ useNetworkState: () => ({ isConnected: true, isInternetReachable: true }) }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
-jest.mock('expo-router', () => ({ usePathname: () => '/', useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: jest.fn() }), useLocalSearchParams: () => ({ id: '101' }) }));
-jest.mock('@tanstack/react-query', () => ({ useQuery: jest.fn(), useQueryClient: () => ({ setQueryData: jest.fn(), invalidateQueries: jest.fn() }) }));
+jest.mock('expo-router', () => ({ useFocusEffect: () => undefined, usePathname: () => '/', useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: jest.fn() }), useLocalSearchParams: () => ({ id: '101' }) }));
+jest.mock('@tanstack/react-query', () => ({ useIsRestoring: () => false, useQuery: jest.fn(), useQueryClient: () => ({ setQueryData: jest.fn(), invalidateQueries: jest.fn() }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: jest.fn() }));
 jest.mock('@/providers/workspace-provider', () => ({ useWorkspace: jest.fn() }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: jest.fn() }));
