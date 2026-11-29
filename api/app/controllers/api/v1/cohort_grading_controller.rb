@@ -15,11 +15,13 @@ module Api
           return render json: { error: "Grade CSV downloads are disabled for this cohort", code: "feature_disabled" }, status: :forbidden
         end
 
+        export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at)
+        ActivityEvent.record!(event_type: "grade_progress_exported", actor: current_user, cohort: @cohort)
         response.headers["Content-Type"] = "text/csv; charset=utf-8"
-        response.headers["Content-Disposition"] = %(attachment; filename="cohort-#{@cohort.id}-grades.csv")
+        response.headers["Content-Disposition"] = %(attachment; filename="#{export.filename}")
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        self.response_body = CohortGradeProgressExport.new(@cohort, school_features: school_features).each
+        self.response_body = export.each
       end
 
       # GET /api/v1/cohorts/:cohort_id/modules/:module_id/submissions

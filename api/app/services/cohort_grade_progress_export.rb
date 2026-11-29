@@ -1,82 +1,139 @@
 require "csv"
 
 class CohortGradeProgressExport
-  HEADERS = %w[
-    learner_id learner_name learner_email enrollment_id enrollment_status
-    module_id module_name lesson_id lesson_title item_id item_title
-    attempt_number status grade feedback graded_at_utc graded_at_cohort
-    due_at_utc due_at_cohort cohort_time_zone lesson_progress_status
-    lesson_steps_handed_in lesson_steps_total course_steps_handed_in course_steps_total
-    course_progress_percent
+  HEADERS = [
+    "Learner", "Email", "Enrollment status", "Module", "Lesson", "Item",
+    "Status", "Grade", "Grading scale", "Feedback", "Attempt",
+    "Lesson progress", "Lesson steps handed in", "Lesson steps total",
+    "Course steps handed in", "Course steps total", "Course progress (%)",
+    "Lessons done", "Lessons total", "Behind", "Weeks behind", "Counts toward course progress",
+    "Due", "Submitted at", "Graded", "School time zone", "Due (UTC)", "Submitted at (UTC)",
+    "Graded (UTC)", "Cohort", "Exported at (UTC)", "Learner ID", "Enrollment ID",
+    "Module ID", "Lesson ID", "Item ID"
   ].freeze
 
-  FORMULA_PREFIX = /\A[=+\-@\t\r\n]/
+  FORMULA_PREFIX = /\A[[:space:]]*[=+\-@＝＋－＠]|\A[\t\r\n]/
+  LEARNER_NAME_ORDER = Arel.sql(<<~SQL.squish).freeze
+    LOWER(COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', users.first_name, users.last_name)), ''),
+      SPLIT_PART(users.email, '@', 1)))
+  SQL
+  GRADING_SCALES = { "letter_abc_redo" => "A / B / C / Redo", "pass_redo" => "Pass / Redo" }.freeze
 
   def initialize(cohort, school_features:, now: Time.current)
     @cohort = cohort
     @school_features = school_features
     @now = now
-    override = cohort.settings&.fetch("time_zone", nil)
-    @zone = (Time.find_zone(override) if override.is_a?(String)) || Time.find_zone!(LearningCalendar.time_zone)
+    @zone = Time.find_zone!(LearningCalendar.time_zone)
+  end
+
+  def filename
+    name = @cohort.name.parameterize.presence&.first(120) || "cohort-#{@cohort.id}"
+    "#{name}-grades-#{@now.in_time_zone(@zone).to_date.iso8601}.csv"
   end
 
   def each
     return enum_for(__method__) unless block_given?
 
+    rows_written = 0
     # The UTF-8 marker lets spreadsheet apps open names with diacritics directly.
     yield "\uFEFF" + csv_row(HEADERS)
-    enrollments = @cohort.enrollments.joins(:user).merge(User.not_archived).includes(:user)
-    enrollments.find_in_batches(batch_size: 100) do |batch|
+    each_enrollment_batch do |batch|
       projections = LearnerProgress.for_all(batch, now: @now, school_features: @school_features)
       batch.each do |enrollment|
-        each_learner_row(enrollment, projections.fetch(enrollment.id)) { |row| yield csv_row(row) }
+        each_learner_row(enrollment, projections.fetch(enrollment.id)) do |row|
+          yield csv_row(row)
+          rows_written += 1
+        end
       end
     end
+    yield csv_row([ "Total rows: #{rows_written}" ])
+  rescue StandardError => error
+    # Headers may already be committed. Omit the completion line and avoid
+    # logging exception messages, which can contain values from private records.
+    Rails.logger.error("[CohortGradeProgressExport] incomplete cohort_id=#{@cohort.id} rows_written=#{rows_written} error=#{error.class}")
   end
 
   private
 
-  def each_learner_row(enrollment, projection)
-    learner = enrollment.user
-    identity = [ learner.id, learner.full_name, learner.email, enrollment.id, enrollment.status ]
-    course = projection.overall
-
-    projection.content.modules.each do |mod|
-      projection.content.lessons_for(mod).each do |lesson|
-        progress = projection.lesson_progress(lesson)
-        due_at = progress.submission_window.fetch(:submissions_close_at)
-        lesson.content_blocks.each do |block|
-          next unless block.gradable_work_block?
-
-          attempt = projection.latest_submissions[block.id]
-          next unless attempt || ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(block.submission_type_for(enrollment, school: @school_features))
-
-          grade = attempt&.grade
-          yield [
-            *identity, mod.id, mod.name, lesson.id, lesson.title, block.id, block.display_title(fallback: "Exercise"),
-            attempt&.num_submissions, status_for(attempt, grade), grade, grade && attempt.feedback,
-            *timestamps(grade && attempt.graded_at), *timestamps(due_at), @zone.tzinfo.identifier,
-            progress.status, progress.completed_blocks, progress.total_blocks, course.fetch(:completed),
-            course.fetch(:total), course.fetch(:percentage)
-          ]
-        end
-      end
+  def each_enrollment_batch
+    scope = @cohort.enrollments.joins(:user).merge(User.not_archived)
+    # Keep the sorted IDs only. Learner records and projections are loaded a batch at a time.
+    scope.reorder(LEARNER_NAME_ORDER, "enrollments.id").pluck("enrollments.id").each_slice(100) do |ids|
+      by_id = scope.where(id: ids).includes(:user).index_by(&:id)
+      yield ids.filter_map { |id| by_id[id] }
     end
   end
 
-  # Submission#grade is the learner-visible value. Keep review metadata blank
-  # until a grade has been saved and exposed on the learner submission.
-  def status_for(attempt, grade)
-    return "missing" unless attempt
-    return "submitted" unless grade
+  def each_learner_row(enrollment, projection)
+    learner = enrollment.user
+    identity = [ learner.full_name, learner.email, enrollment_status(enrollment) ]
+    course = projection.overall
+    pace = projection.pace
+    course_values = [ course.fetch(:completed), course.fetch(:total), course.fetch(:percentage),
+      course.fetch(:completed_lessons), course.fetch(:total_lessons), pace && (pace[:behind] ? "Yes" : "No"), pace&.fetch(:weeks_behind) ]
+    context = [ @cohort.name, utc_time(@now), learner.id, enrollment.id ]
+    grading_scale = GRADING_SCALES.fetch(enrollment.cohort.curriculum.grading_scale)
+    emitted = false
 
-    grade == "R" ? "redo_requested" : "graded"
+    projection.content.modules.sort_by { |mod| [ mod.position, mod.id ] }.each do |mod|
+      projection.content.lessons_for(mod).sort_by { |lesson| [ lesson.position, lesson.release_day, lesson.id ] }.each do |lesson|
+        progress = projection.lesson_progress(lesson)
+        due = progress.submission_window.fetch(:submissions_close_at)
+        lesson.completion_blocks.sort_by { |block| [ block.position, block.id ] }.each do |block|
+          attempt = block.gradable_work_block? ? projection.latest_submissions[block.id] : nil
+          grade = attempt&.grade
+          graded = grade && attempt.graded_at
+          submitted = attempt&.created_at
+          status = status_for(attempt, projection.block_state(block), progress.available, due, review_required?(block, enrollment))
+          yield [ *identity, mod.name, lesson.title, block.display_title(fallback: block.block_type.humanize),
+            status, grade && Submission.grade_label(grade), grading_scale, grade && attempt.feedback, attempt&.num_submissions,
+            progress.status.humanize, progress.completed_blocks, progress.total_blocks, *course_values,
+            projection.counted?(lesson) ? "Yes" : "No", local_time(due), local_time(submitted), local_time(graded),
+            @zone.tzinfo.identifier, utc_time(due), utc_time(submitted), utc_time(graded), *context, mod.id, lesson.id, block.id ]
+          emitted = true
+        end
+      end
+    end
+    return if emitted
+
+    yield [ *identity, nil, nil, nil, nil, nil, grading_scale, nil, nil, nil, nil, nil, *course_values,
+      nil, nil, nil, nil, @zone.tzinfo.identifier, nil, nil, nil, *context, nil, nil, nil ]
   end
 
-  def timestamps(time)
-    return [ nil, nil ] unless time
+  def review_required?(block, enrollment)
+    block.gradable_work_block? &&
+      ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(block.submission_type_for(enrollment, school: @school_features))
+  end
 
-    [ time.to_time.getlocal(0).iso8601(6), time.in_time_zone(@zone).strftime("%Y-%m-%dT%H:%M:%S.%6N%:z") ]
+  # The latest attempt and manual block state are the same sources the gradebook uses.
+  def status_for(attempt, state, available, due, review_required)
+    if attempt
+      return "Waiting for review" unless attempt.grade
+
+      return attempt.grade == "R" ? "Redo requested" : "Graded"
+    end
+    unless review_required
+      return "Completed (no submission needed)" if state == LearnerProgress::BlockState::COMPLETE
+      return "In progress" if state == LearnerProgress::BlockState::IN_PROGRESS
+    end
+    return "Upcoming" unless available
+    return "Not done yet" unless review_required
+
+    due && due < @now ? "Overdue" : "Not submitted"
+  end
+
+  def enrollment_status(enrollment)
+    return "Expired" if enrollment.status == "active" && enrollment.access_expires_at && enrollment.access_expires_at <= @now
+
+    enrollment.status.humanize
+  end
+
+  def local_time(time)
+    time&.in_time_zone(@zone)&.strftime("%Y-%m-%d %H:%M")
+  end
+
+  def utc_time(time)
+    time&.to_time&.getutc&.iso8601
   end
 
   def csv_row(values)

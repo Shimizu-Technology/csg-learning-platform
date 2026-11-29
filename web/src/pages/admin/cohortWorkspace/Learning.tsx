@@ -11,6 +11,8 @@ import { saveBlob } from '../../../lib/saveBlob'
 import { cohortModuleGradingPath, cohortPath, cohortSettingsPath, cohortWatchProgressPath } from '../../../lib/routes'
 import type { CohortDetail } from '../../../types/api'
 
+type LearningCohort = Pick<CohortDetail, 'id' | 'curriculum_id' | 'curriculum_name' | 'modules' | 'grade_progress_csv_available'>
+
 function DownloadGrades({ cohortId }: { cohortId: number }) {
   const [downloading, setDownloading] = useState(false)
   const toast = useToast()
@@ -20,7 +22,10 @@ function DownloadGrades({ cohortId }: { cohortId: number }) {
     try {
       const result = await api.exportCohortGradeProgressCsv(cohortId)
       if (!result.data) throw new Error(result.error || 'Could not download grades.')
+      const footer = await result.data.blob.slice(-128).text()
+      if (!/(?:^|\r\n)Total rows: \d+\r\n$/.test(footer)) throw new Error('The grades CSV was incomplete. Try again.')
       saveBlob(result.data.blob, result.data.filename)
+      toast.success('Grades CSV downloaded.')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not download grades.')
     } finally {
@@ -29,14 +34,14 @@ function DownloadGrades({ cohortId }: { cohortId: number }) {
   }
 
   return (
-    <Button variant="secondary" onClick={() => void downloadGrades()} disabled={downloading}>
+    <Button variant="secondary" onClick={() => void downloadGrades()} disabled={downloading} aria-busy={downloading}>
       <Download className="h-4 w-4" aria-hidden="true" />
       {downloading ? 'Downloading grades…' : 'Download grades (CSV)'}
     </Button>
   )
 }
 
-export function Learning({ cohort, canConfigure }: { cohort: CohortDetail; canConfigure: boolean }) {
+export function Learning({ cohort, canConfigure }: { cohort: LearningCohort; canConfigure: boolean }) {
   return (
     <div className="space-y-4">
       <section className="app-surface-muted flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -50,7 +55,7 @@ export function Learning({ cohort, canConfigure }: { cohort: CohortDetail; canCo
             Review assigned modules, learner progress and work to grade.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 xl:shrink-0">
           {cohort.grade_progress_csv_available === true && <DownloadGrades cohortId={cohort.id} />}
           <LinkButton variant="secondary" to={cohortWatchProgressPath(cohort.id)}>
             <PlayCircle className="h-4 w-4" />

@@ -7868,7 +7868,7 @@ export interface paths {
         };
         /**
          * Download a cohort's grades and progress as CSV
-         * @description Requires the grade_progress_csv switch and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned gradeable item in published content, using the latest attempt and learner-visible saved grade. Served as a rate-limited, uncached attachment.
+         * @description Requires the school and cohort grade_progress_csv switches and the same authorization as the cohort gradebook (admin or assigned instructor). A disabled switch or denied role returns 403. Returns one row per enrolled learner and assigned completion step in published content, or one row with blank item fields when the learner has no steps. Uses the latest attempt and learner-visible saved grade. A complete export ends with Total rows: N. Served as a rate-limited, uncached attachment.
          */
         get: {
             parameters: {

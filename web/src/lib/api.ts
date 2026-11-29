@@ -317,7 +317,7 @@ async function fetchApi<T>(
   return { data: null, error: 'Request failed', errorKind: 'unknown' };
 }
 
-/** Exports may take time to start streaming. They are never cached. */
+/** Exports may take time to finish streaming. They are never cached. */
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 /** Five-minute voice recordings need time to upload, transcribe, and clean up. */
 const VOICE_TRANSCRIPTION_TIMEOUT_MS = 150_000;
@@ -334,19 +334,29 @@ async function fetchBlob(endpoint: string, fallbackFilename: string): Promise<Ap
     const headers: Record<string, string> = {};
     const token = getAuthToken ? await getAuthToken(attempt > 1) : null;
     if (token) headers['Authorization'] = `Bearer ${token}`;
+    const controller = new AbortController();
+    const timeoutId = globalThis.setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
     try {
-      const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, { headers, cache: 'no-store' }, DOWNLOAD_TIMEOUT_MS);
-      if (response.status === 401 && attempt === 1) continue;
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers, cache: 'no-store', signal: controller.signal });
+      if (response.status === 401 && attempt === 1) {
+        void response.body?.cancel().catch(() => {});
+        continue;
+      }
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
+        const errorBody = await response.json().catch((error) => {
+          if (controller.signal.aborted) throw error;
+          return {};
+        });
         return { data: null, error: errorMessage(errorBody, response.status), status: response.status, errorKind: errorKindForStatus(response.status) };
       }
       const disposition = response.headers.get('Content-Disposition') || '';
       const filename = /filename="([^"]+)"/.exec(disposition)?.[1] || fallbackFilename;
       return { data: { blob: await response.blob(), filename }, error: null, status: response.status };
     } catch (err) {
-      const kind = err instanceof DOMException && err.name === 'AbortError' ? 'timeout' : 'network';
+      const kind = controller.signal.aborted ? 'timeout' : 'network';
       return { data: null, error: kind === 'timeout' ? 'The download timed out. Try again.' : networkErrorMessage(err), errorKind: kind };
+    } finally {
+      globalThis.clearTimeout(timeoutId);
     }
   }
   return { data: null, error: 'Request failed', errorKind: 'auth', status: 401 };

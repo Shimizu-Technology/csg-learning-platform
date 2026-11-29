@@ -17,6 +17,7 @@ export const COHORT_OPT_IN_SWITCHES = new Set([
   'self_paced_peer_space',
   'learner_nudges',
   'certificates',
+  'grade_progress_csv',
 ])
 
 export interface FeatureSwitchInfo {

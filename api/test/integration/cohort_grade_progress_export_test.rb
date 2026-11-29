@@ -1,15 +1,17 @@
 require "test_helper"
 require "csv"
+require_relative "../support/query_counter"
 
 class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
+  include QueryCounter
+
   setup do
     travel_to Time.utc(2026, 11, 9, 12)
     curriculum = Curriculum.create!(name: "CSV course")
     @mod = curriculum.modules.create!(name: "Ruby", position: 0, day_offset: 0, schedule_days: "daily")
     @lesson = @mod.lessons.create!(title: "Arrays", position: 0, release_day: 0)
     @items = %w[First Second Third].each_with_index.map { |title, position| gradeable_item(@lesson, title, position) }
-    @cohort = Cohort.create!(curriculum: curriculum, name: "CSV cohort", start_date: Date.current - 2,
-      status: :active, settings: { time_zone: "America/New_York" })
+    @cohort = Cohort.create!(curriculum: curriculum, name: "CSV Cohort", start_date: Date.current - 16, status: :active)
     @other_cohort = Cohort.create!(curriculum: curriculum, name: "Other cohort", start_date: Date.current - 2, status: :active)
     @student = create_user("learner")
     @admin = create_user("admin", :admin)
@@ -20,35 +22,44 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     @enrollment = enroll(@student)
   end
 
-  test "defaults off and the staff cohort response gates visibility" do
+  test "the school and cohort must both opt in and cohort show and update agree" do
     as_user(@teacher) do
-      get cohort_path, headers: auth_headers
-      assert_response :success
-      assert_equal false, response.parsed_body.dig("cohort", "grade_progress_csv_available")
+      assert_cohort_capability false
       assert_denied_export
       assert_equal "feature_disabled", response.parsed_body.fetch("code")
     end
 
     as_user(@admin) do
-      patch "#{cohort_path}/feature_settings", params: { features: { grade_progress_csv: true } }, headers: auth_headers, as: :json
-      assert_response :success
-      assert_equal true, response.parsed_body.dig("features", "grade_progress_csv")
+      set_features "#{cohort_path}/feature_settings", true
+      assert_equal false, response.parsed_body.dig("features", "grade_progress_csv")
       assert_equal false, response.parsed_body.dig("defaults", "grade_progress_csv")
+      assert_cohort_capability false, update: true
+
+      set_features "#{cohort_path}/feature_settings", nil
+      set_features "/api/v1/feature_settings", true
+      assert_cohort_capability false
+      assert_denied_export
+
+      set_features "#{cohort_path}/feature_settings", true
+      assert_cohort_capability true, update: true
+      assert_cohort_capability true
+      assert_not response.parsed_body.dig("cohort", "features").key?("grade_progress_csv")
+      get "/api/v1/cohorts/#{@other_cohort.id}", headers: auth_headers
+      assert_response :success
+      assert_equal false, response.parsed_body.dig("cohort", "grade_progress_csv_available")
     end
 
-    as_user(@teacher) do
-      get cohort_path, headers: auth_headers
-      assert_response :success
-      assert_equal true, response.parsed_body.dig("cohort", "grade_progress_csv_available")
-      assert_not response.parsed_body.dig("cohort", "features").key?("grade_progress_csv")
-    end
+    as_user(@teacher) { assert_cohort_capability true }
+    as_user(@admin) { set_features "/api/v1/feature_settings", false }
+    as_user(@teacher) { assert_denied_export }
   end
 
-  test "enabled export requires the current gradebook permission" do
+  test "enabled export requires the current gradebook permission and audits authorized requests" do
     enable_export
     get csv_path
     assert_response :unauthorized
 
+    audit = ActivityEvent.where(event_type: "grade_progress_exported")
     [ @student, @unrelated ].each do |viewer|
       as_user(viewer) do
         get cohort_path, headers: auth_headers
@@ -57,21 +68,28 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
         assert_not response.parsed_body.key?("code")
       end
     end
+    assert_empty audit
 
-    as_user(@teacher) { assert_equal 3, download_csv.size }
-    as_user(@admin) { assert_equal 3, download_csv.size }
+    [ @teacher, @admin ].each do |viewer|
+      assert_difference -> { audit.where(actor: viewer, subject_user: viewer, cohort: @cohort).count }, 1 do
+        as_user(viewer) { assert_equal 3, download_csv.size }
+      end
+    end
     @assignment.destroy!
-    as_user(@teacher) { assert_denied_export }
+    assert_no_difference -> { audit.count } do
+      as_user(@teacher) { assert_denied_export }
+    end
   end
 
-  test "reconciles latest grades, progress, enrollment status and effective deadlines for only this cohort" do
+  test "reconciles latest grades, every completion step, progress and deadlines for only this cohort" do
     enable_export
     completed = enroll(create_user("alum"), status: :completed)
     elsewhere = enroll(@student, cohort: @other_cohort)
     old = submit(@enrollment, @items[0], grade: "R", feedback: "Earlier attempt")
     newest = submit(@enrollment, @items[0], grade: "B", feedback: "Published feedback",
       created_at: old.created_at, num_submissions: 2, graded_at: Time.iso8601("2026-11-08T02:03:04Z"))
-    submit(@enrollment, @items[1], feedback: "Unpublished note", graded_at: newest.graded_at)
+    redo_attempt = submit(@enrollment, @items[1], grade: "R", feedback: "Previous redo", created_at: 1.day.ago)
+    submit(@enrollment, @items[1], feedback: "Unpublished note", graded_at: newest.graded_at, num_submissions: 2)
     submit(completed, @items[2], grade: "R", feedback: "Try again")
     submit(elsewhere, @items[2], grade: "A", feedback: "Other cohort")
     submit(@enrollment, @items[2], user: completed.user, grade: "C", feedback: "Wrong owner")
@@ -79,49 +97,140 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
 
     draft = @mod.all_lessons.create!(title: "Draft", position: 1, release_day: 0, published: false)
     submit(@enrollment, gradeable_item(draft, "Unpublished item", 0), grade: "A")
-    @lesson.content_blocks.create!(title: "Manual", block_type: :exercise, position: 3, submission_type: :manual_complete)
+    manual = @lesson.content_blocks.create!(title: "Manual", block_type: :exercise, position: 3, submission_type: :manual_complete)
+    check = @lesson.content_blocks.create!(title: "Knowledge check", block_type: :checkpoint, position: 4)
+    Progress.create!(user: @student, enrollment: @enrollment, content_block: manual, status: :completed)
+    Progress.create!(user: completed.user, enrollment: completed, content_block: manual, status: :in_progress)
 
-    deadline = Time.iso8601("2026-11-10T02:00:00Z")
-    @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 1, submissions_close_at: deadline, created_by: @admin)
+    deadline = Time.iso8601("2026-11-09T02:00:00Z")
+    close_week(deadline)
     @enrollment.learner_extensions.create!(scope: "lesson", lesson: @lesson, submissions_close_at: deadline + 1.day,
       reason: "Synthetic extension", granted_by: @admin, granted_at: Time.current)
 
     rows = as_user(@teacher) { download_csv }
-    expected = [ @enrollment, completed ].product(@items)
+    items = [ *@items, manual, check ]
+    expected = [ completed, @enrollment ].product(items)
     assert_equal expected.size, rows.size
-    assert_equal expected.map { |enrollment, item| [ enrollment.id.to_s, item.id.to_s ] }, rows.map { |row| row.values_at("enrollment_id", "item_id") }
-    records = Submission.where(enrollment_id: expected.map { |enrollment, _| enrollment.id }.uniq, content_block_id: @items.map(&:id))
+    assert_equal expected.map { |enrollment, item| [ enrollment.id.to_s, item.id.to_s ] }, rows.map { |row| row.values_at("Enrollment ID", "Item ID") }
+    records = Submission.where(enrollment_id: [ completed.id, @enrollment.id ], content_block_id: items.map(&:id))
     expected.zip(rows).each do |(enrollment, item), row|
       saved = records.where(enrollment_id: enrollment.id, content_block_id: item.id, user_id: enrollment.user_id).order(:created_at, :id).last
-      assert_equal [ saved&.grade, saved&.num_submissions&.to_s ], row.values_at("grade", "attempt_number")
-      assert_equal enrollment.status, row["enrollment_status"]
+      assert_equal [ saved&.grade && Submission.grade_label(saved.grade), saved&.num_submissions&.to_s ], row.values_at("Grade", "Attempt")
+      assert_equal enrollment.status.humanize, row["Enrollment status"]
     end
-    assert_equal %w[graded submitted missing missing missing redo_requested], rows.map { |row| row["status"] }
-    assert_equal [ "Published feedback", nil, nil, nil, nil, "Try again" ], rows.map { |row| row["feedback"] }
-    assert_nil rows[1]["graded_at_utc"]
-    assert_equal [ "2026-11-08T02:03:04.000000+00:00", "2026-11-07T21:03:04.000000-05:00",
-      "2026-11-11T02:00:00.000000+00:00", "2026-11-10T21:00:00.000000-05:00", "America/New_York" ],
-      rows[0].values_at("graded_at_utc", "graded_at_cohort", "due_at_utc", "due_at_cohort", "cohort_time_zone")
-    assert_equal "2026-11-09T21:00:00.000000-05:00", rows[3]["due_at_cohort"]
-    assert_equal %w[in_progress 2 4 2 4 50.0], rows[0].values_at("lesson_progress_status",
-      "lesson_steps_handed_in", "lesson_steps_total", "course_steps_handed_in", "course_steps_total", "course_progress_percent")
-    assert_equal "0", rows[3]["course_steps_handed_in"]
+
+    assert_equal [ "Overdue", "Overdue", "Redo requested", "In progress", "Not done yet",
+      "Graded", "Waiting for review", "Not submitted", "Completed (no submission needed)", "Not done yet" ], rows.map { |row| row["Status"] }
+    assert_equal [ "Try again", "Published feedback" ], rows.filter_map { |row| row["Feedback"] }
+    assert_nil rows[6]["Graded (UTC)"]
+    assert_operator Time.iso8601(rows[6]["Submitted at (UTC)"]), :>, redo_attempt.created_at
+    assert_equal [ "2026-11-08T02:03:04Z", "2026-11-08 12:03", "2026-11-10T02:00:00Z", "2026-11-10 12:00", "Pacific/Guam" ],
+      rows[5].values_at("Graded (UTC)", "Graded", "Due (UTC)", "Due", "School time zone")
+    assert_equal "2026-11-09 12:00", rows[0]["Due"]
+    assert_equal [ "In progress", "3", "5", "3", "5", "60.0", "0", "1", "Yes", "1", "Yes" ], rows[5].values_at(
+      "Lesson progress", "Lesson steps handed in", "Lesson steps total", "Course steps handed in", "Course steps total",
+      "Course progress (%)", "Lessons done", "Lessons total", "Behind", "Weeks behind", "Counts toward course progress")
+    assert_equal [ "0", "5", "0", "1", nil, nil ], rows[0].values_at(
+      "Course steps handed in", "Course steps total", "Lessons done", "Lessons total", "Behind", "Weeks behind")
+  end
+
+  test "a locked lesson stays upcoming even past its deadline and an expired learner has a row with no items" do
+    enable_export
+    locked = @mod.lessons.create!(title: "Locked", position: 1, release_day: 40)
+    item = gradeable_item(locked, "Locked practice", 0)
+    close_week(1.day.ago, week: 6)
+    expired = Enrollment.create!(user: create_user("empty"), cohort: @cohort, status: :active, access_expires_at: 1.day.ago)
+
+    rows = as_user(@teacher) { download_csv }
+    assert_equal 5, rows.size
+    assert_equal [ "Expired", nil, nil, nil, "0", "0", nil ], rows.first.values_at(
+      "Enrollment status", "Module", "Item", "Status", "Course steps total", "Lessons total", "Item ID")
+    assert_equal expired.id.to_s, rows.first["Enrollment ID"]
+    assert_equal "Upcoming", rows.find { |row| row["Item ID"] == item.id.to_s }["Status"]
+  end
+
+  test "uses the school learning zone and UTC disambiguates the Chicago fall DST transition" do
+    enable_export
+    @cohort.update!(settings: @cohort.settings.merge("time_zone" => "Asia/Tokyo"), name: "Café / Winter")
+    @cohort.curriculum.update!(grading_scale: "pass_redo")
+    first = Time.iso8601("2026-11-01T06:30:00Z")
+    second = Time.iso8601("2026-11-01T07:30:00Z")
+    submit(@enrollment, @items[0], grade: "P", graded_at: second, created_at: first)
+    close_week(Time.iso8601("2026-11-01T08:30:00Z"))
+
+    zone = Rails.application.config.x.school.time_zone
+    assert_equal "Pacific/Guam", LearningCalendar.time_zone
+    Rails.application.config.x.school.time_zone = "America/Chicago"
+    rows = as_user(@teacher) { download_csv(filename: "cafe-winter-grades-2026-11-09.csv") }
+    assert_equal [
+      "Pass", "Pass / Redo", "2026-11-01 01:30", "2026-11-01 01:30", "2026-11-01 02:30", "America/Chicago",
+      "2026-11-01T06:30:00Z", "2026-11-01T07:30:00Z", "2026-11-01T08:30:00Z", "2026-11-09T12:00:00Z"
+    ], rows[0].values_at("Grade", "Grading scale", "Submitted at", "Graded", "Due", "School time zone",
+      "Submitted at (UTC)", "Graded (UTC)", "Due (UTC)", "Exported at (UTC)")
+  ensure
+    Rails.application.config.x.school.time_zone = zone if zone
   end
 
   test "neutralizes spreadsheet formula prefixes in text including names and feedback" do
     enable_export
-    @student.update!(first_name: "=Learner", email: "+learner@example.invalid")
+    @student.update!(first_name: "  =Learner", email: "+learner@example.invalid")
     @mod.update!(name: "-Module")
-    @lesson.update!(title: "@Lesson")
+    @lesson.update!(title: "　＠Lesson")
     @items[0].update!(title: "\tItem")
     @items[1].update!(title: "\rItem")
-    feedback = "=1+1, \"quoted\"\nSecond line"
+    @items[2].update!(title: "\nItem")
+    feedback = "- List item, \"quoted\"\nSecond line"
     submit(@enrollment, @items[0], grade: "A", feedback: feedback)
+    submit(@enrollment, @items[1], grade: "A", feedback: "＝formula")
+    submit(@enrollment, @items[2], grade: "A", feedback: "＋formula")
+    extra = gradeable_item(@lesson, "－Item", 3)
 
     rows = as_user(@admin) { download_csv }
-    assert_equal [ "'=Learner", "'+learner@example.invalid", "'-Module", "'@Lesson", "'\tItem", "'#{feedback}" ],
-      rows[0].values_at("learner_name", "learner_email", "module_name", "lesson_title", "item_title", "feedback")
-    assert_equal "'\rItem", rows[1]["item_title"]
+    assert_equal [ "'  =Learner", "'+learner@example.invalid", "'-Module", "'　＠Lesson", "'\tItem", "'#{feedback}" ],
+      rows[0].values_at("Learner", "Email", "Module", "Lesson", "Item", "Feedback")
+    assert_equal [ "'\rItem", "'＝formula" ], rows[1].values_at("Item", "Feedback")
+    assert_equal [ "'\nItem", "'＋formula" ], rows[2].values_at("Item", "Feedback")
+    assert_equal [ "'－Item", extra.id.to_s ], rows[3].values_at("Item", "Item ID")
+  end
+
+  test "query count grows by enrollment batch across the 100 learner boundary" do
+    enable_export
+    school_features = FeatureSwitches.school(read_only: true)
+    query_set = -> { capture_queries { CohortGradeProgressExport.new(@cohort, school_features: school_features).each.to_a } }
+    single = query_set.call
+    99.times { |i| enroll(create_user("batch-#{i.to_s.rjust(3, '0')}")) }
+    at_boundary = query_set.call
+    assert_operator at_boundary.size, :<=, single.size
+    enroll(create_user("batch-999"))
+    over_boundary = query_set.call
+    assert_operator over_boundary.size, :>, at_boundary.size
+    assert_operator over_boundary.size - at_boundary.size, :<=, 18
+    assert_equal 2, over_boundary.count { |sql| sql.match?(/SELECT.+FROM "progresses"/) }
+    rows = as_user(@teacher) { download_csv }
+    assert_equal 303, rows.size
+    assert_equal "Total rows: 303", CSV.parse(response.body).last.first
+    assert_equal rows.map { |row| row["Learner"] }.sort, rows.map { |row| row["Learner"] }
+  end
+
+  test "a mid-stream failure logs the cohort and omits the completion line" do
+    logger = Rails.logger
+    log = StringIO.new
+    Rails.logger = ActiveSupport::Logger.new(log)
+    export = CohortGradeProgressExport.new(@cohort, school_features: FeatureSwitches::DEFAULTS)
+    original = export.method(:csv_row)
+    export.define_singleton_method(:csv_row) do |values|
+      raise IOError, "private learner value" if values.include?("Second")
+
+      original.call(values)
+    end
+    chunks = export.each.to_a
+    assert_equal 2, chunks.size
+    assert_includes chunks.last, "First"
+    assert_no_match(/Total rows:/, chunks.join)
+    assert_match(/incomplete cohort_id=#{@cohort.id} rows_written=1 error=IOError/, log.string)
+    assert_no_match(/private learner value/, log.string)
+  ensure
+    Rails.logger = logger
   end
 
   private
@@ -155,7 +264,27 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     Submission.create!({ enrollment: owner, user: owner.user, content_block: item, text: "Synthetic answer" }.merge(attributes))
   end
 
+  def close_week(deadline, week: 1)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: week, submissions_close_at: deadline, created_by: @admin)
+  end
+
+  def set_features(path, value)
+    patch path, params: { features: { grade_progress_csv: value } }, headers: auth_headers, as: :json
+    assert_response :success
+  end
+
+  def assert_cohort_capability(expected, update: false)
+    if update
+      patch cohort_path, params: { name: @cohort.name }, headers: auth_headers, as: :json
+    else
+      get cohort_path, headers: auth_headers
+    end
+    assert_response :success
+    assert_equal expected, response.parsed_body.dig("cohort", "grade_progress_csv_available")
+  end
+
   def enable_export
+    SchoolSetting.current.update!(features: { "grade_progress_csv" => true })
     @cohort.update!(settings: @cohort.settings.merge("features" => { "grade_progress_csv" => true }))
   end
 
@@ -174,13 +303,16 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     assert_nil response.headers["Content-Disposition"]
   end
 
-  def download_csv
+  def download_csv(filename: "csv-cohort-grades-2026-11-09.csv")
     get csv_path, headers: auth_headers
     assert_response :success
     assert_equal "text/csv", response.media_type
     assert_equal "private, no-store", response.headers["Cache-Control"]
-    assert_equal %(attachment; filename="cohort-#{@cohort.id}-grades.csv"), response.headers["Content-Disposition"]
+    assert_equal %(attachment; filename="#{filename}"), response.headers["Content-Disposition"]
     assert response.body.start_with?("\uFEFF")
-    CSV.parse(response.body.delete_prefix("\uFEFF"), headers: true)
+    rows = CSV.parse(response.body.delete_prefix("\uFEFF"), headers: true)
+    completion = rows.delete(rows.size - 1)
+    assert_equal "Total rows: #{rows.size}", completion.fields.first
+    rows
   end
 end
