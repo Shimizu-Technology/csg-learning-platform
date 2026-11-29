@@ -13,7 +13,7 @@ import { fonts } from '@/constants/csg-theme';
 import { rememberPlaybackRate, useSavedPlaybackRate } from '@/lib/playback-rate';
 import { observedSectionSeconds, SeekSettlement, type PlaybackSample } from '@/lib/section-watch';
 import type { VideoProgressInput } from '@/lib/types';
-import { clampPlaybackRate, creditedPlaybackSeconds, formatVideoTime, isPlaybackRate, nearestHostedPlaybackRate, normalizedProgress, PLAYBACK_RATES, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
+import { creditedPlaybackSeconds, formatVideoTime, isPlaybackRate, nearestHostedPlaybackRate, normalizedProgress, PLAYBACK_RATES, PROGRESS_SAVE_INTERVAL_MS, resumePosition, streamRefreshDelay } from '@/lib/video-progress';
 
 type StreamResponse = { stream_url: string; expires_at: string };
 
@@ -195,16 +195,15 @@ export const NativeVideoPlayer = forwardRef<NativeVideoPlayerHandle, NativeVideo
   });
 
   useEventListener(player, 'playbackRateChange', ({ playbackRate }) => {
-    if (player.playbackRate !== playbackRate) return;
-    const clampedRate = clampPlaybackRate(playbackRate);
-    rateRef.current = clampedRate;
+    if (pendingRestoreRef.current || savedRate === null || !Number.isFinite(playbackRate) || player.playbackRate !== playbackRate) return;
     if (playbackRate > 2) {
-      applyRate(clampedRate);
-      rememberPlaybackRate(userId, clampedRate);
+      applyRate(2);
+      rememberPlaybackRate(userId, 2);
       return;
     }
     if (!isPlaybackRate(playbackRate)) return;
-    const displayedRate = Number(clampedRate.toFixed(2));
+    rateRef.current = playbackRate;
+    const displayedRate = Number(playbackRate.toFixed(2));
     if (!isPlaybackRate(displayedRate) || displayedRate === chosenRateRef.current) return;
     chosenRateRef.current = displayedRate;
     setRate(displayedRate);

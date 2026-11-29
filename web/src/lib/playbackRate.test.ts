@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { readPlaybackRate, rememberPlaybackRate } from './playbackRate'
+import { clampPlaybackRate, readPlaybackRate, rememberPlaybackRate } from './playbackRate'
 
 const key = 'csg:playback-rate:v1:17'
 
@@ -13,6 +13,10 @@ afterEach(() => {
 it.each(['3', '0', 'NaN', 'abc'])('falls back to normal speed for stored %s', (value) => {
   localStorage.setItem(key, value)
   expect(readPlaybackRate(17)).toBe(1)
+})
+
+it.each([NaN, Infinity, -Infinity])('clamps non-finite speed %s to normal speed', (rate) => {
+  expect(clampPlaybackRate(rate)).toBe(1)
 })
 
 it('keeps playback usable if storage throws on read or write', () => {

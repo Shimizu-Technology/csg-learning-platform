@@ -30,6 +30,7 @@ export function isPlaybackRate(rate: unknown): rate is number {
 }
 
 export function clampPlaybackRate(rate: number): number {
+  if (!Number.isFinite(rate)) return 1;
   return Math.max(0.25, Math.min(2, rate));
 }
 

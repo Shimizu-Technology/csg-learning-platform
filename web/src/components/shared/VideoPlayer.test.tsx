@@ -15,6 +15,7 @@ describe('VideoPlayer section seeking', () => {
 
   afterEach(() => {
     roots.splice(0).forEach((root) => act(() => root.unmount()))
+    vi.useRealTimers()
     vi.restoreAllMocks()
     localStorage.clear()
     viewer.id = 17
@@ -37,6 +38,7 @@ describe('VideoPlayer section seeking', () => {
       first.select.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(first.video.playbackRate).toBe(1.75)
+    expect(first.video.defaultPlaybackRate).toBe(1.75)
     expect((await mount('Next lesson')).video.playbackRate).toBe(1.75)
     viewer.id = 99
     expect((await mount('Other learner')).video.playbackRate).toBe(1)
@@ -100,10 +102,12 @@ describe('VideoPlayer section seeking', () => {
     Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_METADATA })
     act(() => video.dispatchEvent(new Event('loadedmetadata')))
     externalRate(0.5)
+    expect(video.defaultPlaybackRate).toBe(0.5)
     expect(select.value).toBe('0.5')
     expect(readPlaybackRate(17)).toBe(0.5)
     externalRate(3)
     expect(video.playbackRate).toBe(2)
+    expect(video.defaultPlaybackRate).toBe(2)
     expect(select.value).toBe('2')
     expect(readPlaybackRate(17)).toBe(2)
 
@@ -111,7 +115,39 @@ describe('VideoPlayer section seeking', () => {
     rememberPlaybackRate(18, 0.9)
     await act(async () => render())
     expect(video.playbackRate).toBe(0.9)
+    expect(video.defaultPlaybackRate).toBe(0.9)
     expect(select.value).toBe('0.9')
+  })
+
+  it('keeps the saved 1.5× rate through a signed URL refresh', async () => {
+    vi.useFakeTimers()
+    rememberPlaybackRate(17, 1.5)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    roots.push(root)
+    const fetchStreamUrl = vi.fn<() => Promise<string>>()
+      .mockResolvedValueOnce('/synthetic.mp4?token=first')
+      .mockResolvedValueOnce('/synthetic.mp4?token=refresh')
+    await act(async () => root.render(<VideoPlayer title="Synthetic" fetchStreamUrl={fetchStreamUrl} onSaveProgress={vi.fn()} />))
+    const video = container.querySelector('video')!
+    Object.defineProperty(video, 'readyState', { value: HTMLMediaElement.HAVE_METADATA })
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    video.currentTime = 24
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(90 * 60 * 1000) })
+    expect(video.getAttribute('src')).toBe('/synthetic.mp4?token=refresh')
+    act(() => {
+      video.playbackRate = 1
+      video.dispatchEvent(new Event('ratechange'))
+    })
+    expect(readPlaybackRate(17)).toBe(1.5)
+    expect(container.querySelector('select')?.value).toBe('1.5')
+
+    act(() => video.dispatchEvent(new Event('loadedmetadata')))
+    expect(video.currentTime).toBe(24)
+    expect(video.playbackRate).toBe(1.5)
+    expect(video.defaultPlaybackRate).toBe(1.5)
+    expect(readPlaybackRate(17)).toBe(1.5)
   })
 
   it('sign-out clears saved playback rates before and after Clerk runs', async () => {

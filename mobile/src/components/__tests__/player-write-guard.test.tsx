@@ -152,6 +152,7 @@ it('shows the current speed in a compact picker and restores a choice on the nex
   expect(first.queryAllByRole('radio')).toHaveLength(0);
   expect(mockPlayer.pause).toHaveBeenCalled();
   act(() => {
+    mockListeners.sourceLoad({ duration: 100 } as never);
     mockPlayer.playbackRate = Math.fround(1.1);
     mockListeners.playbackRateChange({ playbackRate: mockPlayer.playbackRate } as never);
   });
@@ -173,10 +174,11 @@ it('shows the current speed in a compact picker and restores a choice on the nex
 
 it('clamps an external native speed and exposes the checked and selected state', async () => {
   const key = 'csg:playback-rate:v1:48';
-  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn()} userId={48} />);
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} userId={48} />);
   expect(screen.getByRole('button', { name: 'Playback speed, 1 times' })).toBeDisabled();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Playback speed, 1 times' })).toBeEnabled());
   act(() => {
+    mockListeners.sourceLoad({ duration: 100 } as never);
     mockPlayer.playbackRate = 3;
     mockListeners.playbackRateChange({ playbackRate: 3 } as never);
   });
@@ -185,6 +187,61 @@ it('clamps an external native speed and exposes the checked and selected state',
   expect(screen.getByRole('radio', { name: 'Play at 2 times speed', checked: true, selected: true })).toBeVisible();
   await waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('2'));
   mockPlayer.playbackRate = 1;
+});
+
+it('keeps the saved speed through a native reset before sourceLoad', async () => {
+  const key = 'csg:playback-rate:v1:49';
+  await AsyncStorage.setItem(key, '1.75');
+  const screen = render(<NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)} userId={49} />);
+  await act(async () => {});
+  expect(mockPlayer.playbackRate).toBe(1.75);
+
+  await act(async () => {
+    mockPlayer.playbackRate = 1;
+    mockListeners.playbackRateChange({ playbackRate: 1 } as never);
+  });
+  act(() => mockListeners.sourceLoad({ duration: 100 } as never));
+  // A delayed reset event can also arrive after the player has restored its speed.
+  act(() => mockListeners.playbackRateChange({ playbackRate: 1 } as never));
+
+  expect(mockPlayer.playbackRate).toBe(1.75);
+  expect(await AsyncStorage.getItem(key)).toBe('1.75');
+  expect(screen.getByRole('button', { name: 'Playback speed, 1.75 times' })).toBeVisible();
+});
+
+it.each([0, NaN])('keeps the active speed and section credit after an invalid rate of %s', async (invalidRate) => {
+  const key = 'csg:playback-rate:v1:50';
+  await AsyncStorage.setItem(key, '1.75');
+  const onPlaybackSample = jest.fn();
+  const screen = render(
+    <NativeVideoPlayer title="Test" fetchStream={fetchStream} saveProgress={jest.fn().mockResolvedValue(undefined)}
+      userId={50} onPlaybackSample={onPlaybackSample} />,
+  );
+  await act(async () => {});
+  const clock = jest.spyOn(Date, 'now');
+  try {
+    clock.mockReturnValue(10_000);
+    await act(async () => {
+      mockListeners.sourceLoad({ duration: 100 } as never);
+      mockListeners.playingChange({ isPlaying: true } as never);
+    });
+    clock.mockReturnValue(11_000);
+    act(() => mockListeners.timeUpdate({ currentTime: 1.75 } as never));
+    expect(onPlaybackSample).toHaveBeenLastCalledWith(0, 1.75, 1.75);
+
+    clock.mockReturnValue(12_000);
+    act(() => {
+      mockPlayer.playbackRate = invalidRate;
+      mockListeners.playbackRateChange({ playbackRate: invalidRate } as never);
+      mockListeners.timeUpdate({ currentTime: 3.5 } as never);
+    });
+    expect(onPlaybackSample).toHaveBeenLastCalledWith(1.75, 3.5, 1.75);
+    expect(screen.getByRole('button', { name: 'Playback speed, 1.75 times' })).toBeVisible();
+    expect(await AsyncStorage.getItem(key)).toBe('1.75');
+  } finally {
+    clock.mockRestore();
+    mockPlayer.playbackRate = 1;
+  }
 });
 
 it('applies the last speed in embedded HTML and saves only explicit rate messages', async () => {

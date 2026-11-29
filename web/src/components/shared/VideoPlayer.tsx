@@ -38,6 +38,11 @@ const controlClass = 'inline-flex size-11 items-center justify-center rounded-xl
 
 const URL_REFRESH_MS = 90 * 60 * 1000
 
+function setMediaPlaybackRate(video: HTMLVideoElement, rate: number) {
+  video.defaultPlaybackRate = rate
+  video.playbackRate = rate
+}
+
 // WebKit-prefixed fullscreen APIs (older desktop Safari, and iPhone Safari's video-only fullscreen).
 type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void }
 type FullscreenContainer = HTMLDivElement & { webkitRequestFullscreen?: () => void }
@@ -84,7 +89,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     const rate = nearestPlaybackRate(readPlaybackRate(userId))
     playbackRateRef.current = rate
     setPlaybackRate(rate)
-    if (videoRef.current) videoRef.current.playbackRate = rate
+    if (videoRef.current) setMediaPlaybackRate(videoRef.current, rate)
   }, [userId])
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -109,12 +114,16 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
   const requestGeneration = useRef(0)
   const sourceChangePendingRef = useRef(false)
+  const rateRestoredForSourceRef = useRef(false)
   const refreshCleanupRef = useRef<(() => void) | null>(null)
   const loadUrl = useCallback(() => {
     const generation = ++requestGeneration.current
     return fetchStreamUrl().then((url) => {
       if (generation !== requestGeneration.current) return null
       if (url) {
+        // Refreshes use the same path as other URL swaps. Keep the guard set
+        // when a refresh returns the existing URL and no metadata event follows.
+        if (videoRef.current?.getAttribute('src') !== url) rateRestoredForSourceRef.current = false
         setStreamUrl(url)
         setError(null)
       } else {
@@ -185,7 +194,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
     const handleLoaded = () => {
       setDuration(Number.isFinite(video.duration) ? video.duration : 0)
-      video.playbackRate = playbackRateRef.current
+      setMediaPlaybackRate(video, playbackRateRef.current)
+      rateRestoredForSourceRef.current = true
       setPlaybackRate(playbackRateRef.current)
       sourceChangePendingRef.current = false
       const pendingSeek = pendingSeekRef.current
@@ -315,10 +325,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     // The native fullscreen player has its own mute control; keep ours in step.
     const handleVolumeChange = () => setMuted(video.muted)
     const handleRateChange = () => {
-      if (sourceChangePendingRef.current || video.readyState < HTMLMediaElement.HAVE_METADATA) return
-      if (video.playbackRate > 2) video.playbackRate = 2
-      const rate = video.playbackRate
-      if (!isPlaybackRate(rate) || rate === playbackRateRef.current) return
+      if (!rateRestoredForSourceRef.current || sourceChangePendingRef.current || video.readyState < HTMLMediaElement.HAVE_METADATA) return
+      const rate = Math.min(video.playbackRate, 2)
+      if (!isPlaybackRate(rate)) return
+      setMediaPlaybackRate(video, rate)
+      if (rate === playbackRateRef.current) return
       playbackRateRef.current = rate
       setPlaybackRate(rate)
       rememberPlaybackRate(userId, rate)
@@ -421,6 +432,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     prepareSourceChange() {
       ++requestGeneration.current
       refreshCleanupRef.current?.()
+      rateRestoredForSourceRef.current = false
       if (sourceChangePendingRef.current) return
       const video = videoRef.current
       sourceChangePendingRef.current = true
@@ -482,7 +494,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     const video = videoRef.current
     if (!video || rate === playbackRateRef.current) return
     playbackRateRef.current = rate
-    video.playbackRate = rate
+    setMediaPlaybackRate(video, rate)
     setPlaybackRate(rate)
     rememberPlaybackRate(userId, rate)
   }
