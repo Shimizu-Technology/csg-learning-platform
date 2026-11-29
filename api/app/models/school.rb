@@ -19,11 +19,14 @@ class School < ApplicationRecord
   ACCENT_FORMAT = /\A#[0-9a-f]{6}\z/
   # An absolute HTTPS image URL or a path served by the web app (as CSG's /CSG-Logo.png is).
   LOGO_FORMAT = %r{\A(?:https://\S+|/[A-Za-z0-9._-][A-Za-z0-9._/-]*)\z}
+  LOCAL_LOGO_PATH = %r{\A/[A-Za-z0-9._-][A-Za-z0-9._/-]*\z}
   # The brand accent marks tiles, indicators and tints: WCAG 1.4.11 asks 3:1
   # against white. Fills behind white text and link text use action_color,
-  # the accent darkened to AA for normal text (4.5:1) when it needs it.
+  # the accent darkened to 5.1:1 on white so it still clears AA (4.5:1) on the
+  # off-white page and tinted surfaces. web/src/lib/schoolPalette.ts derives
+  # the same shade (and the dark-theme ones) for the app.
   MIN_ACCENT_CONTRAST = 3.0
-  ACTION_CONTRAST = 4.5
+  ACTION_CONTRAST = 5.1
 
   normalizes :short_name, :logo_url, :support_email, :email_sender_name, with: ->(value) { value.strip.presence }
   normalizes :accent_color, with: ->(value) { value.strip.downcase.presence }
@@ -37,12 +40,14 @@ class School < ApplicationRecord
   validates :time_zone, presence: true
   validate :time_zone_is_iana
   validates :short_name, length: { maximum: 60 }, allow_nil: true
-  validates :logo_url, length: { maximum: 500 }, format: { with: LOGO_FORMAT, message: "must be an https:// URL or a path such as /logos/school.svg" }, allow_nil: true
+  validates :logo_url, length: { maximum: 500 }, allow_nil: true
+  validate :logo_url_is_safe
   validates :accent_color, format: { with: ACCENT_FORMAT, message: "must be a hex color such as #0f766e" }, allow_nil: true
   validate :accent_is_readable
   validates :support_email, length: { maximum: 254 }, format: { with: URI::MailTo::EMAIL_REGEXP, message: "must be an email address" }, allow_nil: true
-  # A display name only: no mailbox, quotes or line breaks reach the From header.
-  validates :email_sender_name, length: { maximum: 80 }, format: { without: /[<>"@\r\n]/, message: "can't contain <, >, \", @ or line breaks" }, allow_nil: true
+  # A display name only, sent as literal text (SchoolBranding.format_sender).
+  validates :email_sender_name, length: { maximum: SchoolBranding::SENDER_NAME_MAX },
+    format: { without: SchoolBranding::UNSAFE_SENDER_NAME, message: "can't contain quotes, <, >, @, backslashes, line breaks or =?" }, allow_nil: true
   validate :csg_identity
   validate :slug_unchanged, on: :update
 
@@ -54,6 +59,17 @@ class School < ApplicationRecord
     id == CSG_ID
   end
 
+  # An https:// URL with a host and no user:password, or an app path.
+  def self.safe_logo_url?(value)
+    return true if value.match?(LOCAL_LOGO_PATH)
+    return false unless value.match?(LOGO_FORMAT)
+
+    uri = URI.parse(value)
+    uri.is_a?(URI::HTTPS) && uri.host.present? && uri.userinfo.nil?
+  rescue URI::InvalidURIError
+    false
+  end
+
   # Contrast of white text on the accent (1–21).
   def self.contrast_on_white(hex)
     channels = hex.delete_prefix("#").scan(/../).map { |pair| pair.to_i(16) / 255.0 }
@@ -62,8 +78,8 @@ class School < ApplicationRecord
     1.05 / (luminance + 0.05)
   end
 
-  # The accent itself when white text on it passes AA, else the lightest
-  # darker shade that does ("#0b98d8" becomes "#097db1").
+  # The accent itself when it reaches ACTION_CONTRAST on white, else the
+  # lightest darker shade that does ("#0b98d8" becomes "#0874a5").
   def self.action_color(hex)
     return nil unless hex&.match?(ACCENT_FORMAT)
 
@@ -76,6 +92,12 @@ class School < ApplicationRecord
   end
 
   private
+
+  def logo_url_is_safe
+    return if logo_url.nil? || self.class.safe_logo_url?(logo_url)
+
+    errors.add(:logo_url, "must be an https:// image URL with a host, or a path such as /logos/school.svg")
+  end
 
   def accent_is_readable
     return unless accent_color&.match?(ACCENT_FORMAT)

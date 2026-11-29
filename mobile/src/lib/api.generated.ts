@@ -6912,7 +6912,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolResponse"];
+                    };
+                };
+            };
+        };
         put?: never;
         post?: never;
         delete?: never;
@@ -14319,6 +14340,8 @@ export interface components {
             editable: boolean;
             brand: components["schemas"]["SchoolBrand"];
             sender_display_name: string;
+            /** @description The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG. */
+            sender_mailbox: string | null;
         };
         SchoolsResponse: {
             schools: components["schemas"]["SchoolBrandRecord"][];

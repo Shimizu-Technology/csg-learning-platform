@@ -5825,6 +5825,30 @@
       }
     },
     "/api/v1/schools/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SchoolResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "requestBody": {
           "content": {
@@ -33982,6 +34006,13 @@
           },
           "sender_display_name": {
             "type": "string"
+          },
+          "sender_mailbox": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG."
           }
         },
         "required": [
@@ -33996,7 +34027,8 @@
           "time_zone",
           "editable",
           "brand",
-          "sender_display_name"
+          "sender_display_name",
+          "sender_mailbox"
         ],
         "additionalProperties": false
       },

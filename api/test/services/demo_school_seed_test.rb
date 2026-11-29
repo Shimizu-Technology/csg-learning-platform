@@ -18,8 +18,23 @@ class DemoSchoolSeedTest < ActiveSupport::TestCase
       end
       assert_equal "unsafe_database", error.reason
     end
-    assert_nil DemoSchoolSeed.check_target!(env: test_env, config: Config.new("csg_qa_hafa_w3a_42_1700000000", { host: "localhost" }))
-    assert_nil DemoSchoolSeed.check_target!(env: test_env, config: Config.new("hafa_w3a_brand_test", {}))
+    local = Object.new.tap { |c| c.define_singleton_method(:select_one) { |_sql| { "database" => "hafa_w3a_brand_test", "address" => nil } } }
+    assert_nil DemoSchoolSeed.check_target!(env: test_env, config: Config.new("csg_qa_hafa_w3a_42_1700000000", { host: "localhost" }), connection: local)
+    assert_nil DemoSchoolSeed.check_target!(env: test_env, config: Config.new("hafa_w3a_brand_test", {}), connection: local)
+  end
+
+  test "refuses when the live connection is not the local QA database the config names" do
+    test_env = ActiveSupport::EnvironmentInquirer.new("test")
+    config = Config.new("hafa_w3a_brand_test", { host: "localhost" })
+    live = ->(database, address) { Object.new.tap { |c| c.define_singleton_method(:select_one) { |_sql| { "database" => database, "address" => address } } } }
+
+    [ [ "api_development", nil ], [ "hafa_w3a_brand_test", "10.0.0.5" ], [ "neondb", "54.1.2.3" ] ].each do |database, address|
+      error = assert_raises(DemoSchoolSeed::Refused) { DemoSchoolSeed.check_target!(env: test_env, config: config, connection: live.call(database, address)) }
+      assert_equal "unsafe_connection", error.reason
+    end
+    [ nil, "127.0.0.1", "::1" ].each do |address|
+      assert_nil DemoSchoolSeed.check_target!(env: test_env, config: config, connection: live.call("csg_qa_hafa_w3a_1_2", address))
+    end
   end
 
   test "dry run writes nothing and apply needs the confirmation every time" do
@@ -66,7 +81,7 @@ class DemoSchoolSeedTest < ActiveSupport::TestCase
       File.write(File.join(dir, "accent.txt"), "#ffcc00")
       attrs, warnings = DemoSchoolSeed.brand("DEMO_SCHOOL_BRAND_DIR" => dir)
       assert_equal "#0f766e", attrs[:accent_color], "too light for white text falls back"
-      assert_match(/4.5:1/, warnings.join)
+      assert_match(/3:1/, warnings.join)
 
       attrs, = DemoSchoolSeed.brand("DEMO_SCHOOL_BRAND_DIR" => dir, "DEMO_SCHOOL_ACCENT" => "#7c2d12", "DEMO_SCHOOL_LOGO_URL" => "https://example.com/mark.svg")
       assert_equal [ "#7c2d12", "https://example.com/mark.svg" ], attrs.values_at(:accent_color, :logo_url)

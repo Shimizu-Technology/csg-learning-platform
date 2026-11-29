@@ -20,13 +20,14 @@ class NotificationEmailService
 
     # Scheduler has already batch-loaded LearnerProgress. Recheck using those
     # same loaded assignments, avoiding a fresh enrollment lookup per recipient.
-    def send_daily_unlock_for_enrollment(enrollment:, lessons:, on: LearningCalendar.today)
+    # `school_brand` comes from the scheduler's batch load (SchoolBranding.for_users).
+    def send_daily_unlock_for_enrollment(enrollment:, lessons:, on: LearningCalendar.today, school_brand: nil)
       modules = enrollment.module_assignments.index_by(&:module_id)
       assignments = enrollment.lesson_assignments.index_by(&:lesson_id)
       lessons = lessons.uniq(&:id).select { |lesson| LessonReadAccess.readable?(enrollment, lesson, modules[lesson.module_id], assignments[lesson.id], on: on) }
       return nil if lessons.empty?
 
-      deliver_daily_unlock(user: enrollment.user, cohort: enrollment.cohort, lessons: lessons, raise_rejection: true)
+      deliver_daily_unlock(user: enrollment.user, cohort: enrollment.cohort, lessons: lessons, raise_rejection: true, school_brand: school_brand)
     end
 
     def daily_unlock_subject(brand = SchoolBranding.deployment)
@@ -46,20 +47,23 @@ class NotificationEmailService
       frontend_path("/materials?cohort_id=#{cohort.id}")
     end
 
-    def deliver_daily_unlock(user:, cohort:, lessons:, raise_rejection: false)
+    def deliver_daily_unlock(user:, cohort:, lessons:, raise_rejection: false, school_brand: nil)
       return false unless configured?
+
+      school_brand ||= brand(user)
+      return false unless (sender = sender_for(school_brand))
 
       lessons = lessons.uniq(&:id)
       lesson_list = lessons.map { |lesson| daily_unlock_lesson_item(lesson, cohort) }.join
 
       response = Resend::Emails.send(
         {
-          from: from_email(user),
+          from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: daily_unlock_subject(brand(user)),
-          html: brand(user).paint_email(daily_unlock_html(
-            user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size
+          subject: daily_unlock_subject(school_brand),
+          html: school_brand.paint_email(daily_unlock_html(
+            user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size, school_brand: school_brand
           ))
         }
       )
@@ -88,13 +92,16 @@ class NotificationEmailService
     def send_learner_nudge(user:, cohort:, title:, body:, path:, essential:)
       return false unless configured?
 
+      school_brand = brand(user)
+      return false unless (sender = sender_for(school_brand))
+
       Resend::Emails.send(
         {
-          from: from_email(user),
+          from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: "#{title} - #{brand(user).name}",
-          html: brand(user).paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential))
+          subject: "#{title} - #{school_brand.name}",
+          html: school_brand.paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential, school_brand: school_brand))
         }
       )
       Rails.logger.info("[LearnerNudgeEmail] delivered recipient_user_id=#{user.id}")
@@ -107,19 +114,22 @@ class NotificationEmailService
     def send_redo_notification(user:, submission:, feedback:)
       return false unless configured?
 
+      school_brand = brand(user)
+      return false unless (sender = sender_for(school_brand))
+
       content_block = submission.content_block
       lesson = content_block.lesson
 
       Resend::Emails.send(
         {
-          from: from_email(user),
+          from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: "Redo requested: #{content_block.display_title} - #{brand(user).name}",
-          html: brand(user).paint_email(redo_html(
+          subject: "Redo requested: #{content_block.display_title} - #{school_brand.name}",
+          html: school_brand.paint_email(redo_html(
             user: user, lesson: lesson,
             exercise_title: content_block.display_title,
-            feedback: feedback, destination: LearningDestination.submission(submission)
+            feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
           ))
         }
       )
@@ -140,13 +150,16 @@ class NotificationEmailService
       return false unless configured?
       return false if user.email.blank?
 
+      school_brand = brand(user)
+      return false unless (sender = sender_for(school_brand))
+
       response = Resend::Emails.send(
         {
-          from: from_email(user),
+          from: sender,
           **message.provider_application_tags,
           to: user.email,
-          subject: "#{message.author.full_name} mentioned you - #{brand(user).name}",
-          html: brand(user).paint_email(mention_html(user: user, message: message))
+          subject: "#{message.author.full_name} mentioned you - #{school_brand.name}",
+          html: school_brand.paint_email(mention_html(user: user, message: message, school_brand: school_brand))
         },
         options: { idempotency_key: "message-mention/#{message.id}/#{user.id}" }
       )
@@ -168,13 +181,17 @@ class NotificationEmailService
       ensure_configured!
       raise ConfigurationError, "recipient email is unavailable" if user.email.blank?
 
+      school_brand = brand(user)
+      sender = sender_for(school_brand)
+      raise ConfigurationError, "school sender is not configured" unless sender
+
       response = Resend::Emails.send(
         {
-          from: from_email(user),
+          from: sender,
           **notification.provider_application_tags,
           to: user.email,
-          subject: "#{notification.title} - #{brand(user).name}",
-          html: brand(user).paint_email(message_notification_html(user: user, message: message, notification: notification))
+          subject: "#{notification.title} - #{school_brand.name}",
+          html: school_brand.paint_email(message_notification_html(user: user, message: message, notification: notification, school_brand: school_brand))
         },
         options: { idempotency_key: "message-notification/#{notification.id}" }
       )
@@ -239,10 +256,16 @@ class NotificationEmailService
       nil
     end
 
-    # The recipient's school sender name on the deployment mailbox; with no
-    # recipient (configuration checks), the deployment sender.
-    def from_email(user = nil)
-      user ? brand(user).email_sender : SchoolBrand.email_sender
+    # The deployment sender, for configuration checks.
+    def from_email
+      SchoolBrand.email_sender
+    end
+
+    # The From header for this brand; nil (and a log line) means do not send.
+    def sender_for(school_brand)
+      school_brand.email_sender.presence.tap do |sender|
+        Rails.logger.warn("[NotificationEmail] skipped: no safe sender for school_id=#{school_brand.school_id}") unless sender
+      end
     end
 
     # The school brand for mail to this person (SchoolBranding).
@@ -267,7 +290,7 @@ class NotificationEmailService
       %(<li style="margin-bottom: 8px;"><a href="#{h(daily_unlock_lesson_url(lesson, cohort))}" target="_blank" style="color: #9c292b; font-weight: 600; text-decoration: underline;">#{h(lesson.title)}</a></li>)
     end
 
-    def daily_unlock_html(user:, cohort:, lesson_list:, count:)
+    def daily_unlock_html(user:, cohort:, lesson_list:, count:, school_brand: brand(user))
       name = h(user.first_name.presence || user.email.split("@").first)
       <<~HTML
         <!doctype html>
@@ -312,7 +335,7 @@ class NotificationEmailService
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
                     <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8; text-align: center;">
-                      #{brand(user).footer_names.map { |part| h(part) }.join(" &middot; ")} &mdash; #{h(cohort.name)}
+                      #{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")} &mdash; #{h(cohort.name)}
                     </p>
                   </td></tr>
                 </table>
@@ -323,12 +346,12 @@ class NotificationEmailService
       HTML
     end
 
-    def learner_nudge_html(user:, cohort:, title:, body:, path:, essential:)
+    def learner_nudge_html(user:, cohort:, title:, body:, path:, essential:, school_brand: brand(user))
       name = h(user.first_name.presence || user.email.split("@").first)
       footer = if essential
         "This message about your course access is sent even when reminders are turned off."
       else
-        "You can turn reminders off in your #{h(brand(user).product_name)} profile."
+        "You can turn reminders off in your #{h(school_brand.product_name)} profile."
       end
       <<~HTML
         <!doctype html>
@@ -368,7 +391,7 @@ class NotificationEmailService
       HTML
     end
 
-    def redo_html(user:, lesson:, exercise_title:, feedback:, destination:)
+    def redo_html(user:, lesson:, exercise_title:, feedback:, destination:, school_brand: brand(user))
       name = h(user.first_name.presence || user.email.split("@").first)
       <<~HTML
         <!doctype html>
@@ -404,7 +427,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{brand(user).footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
+                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -427,7 +450,7 @@ class NotificationEmailService
       HTML
     end
 
-    def mention_html(user:, message:)
+    def mention_html(user:, message:, school_brand: brand(user))
       name = h(user.first_name.presence || user.email.split("@").first)
       sender = h(message.author.full_name)
       context = h(message_context_label(message))
@@ -473,7 +496,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{brand(user).footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
+                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -491,7 +514,7 @@ class NotificationEmailService
       ))
     end
 
-    def message_notification_html(user:, message:, notification:)
+    def message_notification_html(user:, message:, notification:, school_brand: brand(user))
       name = h(user.first_name.presence || user.email.split("@").first)
       sender = h(message.author.full_name)
       context = h(message_context_label(message))
@@ -539,7 +562,7 @@ class NotificationEmailService
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
                     <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8; text-align: center;">
-                      You are receiving this because message notifications are enabled in #{h(brand(user).product_name)}.
+                      You are receiving this because message notifications are enabled in #{h(school_brand.product_name)}.
                     </p>
                   </td></tr>
                 </table>

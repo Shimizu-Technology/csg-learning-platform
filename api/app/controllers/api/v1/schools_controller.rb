@@ -1,21 +1,27 @@
 module Api
   module V1
-    # Staff view and edit of a school's brand (W3-A). Admins whose session
-    # resolves to the deployment brand (CSG staff, who run the platform today)
-    # see every school; an admin whose session resolves to one school sees only
-    # that school. Memberships still grant no access: the gate is users.role.
-    # CSG's brand stays on the deployment settings and is read-only here.
+    # Platform-owner view and edit of school brands (W3-A). The gate is
+    # PlatformOwner (an admin on OWNER_ADMIN_EMAILS), never a membership or the
+    # branding fallback, so school admins cannot edit brands yet. CSG's brand
+    # stays on the deployment settings and is read-only here.
     class SchoolsController < ApplicationController
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_admin!
+      before_action :require_platform_owner!
 
       def index
-        render json: { schools: visible_schools.order(:id).map { |school| school_json(school) } }
+        render json: { schools: School.order(:id).map { |school| school_json(school) } }
+      end
+
+      def show
+        school = School.find_by(id: params[:id])
+        return render json: { error: "School not found" }, status: :not_found unless school
+
+        render json: { school: school_json(school) }
       end
 
       def update
-        school = visible_schools.find_by(id: params[:id])
+        school = School.find_by(id: params[:id])
         return render json: { error: "School not found" }, status: :not_found unless school
         if school.csg?
           return render json: { error: "#{school.name}'s brand comes from the deployment settings and can't be edited here." }, status: :unprocessable_entity
@@ -31,9 +37,10 @@ module Api
 
       private
 
-      def visible_schools
-        resolved = SchoolBranding.school_for(current_user)
-        resolved && !resolved.csg? ? School.where(id: resolved.id) : School.all
+      def require_platform_owner!
+        return if performed?
+
+        render_forbidden("Platform owner access required") unless PlatformOwner.owner?(current_user)
       end
 
       def brand_params
@@ -54,7 +61,9 @@ module Api
           time_zone: school.time_zone,
           editable: !school.csg?,
           brand: brand.as_json,
-          sender_display_name: brand.sender_display_name
+          sender_display_name: brand.sender_display_name,
+          # For the editor's From preview; CSG shows its configured deployment mailbox.
+          sender_mailbox: brand.deployment? ? SchoolBranding.mailbox(SchoolBrand.configured_sender) : SchoolBranding::SCHOOL_FROM_MAILBOX
         }
       end
     end

@@ -54,22 +54,9 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
     assert_equal [ "Code School of Guam", "deployment" ], response.parsed_body.fetch("school_identity").values_at("name", "source")
   end
 
-  test "platform admins see every school; a school admin sees only theirs" do
-    as_user(@csg_admin) { get "/api/v1/schools", headers: auth_headers }
-    assert_response :success
-    rows = response.parsed_body.fetch("schools")
-    assert_equal [ School::CSG_ID, @demo.id ], rows.pluck("id")
-    assert_equal [ false, true ], rows.pluck("editable")
-
-    as_user(@demo_admin) { get "/api/v1/schools", headers: auth_headers }
-    assert_equal [ @demo.id ], response.parsed_body.fetch("schools").pluck("id")
-
-    as_user(@demo_admin) { patch "/api/v1/schools/#{School::CSG_ID}", params: { school: { name: "Changed" } }, headers: auth_headers, as: :json }
-    assert_response :not_found
-    assert_equal "Code School of Guam", School.csg.reload.name
-  end
-
-  test "admins edit a school's brand with validation; CSG is read-only; others are forbidden" do
+  test "a platform owner edits a school's brand with validation; CSG is read-only" do
+    owner_emails = ENV["OWNER_ADMIN_EMAILS"]
+    ENV["OWNER_ADMIN_EMAILS"] = @csg_admin.email
     as_user(@csg_admin) do
       patch "/api/v1/schools/#{@demo.id}", params: { school: { short_name: "Demo", accent_color: "#1D4ED8", email_sender_name: "Demo via Hafa Class", slug: "renamed" } },
                                              headers: auth_headers, as: :json
@@ -77,6 +64,7 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal [ "Demo", "#1d4ed8", "Demo via Hafa Class", "synthetic-demo" ], @demo.reload.slice(:short_name, :accent_color, :email_sender_name, :slug).values
     assert_equal "Demo via Hafa Class", response.parsed_body.dig("school", "sender_display_name")
+    assert_equal SchoolBranding::SCHOOL_FROM_MAILBOX, response.parsed_body.dig("school", "sender_mailbox")
 
     as_user(@csg_admin) { patch "/api/v1/schools/#{@demo.id}", params: { school: { accent_color: "#ffff00" } }, headers: auth_headers, as: :json }
     assert_response :unprocessable_entity
@@ -87,8 +75,10 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_equal "Code School of Guam", School.csg.reload.name
 
-    as_user(@demo_student) { get "/api/v1/schools", headers: auth_headers }
-    assert_response :forbidden
+    as_user(@demo_admin) { get "/api/v1/schools", headers: auth_headers }
+    assert_response :forbidden, "a school admin is not a platform owner"
+  ensure
+    ENV["OWNER_ADMIN_EMAILS"] = owner_emails
   end
 
   private

@@ -18,7 +18,8 @@ cohort = Cohort.find_by!(name: 'QA Program')
                   UserInviteEmailService.send(:invite_html, user: user, invited_by: inviter, button_link: 'https://learn.example.com', brand: brand) ],
     'reminder' => [ "Keep going - #{brand.name}",
                     NotificationEmailService.send(:learner_nudge_html, user: user, cohort: cohort, title: 'Keep going',
-                                                  body: 'Your next synthetic lab is ready.', path: '/dashboard', essential: false) ]
+                                                  body: 'Your next synthetic lab is ready.', path: '/dashboard', essential: false,
+                                                  school_brand: brand) ]
   }
   emails.each do |kind, (subject, html)|
     header = <<~HTML

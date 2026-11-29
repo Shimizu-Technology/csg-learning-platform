@@ -28,8 +28,8 @@ class SchoolBrandFieldsTest < ActiveSupport::TestCase
   test "the action shade darkens an accent only as far as AA for white text" do
     assert_equal "#0f766e", School.action_color("#0f766e")
     action = School.action_color("#0b98d8")
-    assert_equal "#097db1", action
-    assert_operator School.contrast_on_white(action), :>=, 4.5
+    assert_equal "#0874a4", action
+    assert_operator School.contrast_on_white(action), :>=, 5.1
     assert_nil School.action_color(nil)
   end
 
@@ -39,16 +39,18 @@ class SchoolBrandFieldsTest < ActiveSupport::TestCase
   end
 
   test "sender display name cannot carry a mailbox or header break" do
-    [ "Demo <evil@example.com>", "Demo\r\nBcc: x", "x@example.com", 'Say "hi"', "a" * 81 ].each do |value|
+    [ "Demo <evil@example.com>", "Demo\r\nBcc: x", "x@example.com", 'Say "hi"', "a" * 81, "=?UTF-8?B?ZXZpbA==?=", "back\\slash", "tab\there" ].each do |value|
       assert_not school(email_sender_name: value).valid?, value.inspect
     end
     assert school(email_sender_name: "Demo via Hafa Class").valid?
+    assert school(email_sender_name: "Escuela Ñandú, Norte via Hafa Class").valid?
   end
 
   test "logo is an https URL or an app path" do
     assert school(logo_url: "https://example.com/logo.svg").valid?
     assert school(logo_url: "/school-logos/demo.svg").valid?
-    [ "http://example.com/logo.svg", "javascript:alert(1)", "//example.com/logo.svg", "/a b.svg" ].each do |value|
+    [ "http://example.com/logo.svg", "javascript:alert(1)", "//example.com/logo.svg", "/a b.svg", "https://user:pw@example.com/logo.png",
+      "https:///logo.png", "https://exa mple.com/x.png" ].each do |value|
       assert_not school(logo_url: value).valid?, value
     end
   end

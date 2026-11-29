@@ -22,6 +22,7 @@ class DemoSchoolSeed
   CONFIRMATION = "synthetic-actualize-demo".freeze
   SAFE_DATABASE = /\A(?:csg_qa|hafa_[a-z0-9]+)_[a-z0-9_]+\z/
   LOCAL_HOSTS = [ nil, "", "localhost", "127.0.0.1", "::1" ].freeze
+  LIVE_ADDRESSES = [ nil, "127.0.0.1", "::1" ].freeze
   SLUG = "actualize-demo".freeze
   NAME = "Actualize".freeze
   # Neutral teal, dark enough for white button text (WCAG AA).
@@ -41,11 +42,11 @@ class DemoSchoolSeed
     dir = env["DEMO_SCHOOL_BRAND_DIR"].presence&.then { |path| Pathname(path) }
     accent = (env["DEMO_SCHOOL_ACCENT"].presence || dir_accent(dir))&.strip&.downcase
     if accent && !(accent.match?(School::ACCENT_FORMAT) && School.contrast_on_white(accent) >= School::MIN_ACCENT_CONTRAST)
-      warnings << "accent #{accent} is not a #rrggbb color with 4.5:1 contrast for white text; using #{NEUTRAL_ACCENT}"
+      warnings << "accent #{accent} is not a #rrggbb color with at least 3:1 contrast against white; using #{NEUTRAL_ACCENT}"
       accent = nil
     end
     logo = env["DEMO_SCHOOL_LOGO_URL"].presence || dir_logo(dir)&.then { |file| "#{LOCAL_LOGO_PATH}/#{file}" }
-    if logo && !logo.match?(School::LOGO_FORMAT)
+    if logo && !School.safe_logo_url?(logo)
       warnings << "logo #{logo} is not an https:// URL or app path; using the letter tile"
       logo = nil
     end
@@ -79,13 +80,23 @@ class DemoSchoolSeed
     nil
   end
 
-  def self.check_target!(env: Rails.env, config: ActiveRecord::Base.connection_db_config)
+  # Checks the configuration and then the live connection: the database the
+  # server actually opened and the address it serves on. An inherited PGHOST,
+  # PGHOSTADDR or service file can point a "local" config at another server;
+  # inet_server_addr() is NULL only over a Unix socket.
+  def self.check_target!(env: Rails.env, config: ActiveRecord::Base.connection_db_config, connection: nil)
     raise Refused.new("production", "Refusing to seed a demo school in production") if env.production?
 
     database = config.database.to_s
     host = config.configuration_hash[:host]
     unless database.match?(SAFE_DATABASE) && LOCAL_HOSTS.include?(host)
       raise Refused.new("unsafe_database", "Refusing to seed #{database.inspect} on #{host.inspect}; use a local csg_qa_* or hafa_*_* database")
+    end
+
+    connection ||= ActiveRecord::Base.connection
+    live = connection.select_one("SELECT current_database() AS database, host(inet_server_addr()) AS address")
+    unless live["database"].to_s.match?(SAFE_DATABASE) && LIVE_ADDRESSES.include?(live["address"])
+      raise Refused.new("unsafe_connection", "Refusing: connected to #{live['database'].inspect} at #{live['address'].inspect}, not a local QA database")
     end
   end
 

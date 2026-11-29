@@ -77,20 +77,66 @@ class SchoolBrandingTest < ActiveSupport::TestCase
     assert_equal "Pacific/Guam", brand.time_zone
   end
 
-  test "school sender keeps the deployment mailbox with the school's display name" do
+  test "school sender is the school mailbox with the display name as literal text; CSG's sender is untouched" do
     ENV["RESEND_FROM_EMAIL"] = "CSG <noreply@shimizu-technology.com>"
     @demo.update!(email_sender_name: "Synthetic demo via Hafa Class")
     @demo.school_memberships.create!(user: @person, role: "student", state: "active")
 
-    assert_equal "Synthetic demo via Hafa Class <noreply@shimizu-technology.com>", SchoolBranding.for(@person).email_sender
+    assert_equal %("Synthetic demo via Hafa Class" <noreply@shimizu-technology.com>), SchoolBranding.for(@person).email_sender
     assert_equal "Synthetic demo via Hafa Class", SchoolBranding.for(@person).sender_display_name
     assert_equal "CSG <noreply@shimizu-technology.com>", SchoolBranding.deployment.email_sender
+  end
+
+  test "school mail is refused unless the configured mailbox is the school mailbox" do
+    @demo.school_memberships.create!(user: @person, role: "student", state: "active")
+    [ "CSG <notifications@codeschoolofguam.com>", "", "not an address" ].each do |configured|
+      ENV["RESEND_FROM_EMAIL"] = configured
+      assert_nil SchoolBranding.for(@person).email_sender, configured
+    end
+  end
+
+  test "sender formatting treats the name as text: commas and Unicode pass, quotes, encoded words and line breaks do not" do
+    mailbox = SchoolBranding::SCHOOL_FROM_MAILBOX
+    assert_equal %("Smith, Jones via Hafa Class" <#{mailbox}>), SchoolBranding.format_sender("Smith, Jones via Hafa Class", mailbox)
+    assert_equal %("Escuela Ñandú via Hafa Class" <#{mailbox}>), SchoolBranding.format_sender("Escuela Ñandú via Hafa Class", mailbox)
+    [ %(Say "hi"), "=?UTF-8?B?ZXZpbEBleGFtcGxlLmNvbQ==?=", "a\r\nBcc: x@example.com", "a\nb", "back\\slash", "x@example.com", "<x>", "a" * 81, " " ].each do |name|
+      assert_nil SchoolBranding.format_sender(name, mailbox), name.inspect
+    end
+  end
+
+  test "a derived sender name drops unsafe characters; a stored name must also be safe" do
+    ENV["RESEND_FROM_EMAIL"] = "noreply@shimizu-technology.com"
+    @other.update_columns(short_name: %(Q"=?x@y<z>\r\nA), email_sender_name: nil)
+    brand = SchoolBranding.for_school(@other.reload)
+    assert_equal "QxyzA via Hafa Class", brand.sender_name
+    assert_equal %("QxyzA via Hafa Class" <noreply@shimizu-technology.com>), brand.email_sender
+
+    @other.update_columns(short_name: %("@<>), email_sender_name: "=?UTF-8?B?ZXZpbA==?=")
+    assert_equal "Hafa Class", SchoolBranding.for_school(@other.reload).sender_name, "unsafe stored and derived names fall back to the platform name"
+  end
+
+  test "brands for many people resolve in a fixed number of queries" do
+    people = Array.new(6) { |i| User.create!(clerk_id: "branding_batch_#{i}", email: "branding-batch-#{i}@example.com") }
+    people.first(3).each { |user| @demo.school_memberships.create!(user: user, role: "student", state: "active") }
+    @other.school_memberships.create!(user: people[3], role: "student", state: "active")
+    @demo.school_memberships.create!(user: people[3], role: "student", state: "active")
+
+    counts = [ people.first(2), people ].map do |group|
+      queries = 0
+      callback = ->(*, payload) { queries += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
+      brands = ActiveRecord::Base.uncached { ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { SchoolBranding.for_users(group) } }
+      assert_equal group.map(&:id).sort, brands.keys.sort
+      queries
+    end
+    assert_equal counts.first, counts.last
+    brands = SchoolBranding.for_users(people)
+    assert_equal [ "school", "school", "school", "deployment", "deployment", "deployment" ], people.map { |user| brands.fetch(user.id).source }
   end
 
   test "school mail swaps CSG's ruby for the school's action shade; deployment mail is untouched" do
     html = %(<td style="background-color: #9c292b;"><p style="color: #842225;">Hi</p>)
     @demo.update!(accent_color: "#0b98d8")
-    assert_equal %(<td style="background-color: #097db1;"><p style="color: #097db1;">Hi</p>), SchoolBranding.for_school(@demo).paint_email(html)
+    assert_equal %(<td style="background-color: #0874a4;"><p style="color: #0874a4;">Hi</p>), SchoolBranding.for_school(@demo).paint_email(html)
     assert_equal html, SchoolBranding.deployment.paint_email(html)
     assert_equal html, SchoolBranding.for_school(@other).paint_email(html), "no accent, no change"
   end

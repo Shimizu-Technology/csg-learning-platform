@@ -88,13 +88,16 @@ class DailyUnlockNotifications
     metrics[:claimed] = claims.size
     released = []
     released_lessons = 0
+    # One batch for every recipient's school brand (sender name, footer, colours).
+    brands = SchoolBranding.for_users(deliveries.map { |delivery| delivery[:enrollment].user })
     deliveries.each do |delivery|
       enrollment = delivery[:enrollment]
       lessons = delivery[:lessons].select { |lesson| claims.include?(claim_key(enrollment, lesson)) }
       next if lessons.empty?
 
       begin
-        result = NotificationEmailService.send_daily_unlock_for_enrollment(enrollment: enrollment, lessons: lessons, on: today)
+        result = NotificationEmailService.send_daily_unlock_for_enrollment(enrollment: enrollment, lessons: lessons, on: today,
+                                                                             school_brand: brands[enrollment.user_id])
         if result.nil?
           released.concat(lessons.map { |lesson| claim_key(enrollment, lesson) })
           released << digest_key(enrollment, today)

@@ -8,10 +8,15 @@ class UserInviteEmailService
       button_link = invitation_url.presence || frontend_url
       # The invitee's school brand when one already applies (SchoolBranding).
       brand = SchoolBranding.for(user)
+      sender = brand.email_sender
+      unless sender
+        Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: no safe sender for school_id=#{brand.school_id}")
+        return false
+      end
 
       response = Resend::Emails.send(
         {
-          from: brand.email_sender,
+          from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
           subject: subject(brand),
@@ -48,9 +53,7 @@ class UserInviteEmailService
     private
 
     def subject(brand = SchoolBranding.deployment)
-      return "You're invited to #{brand.name}" if brand.product_name == brand.name
-
-      "You're invited to #{brand.product_name} at #{brand.name}"
+      brand.invite_subject
     end
 
     def provider_message_id(response)
@@ -66,6 +69,11 @@ class UserInviteEmailService
 
     def frontend_url
       FrontendUrlResolver.resolve
+    end
+
+    # Each side of the address encoded on its own, so an ordinary address is unchanged.
+    def mailto(address)
+      "mailto:#{address.to_s.split('@', 2).map { |part| ERB::Util.url_encode(part) }.join('@')}"
     end
 
     def h(value)
@@ -95,7 +103,8 @@ class UserInviteEmailService
       end
       invite_days = User::INVITE_LINK_LIFETIME.in_days.to_i
       support_email = brand.support_email
-      workspace = brand.product_name == brand.name ? h(brand.name) : "#{h(brand.product_name)}, #{h(brand.name)}"
+      # The deployment brand keeps today's wording exactly; a school named like its product says it once.
+      workspace = brand.footer_names.one? ? h(brand.name) : "#{h(brand.product_name)}, #{h(brand.name)}"
 
       <<~HTML
         <!doctype html>
@@ -174,7 +183,7 @@ class UserInviteEmailService
                           <tr><td style="height: 1px; background-color: #ded7c9; font-size: 0;">&nbsp;</td></tr>
                         </table>
                         <p style="margin: 16px 0 0 0; font-size: 12px; line-height: 1.6; color: #5f6b7f;">
-                          Need help or need a new link? Email <a href="mailto:#{h(support_email)}" style="color: #842225; text-decoration: underline;">#{h(support_email)}</a>.<br>
+                          Need help or need a new link? Email <a href="#{h(mailto(support_email))}" style="color: #842225; text-decoration: underline;">#{h(support_email)}</a>.<br>
                           If you were not expecting this invitation, you can ignore this email.<br>
                           #{brand.footer_names.map { |part| h(part) }.join(" &middot; ")}
                         </p>
