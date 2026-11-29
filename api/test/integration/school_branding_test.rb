@@ -4,6 +4,7 @@ require "test_helper"
 # everyone without exactly one active non-CSG membership sees today's values.
 class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
   setup do
+    @active_school_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     CsgSchoolBootstrap.new(apply: true).run
     @demo = School.create!(name: "Synthetic demo", slug: "synthetic-demo", time_zone: "America/Chicago",
                            accent_color: "#0f766e", support_email: "support@example.com",
@@ -13,6 +14,10 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
     @csg_student = User.create!(clerk_id: "brand_csg_student", email: "brand-csg-student@example.com", first_name: "Student", last_name: "CSG")
     @demo_student = User.create!(clerk_id: "brand_demo_student", email: "brand-demo-student@example.com", first_name: "Student", last_name: "Demo")
     [ @demo_admin, @demo_student ].each { |user| @demo.school_memberships.create!(user: user, role: user.role, state: "active") }
+  end
+
+  teardown do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @active_school_slugs
   end
 
   test "CSG session payload keeps today's values and adds the deployment brand" do
@@ -31,6 +36,7 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
   end
 
   test "a demo member's session carries the school brand and zone" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,synthetic-demo"
     as_user(@demo_student) { post "/api/v1/sessions", headers: auth_headers }
     assert_response :success
     school = response.parsed_body.fetch("school")
@@ -44,6 +50,7 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
   end
 
   test "regular admins can preview only their resolved school regardless of selector params" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,synthetic-demo"
     other = School.create!(name: "Other School", slug: "other-school", time_zone: "UTC")
     other.school_memberships.create!(user: @demo_admin, role: "admin", state: "paused")
     School.csg.school_memberships.create!(user: @csg_admin, role: "admin", state: "active")

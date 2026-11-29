@@ -34,6 +34,7 @@ import { clearGradingDraft, gradingDraftMatches, loadGradingDraft, saveGradingDr
 import type { FeedbackSnippet, RubricRating, Submission } from '@/lib/types';
 import { gradeLabel, humanize } from '@/lib/display-labels';
 import { gradeFromRubric, gradeOnScale, normalizeGradingScale } from '@/lib/grading-scale';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -56,16 +57,17 @@ export default function StaffSubmissionScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, schoolScope: sessionSchoolScope } = useSession();
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const queryClient = useQueryClient();
-  const queueKey = gradingQueueKey(user?.id || 0, queue || '');
+  const queueKey = gradingQueueKey(user?.id || 0, queue || '', schoolScope);
   const queueQuery = useQuery<GradingQueue>({
     queryKey: queueKey, queryFn: skipToken, enabled: false, gcTime: 30 * 60 * 1000,
     meta: { persist: false },
   });
   const queueData = queue && user?.is_staff ? queueQuery.data : undefined;
   const position = gradingQueuePosition(queueData, submissionId);
-  const githubNoticeKey = (id: number) => ['staff-grading-github-notice', user?.id, queue, id] as const;
+  const githubNoticeKey = (id: number) => ['staff-grading-github-notice', schoolScope, user?.id, queue, id] as const;
   const githubNoticeEntry = useQuery<GithubNoticeEntry>({
     queryKey: githubNoticeKey(submissionId), queryFn: skipToken, enabled: false,
     gcTime: GITHUB_NOTICE_LIFETIME_MS, meta: { persist: false },
@@ -75,15 +77,15 @@ export default function StaffSubmissionScreen() {
     if (!githubNoticeEntry) return;
     const remaining = githubNoticeEntry.expiresAt - Date.now();
     if (remaining <= 0) {
-      queryClient.removeQueries({ queryKey: ['staff-grading-github-notice', user?.id, queue, submissionId], exact: true });
+      queryClient.removeQueries({ queryKey: ['staff-grading-github-notice', schoolScope, user?.id, queue, submissionId], exact: true });
       return;
     }
     const timer = setTimeout(() => {
       setNoticeNow(Date.now());
-      queryClient.removeQueries({ queryKey: ['staff-grading-github-notice', user?.id, queue, submissionId], exact: true });
+      queryClient.removeQueries({ queryKey: ['staff-grading-github-notice', schoolScope, user?.id, queue, submissionId], exact: true });
     }, remaining);
     return () => clearTimeout(timer);
-  }, [githubNoticeEntry, queryClient, queue, submissionId, user?.id]);
+  }, [githubNoticeEntry, queryClient, queue, schoolScope, submissionId, user?.id]);
   const githubNotice = githubNoticeEntry && githubNoticeEntry.expiresAt > noticeNow ? githubNoticeEntry.action : undefined;
   const moveInQueue = (target: GradingQueueTarget | undefined) => {
     if (!target) return;
@@ -299,7 +301,7 @@ export default function StaffSubmissionScreen() {
       setStaleReviewVersion(null);
       if (user?.id) await clearGradingDraft(user.id, submissionId).catch(() => undefined);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['staff-grading-queue', user?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['staff-grading-queue', schoolScope, user?.id] }),
         queryClient.invalidateQueries({ predicate: (query) => isStaffAttentionQuery(query.queryKey, user?.id || 0) }),
         queryClient.invalidateQueries({ queryKey: learningKeys.submissions(user?.id || 0), refetchType: 'none' }),
         submission && validatedCohortId ? queryClient.invalidateQueries({ queryKey: learningKeys.studentDetail(user?.id || 0, submission.user_id, validatedCohortId) }) : Promise.resolve(),

@@ -94,6 +94,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const usesGithubSyncSubmission = isExerciseType && submissionType === 'prework_github_sync'
   const usesTextSubmission = isWorkBlock && submissionType === 'text_submission'
   const usesRepoArtifactSubmission = isWorkBlock && (submissionType === 'repo_url_submission' || submissionType === 'repo_and_live_url_submission')
+  const startsFreshRepoAttempt = v2 && hasRedoRequest && usesRepoArtifactSubmission
   const requiresLiveUrl = submissionType === 'repo_and_live_url_submission'
   const workLocked = readOnly || submissionsLocked && (isWorkBlock || (block.block_type === 'checkpoint' && !knowledgeCheck))
   const lessonReturnUrl = lessonReturn?.url
@@ -124,11 +125,12 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
     // the page) wins over the last saved submission.
     const draft = !isStaff && (usesTextSubmission || usesRepoArtifactSubmission) ? readSubmissionDraft(draftKey) : null
     const same = (a?: string | null, b?: string | null) => (a ?? '') === (b ?? '')
+    const previousRepoAttempt = startsFreshRepoAttempt ? null : latestSubmission
     const draftDiffers = draft && (usesTextSubmission
       ? !same(draft.text, latestSubmission?.text)
-      : !same(draft.repoUrl, latestSubmission?.repo_url) || !same(draft.prUrl, latestSubmission?.pr_url) ||
-        !same(draft.liveUrl, latestSubmission?.live_url) || !same(draft.branch, latestSubmission?.branch) ||
-        !same(draft.commitSha, latestSubmission?.commit_sha) || !same(draft.notes, latestSubmission?.notes))
+      : !same(draft.repoUrl, previousRepoAttempt?.repo_url) || !same(draft.prUrl, previousRepoAttempt?.pr_url) ||
+        !same(draft.liveUrl, previousRepoAttempt?.live_url) || !same(draft.branch, previousRepoAttempt?.branch) ||
+        !same(draft.commitSha, previousRepoAttempt?.commit_sha) || !same(draft.notes, previousRepoAttempt?.notes))
     // A draft older than the latest saved submission (for example, work later
     // submitted from another device) is stale and must not replace it.
     const draftIsStale = Boolean(draft && latestSubmission && Date.parse(draft.savedAt) < Date.parse(latestSubmission.created_at))
@@ -149,23 +151,23 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
 
     // Before a first submission, the editor starts from the exercise's starter code.
     setSubmissionText(usesTextSubmission ? latestSubmission?.text ?? (runnerConfig.enabled ? runnerConfig.starterCode ?? '' : '') : '')
-    setRepoUrl(usesRepoArtifactSubmission ? latestSubmission?.repo_url ?? '' : '')
-    setPrUrl(usesRepoArtifactSubmission ? latestSubmission?.pr_url ?? '' : '')
-    setLiveUrl(usesRepoArtifactSubmission ? latestSubmission?.live_url ?? '' : '')
-    setBranchName(usesRepoArtifactSubmission ? latestSubmission?.branch ?? '' : '')
-    setCommitSha(usesRepoArtifactSubmission ? latestSubmission?.commit_sha ?? '' : '')
-    setSubmissionNotes(usesRepoArtifactSubmission ? latestSubmission?.notes ?? '' : '')
+    setRepoUrl(usesRepoArtifactSubmission ? previousRepoAttempt?.repo_url ?? '' : '')
+    setPrUrl(usesRepoArtifactSubmission ? previousRepoAttempt?.pr_url ?? '' : '')
+    setLiveUrl(usesRepoArtifactSubmission ? previousRepoAttempt?.live_url ?? '' : '')
+    setBranchName(usesRepoArtifactSubmission ? previousRepoAttempt?.branch ?? '' : '')
+    setCommitSha(usesRepoArtifactSubmission ? previousRepoAttempt?.commit_sha ?? '' : '')
+    setSubmissionNotes(usesRepoArtifactSubmission ? previousRepoAttempt?.notes ?? '' : '')
     setShowAdvancedRepoFields(Boolean(
       usesRepoArtifactSubmission && (
-        latestSubmission?.pr_url ||
-        latestSubmission?.branch ||
-        latestSubmission?.commit_sha ||
-        latestSubmission?.notes ||
-        (!requiresLiveUrl && latestSubmission?.live_url)
+        previousRepoAttempt?.pr_url ||
+        previousRepoAttempt?.branch ||
+        previousRepoAttempt?.commit_sha ||
+        previousRepoAttempt?.notes ||
+        (!requiresLiveUrl && previousRepoAttempt?.live_url)
       )
     ))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [block.id, draftKey, hasEditedSubmissionDraft, isStaff, latestSubmission?.id, requiresLiveUrl, usesRepoArtifactSubmission, usesTextSubmission])
+  }, [block.id, draftKey, hasEditedSubmissionDraft, isStaff, latestSubmission?.id, requiresLiveUrl, startsFreshRepoAttempt, usesRepoArtifactSubmission, usesTextSubmission])
 
   const resetBlockIdRef = useRef(block.id)
   useEffect(() => {

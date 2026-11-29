@@ -2,8 +2,8 @@
 # most one membership per school, and may hold different roles in different
 # schools. Check constraints hold role and state to the values below.
 #
-# SchoolContext authorizes active memberships in activated schools. Before
-# activation, legacy CSG requests still use users.role.
+# SchoolContext authorizes active memberships in activated schools. The legacy
+# CSG path uses an existing membership to limit the account's role and access.
 class SchoolMembership < ApplicationRecord
   ROLES = %w[student instructor admin].freeze
   STATES = %w[pending active paused revoked].freeze
@@ -16,8 +16,8 @@ class SchoolMembership < ApplicationRecord
 
   validates :user_id, uniqueness: { scope: :school_id }
 
-  after_update :reset_cable_connections_on_commit, if: -> { SchoolContext.enabled? && (saved_change_to_role? || saved_change_to_state?) }
-  after_destroy_commit :reset_cable_connections, if: -> { SchoolContext.enabled? }
+  after_update :reset_cable_connections_on_commit, if: -> { saved_change_to_role? || saved_change_to_state? }
+  after_destroy_commit :reset_cable_connections
 
   private
 

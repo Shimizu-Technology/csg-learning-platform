@@ -829,7 +829,16 @@ api/v1/cohorts#announcements:
     - "PATCH /api/v1/cohorts/:id/announcements(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
 api/v1/cohorts#class_resources:
   scope: school_scoped
   school_path: cohort
@@ -838,7 +847,16 @@ api/v1/cohorts#class_resources:
     - "PATCH /api/v1/cohorts/:id/class_resources(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
 api/v1/cohorts#create:
   scope: school_scoped
   school_path: cohort
@@ -855,6 +873,10 @@ api/v1/cohorts#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorized_cohort_params: current_school_context.scope(Curriculum).find(permitted[:curriculum_id])"
+      guard: "The selected school owns the requested curriculum before a cohort can be created, updated or previewed."
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
     - lookup: "school_users: User.not_archived.where(id: memberships.select(:user_id))"
       guard: "Active members in current_school_context with the role required by the operation, excluding archived accounts."
 api/v1/cohorts#destroy:
@@ -903,7 +925,16 @@ api/v1/cohorts#index:
   tests:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
 api/v1/cohorts#module_access:
   scope: school_scoped
   school_path: cohort
@@ -912,7 +943,16 @@ api/v1/cohorts#module_access:
     - "PATCH /api/v1/cohorts/:id/module_access(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
 api/v1/cohorts#setup_readiness:
   scope: school_scoped
   school_path: cohort
@@ -930,6 +970,8 @@ api/v1/cohorts#setup_readiness:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorized_cohort_params: current_school_context.scope(Curriculum).find(permitted[:curriculum_id])"
+      guard: "The selected school owns the requested curriculum before a cohort can be created, updated or previewed."
     - lookup: "school_users: User.not_archived.where(id: memberships.select(:user_id))"
       guard: "Active members in current_school_context with the role required by the operation, excluding archived accounts."
 api/v1/cohorts#show:
@@ -941,7 +983,16 @@ api/v1/cohorts#show:
   tests:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
 api/v1/cohorts#student_view:
   scope: school_scoped
   school_path: cohort
@@ -969,6 +1020,10 @@ api/v1/cohorts#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "authorized_cohort_params: current_school_context.scope(Curriculum).find(permitted[:curriculum_id])"
+      guard: "The selected school owns the requested curriculum before a cohort can be created, updated or previewed."
+    - lookup: "cohort_json: current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))"
+      guard: "Pending membership state is loaded only for learners already on the selected school's roster."
     - lookup: "school_users: User.not_archived.where(id: memberships.select(:user_id))"
       guard: "Active members in current_school_context with the role required by the operation, excluding archived accounts."
 api/v1/cohorts#verify_offering_price:
@@ -1713,7 +1768,7 @@ api/v1/direct_conversations#available_users:
   scope: legacy_unscoped
   school_path: workspace
   policy: "Workspace#visible_to? + Workspace#messageable_users_for"
-  reason: "Workspace eligibility explicitly includes global admins."
+  reason: "The controller remains unavailable during activation until workspace ownership is migrated. The legacy CSG workspace directory includes CSG admins."
   routes:
     - "GET /api/v1/direct_conversations/available_users(.:format)"
   reviewed_lookups:
@@ -1732,7 +1787,7 @@ api/v1/direct_conversations#create:
   scope: legacy_unscoped
   school_path: workspace
   policy: "Workspace#visible_to? + Workspace#messageable_users_for"
-  reason: "Workspace eligibility explicitly includes global admins as new DM participants."
+  reason: "The controller remains unavailable during activation until workspace ownership and DM creation are migrated."
   routes:
     - "POST /api/v1/direct_conversations(.:format)"
   reviewed_lookups:
@@ -2005,6 +2060,7 @@ api/v1/feature_settings#changes:
   school_path: cohort
   policy: "SchoolContext admin and owned cohort; scoped requests require school settings and audit storage"
   tests: ["test/integration/school_membership_authorization_test.rb"]
+  activation_denied: true
   reason: "Wave 2 slice 1 follow-up requires school_settings.school_id and feature_switch_changes.school_id. The CSG singleton and untagged audit rows are available only with activation off."
   routes:
     - "GET /api/v1/cohorts/:cohort_id/feature_settings/changes(.:format)"
@@ -2013,7 +2069,9 @@ api/v1/feature_settings#changes:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - lookup: "cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_admin!"
+      guard: "require_admin!; legacy CSG only."
+    - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Verified admin; lookup starts from cohorts owned by the selected school."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -2024,6 +2082,7 @@ api/v1/feature_settings#show:
   school_path: cohort
   policy: "SchoolContext admin and owned cohort; scoped requests require school settings and audit storage"
   tests: ["test/integration/school_membership_authorization_test.rb"]
+  activation_denied: true
   reason: "Wave 2 slice 1 follow-up requires school_settings.school_id and feature_switch_changes.school_id. The CSG singleton and untagged audit rows are available only with activation off."
   routes:
     - "GET /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
@@ -2032,7 +2091,9 @@ api/v1/feature_settings#show:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - lookup: "cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_admin!"
+      guard: "require_admin!; legacy CSG only."
+    - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Verified admin; lookup starts from cohorts owned by the selected school."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -2043,6 +2104,7 @@ api/v1/feature_settings#update:
   school_path: cohort
   policy: "SchoolContext admin and owned cohort; scoped requests require school settings and audit storage"
   tests: ["test/integration/school_membership_authorization_test.rb"]
+  activation_denied: true
   reason: "Wave 2 slice 1 follow-up requires school_settings.school_id and feature_switch_changes.school_id. The CSG singleton and untagged audit rows are available only with activation off."
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
@@ -2052,7 +2114,9 @@ api/v1/feature_settings#update:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - lookup: "cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_admin!"
+      guard: "require_admin!; legacy CSG only."
+    - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Verified admin; lookup starts from cohorts owned by the selected school."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -2572,7 +2636,16 @@ api/v1/lesson_assignments#create:
     - "POST /api/v1/enrollments/:enrollment_id/lesson_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "scoped_assignment_target: current_school_context.scope(model).find(id)"
+      guard: "The source ID must be in the selected school before a cohort-bound redirect can apply. The destination must be in the enrollment's curriculum."
 api/v1/lesson_assignments#destroy:
   scope: school_scoped
   school_path: enrollment
@@ -2612,7 +2685,16 @@ api/v1/lesson_assignments#update:
   tests:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "scoped_assignment_target: current_school_context.scope(model).find(id)"
+      guard: "The source ID must be in the selected school before a cohort-bound redirect can apply. The destination must be in the enrollment's curriculum."
 api/v1/lesson_block_editors#show:
   scope: legacy_unscoped
   school_path: curriculum
@@ -3108,7 +3190,16 @@ api/v1/module_assignments#create:
     - "POST /api/v1/enrollments/:enrollment_id/module_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "scoped_assignment_target: current_school_context.scope(model).find(id)"
+      guard: "The source ID must be in the selected school before a cohort-bound redirect can apply. The destination must be in the enrollment's curriculum."
 api/v1/module_assignments#destroy:
   scope: school_scoped
   school_path: enrollment
@@ -3148,7 +3239,16 @@ api/v1/module_assignments#update:
   tests:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "scoped_assignment_target: current_school_context.scope(model).find(id)"
+      guard: "The source ID must be in the selected school before a cohort-bound redirect can apply. The destination must be in the enrollment's curriculum."
 api/v1/modules#create:
   scope: legacy_unscoped
   school_path: curriculum
@@ -4379,7 +4479,7 @@ api/v1/support_queue#show:
 api/v1/team_members#show:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; active staff lookup through selected school; cohort side-loads use scoped ownership and safety counts are withheld"
+  policy: "SchoolContext admin; active staff lookup through selected school; cohort side-loads use scoped ownership and account sign-in history and safety counts are withheld"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/team_members/:id(.:format)"
@@ -4397,8 +4497,8 @@ api/v1/team_members#show:
       guard: "SchoolContext admin and selected-school cohort/membership filters; legacy CSG only with activation off."
     - lookup: 'show: SchoolDirectory.new(context).people(roles: %w[instructor admin], states: [ "active" ]).find(params[:id])'
       guard: "SchoolContext admin; lookup joins active staff memberships in the selected school."
-    - lookup: "show: User.where(role: %i[instructor admin]).find(params[:id])"
-      guard: "require_admin!"
+    - lookup: "show: LegacyCsgMembership.with_role(people, %i[instructor admin]).includes(:csg_membership).find(params[:id])"
+      guard: "Legacy CSG only; require_admin! and the CSG staff roster scope."
     - lookup: "workload_json: HelpRequest.active_queue.where(owner_id: member.id)"
       guard: "SchoolContext admin and selected-school cohort/membership filters; legacy CSG only with activation off."
     - lookup: "workload_json: Intervention.active.where(owner_id: member.id)"
@@ -4537,7 +4637,7 @@ api/v1/user_blocks#index:
 api/v1/users#create:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; creates a pending membership in the selected school without promoting or editing a platform account"
+  policy: "SchoolContext admin creates a pending selected-school membership with the same acknowledgment and local profile visibility regardless of platform account state"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/users(.:format)"
@@ -4557,7 +4657,9 @@ api/v1/users#destroy:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_user: User.find(params[:id])"
+    - lookup: "set_user: scope.find_by!(user_id: params[:id])"
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
+    - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/users#index:
   scope: school_scoped
@@ -4572,6 +4674,7 @@ api/v1/users#resend_invite:
   school_path: membership
   policy: "SchoolContext admin; selected-school membership lookup and deny until school-bound delivery is ready"
   tests: ["test/integration/school_membership_authorization_test.rb"]
+  activation_denied: true
   reason: "Wave 2 slice 6 owns school-bound invite dispatch. Legacy CSG delivery runs only with activation off."
   routes:
     - "POST /api/v1/users/:id/resend_invite(.:format)"
@@ -4583,7 +4686,9 @@ api/v1/users#resend_invite:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_user: User.find(params[:id])"
+    - lookup: "set_user: scope.find_by!(user_id: params[:id])"
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
+    - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/users#show:
   scope: school_scoped
@@ -4600,7 +4705,9 @@ api/v1/users#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_user: User.find(params[:id])"
+    - lookup: "set_user: scope.find_by!(user_id: params[:id])"
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
+    - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path and instructor cohort/peer filter; activated requests resolve the selected-school membership."
 api/v1/users#unarchive:
   scope: school_scoped
@@ -4617,7 +4724,9 @@ api/v1/users#unarchive:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_user: User.find(params[:id])"
+    - lookup: "set_user: scope.find_by!(user_id: params[:id])"
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
+    - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/users#update:
   scope: school_scoped
@@ -4635,7 +4744,9 @@ api/v1/users#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_user: User.find(params[:id])"
+    - lookup: "set_user: scope.find_by!(user_id: params[:id])"
+      guard: "Selected-school membership joined to visible accounts. Inactive membership details are school-local and redacted. Instructors are restricted to active memberships."
+    - lookup: "set_user: LegacyCsgMembership.csg_people(User.all).find(params[:id])"
       guard: "Legacy CSG path only; activated requests resolve the selected-school membership."
 api/v1/watch_progresses#cohort_lesson_video_progress:
   scope: cohort_gated

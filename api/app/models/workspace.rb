@@ -76,12 +76,18 @@ class Workspace < ApplicationRecord
   end
 
   def paused_for?(user)
-    cohort? && user&.student? && user.enrollments.with_read_access.where(status: :paused).exists?(cohort_id: cohort_id)
+    cohort? && SchoolContext.role_for(user) == "student" && user.enrollments.with_read_access.where(status: :paused).exists?(cohort_id: cohort_id)
   end
 
   def available_users_for(current_user)
     scope = available_users_scope(current_user).where.not(id: current_user.id)
-    paused_for?(current_user) ? scope.where(role: [ :instructor, :admin ]) : scope
+    return scope unless paused_for?(current_user)
+
+    if SchoolContext.enabled?
+      scope.where(id: SchoolContext.current.memberships.active.where(role: %w[instructor admin]).select(:user_id))
+    else
+      LegacyCsgMembership.with_role(scope, %i[instructor admin])
+    end
   end
 
   # People this user can open a direct conversation with now: the available
@@ -95,7 +101,7 @@ class Workspace < ApplicationRecord
     if cohort&.self_paced? && Channel.self_paced_peer_space_enabled?(cohort)
       student_ids = cohort.enrollments.active.select(:user_id)
       return User.not_archived.where(id: student_ids)
-        .or(User.not_archived.where(role: User.roles[:admin]))
+        .or(directory_admins)
         .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
         .distinct.order(:first_name, :last_name, :email)
     end
@@ -163,11 +169,21 @@ class Workspace < ApplicationRecord
 
   private
 
+  def directory_admins
+    people = User.not_archived
+    return LegacyCsgMembership.staff_recipients(people, roles: :admin) unless SchoolContext.enabled?
+
+    context = SchoolContext.current
+    return people.none unless context
+
+    people.where(id: context.memberships.active.admin.select(:user_id))
+  end
+
   def available_users_scope(current_user)
     scope =
       if cohort&.self_paced?
         if cohort.support_instructor_id.present?
-          User.not_archived.where(role: User.roles[:admin])
+          directory_admins
             .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
             .where(id: cohort.support_instructor_id)
         else
@@ -181,10 +197,10 @@ class Workspace < ApplicationRecord
         end
         student_ids = student_enrollments.select(:user_id)
         User.not_archived.where(id: student_ids)
-          .or(User.not_archived.where(role: User.roles[:admin]))
+          .or(directory_admins)
           .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
       else
-        User.not_archived.where(id: workspace_memberships.select(:user_id)).or(User.not_archived.where(role: User.roles[:admin]))
+        User.not_archived.where(id: workspace_memberships.select(:user_id)).or(directory_admins)
       end
 
     scope = scope.where.not(id: current_user.id) if current_user

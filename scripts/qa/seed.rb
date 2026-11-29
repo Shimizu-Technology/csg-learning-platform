@@ -1,5 +1,12 @@
 require_relative 'boot'
 abort 'Seed requires an empty QA database' if User.exists? || Curriculum.exists?
+unless ENV['QA_DEMO_SCHOOL'].to_s.empty?
+  abort 'Invalid QA_DEMO_SCHOOL confirmation' unless ENV['QA_DEMO_SCHOOL'] == DemoSchoolSeed::CONFIRMATION
+
+  require_relative 'demo-school-fixtures'
+  exit
+end
+
 people = {}
 ActiveRecord::Base.transaction do
   %w[admin instructor program behind paused self_paced new_student alumni].each_with_index do |name, index|
@@ -94,5 +101,3 @@ ActiveRecord::Base.transaction do
                               recurrence: :weekly, meeting_url: 'https://example.invalid/meeting', created_by: people.fetch('instructor'))
 end
 puts JSON.pretty_generate(people.transform_values { |user| { id: user.id, role: user.role } })
-# Opt-in synthetic second school (docs/SCHOOLS.md, W3-A branding).
-require_relative 'demo-school-fixtures' if ENV['QA_DEMO_SCHOOL'].present?

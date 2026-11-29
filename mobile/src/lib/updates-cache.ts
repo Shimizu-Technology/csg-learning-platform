@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { learningKeys } from './learning';
 import { messagingKeys } from './messaging-cache';
+import { resolveSchoolScope, type SchoolScope } from './school-context';
 import type { Announcement, AppNotification, PaginationMeta } from './types';
 
 export interface AnnouncementListPayload {
@@ -16,10 +17,10 @@ export interface NotificationListPayload {
 }
 
 export const updatesKeys = {
-  root: (userId: number) => ['updates', userId] as const,
-  announcementLists: (userId: number) => ['updates', userId, 'announcements', 'pages'] as const,
-  announcements: (userId: number, managing: boolean, cohortId?: number | null) => ['updates', userId, 'announcements', 'pages', managing ? 'manage' : 'visible', cohortId || 'all'] as const,
-  notifications: (userId: number) => ['updates', userId, 'notifications', 'pages'] as const,
+  root: (userId: number, school?: SchoolScope | null) => ['updates', resolveSchoolScope(school), userId] as const,
+  announcementLists: (userId: number, school?: SchoolScope | null) => ['updates', resolveSchoolScope(school), userId, 'announcements', 'pages'] as const,
+  announcements: (userId: number, managing: boolean, cohortId?: number | null, school?: SchoolScope | null) => ['updates', resolveSchoolScope(school), userId, 'announcements', 'pages', managing ? 'manage' : 'visible', cohortId || 'all'] as const,
+  notifications: (userId: number, school?: SchoolScope | null) => ['updates', resolveSchoolScope(school), userId, 'notifications', 'pages'] as const,
 };
 
 /** Updates every cached announcement list without losing its visibility rules. */
@@ -115,9 +116,9 @@ export function readAnnouncementNotificationPages(current: PagedUpdates<Notifica
 }
 
 /** Conversation reads clear durable notifications as well as message attention. */
-export function refreshUnreadCaches(queryClient: QueryClient, userId: number | null) {
+export function refreshUnreadCaches(queryClient: QueryClient, userId: number | null, school?: SchoolScope | null) {
   if (!userId) return;
-  void queryClient.invalidateQueries({ queryKey: messagingKeys.inbox(userId), exact: true });
-  void queryClient.invalidateQueries({ queryKey: updatesKeys.root(userId) });
-  void queryClient.invalidateQueries({ queryKey: learningKeys.dashboards(userId) });
+  void queryClient.invalidateQueries({ queryKey: messagingKeys.inbox(userId, school), exact: true });
+  void queryClient.invalidateQueries({ queryKey: updatesKeys.root(userId, school) });
+  void queryClient.invalidateQueries({ queryKey: learningKeys.dashboards(userId, school) });
 }

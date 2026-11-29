@@ -32,8 +32,9 @@ const notifySuccess = toast.success
     setStudentConflict('')
     setGithubWarning('')
 
+    const email = addStudentEmail.trim().toLowerCase()
     const createRes = await api.createUser({
-      email: addStudentEmail.trim().toLowerCase(),
+      email,
       role: 'student',
       github_username: addStudentGithub.trim() || undefined,
       skip_invite: true,
@@ -46,7 +47,12 @@ const notifySuccess = toast.success
     }
 
     setGithubWarning(createRes.data?.warnings?.join(' ') || '')
-    const userId = createRes.data?.user?.id
+    let userId = createRes.data?.user?.id
+    if (!userId && createRes.status === 202) {
+      // Acknowledgments omit the ID. Use the authorized CSG directory for enrollment.
+      const directory = await api.getUsers({ role: 'student' }, { cache: 'no-store' })
+      userId = directory.data?.users.find((student) => student.email.toLowerCase() === email)?.id
+    }
     if (!userId) {
       notifyError('Failed to create user')
       setAddingStudent(false)

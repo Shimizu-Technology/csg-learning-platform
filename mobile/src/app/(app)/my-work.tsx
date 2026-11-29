@@ -17,6 +17,7 @@ import { formatCourseDate } from '@/lib/course-time';
 import { gradeLabel } from '@/lib/display-labels';
 import { haptic } from '@/lib/haptics';
 import type { components } from '@/lib/api.generated';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
@@ -52,7 +53,7 @@ export default function MyWork() {
   const valid = Number.isSafeInteger(cohortId) && cohortId > 0;
   const enabled = Boolean(user && valid);
   const query = useQuery({
-    queryKey: ['my-work', user?.id, cohortId],
+    queryKey: ['my-work', resolveSchoolScope(), user?.id, cohortId],
     queryFn: ({ signal }) => api.myWork(cohortId, signal),
     enabled,
     staleTime: 0,

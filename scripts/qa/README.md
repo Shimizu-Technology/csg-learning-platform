@@ -36,13 +36,14 @@ Failed startup attempts clean their database and servers automatically.
 | 7 | New self-paced student | First-open experience, no submitted work |
 | 8 | Alumni student | Alumni-only library |
 
-A second school (W3-A branding) is opt-in: start with `QA_DEMO_SCHOOL=synthetic-actualize-demo`
+The standalone Actualize demo is opt-in: start with `QA_DEMO_SCHOOL=synthetic-actualize-demo`
 (add `QA_DB_TAG=<tag>` to put your task's tag in the database name, and
 `DEMO_SCHOOL_BRAND_DIR=<local folder>` and `DEMO_SCHOOL_ACCENT=#rrggbb` for a logo and accent kept
-outside the repository). It adds "Actualize" (Central time; that logo and accent, or a letter tile
-and teal), personas 21 Admin 1 and 22 Instructor 1, and learners 23 Wren, 24 Tamsin, 25 Bram and
-26 Odette Demo (all in QA Program beside persona 3) with active memberships, so they see that school's brand while
-personas 1–8 keep CSG's. `brand-email-previews.rb` renders both schools' emails without sending.
+outside the repository). It seeds Demo Cohort A in Central time with Admin 1 (21), Instructor 1 (22)
+and four learners (23–26). The startup links open those six personas. Use `QA_LESSON_RECORDINGS=1`
+and an 80-second synthetic clip at `.qa-local/synthetic.mp4` to play the fixture recording.
+Bookings get a synthetic join link immediately. `brand-email-previews.rb` renders deployment and
+demo-school emails without sending.
 See `docs/SCHOOLS.md`.
 
 Fixtures include prework/live modules, repeated lesson positions across days,

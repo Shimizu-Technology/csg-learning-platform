@@ -47,7 +47,7 @@ class AgentPostingToken < ApplicationRecord
   end
 
   def usable?
-    scope == SCOPE && !revoked? && !expired? && owner_active_admin?
+    scope == SCOPE && !revoked? && !expired? && owner_active_admin? && LegacyCsgMembership.authorize(user)&.admin?
   end
 
   def revoked?

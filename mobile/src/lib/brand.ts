@@ -14,7 +14,13 @@ export function createBrand(env: Record<string, string | undefined>) {
     }
   };
   return {
+    source: 'deployment' as 'deployment' | 'school',
     logoSvg: env.EXPO_PUBLIC_LOGO_SVG || defaultLogoSvg,
+    logoUrl: '',
+    accentColor: null as string | null,
+    actionColor: null as string | null,
+    platformName: '',
+    platformByline: '',
     schoolName: env.EXPO_PUBLIC_SCHOOL_NAME || 'Code School of Guam',
     productName: env.EXPO_PUBLIC_PRODUCT_NAME || 'CSG Learn',
     schoolAbbreviation: env.EXPO_PUBLIC_SCHOOL_ABBREVIATION || 'CSG',
@@ -24,7 +30,8 @@ export function createBrand(env: Record<string, string | undefined>) {
     appUrl: (url('EXPO_PUBLIC_APP_URL', 'https://learn.codeschoolofguam.com', true)).replace(/\/$/, ''),
   };
 }
-export const brand = createBrand({
+export type Brand = ReturnType<typeof createBrand>;
+export const publicBrand: Readonly<Brand> = Object.freeze(createBrand({
   EXPO_PUBLIC_LOGO_SVG: process.env.EXPO_PUBLIC_LOGO_SVG,
   EXPO_PUBLIC_SCHOOL_NAME: process.env.EXPO_PUBLIC_SCHOOL_NAME,
   EXPO_PUBLIC_PRODUCT_NAME: process.env.EXPO_PUBLIC_PRODUCT_NAME,
@@ -33,5 +40,6 @@ export const brand = createBrand({
   EXPO_PUBLIC_SUPPORT_EMAIL: process.env.EXPO_PUBLIC_SUPPORT_EMAIL,
   EXPO_PUBLIC_SCHOOL_SITE_URL: process.env.EXPO_PUBLIC_SCHOOL_SITE_URL,
   EXPO_PUBLIC_APP_URL: process.env.EXPO_PUBLIC_APP_URL,
-});
+}));
+export const brand: Brand = { ...publicBrand };
 export const SUPPORT_EMAIL = brand.supportEmail;

@@ -37,7 +37,7 @@ describe('staff access roster', () => {
     jest.mocked(useQuery).mockImplementation((options) => {
       const key = options.queryKey as unknown[];
       if (key[0] === 'staff-access-cohorts') return { data: { cohorts }, isPending: false } as ReturnType<typeof useQuery>;
-      if (key[0] === 'staff-access') return { data: { cohort: { id: key[1], name: key[1] === 4 ? 'Alumni' : 'Bootcamp', github_organization_name: organization, students: key[1] === 4 ? students : [] } }, isPending: false } as ReturnType<typeof useQuery>;
+      if (key[0] === 'staff-access') return { data: { cohort: { id: key[3], name: key[3] === 4 ? 'Alumni' : 'Bootcamp', github_organization_name: organization, students: key[3] === 4 ? students : [] } }, isPending: false } as ReturnType<typeof useQuery>;
       return { data: { organization: 'Alumni-Org', checked_at: '2026-09-27T00:00:00Z', statuses: { '10': 'member', '11': 'invited' } }, isError: githubError, error: githubError ? new Error('GitHub unavailable') : null } as ReturnType<typeof useQuery>;
     });
   });
@@ -60,8 +60,8 @@ describe('staff access roster', () => {
     fireEvent.press(screen.getByText('Bootcamp'));
     expect(screen.queryByText('Invited Alum')).toBeNull();
     expect(screen.getByText('0 of 0 enrolled')).toBeTruthy();
-    expect(jest.mocked(useQuery).mock.calls.some(([options]) => (options.queryKey as unknown[])[1] === 5)).toBe(true);
-    expect(jest.mocked(useQuery).mock.calls.some(([options]) => (options.queryKey as unknown[]).join(':') === 'staff-github-access:5:Alumni-Org')).toBe(true);
+    expect(jest.mocked(useQuery).mock.calls.some(([options]) => (options.queryKey as unknown[])[3] === 5)).toBe(true);
+    expect(jest.mocked(useQuery).mock.calls.some(([options]) => (options.queryKey as unknown[]).join(':') === 'staff-github-access:csg:1:5:Alumni-Org')).toBe(true);
   });
 
   it('does not show verified statuses or enable GitHub filters after a failed check', () => {
@@ -75,6 +75,6 @@ describe('staff access roster', () => {
     organization = null;
     screen.rerender(<StaffAccessScreen />);
     expect(screen.queryByText('GitHub status unavailable')).toBeNull();
-    expect(jest.mocked(useQuery).mock.calls.some(([options]) => options.queryKey[0] === 'staff-github-access' && options.queryKey[2] === null && !options.enabled)).toBe(true);
+    expect(jest.mocked(useQuery).mock.calls.some(([options]) => options.queryKey[0] === 'staff-github-access' && options.queryKey[4] === null && !options.enabled)).toBe(true);
   });
 });

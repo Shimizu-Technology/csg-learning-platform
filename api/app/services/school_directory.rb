@@ -8,25 +8,36 @@ class SchoolDirectory
     @context = context
   end
 
+  # Invite and inactive membership rows carry only school-local information.
+  # An active row cannot expose an archived platform account's profile.
+  def self.visible_memberships
+    SchoolMembership.where("users.archived_at IS NULL OR school_memberships.state <> ?", "active")
+  end
+
   def people(roles: SchoolMembership::ROLES, states: %w[active pending])
-    memberships = @context.memberships.where(role: roles, state: states)
-    User.not_archived.joins(:school_memberships).merge(memberships)
+    memberships = @context.memberships.where(role: roles, state: states).merge(self.class.visible_memberships)
+    User.joins(:school_memberships).merge(memberships)
       .select("users.*", "school_memberships.role AS school_role", "school_memberships.state AS school_state",
         "school_memberships.updated_at AS school_membership_updated_at")
   end
 
   def invite(email:, role:)
     email = email.to_s.strip.downcase
+    role = role.to_s
     with_admin do
+      raise InvalidChange, "Role is not included in the list" unless SchoolMembership::ROLES.include?(role)
+
       user = User.where("LOWER(email) = ?", email).first ||
         User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
       user.lock!
-      raise InvalidChange, "This account is archived. A platform owner must restore it first." if user.archived?
+      if user.archived?
+        Rails.logger.info("[SchoolDirectory] invitation requested for archived account user_id=#{user.id} school_id=#{@context.school_id} actor_id=#{@context.user_id}")
+      end
 
       membership = @context.memberships.find_or_initialize_by(user: user)
       if membership.new_record?
         membership.update!(role: role, state: :pending)
-      elsif membership.revoked?
+      elsif membership.revoked? || (user.archived? && membership.active?)
         membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
       elsif membership.role != role
         raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."

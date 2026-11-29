@@ -12,6 +12,7 @@ import { LearningCard } from '@/components/learning-ui';
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { activityDestination } from '@/lib/activity-destination';
 import { fonts } from '@/constants/csg-theme';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -50,15 +51,16 @@ function ActivityFeed({ params }: { params: ActivityParams }) {
   const allowed = Boolean(user && validCohort && (!feed || cohortFeed) && (cohortFeed
     ? user.is_staff && cohortId
     : !rawUserId || (typeof targetId === 'number' && Number.isInteger(targetId) && targetId > 0 && (user.is_staff || targetId === user.id))));
+  const schoolScope = resolveSchoolScope();
   const query = useInfiniteQuery({
-    queryKey: ['activity-events', user?.id, feed || 'personal', targetId, cohortId, category],
+    queryKey: ['activity-events', schoolScope, user?.id, feed || 'personal', targetId, cohortId, category],
     queryFn: ({ signal, pageParam }) => api.activityEvents({ ...(cohortFeed ? { feed: 'cohort' as const } : {}), user_id: targetId, cohort_id: cohortId, category: category || undefined, before_id: pageParam }, signal),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (lastPage) => lastPage.next_before_id ?? undefined,
     enabled: allowed && !auth.demo,
   });
   const roster = useQuery({
-    queryKey: ['cohort-home', user?.id, cohortId],
+    queryKey: ['cohort-home', schoolScope, user?.id, cohortId],
     queryFn: ({ signal }) => api.cohortHome(cohortId!, signal),
     enabled: allowed && cohortFeed && !auth.demo,
   });

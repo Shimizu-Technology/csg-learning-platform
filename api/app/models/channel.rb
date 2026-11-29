@@ -98,11 +98,12 @@ class Channel < ApplicationRecord
 
   def recipients
     if staff_only?
+      return school_staff_recipients(SchoolContext.current) if SchoolContext.enabled?
+
       if cohort
-        User.not_archived.where(role: User.roles[:admin])
-          .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
+        LegacyCsgMembership.cohort_staff_recipients(cohort)
       else
-        workspace.recipient_users.where(role: [ User.roles[:instructor], User.roles[:admin] ])
+        LegacyCsgMembership.staff_recipients(workspace.recipient_users)
       end
     else
       workspace.recipient_users
@@ -110,6 +111,18 @@ class Channel < ApplicationRecord
   end
 
   private
+
+  def school_staff_recipients(context)
+    return User.none unless context
+
+    staff = context.memberships.active
+    if cohort
+      assigned = staff.instructor.where(user_id: cohort.cohort_instructor_assignments.select(:user_id))
+      return User.not_archived.where(id: staff.admin.or(assigned).select(:user_id))
+    end
+
+    workspace.recipient_users.where(id: staff.where(role: %w[instructor admin]).select(:user_id))
+  end
 
   def sync_workspace_links
     self[:cohort_id] ||= workspace&.cohort_id

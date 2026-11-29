@@ -2,6 +2,7 @@ import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, S
 import { activeRunnerChecks, CODE_RUNNER_TIMEOUT_MS } from '../../lib/codeRunner'
 import { formatShortDate, formatShortDateTime } from '../../lib/format'
 import { reviewTiming } from '../../lib/reviewCopy'
+import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { Button } from '../ui/Button'
 import { CodeBlock } from './CodeBlock'
 import { CodeEditor } from './CodeEditor'
@@ -19,6 +20,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
   const canResetStarter = Boolean(starterCode) && !latestSubmission && submissionText !== starterCode && !workLocked && !isSubmitting
+  const isNewRepoAttempt = v2 && hasRedoRequest
   return (
     <>
       {!isStaff && ((isWorkBlock && submissionType !== 'manual_complete') || submissions.some((submission) => submission.grade)) && (
@@ -196,7 +198,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   {requiresLiveUrl ? 'Repo + live URL required' : 'Repository URL required'}
                 </span>
               </div>
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className={isNewRepoAttempt ? 'grid gap-3' : 'grid gap-3 md:grid-cols-2'}>
                 <label className="block">
                   <span className="mb-1 block text-sm font-medium text-ink-secondary">Repository URL</span>
                   <input
@@ -207,6 +209,11 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                     className="app-control w-full"
                   />
                 </label>
+                {isNewRepoAttempt && latestSubmission?.repo_url && (
+                  <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">
+                    Previous repository: <a href={sanitizeUrl(latestSubmission.repo_url)} target="_blank" rel="noopener noreferrer" className="app-link">{latestSubmission.repo_url}</a>
+                  </p>
+                )}
                 {requiresLiveUrl && (
                   <label className="block">
                     <span className="mb-1 block text-sm font-medium text-ink-secondary">Live URL</span>

@@ -15,6 +15,7 @@ import { ErrorState, LoadingState } from '@/components/screen-states';
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
 import { fonts } from '@/constants/csg-theme';
 import type { CohortOfficeHour } from '@/lib/types';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useCohort } from '@/providers/cohort-provider';
 import { useSession } from '@/providers/session-provider';
@@ -49,13 +50,14 @@ export default function CohortScheduleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, schoolScope: sessionSchoolScope } = useSession();
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { cohorts } = useCohort();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const cohort = cohorts.find((item) => item.id === cohortId);
-  const query = useQuery({ queryKey: ['cohort-office-hours', user?.id, cohortId], queryFn: ({ signal }) => auth.demo ? Promise.resolve({ office_hours: [] as CohortOfficeHour[], upcoming: [] }) : api.cohortOfficeHours(cohortId, signal), enabled: Boolean(user && cohortId > 0) });
+  const query = useQuery({ queryKey: ['cohort-office-hours', schoolScope, user?.id, cohortId], queryFn: ({ signal }) => auth.demo ? Promise.resolve({ office_hours: [] as CohortOfficeHour[], upcoming: [] }) : api.cohortOfficeHours(cohortId, signal), enabled: Boolean(user && cohortId > 0) });
   const update = (key: keyof Draft, value: string) => setDraft((current) => current ? { ...current, [key]: value } : current);
   const edit = (item: CohortOfficeHour) => setDraft({ id: item.id, title: item.title, description: item.description || '', starts_at: schoolWallTime(item.starts_at), ends_at: schoolWallTime(item.ends_at), meeting_url: item.meeting_url, recurrence: item.recurrence, event_kind: item.event_kind });
   const save = async () => {
@@ -72,7 +74,7 @@ export default function CohortScheduleScreen() {
         if (draft.id) await api.updateCohortOfficeHour(cohortId, draft.id, input);
         else await api.createCohortOfficeHour(cohortId, input);
       }
-      await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: ['cohort-home', user?.id, cohortId] })]);
+      await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: ['cohort-home', schoolScope, user?.id, cohortId] })]);
       setDraft(null);
     } catch (error) { Alert.alert('Could not save session', (error as Error).message); }
     finally { setSaving(false); }
@@ -81,7 +83,7 @@ export default function CohortScheduleScreen() {
     if (!draft?.id || saving) return;
     Alert.alert('Remove this session?', 'It will disappear from the active cohort schedule.', [{ text: 'Keep session', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: async () => {
       setSaving(true);
-      try { await api.updateCohortOfficeHour(cohortId, draft.id!, { active: false }); await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: ['cohort-home', user?.id, cohortId] })]); setDraft(null); }
+      try { await api.updateCohortOfficeHour(cohortId, draft.id!, { active: false }); await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: ['cohort-home', schoolScope, user?.id, cohortId] })]); setDraft(null); }
       catch (error) { Alert.alert('Could not remove session', (error as Error).message); }
       finally { setSaving(false); }
     } }]);

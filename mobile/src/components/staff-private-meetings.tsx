@@ -15,6 +15,7 @@ import type { components } from '@/lib/api.generated';
 import { formatCourseDateTime } from '@/lib/course-time';
 import { haptic } from '@/lib/haptics';
 import { safeExternalUrl } from '@/lib/learning';
+import { resolveSchoolScope } from '@/lib/school-context';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -46,7 +47,7 @@ export function StaffPrivateMeetings({
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const queryKey = ['staff', user?.id || 0, 'private-meetings', cohortId ?? 'all'] as const;
+  const queryKey = ['staff', resolveSchoolScope(), user?.id || 0, 'private-meetings', cohortId ?? 'all'] as const;
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => api.staffPrivateMeetings(cohortId ? { cohort_id: cohortId } : undefined, signal),

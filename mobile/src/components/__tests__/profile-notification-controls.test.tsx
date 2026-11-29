@@ -39,8 +39,8 @@ let mockReminder: { data?: { learner_nudges_enabled: boolean }; isError: boolean
 const mockReminderQueries: unknown[] = [];
 jest.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled?: boolean }) => {
-    if (queryKey[2] === 'dashboard') return { data: mockDashboard ? { dashboard: mockDashboard } : undefined, isError: mockDashboardError };
-    if (queryKey[2] === 'profile') return { data: mockProfile, isError: false };
+    if (queryKey[3] === 'dashboard') return { data: mockDashboard ? { dashboard: mockDashboard } : undefined, isError: mockDashboardError };
+    if (queryKey[3] === 'profile') return { data: mockProfile, isError: false };
     if (queryKey[0] === 'github-bindings' && enabled && mockBindingState !== 'success') return { isSuccess: false, isFetching: mockBindingState === 'loading' };
     if (queryKey[0] === 'github-bindings' && enabled) return { isSuccess: true, data: { bindings: [{ id: 1, full_name: 'school/practice', verification_state: 'verified' }] }, refetch: mockReloadBindings };
     if (queryKey[0] === 'nudge-preference') { mockReminderQueries.push(enabled); return enabled ? mockReminder : { data: undefined, isError: false, refetch: jest.fn() }; }
@@ -116,7 +116,7 @@ describe('ProfileScreen course reminders', () => {
     const screen = render(<ProfileScreen />);
     expect(screen.getByText('Before due dates, after a week away, and before your help period ends. Access-ending reminders always arrive.')).toBeTruthy();
     fireEvent(await screen.findByLabelText('Course reminders'), 'valueChange', false);
-    await waitFor(() => expect(mockQueryClient.setQueryData).toHaveBeenCalledWith(['nudge-preference', 7], { learner_nudges_enabled: false }));
+    await waitFor(() => expect(mockQueryClient.setQueryData).toHaveBeenCalledWith(['nudge-preference', 'csg', 7], { learner_nudges_enabled: false }));
     expect(mockApi.updateNudgePreference).toHaveBeenCalledWith(false);
   });
 

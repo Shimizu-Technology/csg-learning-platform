@@ -21,6 +21,7 @@ class HomeBaseToken < ApplicationRecord
     matches = ActiveSupport::SecurityUtils.secure_compare(token&.token_digest || DUMMY_DIGEST, digest)
     return unless matches && token && plaintext.to_s.match?(/\Acsg_hb_[0-9a-f]{64}\z/)
     return if token.revoked_at || !token.user.admin? || token.user.archived? || token.user.invite_pending?
+    return unless LegacyCsgMembership.authorize(token.user)&.admin?
 
     token
   end

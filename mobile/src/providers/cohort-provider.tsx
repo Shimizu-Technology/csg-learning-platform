@@ -11,6 +11,14 @@ import { fonts } from '@/constants/csg-theme';
 import { demoDashboard } from '@/lib/demo-learning';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { onWebHandoffClosed } from '@/lib/external-links';
+import {
+  legacyStorageKey,
+  markScopedKeyWritten,
+  readWithLegacyFallback,
+  resolveSchoolScope,
+  scopedStorageKey,
+  type SchoolScope,
+} from '@/lib/school-context';
 import type { AccessibleCohort, SessionEnrollment } from '@/lib/types';
 import { useCsgAuth } from './auth-provider';
 import { useSession } from './session-provider';
@@ -54,7 +62,8 @@ function accessEndedNotice(enrollments: SessionEnrollment[], cohortId: number | 
 const CohortContext = createContext<CohortContextState | null>(null);
 // A link that changes the learner's cohort must never do so silently.
 const SWITCH_NOTICE_MS = 7000;
-export const selectedCohortStorageKey = (userId: number) => `csg.cohort.active.${userId}`;
+export const legacySelectedCohortStorageKey = (userId: number) => legacyStorageKey('cohort.active', String(userId));
+export const selectedCohortStorageKey = (userId: number, school?: SchoolScope | null) => scopedStorageKey('cohort.active', String(userId), school);
 
 function defaultCohortId(cohorts: AccessibleCohort[], isAdmin: boolean): number | null {
   if (isAdmin) return null;
@@ -88,13 +97,15 @@ export function CohortProvider({ children }: PropsWithChildren) {
   const [switchNoticeShownAt, setSwitchNoticeShownAt] = useState<number | null>(null);
   // Only the latest link switch may start the notice clock; an older one can finish late.
   const switchSequenceRef = useRef(0);
-  const { api, user, enrollments, refresh: refreshSession } = useSession();
+  const { api, user, enrollments, schoolScope: sessionSchoolScope, refresh: refreshSession } = useSession();
+  const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const cachedEnrollmentsRef = useRef(enrollments);
   useLayoutEffect(() => { cachedEnrollmentsRef.current = enrollments; }, [enrollments]);
   const userId = user?.id ?? null;
+  const contextIdentity = userId ? `${schoolScope}:${userId}` : null;
   const isAdmin = Boolean(user?.is_admin);
   const isStaff = Boolean(user?.is_staff);
-  const [contextUserId, setContextUserId] = useState<number | null>(null);
+  const [contextKey, setContextKey] = useState<string | null>(null);
   const [cohorts, setCohorts] = useState<AccessibleCohort[]>([]);
   const [selectedCohortId, setSelectedCohortId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +114,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
   const needsRevalidation = validationFailures > 0;
   const [error, setError] = useState<string | null>(null);
   const validationGenerationRef = useRef(0);
-  const activeUserIdRef = useRef(userId);
+  const activeContextKeyRef = useRef(contextIdentity);
   const selectionRef = useRef<number | null | undefined>(undefined);
   const validationRequestRef = useRef<{ generation: number; promise: Promise<void> } | null>(null);
   const visibleCohorts = readableCohorts(cohorts, isStaff ? null : enrollments);
@@ -114,7 +125,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
     const pending = validationRequestRef.current;
     if (pending?.generation === validationGenerationRef.current) return pending.promise;
     const generation = ++validationGenerationRef.current;
-    const isCurrent = () => generation === validationGenerationRef.current && activeUserIdRef.current === userId;
+    const isCurrent = () => generation === validationGenerationRef.current && activeContextKeyRef.current === contextIdentity;
     const validate = async () => {
       if (!userId) {
         setCohorts([]);
@@ -125,9 +136,11 @@ export function CohortProvider({ children }: PropsWithChildren) {
         setLoading(false);
         return;
       }
+      const storageKey = selectedCohortStorageKey(userId, schoolScope);
+      const legacyKey = legacySelectedCohortStorageKey(userId);
       try {
         const next = auth.demo ? demoCohorts(isStaff) : (await api.accessibleCohorts()).cohorts;
-        const stored = await AsyncStorage.getItem(selectedCohortStorageKey(userId)).catch(() => null);
+        const stored = await readWithLegacyFallback(storageKey, legacyKey, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
         if (!isCurrent()) return;
         // Re-resolve the latest user choice against fresh access, even when the
         // choice changed while the request or storage read was pending.
@@ -140,10 +153,11 @@ export function CohortProvider({ children }: PropsWithChildren) {
         setError(null);
         setValidationFailures(0);
         api.setCohortContextReadOnly(false);
-        await AsyncStorage.setItem(selectedCohortStorageKey(userId), selected === null ? 'all' : String(selected)).catch(() => undefined);
+        markScopedKeyWritten(storageKey);
+        await AsyncStorage.setItem(storageKey, selected === null ? 'all' : String(selected)).catch(() => undefined);
       } catch (requestError) {
         if (!isCurrent()) return;
-        const stored = await AsyncStorage.getItem(selectedCohortStorageKey(userId)).catch(() => null);
+        const stored = await readWithLegacyFallback(storageKey, legacyKey, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
         if (!isCurrent()) return;
         // Cache membership and selection are independent. Expiring the selected
         // cohort must not stop visibility checks for the remaining saved cohorts.
@@ -168,7 +182,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
     finally {
       if (validationRequestRef.current?.promise === promise) validationRequestRef.current = null;
     }
-  }, [api, auth.demo, isAdmin, isStaff, userId]);
+  }, [api, auth.demo, contextIdentity, isAdmin, isStaff, schoolScope, userId]);
 
   const refresh = useCallback(async () => {
     // Refresh the session enrollment snapshot alongside accessible cohorts so
@@ -181,12 +195,12 @@ export function CohortProvider({ children }: PropsWithChildren) {
   }, [refreshSession, validateCohorts]);
 
   useLayoutEffect(() => {
-    activeUserIdRef.current = userId;
+    activeContextKeyRef.current = contextIdentity;
     selectionRef.current = undefined;
     validationGenerationRef.current += 1;
     api.setCohortContextReadOnly(true);
     const frame = requestAnimationFrame(() => {
-      setContextUserId(userId);
+      setContextKey(contextIdentity);
       setSwitchNotice(null);
       setCohorts([]);
       setSelectedCohortId(null);
@@ -196,7 +210,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
       void validateCohorts();
     });
     return () => { cancelAnimationFrame(frame); validationGenerationRef.current += 1; };
-  }, [api, validateCohorts, userId]);
+  }, [api, contextIdentity, validateCohorts]);
 
   useEffect(() => {
     if (!userId) return;
@@ -240,8 +254,10 @@ export function CohortProvider({ children }: PropsWithChildren) {
     if (!userId || (cohortId === null && !isAdmin) || (cohortId !== null && !readableCohorts(cohorts, isStaff ? null : cachedEnrollmentsRef.current).some(cohort => cohort.id === cohortId))) return;
     selectionRef.current = cohortId;
     setSelectedCohortId(cohortId);
-    await AsyncStorage.setItem(selectedCohortStorageKey(userId), cohortId === null ? 'all' : String(cohortId));
-  }, [cohorts, isAdmin, isStaff, userId]);
+    const storageKey = selectedCohortStorageKey(userId, schoolScope);
+    markScopedKeyWritten(storageKey);
+    await AsyncStorage.setItem(storageKey, cohortId === null ? 'all' : String(cohortId));
+  }, [cohorts, isAdmin, isStaff, schoolScope, userId]);
 
   const selectCohortFromLink = useCallback(async (cohortId: number) => {
     if (loading || selectedCohortId === cohortId) return;
@@ -268,11 +284,11 @@ export function CohortProvider({ children }: PropsWithChildren) {
     return () => clearTimeout(timer);
   }, [switchNotice, switchNoticeShownAt]);
 
-  const value: CohortContextState = contextUserId === userId
+  const value: CohortContextState = contextKey === contextIdentity
     ? { cohorts, selectedCohortId, cachedEnrollments: isStaff ? null : enrollments, stale, loading, error, refresh, selectCohort }
     : { cohorts: [], selectedCohortId: null, cachedEnrollments: null, stale: false, loading: Boolean(userId), error: null, refresh, selectCohort };
   const accessNotice = isStaff ? null : accessEndedNotice(enrollments, selectedCohortId);
-  return <CohortContext.Provider value={value}>{children}{contextUserId === userId && (needsRevalidation || accessNotice || switchNotice) && <View pointerEvents="none" accessibilityRole={needsRevalidation || accessNotice ? 'alert' : undefined} style={{ position: 'absolute', bottom: 90, left: 20, right: 20, padding: 14, borderRadius: 12, backgroundColor: needsRevalidation || accessNotice ? c.status.warning.bg : c.status.info.bg }}><Text accessibilityLiveRegion="polite" style={{ color: needsRevalidation || accessNotice ? c.status.warning.fg : c.status.info.fg, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>{accessNotice ?? switchNotice}{needsRevalidation ? `${accessNotice || switchNotice ? ' ' : ''}Offline — changes paused. ${stale ? 'Saved cohort · read-only. ' : ''}Reconnect to refresh access and save changes.` : ''}</Text></View>}</CohortContext.Provider>;
+  return <CohortContext.Provider value={value}>{children}{contextKey === contextIdentity && (needsRevalidation || accessNotice || switchNotice) && <View pointerEvents="none" accessibilityRole={needsRevalidation || accessNotice ? 'alert' : undefined} style={{ position: 'absolute', bottom: 90, left: 20, right: 20, padding: 14, borderRadius: 12, backgroundColor: needsRevalidation || accessNotice ? c.status.warning.bg : c.status.info.bg }}><Text accessibilityLiveRegion="polite" style={{ color: needsRevalidation || accessNotice ? c.status.warning.fg : c.status.info.fg, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>{accessNotice ?? switchNotice}{needsRevalidation ? `${accessNotice || switchNotice ? ' ' : ''}Offline — changes paused. ${stale ? 'Saved cohort · read-only. ' : ''}Reconnect to refresh access and save changes.` : ''}</Text></View>}</CohortContext.Provider>;
 }
 
 export function useCohort(): CohortContextValue {

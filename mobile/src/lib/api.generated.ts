@@ -3750,6 +3750,15 @@ export interface paths {
                         "application/json": components["schemas"]["UserUpdateResponse"];
                     };
                 };
+                /** @description School invitation request acknowledged */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolInviteAcceptedResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -11592,6 +11601,9 @@ export interface components {
             waiting_review: number;
             open_help: number;
         };
+        SchoolInviteAcceptedResponse: {
+            message: string;
+        };
         TeamMember: {
             id: number;
             email: string;
@@ -11602,6 +11614,8 @@ export interface components {
             avatar_url: null | string;
             github_username: null | string;
             last_sign_in_at: null | string;
+            /** @description False when the school-scoped response withholds account sign-in history. */
+            sign_in_visible?: boolean;
             archived_at: null | string;
             invite_pending: boolean;
             created_at: string;

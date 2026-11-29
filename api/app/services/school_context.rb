@@ -13,7 +13,7 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
   end
 
   class Request < ActiveSupport::CurrentAttributes
-    attribute :context
+    attribute :context, :legacy_csg_cache
   end
 
   def self.current = Request.context

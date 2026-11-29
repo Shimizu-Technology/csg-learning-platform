@@ -99,7 +99,7 @@ module SchoolBranding
   end
 
   def for(user)
-    for_school(school_for(user))
+    for_membership_school(school_for(user))
   end
 
   # { user_id => Brand } for many people in two queries (digests, fan-out).
@@ -113,9 +113,16 @@ module SchoolBranding
     ids.index_with do |id|
       memberships = active.fetch(id, [])
       school = memberships.one? ? memberships.first.school : nil
-      by_school[school&.id] ||= for_school(school)
+      by_school[school&.id] ||= for_membership_school(school)
     end
   end
+
+  def for_membership_school(school)
+    return deployment if school&.csg? && !SchoolContext.enabled?
+
+    for_school(school)
+  end
+  private_class_method :for_membership_school
 
   def for_school(school)
     return deployment(school) if school.nil? || school.csg?

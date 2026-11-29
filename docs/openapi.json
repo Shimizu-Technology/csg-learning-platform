@@ -2807,6 +2807,16 @@
                 }
               }
             }
+          },
+          "202": {
+            "description": "School invitation request acknowledged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolInviteAcceptedResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -20944,6 +20954,17 @@
         ],
         "additionalProperties": false
       },
+      "SchoolInviteAcceptedResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
       "TeamMember": {
         "type": "object",
         "properties": {
@@ -20995,6 +21016,10 @@
               "null",
               "string"
             ]
+          },
+          "sign_in_visible": {
+            "type": "boolean",
+            "description": "False when the school-scoped response withholds account sign-in history."
           },
           "archived_at": {
             "type": [

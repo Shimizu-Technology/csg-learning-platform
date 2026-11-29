@@ -15,7 +15,8 @@ module Api
           member = SchoolDirectory.new(context).people(roles: %w[instructor admin], states: [ "active" ]).find(params[:id])
           assignment_scope = context.assignments_for(member)
         else
-          member = User.where(role: %i[instructor admin]).find(params[:id])
+          people = LegacyCsgMembership.csg_people(User.all)
+          member = LegacyCsgMembership.with_role(people, %i[instructor admin]).includes(:csg_membership).find(params[:id])
           assignment_scope = member.cohort_instructor_assignments
         end
         assignments = assignment_scope.includes(:cohort, :edit_granted_by)
@@ -33,7 +34,7 @@ module Api
             first_name: member.first_name,
             last_name: member.last_name,
             full_name: member.full_name,
-            role: context ? member.school_role : member.role,
+            role: context ? member.school_role : LegacyCsgMembership.role_for(member),
             avatar_url: member.avatar_url,
             github_username: member.github_username,
             last_sign_in_at: context ? nil : member.last_sign_in_at,
@@ -47,7 +48,7 @@ module Api
             workload: workload_json(member),
             # Reports by and about them and blocks they made or received (L-3.2), as counts; Safety lists them.
             safety: context ? nil : PersonSafety.for(viewer: current_user, user_id: member.id)
-          }
+          }.merge(context ? { sign_in_visible: false } : {})
         }
       end
 
@@ -112,7 +113,7 @@ module Api
         context = current_school_context
         return nil if context && !Workspace.column_names.include?("school_id")
 
-        if context ? member.school_role == "admin" : member.admin?
+        if (context ? member.school_role : LegacyCsgMembership.role_for(member)) == "admin"
           live_cohorts(context ? context.cohorts : Cohort.all).order(start_date: :desc, id: :desc).pick(:id)
         else
           live = assignments.map(&:cohort).select { |cohort| %w[active upcoming].include?(cohort.status) && !cohort.self_paced? }
