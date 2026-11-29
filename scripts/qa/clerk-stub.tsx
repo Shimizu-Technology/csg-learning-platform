@@ -12,7 +12,7 @@ export const ClerkProvider = ({ children }: { children: ReactNode }) => children
 export const ClerkFailed = () => null
 export const ClerkLoading = () => null
 export const SignIn = () => <div><p>Local QA: synthetic identity only.</p><button onClick={() => {
-  sessionStorage.setItem('qa_user', '3')
+  sessionStorage.setItem('qa_user', import.meta.env.VITE_QA_SIGN_IN_USER)
   location.reload()
 }}>Sign in as synthetic student</button></div>
 export const SignUp = SignIn

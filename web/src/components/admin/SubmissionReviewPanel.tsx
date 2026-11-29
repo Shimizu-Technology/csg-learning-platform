@@ -446,7 +446,7 @@ export function SubmissionReviewPanel({
   const locked = grading || conflict || isPreviousAttempt(submission)
   // "Save and next" only when the caller's own post-save step opens another item for this grade.
   const advances = Boolean(onSaved && selectedGrade && followingAfterSave?.(selectedGrade))
-  const hasGithub = Boolean(submission.repo_url || submission.pr_url || submission.github_code_url)
+  const hasGithub = [submission.repo_url, submission.pr_url, submission.github_code_url].some(isGithubRepositoryLink)
   const technical = [
     submission.github_revision && ['Submitted paths', submission.github_revision.paths.join(', ')],
     submission.branch && ['Branch', submission.branch],
@@ -1332,6 +1332,16 @@ function GradeSuggestionCard({
 }
 
 /** The one way to bring GitHub up to date here: fetch the commit's checks and score the suggestion again. */
+function isGithubRepositoryLink(value: string | null): boolean {
+  if (!value) return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.hostname === 'github.com' && url.pathname.split('/').filter(Boolean).length >= 2
+  } catch {
+    return false
+  }
+}
+
 function CheckGithubButton({ checking, disabled = false, onClick }: { checking: boolean; disabled?: boolean; onClick: () => void }) {
   return (
     <Button variant="secondary" size="md" className="w-full sm:w-auto" disabled={checking || disabled} onClick={onClick}>

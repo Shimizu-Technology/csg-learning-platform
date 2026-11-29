@@ -8,6 +8,7 @@ import { usePageFade } from '../../lib/motion'
 import { X, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Bell } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useSchoolBrand } from '../../lib/schoolBrand'
+import { studentExperienceOn } from '../../lib/studentExperience'
 import { SchoolMark } from '../brand/SchoolMark'
 import { PlatformByline } from '../brand/PlatformByline'
 import { useCohortContext } from '../../contexts/CohortContext'
@@ -66,6 +67,8 @@ export function Layout({ children }: LayoutProps) {
   useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute || isStaffGradingRoute)
   const { user, enrollments, isLoading, schoolFeatures } = useAuthContext()
   const { selectedCohort, cohorts } = useCohortContext()
+  const showMobileSchoolName = brand.source === 'school' &&
+    (!selectedCohort || studentExperienceOn(selectedCohort.capabilities?.features || selectedCohort.features))
   const [unreadCount, setUnreadCount] = useState(0)
   // Unread announcement notices alone: with none, the badged Updates link opens Notifications.
   const [announcementUnreadCount, setAnnouncementUnreadCount] = useState(0)
@@ -466,9 +469,11 @@ export function Layout({ children }: LayoutProps) {
       {/* Mobile header */}
       <header aria-hidden={sidebarOpen || undefined} inert={sidebarOpen} className="hide-with-keyboard sticky top-0 z-40 flex h-14 items-center gap-2 overflow-x-clip border-b border-line bg-surface-raised pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] lg:hidden">
         {/* The bottom bar's More is the one way into the drawer on phones and tablets. */}
-        <Link to={homePath} className="pressable flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl px-1 sm:justify-start" aria-label="Go to Today">
+        <Link to={homePath} className={`pressable flex min-h-11 min-w-11 ${showMobileSchoolName ? 'max-w-[55%] sm:max-w-none' : 'shrink-0'} items-center justify-center gap-2 rounded-xl px-1 sm:justify-start`} aria-label="Go to Today">
           <SchoolMark size={32} />
-          <span className="hidden truncate font-bold tracking-tight text-ink sm:inline">{brand.productName}</span>
+          {showMobileSchoolName
+            ? <span className="min-w-0 truncate text-sm font-bold tracking-tight text-ink sm:text-base">{brand.schoolName}</span>
+            : <span className="hidden truncate font-bold tracking-tight text-ink sm:inline">{brand.productName}</span>}
         </Link>
         {/* The Messages list has its own workspace switcher in its header: one switcher per screen (U-4.11).
             A phone conversation view hides that list, so the top bar keeps its switcher there. */}
