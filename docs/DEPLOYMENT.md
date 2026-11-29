@@ -304,7 +304,7 @@ failed lookups, not new notifications. Dry/skip/overlap actual counts are zero.
 school date, last attempted time and saved `last_result` with those counts,
 including failed attempts. Dry runs and skips do not overwrite stored results.
 Render history supplies whole-tick attempts. Keep `/health` database-free and
-Render's health path unchanged; no API response shape or client types change.
+use `/api/v1/ready` for the aggregate scheduler freshness signal described below.
 
 #### Activation pre-check and optional approved follow-up baseline
 
@@ -550,23 +550,53 @@ when Solid Queue is enabled, requires a current worker heartbeat and a ready
 queue no older than `QUEUE_READINESS_MAX_READY_AGE_SECONDS` (default: 300).
 
 Render must use `/health`, never `/api/v1/ready`, for its automatic health
-check. Use `/api/v1/ready` only during deployment verification and incident
-diagnosis.
+check. Use `/api/v1/ready` for the hourly monitor, deployment verification and
+incident diagnosis.
 
-The `Production Health` GitHub Actions workflow also checks both endpoints every
-hour. It requires `status: ok`, `database: ok`, and `queue: not_required`.
-That exact queue assertion detects an accidental return to Solid Queue before a
-worker has been intentionally activated. The workflow can also be run manually:
+### Production monitoring
 
-```bash
-gh workflow run production-health.yml
-```
+The `Production Health` GitHub Actions workflow runs hourly at minute 17 UTC.
+This preserves the existing frequency of database-backed probes. The workflow
+records a duration and pass or fail result for each signal in its job summary.
 
-Run the same monitor locally with:
+| Signal | What must pass |
+| --- | --- |
+| Web app | `https://learn.codeschoolofguam.com/` returns HTTP 200 with the app root and a hashed JavaScript entry. The entry must also return HTTP 200 with nonempty JavaScript. This catches Netlify outage pages served with HTTP 200 and missing bundles that fall back to HTML. |
+| API liveness | Render's `/health` returns `status: ok`. |
+| API readiness | `/api/v1/ready` returns `status: ok`, `database: ok`, and `queue: not_required` for current inline production. |
+| Scheduler freshness | The same readiness response reports `scheduler.status: ok`. The signal uses the older of the last successful hourly `scheduled_updates` and `expo_push_receipts` checkpoints. An age of two hours or more, a missing success, or an unreadable checkpoint fails the signal. |
+
+HTTP probes allow up to three attempts with a 15-second timeout per attempt.
+The web timeout covers fetching both the HTML and the bundle. The web duration
+includes retries. Hourly sampling can miss shorter incidents. Scheduler
+freshness measures task completion and does not verify delivery to devices or
+cover every scheduled task. A stale scheduler leaves the readiness HTTP status
+and dependency checks intact. If the readiness request fails, the scheduler
+row reports that it could not read a checkpoint.
+
+A red workflow run is the alert. Open the run's job summary to identify the
+failed signal. For a scheduler failure, check the Render cron run history and
+compare `bin/rails scheduled:status` with the last successful tick. GitHub
+emails the scheduled workflow's notification owner when their Actions email
+settings allow it. A manual dispatch notifies its initiator, so it cannot by
+itself confirm scheduled email routing.
+[GitHub workflow notifications](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs)
+
+Rehearse locally without making network requests. The tests run the real CLI
+against synthetic responses and assert the exit code and all four summary rows.
+An all-healthy run exits 0. Hosting outage, missing bundle, timeout, API and
+stale or missing checkpoint cases exit 1.
 
 ```bash
 node --test scripts/production-health-check.test.mjs
-node scripts/production-health-check.mjs
+```
+
+After the API deploy exposes the scheduler field, dispatch a live verification
+from the default branch. A probe that runs during the rollout can report the
+field as missing until Render has deployed the API change.
+
+```bash
+gh workflow run production-health.yml --ref main
 ```
 
 ### Manual Deploy

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   check:
-    name: API health and readiness
+    name: Web, API, and scheduler health
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -34,6 +34,7 @@ jobs:
 
       - name: Check production
         env:
+          WEB_URL: https://learn.codeschoolofguam.com/
           HEALTH_URL: https://csg-learn-api.onrender.com/health
           READINESS_URL: https://csg-learn-api.onrender.com/api/v1/ready
           EXPECTED_QUEUE_STATUS: not_required
