@@ -62,10 +62,23 @@ class SubmissionWindowContext
     end
   end
 
-  def close_at(lesson, except_id: nil)
+  def resolution(lesson, except_id: nil)
     base = base_close_at(lesson)
-    return nil unless base # An unrestricted window is already unlimited time.
+    return { close_at: nil, extended: false } unless base # An unrestricted window is already unlimited time.
 
-    [ base, *matching_extensions(lesson, except_id: except_id).map(&:submissions_close_at) ].max
+    extensions = matching_extensions(lesson, except_id: except_id)
+    effective = [ base, *extensions.map(&:submissions_close_at) ].max
+    extended = extensions.any? do |item|
+      item.scope == "final" ? item.submissions_close_at >= base.change(usec: 0) : item.submissions_close_at > base
+    end
+    { close_at: effective, extended: extended }
+  end
+
+  def close_at(lesson, except_id: nil)
+    resolution(lesson, except_id: except_id)[:close_at]
+  end
+
+  def extended?(lesson, except_id: nil)
+    resolution(lesson, except_id: except_id)[:extended]
   end
 end

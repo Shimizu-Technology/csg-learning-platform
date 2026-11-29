@@ -29,6 +29,17 @@ export function formatCourseDateTime(value: string | Date | null | undefined, { 
   return `${formatted} ${schoolTimeLabel(date, zone)}`;
 }
 
+/** Official or personally extended submission deadline formatted in the cohort/school time zone. */
+export function formatSubmissionDeadline(
+  window: { submissions_close_at?: string | null; extended?: boolean } | null | undefined,
+  timeZone?: string | null,
+): string | null {
+  if (!window?.submissions_close_at) return null;
+  const formatted = formatCourseDateTime(window.submissions_close_at, { fallback: '', withYear: true, timeZone });
+  if (!formatted) return null;
+  return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`;
+}
+
 /** "Wed 6:00 PM ChST" — a time this week. */
 export function formatCourseWeekdayTime(value: string | Date | null | undefined, fallback = 'TBD', timeZone?: string | null) {
   const date = toDate(value);

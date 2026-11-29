@@ -1,4 +1,4 @@
-import { formatShortDateTime } from '../../lib/format'
+import { formatSubmissionDeadline } from '../../lib/format'
 import { useBackLink } from '../../lib/recordOrigin'
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -104,6 +104,7 @@ export function LessonExperience({
   const group = module?.groups.find((item) => item.lessons.some((entry) => entry.id === lesson.id))
   const next = navigation?.next
   const isLibrary = outline?.mode === 'library'
+  const submissionDeadline = !isLibrary ? formatSubmissionDeadline(lesson.submission_window) : null
   const section = outline?.mode === 'program' ? group?.label : module ? `Section ${module.number}` : undefined
   const nextLabel = navigation?.next_redo ? `Redo: ${next?.title}` : navigation?.next_module ? `Start next module: ${next?.title}` : `Next: ${next?.title}`
 
@@ -330,7 +331,7 @@ export function LessonExperience({
         </div>
       </header>
       <LearningObjectivesPanel objectives={lesson.objectives || []} />
-      {lesson.show_personal_deadline && lesson.submission_window?.submissions_close_at && <p className="text-sm text-ink-secondary">Submission deadline: {formatShortDateTime(lesson.submission_window.submissions_close_at)}</p>}
+      {submissionDeadline && <p className="text-sm text-ink-secondary">{submissionDeadline}</p>}
       {lesson.submission_window?.submissions_closed && (
         <p className="rounded-xl border border-line bg-surface-sunken p-4 text-sm text-ink-secondary">
           Submissions are closed for this week. Your work and feedback are saved.

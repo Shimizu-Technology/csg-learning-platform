@@ -218,9 +218,9 @@ test('branding metadata, unread badge, cohort meeting timezones, self-paced welc
     const welcome = page.locator('article[aria-labelledby="welcome-title"]')
     await expect(welcome).toBeVisible({ timeout: 20_000 })
     await expect(welcome).not.toContainText('There are no class times or deadlines')
-    await expect(welcome).toContainText('check Learn and each lesson for submission deadlines')
+    await expect(welcome).toContainText('check Today and each lesson for submission deadlines')
 
-    // Remove windows and verify neutral window-discoverable wording
+    // Remove windows and verify self-paced copy does not promise a deadline
     execFileSync('bundle', ['exec', 'ruby', '-e', 'require_relative "../scripts/qa/boot"; Cohort.find(ENV.fetch("COHORT_ID")).cohort_module_submission_windows.destroy_all'], {
       cwd: apiDir,
       env: { ...process.env, DATABASE_URL: qaDb, RAILS_ENV: 'test', COHORT_ID: String(ids.self_paced_id) },
@@ -228,7 +228,8 @@ test('branding metadata, unread badge, cohort meeting timezones, self-paced welc
     await page.reload()
     await expect(welcome).toBeVisible({ timeout: 20_000 })
     await expect(welcome).not.toContainText('There are no class times or deadlines')
-    await expect(welcome).toContainText('if a lesson has a submission deadline, you’ll see it in Learn and on the lesson')
+    await expect(welcome).not.toContainText('submission deadline')
+    await expect(welcome).toContainText('Work through lessons at your own pace.')
 
     const expectedSlotText = formatExpectedInZone(ids.slot_starts_at, ids.opposite_zone)
     const expectedZonePhrase = ids.opposite_zone === 'America/Chicago' ? 'Central Time (CT)' : 'Guam time (ChST)'

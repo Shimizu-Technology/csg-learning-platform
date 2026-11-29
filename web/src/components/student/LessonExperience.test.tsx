@@ -316,13 +316,44 @@ it.each([
   } finally { await page.close() }
 })
 
-it('keeps Off-cohort lesson deadline UI unchanged and formats opted-in deadlines in Guam without seconds', async () => {
+import { configureSchoolTime } from '../../lib/schoolTime'
+
+it('shows configured cohort submission deadlines without show_personal_deadline, labels extensions, and hides open windows', async () => {
   const window = { week_number: 1, submissions_close_at: '2030-01-15T00:00:00Z', submissions_closed: false, status: 'scheduled' as const }
-  const off = await render({ ...lesson, submission_window: window })
-  expect(off.host.textContent).not.toContain('Submission deadline:')
-  await off.close()
-  const personal = await render({ ...lesson, submission_window: window, show_personal_deadline: true })
-  expect(personal.host.textContent).toContain('Jan 15, 2030, 10:00 AM ChST')
-  expect(personal.host.textContent).not.toContain('10:00:00')
-  await personal.close()
+  const official = await render({ ...lesson, submission_window: window })
+  expect(official.host.textContent).toContain('Submission deadline: Jan 15, 2030, 10:00 AM ChST')
+  expect(official.host.textContent).not.toContain('10:00:00')
+  expect(official.host.textContent).not.toContain('(personal extension)')
+  await official.close()
+
+  const extended = await render({ ...lesson, submission_window: { ...window, extended: true } })
+  expect(extended.host.textContent).toContain('Submission deadline: Jan 15, 2030, 10:00 AM ChST (personal extension)')
+  await extended.close()
+
+  const open = await render({ ...lesson, submission_window: { week_number: 1, submissions_close_at: null, submissions_closed: false, status: 'open' as const } })
+  expect(open.host.textContent).not.toContain('Submission deadline:')
+  await open.close()
+})
+
+it.each([
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', 'Mar 13, 2027, 11:59 PM CST'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', 'Mar 14, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', 'Nov 6, 2027, 11:59 PM CDT'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', 'Nov 7, 2027, 11:59 PM CST'],
+  ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', 'Jan 15, 2027, 11:59 PM ChST'],
+])('formats official lesson deadlines in %s across DST (%s -> %s)', async (time_zone, time_zone_label, submissions_close_at, expected) => {
+  configureSchoolTime({ time_zone, time_zone_label })
+  try {
+    const page = await render({
+      ...lesson,
+      submission_window: { week_number: 1, submissions_close_at, submissions_closed: false, status: 'scheduled' as const },
+    })
+    try {
+      expect(page.host.textContent).toContain(`Submission deadline: ${expected}`)
+    } finally {
+      await page.close()
+    }
+  } finally {
+    configureSchoolTime()
+  }
 })
