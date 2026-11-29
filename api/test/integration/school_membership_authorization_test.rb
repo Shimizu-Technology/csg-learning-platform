@@ -106,6 +106,32 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "activated branding denies a missing context even with a membership in a disabled school" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    assert_equal @actualize.id, SchoolBranding.for(@foreign).school_id
+
+    controller = ApplicationController.new
+    user = @foreign
+    controller.define_singleton_method(:current_user) { user }
+
+    SchoolContext::Request.set(context: nil) do
+      assert_raises(SchoolContext::Denied) { controller.send(:current_school_brand) }
+    end
+  end
+
+  test "activated session denies a missing school context" do
+    original_resolve = SchoolContext.method(:resolve)
+    SchoolContext.define_singleton_method(:resolve) { |**| nil }
+
+    post "/api/v1/sessions", headers: auth(@foreign, "actualize")
+    assert_response :forbidden
+    assert_equal "school_access_required", body["code"]
+    assert_nil body["school"]
+    assert_nil body["enrollments"]
+  ensure
+    SchoolContext.define_singleton_method(:resolve, original_resolve)
+  end
+
   test "directory list, detail and writes stay within the selected school" do
     get "/api/v1/users", params: { role: "instructor", per_page: 10, include_enrollments: true }, headers: auth(@admin, "csg")
     assert_response :ok
@@ -187,16 +213,30 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   test "activated brand editing requires the platform account grant" do
-    ENV["OWNER_ADMIN_EMAILS"] = @foreign.email
+    ENV["OWNER_ADMIN_EMAILS"] = [ @foreign.email, @owner.email ].join(",")
+    school_path = "/api/v1/schools/#{@actualize.id}"
     get "/api/v1/schools", headers: auth(@foreign)
     assert_response :forbidden
 
-    get "/api/v1/schools/#{@actualize.id}", headers: auth(@owner)
+    get school_path, headers: auth(@foreign)
+    assert_response :forbidden
+    patch school_path, params: { school: { short_name: "Denied" } }, headers: auth(@foreign), as: :json
+    assert_response :forbidden
+    assert_nil @actualize.reload.short_name
+
+    get school_path, headers: auth(@owner)
     assert_response :ok
     assert_equal @actualize.id, body.dig("school", "brand", "school_id")
 
-    patch "/api/v1/schools/#{@actualize.id}", params: { school: { short_name: "AC" } }, headers: auth(@owner), as: :json
+    patch school_path, params: { school: { short_name: "AC" } }, headers: auth(@owner), as: :json
     assert_response :ok
+    assert_equal "AC", @actualize.reload.short_name
+
+    ENV.delete("PLATFORM_OWNER_USER_ID")
+    get school_path, headers: auth(@owner)
+    assert_response :forbidden
+    patch school_path, params: { school: { short_name: "Denied" } }, headers: auth(@owner), as: :json
+    assert_response :forbidden
     assert_equal "AC", @actualize.reload.short_name
   end
 

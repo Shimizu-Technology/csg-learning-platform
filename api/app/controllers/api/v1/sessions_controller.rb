@@ -10,7 +10,7 @@ module Api
       def create
         record_new_session!
 
-        return render_scoped_session if current_school_context
+        return render_scoped_session if SchoolContext.enabled?
 
         brand = current_school_brand
 
@@ -27,6 +27,8 @@ module Api
 
       def render_scoped_session
         context = current_school_context
+        raise SchoolContext::Denied unless context
+
         setting = current_school_setting
         features = FeatureSwitches.for_setting(setting)
         brand = current_school_brand

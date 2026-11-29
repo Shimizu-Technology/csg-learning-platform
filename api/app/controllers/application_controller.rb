@@ -69,9 +69,15 @@ class ApplicationController < ActionController::API
   end
 
   def current_school_brand
-    return SchoolBranding.for(current_user) unless current_school_context
+    return SchoolBranding.for(current_user) unless SchoolContext.enabled?
 
-    SchoolBranding.for_school(School.find(current_school_context.school_id))
+    context = current_school_context
+    raise SchoolContext::Denied unless context
+
+    school = School.find_by(id: context.school_id)
+    raise SchoolContext::Denied unless school
+
+    SchoolBranding.for_school(school)
   end
 
   def render_rate_limit(window)
