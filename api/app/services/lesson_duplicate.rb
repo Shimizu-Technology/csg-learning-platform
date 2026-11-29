@@ -32,12 +32,16 @@ class LessonDuplicate
   # Raised inside the transaction to roll an attempt back; never escapes.
   class MediaChanged < StandardError; end
 
-  def initialize(lesson:, user:)
+  def initialize(lesson:, user:, context: SchoolContext.current)
     @lesson = lesson
     @user = user
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(user)
   end
 
   def duplicate!
+    raise SchoolContext::Denied if @scoped && !(@context && @context.owns?(@lesson))
+
     attempts = 0
     begin
       attempts += 1
@@ -60,12 +64,17 @@ class LessonDuplicate
 
         [ key, true ]
       end
-      Curriculum.lock_for_content!(@lesson.curriculum_module.curriculum_id)
+      curriculum_scope = @scoped ? @context.scope(Curriculum) : Curriculum
+      module_scope = @scoped ? @context.scope(CurriculumModule) : CurriculumModule
+      lesson_scope = @scoped ? @context.scope(Lesson) : Lesson
+
+      curriculum_scope.where(id: @lesson.curriculum_module.curriculum_id).lock("FOR SHARE").pick(:id) ||
+        raise(ActiveRecord::RecordNotFound.new("Couldn't find Curriculum", "Curriculum", "id", @lesson.curriculum_module.curriculum_id))
       # Moves stay inside the curriculum and hold its lock, so the module read
       # after it is the one the lesson is in until this commits.
-      module_id = Lesson.where(id: @lesson.id).pick(:module_id) || raise(ActiveRecord::RecordNotFound.new("Couldn't find Lesson", "Lesson", "id", @lesson.id))
-      CurriculumModule.where(id: module_id).lock("FOR SHARE").pick(:id)
-      Lesson.where(id: @lesson.id).lock("FOR SHARE").pick(:id)
+      module_id = lesson_scope.where(id: @lesson.id).pick(:module_id) || raise(ActiveRecord::RecordNotFound.new("Couldn't find Lesson", "Lesson", "id", @lesson.id))
+      module_scope.where(id: module_id).lock("FOR SHARE").pick(:id)
+      lesson_scope.where(id: @lesson.id).lock("FOR SHARE").pick(:id)
       @lesson.reload
       # Never validate an unverified key here: that would take its advisory
       # lock while holding the lesson.
@@ -81,7 +90,8 @@ class LessonDuplicate
         archived_at: Time.current
       )
       block_ids = {}
-      @lesson.content_blocks.includes(:knowledge_check, :exercise_check_policies).each do |block|
+      blocks = @scoped ? @context.scope(@lesson.content_blocks) : @lesson.content_blocks
+      blocks.includes(:knowledge_check, :exercise_check_policies).each do |block|
         new_block = copy.content_blocks.new(
           block.attributes.except("id", "lesson_id", "created_at", "updated_at", "s3_video_uploaded_by_id", "s3_video_uploaded_at")
         )
@@ -92,17 +102,20 @@ class LessonDuplicate
         end
         new_block.verified_video_version_keys = verified.keys
         new_block.save!
-        if (check = block.knowledge_check)
+        if (check = block.knowledge_check) && (!@scoped || @context.owns?(check))
           new_block.create_knowledge_check!(check.attributes.except("id", "content_block_id", "created_at", "updated_at"))
         end
         block.exercise_check_policies.sort_by(&:version).each do |policy|
+          next if @scoped && !@context.owns?(policy)
+
           new_block.exercise_check_policies.create!(
             policy.attributes.except("id", "content_block_id", "created_at", "updated_at")
           )
         end
         block_ids[block.id] = new_block.id
       end
-      @lesson.objective_alignments.order(:position, :id).each do |alignment|
+      alignments = @scoped ? @context.scope(@lesson.objective_alignments) : @lesson.objective_alignments
+      alignments.order(:position, :id).each do |alignment|
         copy.objective_alignments.create!(
           learning_objective_id: alignment.learning_objective_id,
           content_block_id: alignment.content_block_id && block_ids.fetch(alignment.content_block_id),
@@ -117,7 +130,8 @@ class LessonDuplicate
   # retry sees the video that replaced the one it couldn't use.
   def current_video_keys
     ApplicationRecord.uncached do
-      ContentBlock.where(lesson_id: @lesson.id).select(:s3_video_key, :metadata).flat_map { |block| block_video_keys(block) }.uniq.sort
+      scope = @scoped ? @context.scope(ContentBlock) : ContentBlock
+      scope.where(lesson_id: @lesson.id).select(:s3_video_key, :metadata).flat_map { |block| block_video_keys(block) }.uniq.sort
     end
   end
 

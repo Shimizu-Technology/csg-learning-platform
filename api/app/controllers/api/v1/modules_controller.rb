@@ -1,6 +1,9 @@
 module Api
   module V1
     class ModulesController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!, only: [ :index ]
@@ -12,7 +15,7 @@ module Api
 
       # GET /api/v1/curricula/:curriculum_id/modules
       def index
-        modules = @curriculum.modules.includes(lessons: :content_blocks)
+        modules = (current_school_context ? current_school_context.scope(@curriculum.modules) : @curriculum.modules).includes(lessons: :content_blocks)
         render json: {
           modules: modules.map { |m| module_json(m) }
         }
@@ -21,7 +24,7 @@ module Api
       # GET /api/v1/modules/:id
       def show
         render json: {
-          module: module_json(@module, include_lessons: true, include_solutions: current_user.staff?)
+          module: module_json(@module, include_lessons: true, include_solutions: current_school_staff?)
         }
       end
 
@@ -72,16 +75,16 @@ module Api
       private
 
       def set_curriculum
-        @curriculum = Curriculum.find(params[:curricula_id] || params[:curriculum_id])
+        @curriculum = curriculum_scope.find(params[:curricula_id] || params[:curriculum_id])
       end
 
       def set_module
-        @module = CurriculumModule.find(params[:id])
+        @module = module_scope.find(params[:id])
       end
 
       # Reading follows a cohort copy's redirect (MovedContent).
       def set_read_module
-        @module = CurriculumModule.find(moved_content_id("CurriculumModule", params[:id]))
+        @module = module_scope.find(scoped_moved_content_id("CurriculumModule", params[:id]))
       end
 
       def module_params
@@ -89,7 +92,7 @@ module Api
       end
 
       def authorize_module_read!
-        return if current_user.staff?
+        return if current_school_staff?
 
         enrollment = active_enrollment_for_curriculum(@module.curriculum_id)
         unless enrollment
@@ -100,24 +103,33 @@ module Api
         @student_enrollment = enrollment
         @student_content = AssignedLearningContent.new(enrollment, modules: [ @module ])
         assignment = @student_content.module_assignments[@module.id]
-        lesson_assignments = enrollment.lesson_assignments.where(lesson_id: @module.lessons.select(:id)).index_by(&:lesson_id)
+        scoped_lessons = current_school_context ? current_school_context.scope(@module.lessons).where(curriculum_id: @module.curriculum_id) : @module.lessons
+        lesson_assignments = enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context)
+          .where(lesson_id: scoped_lessons.select(:id)).index_by(&:lesson_id)
 
         unless enrollment.module_reachable_for_read?(assignment) || lesson_assignments.any?
           render_forbidden("Cannot access this module")
           return
         end
 
-        return if @module.lessons.empty?
+        return if scoped_lessons.empty?
         return if @student_content.lessons_for(@module).any? { |lesson| enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignments[lesson.id]) }
 
         render_forbidden("Module is not unlocked yet")
       end
 
       def active_enrollment_for_curriculum(curriculum_id)
-        scope = current_user.enrollments
-          .joins(:cohort)
-          .includes(:module_assignments, cohort: :cohort_module_schedules)
-          .where(cohorts: { curriculum_id: curriculum_id })
+        scope = if current_school_context
+          current_school_context.enrollments_for(current_user)
+            .joins(:cohort)
+            .includes(:module_assignments, cohort: :cohort_module_schedules)
+            .where(cohorts: { school_id: current_school_context.school_id, curriculum_id: curriculum_id })
+        else
+          current_user.enrollments
+            .joins(:cohort)
+            .includes(:module_assignments, cohort: :cohort_module_schedules)
+            .where(cohorts: { curriculum_id: curriculum_id })
+        end
         scope = if params[:cohort_id].present?
           scope.with_read_access.where(cohort_id: params[:cohort_id])
         else
@@ -127,7 +139,14 @@ module Api
       end
 
       def module_json(mod, include_lessons: false, include_solutions: false)
-        lessons = current_user.staff? ? mod.all_lessons.includes(:content_blocks) : @student_content.lessons_for(mod)
+        context = current_school_context
+        staff_viewer = current_school_staff?
+        lessons = if staff_viewer
+          relation = mod.all_lessons.includes(:content_blocks)
+          context ? context.scope(relation).where(curriculum_id: mod.curriculum_id) : relation
+        else
+          @student_content.lessons_for(mod)
+        end
         json = {
           id: mod.id,
           curriculum_id: mod.curriculum_id,
@@ -145,12 +164,12 @@ module Api
         }
 
         # Submission counts cover only the cohorts this person may see (L-3.2).
-        json.merge!(submissions_count: mod.submissions_count(enrollment_ids: (@cohort_scope ||= StaffCohortScope.new(current_user)).enrollment_ids(mod.curriculum_id)), deletion_blocked: mod.learner_data?) if current_user.staff?
-        json[:archived_lessons_count] = lessons.count(&:archived?) if current_user.staff?
+        json.merge!(submissions_count: mod.submissions_count(enrollment_ids: (@cohort_scope ||= StaffCohortScope.new(current_user, context: context)).enrollment_ids(mod.curriculum_id)), deletion_blocked: mod.learner_data?) if staff_viewer
+        json[:archived_lessons_count] = lessons.count(&:archived?) if staff_viewer
 
         if include_lessons
           json[:lessons] = lessons.map { |l|
-            unless current_user.staff?
+            unless staff_viewer
               assignment = @student_content.module_assignments[mod.id]
               lesson_assignment = @student_content.lesson_assignments[l.id]
               next {
@@ -162,7 +181,8 @@ module Api
               }
             end
 
-            exercise_block = l.content_blocks.find(&:exercise_like?)
+            blocks = context ? l.content_blocks.select { |cb| context.owns?(cb) && cb.curriculum_id == mod.curriculum_id } : l.content_blocks
+            exercise_block = blocks.find(&:exercise_like?)
             {
               id: l.id,
               title: l.title,
@@ -175,7 +195,7 @@ module Api
               updated_at: l.updated_at.iso8601(6),
               requires_submission: exercise_block ? exercise_block.review_required? : l.requires_submission,
               submission_type: exercise_block&.effective_submission_type || "manual_complete",
-              content_blocks: l.content_blocks.map { |cb|
+              content_blocks: blocks.map { |cb|
                 {
                   id: cb.id,
                   block_type: cb.block_type,
@@ -188,7 +208,7 @@ module Api
                   submission_type_explicit: cb.submission_type,
                   submission_config: cb.submission_config || {},
                   metadata: cb.metadata
-                }.tap { |block| block[:solution] = cb.solution if include_solutions }
+                }.tap { |block| block[:solution] = cb.solution if include_solutions && staff_viewer }
               }
             }
           }

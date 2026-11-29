@@ -4,6 +4,9 @@ module Api
     # instructors whose editing access covers the cohort while other cohorts
     # share its curriculum. GET is the dry run the confirmation shows.
     class CurriculumCopiesController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -42,21 +45,27 @@ module Api
       private
 
       def set_cohort
-        @cohort = Cohort.find(params[:cohort_id])
+        @cohort = school_cohorts.find(params[:cohort_id])
         require_cohort_access!(@cohort)
       end
 
       def service
-        CurriculumCopyForCohort.new(cohort: @cohort, user: current_user, source_curriculum_id: params[:source_curriculum_id])
+        CurriculumCopyForCohort.new(
+          cohort: @cohort,
+          user: current_user,
+          source_curriculum_id: params[:source_curriculum_id],
+          context: current_school_context
+        )
       end
 
       def copy_json(result)
         copy = result.copy
+        names = CurriculumName.new(current_user, context: current_school_context)
         {
           id: copy.id,
           cohort: { id: copy.cohort.id, name: copy.cohort.name },
-          source_curriculum: CurriculumName.new(current_user).ref(copy.source_curriculum),
-          copy_curriculum: CurriculumName.new(current_user).ref(copy.copy_curriculum),
+          source_curriculum: names.ref(copy.source_curriculum),
+          copy_curriculum: names.ref(copy.copy_curriculum),
           created_by: copy.created_by && { id: copy.created_by.id, full_name: copy.created_by.full_name },
           created_at: copy.created_at.iso8601,
           already_copied: result.already_copied,

@@ -8,9 +8,14 @@ module LessonSerialization
 
   def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {})
     requires_github = false
+    context = current_school_context
+    staff_viewer = current_school_staff?
+    student_viewer = current_school_role == "student"
+    curriculum_id = lesson.curriculum_module.curriculum_id
+    lesson_blocks = scoped_blocks_for_serialization(lesson, context)
     json = {
       id: lesson.id,
-      curriculum_id: lesson.curriculum_module.curriculum_id,
+      curriculum_id: curriculum_id,
       module_id: lesson.module_id,
       title: lesson.title,
       lesson_type: lesson.lesson_type,
@@ -20,23 +25,18 @@ module LessonSerialization
       published: lesson.published?,
       archived_at: lesson.archived_at,
       updated_at: lesson.updated_at.iso8601(6),
-      content_blocks_count: lesson.content_blocks.size
+      content_blocks_count: lesson_blocks.size
     }
 
-    json[:objectives] = objective_json(lesson, include_inactive: current_user.staff?)
+    json[:objectives] = objective_json(lesson, include_inactive: staff_viewer)
 
-    if current_user.student?
-      enrollment = @lesson_enrollment || current_user.enrollments.active
-        .joins(:cohort)
-        .includes(cohort: :cohort_module_submission_windows)
-        .where(cohorts: { curriculum_id: lesson.curriculum_module.curriculum_id })
-        .where(params[:cohort_id].present? ? { cohort_id: params[:cohort_id] } : {})
-        .order(enrolled_at: :desc, id: :desc).first
+    if student_viewer
+      enrollment = @lesson_enrollment || fallback_lesson_enrollment(lesson, context)
       if enrollment
         cohort = enrollment.cohort
         json[:required] = enrollment.lesson_required?(lesson)
         json[:cohort_id] = cohort.id
-        json[:capabilities] = EnrollmentCapabilities.for(enrollment)
+        json[:capabilities] = EnrollmentCapabilities.for(enrollment, context: context)
         mod_gh = (cohort.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
         requires_github = mod_gh["requires_github"] || false
         json[:requires_github] = requires_github
@@ -51,15 +51,18 @@ module LessonSerialization
     json[:submission_type] = lesson.effective_submission_type(requires_github: requires_github, feature_cohort: @lesson_enrollment&.cohort)
 
     if include_content
-      if current_user.student? && @lesson_enrollment && FeatureSwitches.for(cohort: @lesson_enrollment.cohort)["recordings"] == true
+      if student_viewer && @lesson_enrollment && FeatureSwitches.for(cohort: @lesson_enrollment.cohort)["recordings"] == true
         recordings = attached_recordings_json(lesson, @lesson_enrollment)
         json[:attached_recordings] = recordings if recordings.any?
       end
       # Staff see attempt counts from the cohorts they may see (StaffCohortScope); nil counts every attempt.
-      @staff_attempt_enrollments = current_user.staff? ? cohort_scope.enrollment_ids(lesson.curriculum_module.curriculum_id)&.pluck(:id)&.to_set : nil
+      @staff_attempt_enrollments = staff_viewer ? cohort_scope.enrollment_ids(curriculum_id)&.pluck(:id)&.to_set : nil
       completion_block_ids = lesson.completion_block_ids.to_set
-      json[:content_blocks] = lesson.content_blocks.map { |cb|
+      lesson_alignments = scoped_alignments_for_serialization(lesson, context)
+      json[:content_blocks] = lesson_blocks.map { |cb|
         submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: @lesson_enrollment&.cohort)
+        check = cb.knowledge_check
+        check = nil if context && check && !(context.owns?(check) && check.curriculum_id == curriculum_id)
         block = {
           id: cb.id,
           block_type: cb.block_type,
@@ -76,13 +79,13 @@ module LessonSerialization
           metadata: cb.metadata,
           has_s3_video: cb.s3_video_key.present?,
           completion_required: completion_block_ids.include?(cb.id),
-          objective_ids: lesson.objective_alignments.select { |alignment| alignment.content_block_id == cb.id }
+          objective_ids: lesson_alignments.select { |alignment| alignment.content_block_id == cb.id }
             .map(&:learning_objective_id),
-          rubric: rubric_json(cb.rubric, submission_map[cb.id]&.first),
-          knowledge_check: current_user.staff? || FeatureSwitches.for(cohort: @lesson_enrollment&.cohort)["knowledge_checks"] ? knowledge_check_json(cb.knowledge_check, knowledge_check_attempt_map) : nil
+          rubric: rubric_json(cb.rubric, submission_map[cb.id]&.first, curriculum_id: curriculum_id),
+          knowledge_check: staff_viewer || FeatureSwitches.for(cohort: @lesson_enrollment&.cohort)["knowledge_checks"] ? knowledge_check_json(check, knowledge_check_attempt_map) : nil
         }
 
-        if current_user.staff?
+        if staff_viewer
           block[:s3_video_content_type] = cb.s3_video_content_type
           block[:s3_video_size] = cb.s3_video_size
           block[:s3_video_duration_seconds] = cb.s3_video_duration_seconds
@@ -90,8 +93,8 @@ module LessonSerialization
           block[:s3_video_uploaded_by] = cb.s3_video_uploaded_by&.full_name
         end
 
-        # Include solution only for staff
-        block[:solution] = cb.solution if current_user.staff?
+        # Include solution only for staff in the current school
+        block[:solution] = cb.solution if staff_viewer
 
         sections = LessonVideoSections.new(cb)
         sources = sections.sources
@@ -139,10 +142,11 @@ module LessonSerialization
 
       # Match the course outline: lessons run by release day, then position.
       # Positions repeat across days, so ordering by position alone shuffles them.
-      sibling_lessons = Lesson.active.where(module_id: lesson.module_id).ordered.to_a
+      sibling_scope = context ? context.scope(Lesson).where(curriculum_id: curriculum_id) : Lesson.all
+      sibling_lessons = sibling_scope.active.where(module_id: lesson.module_id).ordered.to_a
       current_index = sibling_lessons.index { |l| l.id == lesson.id }
 
-      if current_index && !current_user.staff?
+      if current_index && !staff_viewer
         # The outline's previous and next lessons the learner can open,
         # and where the lesson stands, from the one shared definition.
         progress = @lesson_enrollment && LearnerProgress.new(@lesson_enrollment)
@@ -167,9 +171,7 @@ module LessonSerialization
               block[:learner_state] = progress.block_state(source) if source
             end
             json[:outline] = CourseOutline.new(@lesson_enrollment, progress: progress).call
-            instructor = @lesson_enrollment.cohort.support_instructor || @lesson_enrollment.cohort.instructors.not_archived.order(:id).first
-            instructor = nil if instructor && UserBlock.between(current_user.id, [ instructor.id ]).exists?
-            json[:instructor] = instructor && { id: instructor.id, full_name: instructor.full_name, role: instructor.role, avatar_url: instructor.avatar_url }
+            json[:instructor] = serialized_lesson_instructor(@lesson_enrollment.cohort, context)
           end
         else
           prev_lesson = nil
@@ -186,6 +188,52 @@ module LessonSerialization
     end
 
     json
+  end
+
+  def scoped_blocks_for_serialization(lesson, context)
+    blocks = lesson.content_blocks
+    return blocks unless context
+
+    blocks.select { |cb| context.owns?(cb) && cb.curriculum_id == lesson.curriculum_id }
+  end
+
+  def scoped_alignments_for_serialization(lesson, context)
+    alignments = lesson.objective_alignments
+    return alignments unless context
+
+    alignments.select { |alignment| context.owns?(alignment) && alignment.curriculum_id == lesson.curriculum_id }
+  end
+
+  def fallback_lesson_enrollment(lesson, context)
+    curriculum_id = lesson.curriculum_module.curriculum_id
+    scope = if context
+      context.enrollments_for(current_user)
+        .active
+        .joins(:cohort)
+        .includes(cohort: :cohort_module_submission_windows)
+        .where(cohorts: { school_id: context.school_id, curriculum_id: curriculum_id })
+    else
+      current_user.enrollments.active
+        .joins(:cohort)
+        .includes(cohort: :cohort_module_submission_windows)
+        .where(cohorts: { curriculum_id: curriculum_id })
+    end
+    scope = scope.where(cohort_id: params[:cohort_id]) if params[:cohort_id].present?
+    scope.order(enrolled_at: :desc, id: :desc).first
+  end
+
+  def serialized_lesson_instructor(cohort, context)
+    instructor = if context
+      (cohort.valid_support_instructor? ? cohort.support_instructor : nil) ||
+        cohort.current_instructor_assignments(context: context).includes(:user).order(:user_id).first&.user
+    else
+      cohort.support_instructor || cohort.instructors.not_archived.order(:id).first
+    end
+    return nil unless instructor
+    return nil if UserBlock.between(current_user.id, [ instructor.id ]).exists?
+
+    role = context ? "instructor" : instructor.role
+    { id: instructor.id, full_name: instructor.full_name, role: role, avatar_url: instructor.avatar_url }
   end
 
   def attached_recordings_json(lesson, enrollment)
@@ -213,7 +261,13 @@ module LessonSerialization
   end
 
   def objective_json(lesson, include_inactive: false)
-    alignments = lesson.objective_alignments.includes(:learning_objective, :content_block).ordered
+    context = current_school_context
+    scope = lesson.objective_alignments.includes(:learning_objective, :content_block).ordered
+    scope = context.scope(scope).where(curriculum_id: lesson.curriculum_id) if context
+    alignments = scope.to_a
+    if context
+      alignments = alignments.select { |alignment| context.owns?(alignment.learning_objective) }
+    end
     alignments = alignments.select { |alignment| alignment.learning_objective.active? } unless include_inactive
     alignments.map do |alignment|
       objective = alignment.learning_objective
@@ -231,15 +285,22 @@ module LessonSerialization
     end
   end
 
-  def rubric_json(rubric, submission = nil)
-    return nil unless rubric&.active? || (rubric && current_user.staff?)
+  def rubric_json(rubric, submission = nil, curriculum_id: nil)
+    context = current_school_context
+    return nil unless rubric
+    if context
+      return nil unless context.owns?(rubric) && (curriculum_id.nil? || rubric.curriculum_id == curriculum_id)
+    end
+    return nil unless rubric.active? || current_school_staff?
 
     results = submission&.submission_criterion_results&.index_by(&:rubric_criterion_id) || {}
+    criteria = rubric.rubric_criteria.ordered
+    criteria = context.scope(criteria).where(curriculum_id: rubric.curriculum_id) if context
     {
       id: rubric.id,
       title: rubric.title,
       description: rubric.description,
-      criteria: rubric.rubric_criteria.ordered.map do |criterion|
+      criteria: criteria.map do |criterion|
         result = results[criterion.id]
         {
           id: criterion.id,
@@ -255,7 +316,7 @@ module LessonSerialization
 
   # The cohorts this staff member may see on a curriculum (L-3.2): others are never counted.
   def cohort_scope
-    @cohort_scope ||= StaffCohortScope.new(current_user)
+    @cohort_scope ||= StaffCohortScope.new(current_user, context: current_school_context)
   end
 
   def staff_attempt_count(check)
@@ -267,6 +328,7 @@ module LessonSerialization
   def knowledge_check_json(check, attempt_map)
     return nil unless check
 
+    staff_viewer = current_school_staff?
     attempt_info = attempt_map[check.id] || {}
     attempt = attempt_info[:attempt]
     json = {
@@ -274,7 +336,7 @@ module LessonSerialization
       prompt: check.prompt,
       options: check.options,
       objective_code: check.learning_objective&.code,
-      attempt_count: current_user.staff? ? staff_attempt_count(check) : attempt_info[:count].to_i,
+      attempt_count: staff_viewer ? staff_attempt_count(check) : attempt_info[:count].to_i,
       latest_attempt: attempt ? {
         id: attempt.id,
         selected_option: attempt.selected_option,
@@ -284,7 +346,7 @@ module LessonSerialization
         created_at: attempt.created_at
       } : nil
     }
-    if current_user.staff?
+    if staff_viewer
       json[:correct_option] = check.correct_option
       json[:explanation] = check.explanation
       json[:learning_objective_id] = check.learning_objective_id

@@ -1,6 +1,9 @@
 module Api
   module V1
     class LessonsController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       include LessonSerialization
@@ -18,11 +21,12 @@ module Api
 
       # GET /api/v1/modules/:module_id/lessons
       def index
-        lessons = if current_user.staff?
+        lessons = if current_school_staff?
           @module.all_lessons.includes(:curriculum_module, :content_blocks)
         else
           @module.lessons.includes(:curriculum_module, :content_blocks)
         end
+        lessons = current_school_context.scope(lessons).where(curriculum_id: @module.curriculum_id) if current_school_context
         render json: {
           lessons: lessons.map { |l| lesson_json(l) }
         }
@@ -35,8 +39,8 @@ module Api
         submission_map = {}
         knowledge_check_attempt_map = {}
 
-        if current_user.student?
-          block_ids = @lesson.content_blocks.pluck(:id)
+        if current_school_student?
+          block_ids = scoped_lesson_blocks(@lesson).pluck(:id)
           progress_map = current_user.progresses
             .where(enrollment_id: @lesson_enrollment.id, content_block_id: block_ids)
             .index_by(&:content_block_id)
@@ -46,7 +50,8 @@ module Api
             .order(Submission::LATEST_FIRST)
             .group_by(&:content_block_id)
 
-          check_ids = KnowledgeCheck.where(content_block_id: block_ids).pluck(:id)
+          check_scope = current_school_context ? current_school_context.scope(KnowledgeCheck).where(curriculum_id: @lesson.curriculum_id) : KnowledgeCheck.all
+          check_ids = check_scope.where(content_block_id: block_ids).pluck(:id)
           knowledge_check_attempt_map = current_user.knowledge_check_attempts
             .where(enrollment_id: @lesson_enrollment.id, knowledge_check_id: check_ids)
             .order(created_at: :desc)
@@ -269,13 +274,14 @@ module Api
           release_day: params.require(:release_day),
           position: params.require(:position),
           base_updated_at: params[:base_updated_at],
-          expected_impact: expected_move_impact
+          expected_impact: expected_move_impact,
+          context: current_school_context
         )
         if ActiveModel::Type::Boolean.new.cast(params[:dry_run])
           render json: { impact: move.preview }
         else
           impact = move.move!
-          render json: { lesson: lesson_json(Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(@lesson.id), include_content: true), impact: impact }
+          render json: { lesson: lesson_json(lesson_scope.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(@lesson.id), include_content: true), impact: impact }
         end
       rescue LessonMove::Stale
         render json: { error: "Lesson changed after you opened it. Reload it before moving.", code: "stale_editor" }, status: :conflict
@@ -293,8 +299,8 @@ module Api
       # Copies the lesson and its blocks as new rows, archived, right after
       # the original (LessonDuplicate). No learner data is copied.
       def duplicate
-        copy = LessonDuplicate.new(lesson: @lesson, user: current_user).duplicate!
-        render json: { lesson: lesson_json(Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(copy.id), include_content: true) }, status: :created
+        copy = LessonDuplicate.new(lesson: @lesson, user: current_user, context: current_school_context).duplicate!
+        render json: { lesson: lesson_json(lesson_scope.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(copy.id), include_content: true) }, status: :created
       rescue ActiveRecord::RecordInvalid => error
         render json: { error: error.record.errors.full_messages.to_sentence, code: "invalid" }, status: :unprocessable_entity
       end
@@ -315,15 +321,15 @@ module Api
       end
 
       def set_module
-        @module = CurriculumModule.find(params[:module_id])
+        @module = module_scope.find(params[:module_id])
       end
 
       def set_lesson
         # Reading a lesson follows a cohort copy's redirect (MovedContent), so
         # links and installed apps holding the shared lesson's id open the
         # cohort's copy. Writes never do: they act on the id they name.
-        id = action_name == "show" ? moved_content_id("Lesson", params[:id]) : params[:id]
-        @lesson = Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)
+        id = action_name == "show" ? scoped_moved_content_id("Lesson", params[:id]) : params[:id]
+        @lesson = lesson_scope.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)
       end
 
       def lesson_params
@@ -583,9 +589,9 @@ module Api
 
         @lesson.objective_alignments.destroy_all
         requested.each_with_index do |alignment, position|
-          objective = LearningObjective.find(alignment.fetch(:learning_objective_id))
+          objective = learning_objective_scope.find(alignment.fetch(:learning_objective_id))
           content_block_id = alignment[:content_block_id].presence
-          content_block = content_block_id && content_block_id.to_i != removed_check_block_id ? @lesson.content_blocks.find(content_block_id) : nil
+          content_block = content_block_id && content_block_id.to_i != removed_check_block_id ? scoped_lesson_blocks(@lesson).find(content_block_id) : nil
           @lesson.objective_alignments.create!(
             learning_objective: objective,
             content_block: content_block,
@@ -602,15 +608,21 @@ module Api
       # (MovedContent): say so, with the block ids that changed, so clients
       # can replace the old id in their URL and #block- link.
       def moved_from_json
-        block_ids = @lesson.content_blocks.map(&:id)
-        moved = ContentRedirect.where(record_type: "ContentBlock", new_id: block_ids).pluck(:old_id, :new_id)
+        block_ids = scoped_lesson_blocks(@lesson).map(&:id)
+        redirects = if current_school_context
+          current_school_context.scope(ContentRedirect)
+            .where(destination_curriculum_id: @lesson.curriculum_id, record_type: "ContentBlock", new_content_block_id: block_ids)
+        else
+          ContentRedirect.where(record_type: "ContentBlock", new_id: block_ids)
+        end
+        moved = redirects.pluck(:old_id, :new_id)
         { lesson_id: params[:id].to_i, block_ids: moved.to_h { |old_id, new_id| [ old_id.to_s, new_id ] } }
       end
 
       def authorize_lesson_read!
-        return if current_user.staff?
+        return if current_school_staff?
 
-        access = LessonReadAccess.check(current_user, @lesson, cohort_id: params[:cohort_id])
+        access = LessonReadAccess.check(current_user, @lesson, cohort_id: params[:cohort_id], context: current_school_context)
         unless access.allowed?
           render_forbidden(access.error)
           return

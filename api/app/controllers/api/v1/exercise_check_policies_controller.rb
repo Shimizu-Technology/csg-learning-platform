@@ -1,6 +1,9 @@
 module Api
   module V1
     class ExerciseCheckPoliciesController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -63,7 +66,7 @@ module Api
       private
 
       def set_content_block
-        @content_block = ContentBlock.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])
+        @content_block = content_block_scope.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])
       end
 
       def curriculum

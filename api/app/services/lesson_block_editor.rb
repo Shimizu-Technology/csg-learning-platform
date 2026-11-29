@@ -63,24 +63,35 @@ class LessonBlockEditor
   # before_lock runs inside the transaction after the storage checks and
   # before the lesson row is locked (the controller re-checks editing access
   # there; see LessonEditAccess).
-  def initialize(lesson:, params:, user:, before_lock: nil)
+  def initialize(lesson:, params:, user:, before_lock: nil, context: SchoolContext.current)
     @before_lock = before_lock
     @lesson = lesson
     @params = params.to_h.with_indifferent_access
     @user = user
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(user)
     @client_ids = {}
     @released_video_keys = []
   end
 
   def save!
+    raise SchoolContext::Denied if @scoped && !(@context && @context.owns?(@lesson))
+
     ApplicationRecord.transaction do
       # S3 answers before any row is locked; the key's advisory lock is held
       # to commit so a cleanup can't delete the object in between.
       verify_new_video_keys!
       day_change = day_change_requested?
-      Curriculum.lock_for_content!(@lesson.curriculum_module.curriculum_id, "FOR UPDATE") if day_change
+      if day_change
+        curriculum_scope = @scoped ? @context.scope(Curriculum) : Curriculum
+        curriculum_scope.where(id: @lesson.curriculum_module.curriculum_id).lock("FOR UPDATE").pick(:id) ||
+          raise(ActiveRecord::RecordNotFound.new("Couldn't find Curriculum", "Curriculum", "id", @lesson.curriculum_module.curriculum_id))
+      end
       @before_lock&.call
-      CurriculumModule.where(id: @lesson.module_id).lock.pluck(:id) if day_change
+      if day_change
+        module_scope = @scoped ? @context.scope(CurriculumModule) : CurriculumModule
+        module_scope.where(id: @lesson.module_id).lock.pluck(:id)
+      end
       @lesson.with_authoring_lock do
         require_current_version!
         # Authoring changes are serialized by the lesson lock, so these block
@@ -120,7 +131,7 @@ class LessonBlockEditor
   def require_reopen_confirmation!
     return unless adds_completion_block?
 
-    impact = LessonCompletionImpact.for_lesson(@lesson, viewer: @user)
+    impact = LessonCompletionImpact.for_lesson(@lesson, viewer: @user, context: @context)
     return if impact[:completed_learners].zero?
     return if @params[:confirm_reopen_completed_count].to_s == impact[:completed_learners].to_s
 
@@ -417,7 +428,7 @@ class LessonBlockEditor
     mod = @lesson.curriculum_module
     current = Lesson.instantiate(@lesson.attributes.merge("release_day" => @lesson.release_day_in_database))
     current.readonly!
-    impact = LessonAccessImpact.new(lesson: current, source: mod, target: mod, release_day: @lesson.release_day, block_ids: @existing.keys).call
+    impact = LessonAccessImpact.new(lesson: current, source: mod, target: mod, release_day: @lesson.release_day, block_ids: @existing.keys, context: @context).call
     count = impact[:learners_with_work_losing_access]
     return unless count.positive?
 
@@ -436,8 +447,9 @@ class LessonBlockEditor
     end
 
     @lesson.objective_alignments.destroy_all
+    objective_scope = @scoped ? @context.scope(LearningObjective) : LearningObjective
     requested.each_with_index do |alignment, position|
-      objective = LearningObjective.find(alignment.fetch(:learning_objective_id))
+      objective = objective_scope.find(alignment.fetch(:learning_objective_id))
       block_id = if alignment[:block_client_id].present?
         @client_ids.fetch(alignment[:block_client_id].to_s) { raise Invalid.new("An objective points at a block that isn't in this save") }
       else

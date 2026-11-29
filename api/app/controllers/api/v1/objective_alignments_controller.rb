@@ -1,6 +1,9 @@
 module Api
   module V1
     class ObjectiveAlignmentsController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       MAX_ALIGNMENTS = 50
 
       before_action :authenticate_user!
@@ -22,8 +25,8 @@ module Api
           @lesson.with_authoring_lock do
             @lesson.objective_alignments.destroy_all
             requested.each_with_index do |alignment, position|
-              objective = LearningObjective.find(alignment.fetch(:learning_objective_id))
-              content_block = alignment[:content_block_id].present? ? @lesson.content_blocks.find(alignment[:content_block_id]) : nil
+              objective = learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+              content_block = alignment[:content_block_id].present? ? scoped_lesson_blocks(@lesson).find(alignment[:content_block_id]) : nil
               @lesson.objective_alignments.create!(
                 learning_objective: objective,
                 lesson: @lesson,
@@ -42,7 +45,7 @@ module Api
       private
 
       def set_lesson
-        @lesson = Lesson.find(params[:lesson_id])
+        @lesson = lesson_scope.find(params[:lesson_id])
       end
 
       def alignment_params

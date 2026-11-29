@@ -1,8 +1,16 @@
 require "json"
 
 namespace :curriculum do
+  def require_csg_import_school!
+    slug = ENV["SCHOOL_SLUG"].to_s.strip
+    abort "Explicit SCHOOL_SLUG=csg is required for CSG curriculum import tasks" unless slug == "csg"
+
+    School.find_by!(slug: slug)
+  end
+
   desc "Import prework exercises from JSON exported from csg-prework-grader production"
   task import_prework: :environment do
+    school = require_csg_import_school!
     json_path = ENV.fetch("JSON_PATH", Rails.root.join("..", "scripts", "prework_exercises.json"))
 
     unless File.exist?(json_path)
@@ -17,7 +25,8 @@ namespace :curriculum do
     exercises = JSON.parse(File.read(json_path))
     puts "Importing #{exercises.size} exercises from #{json_path}..."
 
-    curriculum = Curriculum.find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
+    curriculum = Curriculum.where(school_id: school.id).find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
+      c.school_id = school.id
       c.description = "Code School of Guam Full-Stack Web Development Bootcamp — prework through capstone"
       c.total_weeks = 5
       c.status = :active
@@ -121,6 +130,7 @@ namespace :curriculum do
   desc "[Legacy] Import exercises from CSV into curriculum structure"
   task import_csv: :environment do
     require "csv"
+    school = require_csg_import_school!
 
     unless ENV["ALLOW_LEGACY_VIMEO_IMPORT"] == "true"
       raise "Legacy CSV import is disabled because it contains retired Vimeo sources. Set ALLOW_LEGACY_VIMEO_IMPORT=true only for an intentional archive recovery."
@@ -135,7 +145,8 @@ namespace :curriculum do
 
     puts "Importing from #{csv_path}..."
 
-    curriculum = Curriculum.find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
+    curriculum = Curriculum.where(school_id: school.id).find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
+      c.school_id = school.id
       c.description = "Code School of Guam Full-Stack Web Development Bootcamp — prework through capstone"
       c.total_weeks = 5
       c.status = :active

@@ -1,6 +1,9 @@
 module Api
   module V1
     class LearningObjectivesController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       include LessonEditAuthorization
@@ -9,24 +12,26 @@ module Api
       before_action :require_admin!, except: [ :index, :create ]
       # One require_staff! declaration: a second one would replace this one.
       before_action :require_staff!, only: [ :index, :create ]
-      before_action -> { require_lesson_edit_access!(Curriculum.find(params.dig(:learning_objective, :curriculum_id))) }, only: [ :create ]
+      before_action -> { require_lesson_edit_access!(curriculum_scope.find(params.dig(:learning_objective, :curriculum_id))) }, only: [ :create ]
       before_action :set_objective, only: [ :update, :destroy ]
 
       def index
-        curriculum = Curriculum.find(params.require(:curriculum_id))
-        render json: { learning_objectives: curriculum.learning_objectives.includes(:objective_alignments).ordered.map { |objective| objective_json(objective) } }
+        curriculum = curriculum_scope.find(params.require(:curriculum_id))
+        objectives = curriculum.learning_objectives.includes(:objective_alignments).ordered
+        objectives = current_school_context.scope(objectives) if current_school_context
+        render json: { learning_objectives: objectives.map { |objective| objective_json(objective) } }
       end
 
       def create
         objective = nil
-        curriculum = Curriculum.find(objective_params[:curriculum_id])
-        lesson = Lesson.find(params[:lesson_id]) if params[:lesson_id].present?
+        curriculum = curriculum_scope.find(objective_params[:curriculum_id])
+        lesson = lesson_scope.find(params[:lesson_id]) if params[:lesson_id].present?
         LearningObjective.transaction do
           # Re-check under the curriculum and grant locks (LessonEditAccess),
           # so a revoke or a newly shared curriculum can't slip in before the
           # commit.
           recheck_lesson_edit_access!(curriculum)
-          objective = LearningObjective.create!(objective_params)
+          objective = curriculum.learning_objectives.create!(objective_params.except(:curriculum_id))
           if lesson
             unless lesson.curriculum_module.curriculum_id == objective.curriculum_id
               objective.errors.add(:curriculum, "must match the lesson curriculum")
@@ -67,7 +72,7 @@ module Api
       private
 
       def set_objective
-        @objective = LearningObjective.find(params[:id])
+        @objective = learning_objective_scope.find(params[:id])
       end
 
       def objective_params
