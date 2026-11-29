@@ -44,6 +44,7 @@ import { GradeDisplay } from '../shared/GradeDisplay'
 import { LoadError } from '../shared/LoadError'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { AttemptReview, isPreviousAttempt } from '../shared/AttemptReview'
+import { GradingDraftNotice } from './GradingDraftNotice'
 import { REDO_BUTTON_CLASSES } from '../shared/SubmissionStatus'
 import { VoiceDraftButton, VoiceDraftPanel } from '../shared/VoiceDraftControls'
 import { useVoiceDraft } from '../../hooks/useVoiceDraft'
@@ -567,6 +568,18 @@ export function SubmissionReviewPanel({
         {submission.grade && <GradeDisplay grade={submission.grade} size="md" />}
       </header>
       </>}
+      {review.storedDraft && (review.storedDraft.kind === 'set_aside' || review.dirty) && (
+        <GradingDraftNotice
+          stored={review.storedDraft}
+          studentName={submission.user_name}
+          criterionTitles={Object.fromEntries((submission.rubric?.criteria || []).map((criterion) => [criterion.id, criterion.title]))}
+          canRestore={!review.dirty && !locked}
+          onDiscardRestored={() => void review.discardRestoredDraft()}
+          onHideRestored={review.dismissStoredDraftNotice}
+          onRestoreSetAside={review.restoreSetAsideDraft}
+          onDiscardSetAside={() => void review.discardSetAsideDraft()}
+        />
+      )}
       {submission.github_revision && (
         <p className="break-words text-sm text-ink-secondary">
           Synced from GitHub{' '}

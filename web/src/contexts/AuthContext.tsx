@@ -13,6 +13,7 @@ import { clearRecordSummaryCache } from '../lib/recordSummary'
 import { clearRecordQueueCache } from '../lib/recordQueueCache'
 import { clearRosters } from '../lib/recordQueue'
 import { clearViewerLocalDrafts } from '../pages/admin/lessonEditor/localDraft'
+import { clearViewerGradingDrafts } from '../lib/gradingDrafts'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import type { SessionEnrollment, User } from '../types/api'
 
@@ -101,8 +102,11 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.user) {
         if (applicationUserIdRef.current !== res.data.user.id) {
           forgetViewerSummaries()
-          // Another account took over this browser: the last one's unsaved lesson backups go.
-          if (applicationUserIdRef.current !== null) clearViewerLocalDrafts(applicationUserIdRef.current)
+          // Another account took over this browser: the last one's unsaved lesson and grading backups go.
+          if (applicationUserIdRef.current !== null) {
+            clearViewerLocalDrafts(applicationUserIdRef.current)
+            clearViewerGradingDrafts(applicationUserIdRef.current)
+          }
         }
         applicationUserIdRef.current = res.data.user.id
         configureSchoolTime(res.data.school)
@@ -153,8 +157,9 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       applicationUserIdRef.current = null
       forgetViewerSummaries()
       if (signedOutUserId && typeof window !== 'undefined') clearComposerStateFromWindow(signedOutUserId, window)
-      // Unsaved lesson backups leave with the viewer; pending backup writes are cancelled.
+      // Unsaved lesson and grading backups leave with the viewer; pending backup writes are cancelled.
       clearViewerLocalDrafts(signedOutUserId)
+      clearViewerGradingDrafts(signedOutUserId)
       setUser(null)
       setEnrollments([])
       setSessionError(null)
