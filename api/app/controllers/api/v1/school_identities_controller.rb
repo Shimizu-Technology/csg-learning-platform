@@ -1,11 +1,24 @@
 module Api
   module V1
     class SchoolIdentitiesController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
 
       def show
+        if current_school_context
+          context = current_school_context
+          identity = current_school_brand
+          return render json: { school_identity: identity.slice(:name, :product_name, :abbreviation, :short_name, :support_email,
+            :email_sender, :time_zone, :time_zone_label, :site_url).merge(
+            school_id: context.school_id, slug: context.school_slug,
+            sender_name_override: identity[:sender_name], app_url: FrontendUrlResolver.resolve,
+            frontend_origin: FrontendUrlResolver.resolve
+          ) }
+        end
+
         brand = SchoolBrand.current
         render json: {
           school_identity: {

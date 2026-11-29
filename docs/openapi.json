@@ -14818,7 +14818,10 @@
                 }
               },
               "review_response_time": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -15205,7 +15208,10 @@
             ]
           },
           "role": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "github_identity": {
             "$ref": "#/components/schemas/GithubIdentity"
@@ -15284,6 +15290,12 @@
             "additionalProperties": {
               "type": "boolean"
             }
+          },
+          "id": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
           }
         },
         "required": [
@@ -18508,6 +18520,15 @@
                 "type": "null"
               }
             ]
+          },
+          "membership_state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "paused",
+              "revoked"
+            ]
           }
         },
         "required": [
@@ -20816,7 +20837,14 @@
             "$ref": "#/components/schemas/TeamMemberWorkload"
           },
           "safety": {
-            "$ref": "#/components/schemas/PersonSafety"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonSafety"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -33792,6 +33820,12 @@
               "string",
               "null"
             ]
+          },
+          "school_id": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
           }
         },
         "required": [

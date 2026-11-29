@@ -2,8 +2,8 @@
 # most one membership per school, and may hold different roles in different
 # schools. Check constraints hold role and state to the values below.
 #
-# Not yet used for authorization: users.role remains the live CSG role until
-# the scoped authorization slice moves request checks onto memberships.
+# SchoolContext authorizes active memberships in activated schools. Before
+# activation, legacy CSG requests still use users.role.
 class SchoolMembership < ApplicationRecord
   ROLES = %w[student instructor admin].freeze
   STATES = %w[pending active paused revoked].freeze

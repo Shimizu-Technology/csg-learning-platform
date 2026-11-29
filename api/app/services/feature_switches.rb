@@ -78,6 +78,10 @@ class FeatureSwitches
     else
       SchoolSetting.current
     end
+    for_setting(setting)
+  end
+
+  def self.for_setting(setting)
     DEFAULTS.merge((setting&.features || {}).slice(*KEYS))
   end
 

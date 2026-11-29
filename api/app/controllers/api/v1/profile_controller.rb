@@ -1,15 +1,33 @@
 module Api
   module V1
     class ProfileController < ApplicationController
+      self.school_access = :optional
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
       # GET /api/v1/profile
       def show
-        enrollments = current_user.enrollments.includes(:active_certificate, cohort: { curriculum: { cohort_copy: :cohort } })
-        purchases = current_user.course_purchases.where(status: "paid").order(:id).index_by(&:cohort_id)
-        readable_ids = current_user.enrollments.with_read_access.pluck(:id).to_set
-        school = FeatureSwitches.school
+        context = current_school_context
+        scoped = SchoolContext.enabled?
+        own_enrollments = if context
+          context.enrollments_for(current_user)
+        elsif scoped
+          current_user.enrollments.none
+        else
+          current_user.enrollments
+        end
+        curriculum_associations = scoped ? :curriculum : { curriculum: { cohort_copy: :cohort } }
+        enrollments = own_enrollments.includes(:active_certificate, cohort: curriculum_associations)
+        purchases = current_user.course_purchases.where(status: "paid")
+        purchases = purchases.where(cohort_id: own_enrollments.select(:cohort_id)) if scoped
+        purchases = purchases.order(:id).index_by(&:cohort_id)
+        readable_ids = own_enrollments.with_read_access.pluck(:id).to_set
+        school = if scoped
+          FeatureSwitches.for_setting(current_school_setting)
+        else
+          FeatureSwitches.school
+        end
 
         render json: {
           user: {
@@ -18,7 +36,7 @@ module Api
             first_name: current_user.first_name,
             last_name: current_user.last_name,
             full_name: current_user.full_name,
-            role: current_user.role,
+            role: current_school_role,
             github_username: current_user.github_username,
             **(current_user.github_identity_verified? ? { github_identity: GithubAppSerializer.identity(current_user) } : {}),
             avatar_url: current_user.avatar_url,
@@ -30,10 +48,10 @@ module Api
               id: e.id,
               cohort_id: e.cohort_id,
               cohort_name: e.cohort.name,
-              curriculum_name: CurriculumName.in_cohort(e.cohort),
+              curriculum_name: scoped ? e.cohort.curriculum.name : CurriculumName.in_cohort(e.cohort),
               status: e.status,
               enrolled_at: e.enrolled_at,
-              **(GithubRepositoryAccess.enabled?(e.cohort) ? { github_app_enabled: true } : {}),
+              **(GithubRepositoryAccess.enabled?(e.cohort, school: scoped ? school : nil) ? { github_app_enabled: true } : {}),
               # Only where reminders are on (W9.3), so other learners' payloads are unchanged.
               **(LearnerNudges.enabled_for?(e.cohort, school: school) ? { learner_nudges_enabled: true } : {}),
               # Withdrawn or expired enrollments no longer open the cohort, so they show as text.
@@ -82,6 +100,8 @@ module Api
       end
 
       private
+
+      def account_only_action? = action_name == "update"
 
       def profile_params
         params.permit(:github_username, :avatar_url, :handle)

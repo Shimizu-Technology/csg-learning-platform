@@ -10,7 +10,18 @@ class SchoolSetting < ApplicationRecord
   end
 
   class RequestCache < ActiveSupport::CurrentAttributes
-    attribute :enabled, :school_setting
+    attribute :enabled, :school_setting, :scoped_settings
+  end
+
+  def self.for_context(context)
+    return current unless SchoolContext.enabled?
+    return unless context && column_names.include?("school_id")
+
+    cache = RequestCache.scoped_settings
+    return find_by(school_id: context.school_id) unless cache
+
+    key = [ context.school_id, context.user_id, context.membership_id ]
+    cache.fetch(key) { cache[key] = find_by(school_id: context.school_id) }
   end
 
   def self.load_current

@@ -41,12 +41,12 @@ class LessonEditAccess
 
   attr_reader :user, :curriculum, :grants, :sharing_cohorts
 
-  def self.for(user, curriculum, lock: false)
-    new(user, curriculum, lock: lock)
+  def self.for(user, curriculum, lock: false, context: SchoolContext.current)
+    new(user, curriculum, lock: lock, context: context)
   end
 
-  def self.authorize!(user, curriculum, lock: true)
-    access = self.for(user, curriculum, lock: lock)
+  def self.authorize!(user, curriculum, lock: true, context: SchoolContext.current)
+    access = self.for(user, curriculum, lock: lock, context: context)
     raise Denied.new(access) unless access.can_edit?
 
     access
@@ -55,15 +55,25 @@ class LessonEditAccess
   # Grants that let an instructor upload lesson media before a block exists
   # (generic presign, multipart content uploads). Saving the block is still
   # checked against the lesson's curriculum.
-  def self.any_grant?(user)
+  def self.any_grant?(user, context: SchoolContext.current)
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user)
+      return true if context.admin?
+
+      return context.instructor? && context.assignments_for(user).where(can_edit_lessons: true).exists?
+    end
+
     return true if user&.admin? && !user.archived?
     return false unless user&.instructor? && !user.archived?
 
     user.cohort_instructor_assignments.where(can_edit_lessons: true).exists?
   end
 
-  def initialize(user, curriculum, lock: false)
+  def initialize(user, curriculum, lock: false, context: SchoolContext.current)
     @user = user
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(user) && context.owns?(curriculum)
+    @school_role = @context&.role
     @curriculum = curriculum
     @grants = []
     @sharing_cohorts = []
@@ -78,11 +88,11 @@ class LessonEditAccess
 
   # admin | granted | shared | no_grant | not_staff
   def reason
-    @reason ||= if user.nil? || user.archived?
+    @reason ||= if user.nil? || user.archived? || (@scoped && !@context)
       "not_staff"
-    elsif user.admin?
+    elsif admin?
       "admin"
-    elsif !user.instructor?
+    elsif !instructor?
       "not_staff"
     elsif grants.empty?
       "no_grant"
@@ -102,21 +112,28 @@ class LessonEditAccess
     return [] unless reason == "admin"
 
     @admin_copy_cohorts ||= begin
-      cohorts = Cohort.where(curriculum_id: curriculum.id).order(:start_date, :id).to_a
+      cohorts = curriculum_cohorts.order(:start_date, :id).to_a
       cohorts.size > 1 ? cohorts : []
     end
   end
 
   # When this curriculum is one cohort's own copy: which cohort, and of what.
   def copy_of
-    record = CurriculumCopy.includes(:cohort, :source_curriculum).find_by(copy_curriculum_id: curriculum.id)
+    return if @scoped && !staff?
+
+    copies = CurriculumCopy.includes(:cohort, :source_curriculum)
+    if @scoped
+      copies = copies.where(cohort_id: curriculum_cohorts.select(:id),
+        source_curriculum_id: @context.scope(Curriculum).select(:id))
+    end
+    record = copies.find_by(copy_curriculum_id: curriculum.id)
     return nil unless record
 
     # The copy's cohort by name only for admins and the instructors who teach it.
-    visible = user&.admin? || user&.cohort_instructor_assignments&.exists?(cohort_id: record.cohort_id)
+    visible = admin? || user&.cohort_instructor_assignments&.exists?(cohort_id: record.cohort_id)
     {
       cohort: visible ? { id: record.cohort.id, name: record.cohort.name } : nil,
-      source_curriculum: CurriculumName.new(user).ref(record.source_curriculum),
+      source_curriculum: @scoped ? record.source_curriculum.slice(:id, :name) : CurriculumName.new(user).ref(record.source_curriculum),
       created_at: record.created_at.iso8601
     }
   end
@@ -132,7 +149,7 @@ class LessonEditAccess
   # The sharing cohorts this person may see by name: all of them for admins,
   # only the ones they teach for instructors.
   def visible_sharing_cohorts
-    return sharing_cohorts if user&.admin?
+    return sharing_cohorts if admin?
 
     @visible_sharing_cohorts ||= begin
       taught = sharing_cohorts.empty? ? [] : user.cohort_instructor_assignments.where(cohort_id: sharing_cohorts.map(&:id)).pluck(:cohort_id)
@@ -185,21 +202,45 @@ class LessonEditAccess
   private
 
   def load!(lock:)
+    return if @scoped && !@context
+
     Curriculum.lock_for_content!(curriculum.id) if lock
+    if @scoped && lock
+      membership = @context.memberships.active.joins(:user).merge(User.not_archived)
+        .lock("FOR SHARE OF school_memberships").find_by(id: @context.membership_id, user_id: user.id)
+      @school_role = membership&.role
+    end
     return unless instructor?
 
     scope = CohortInstructorAssignment.joins(:cohort)
       .where(user_id: user.id, can_edit_lessons: true, cohorts: { curriculum_id: curriculum.id })
+    scope = scope.where(cohort_id: curriculum_cohorts.select(:id)) if @scoped
     scope = scope.order(:id).lock("FOR SHARE OF cohort_instructor_assignments") if lock
     @grants = scope.includes(:cohort, :edit_granted_by).map do |assignment|
-      Grant.new(cohort: assignment.cohort, granted_by: assignment.edit_granted_by, granted_at: assignment.edit_granted_at)
+      grantor = assignment.edit_granted_by
+      grantor = nil if @scoped && grantor && !@context.memberships.active.exists?(user_id: grantor.id)
+      Grant.new(cohort: assignment.cohort, granted_by: grantor, granted_at: assignment.edit_granted_at)
     end
     return if @grants.empty?
 
-    @sharing_cohorts = Cohort.where(curriculum_id: curriculum.id).where.not(id: @grants.map { |grant| grant.cohort.id }).order(:start_date, :id).to_a
+    @sharing_cohorts = curriculum_cohorts.where.not(id: @grants.map { |grant| grant.cohort.id }).order(:start_date, :id).to_a
+  end
+
+  def curriculum_cohorts
+    (@scoped ? @context.cohorts : Cohort.all).where(curriculum_id: curriculum.id)
+  end
+
+  def staff? = admin? || instructor?
+
+  def admin?
+    return @school_role == "admin" if @scoped
+
+    user&.admin?
   end
 
   def instructor?
+    return @school_role == "instructor" if @scoped
+
     user.present? && user.instructor? && !user.archived?
   end
 end

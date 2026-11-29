@@ -160,6 +160,7 @@ class User < ApplicationRecord
   # Serialize removals across different admin rows, not just changes to one user.
   # The transaction-scoped lock remains held until the update/destroy commits.
   before_update :preserve_accepted_admin
+  after_update :sync_legacy_csg_membership, if: -> { saved_change_to_role? || saved_change_to_archived_at? || saved_change_to_clerk_id? }
   before_destroy -> { preserve_accepted_admin(destroying: true) }, prepend: true
   # Open cable connections keep the user they authorized with; drop them so the
   # client reconnects under the new role or archive state.
@@ -291,7 +292,9 @@ class User < ApplicationRecord
     admin? || instructor?
   end
 
-  def accessible_cohorts
+  def accessible_cohorts(context: SchoolContext.current)
+    return context ? context.accessible_cohorts(self) : Cohort.none if SchoolContext.enabled?
+
     return Cohort.none if archived?
     return Cohort.all if admin?
     return assigned_cohorts if instructor?
@@ -311,7 +314,9 @@ class User < ApplicationRecord
     instructors.each { |user| user.instance_variable_set(:@preloaded_assigned_cohort_ids, assigned.fetch(user.id, Set.new)) }
   end
 
-  def can_access_cohort?(cohort)
+  def can_access_cohort?(cohort, context: SchoolContext.current)
+    return context&.can_access_cohort?(self, cohort) == true if SchoolContext.enabled?
+
     return false if cohort.nil? || archived?
     return true if admin?
     if instructor?
@@ -323,7 +328,9 @@ class User < ApplicationRecord
     enrollments.with_read_access.exists?(cohort_id: cohort.id)
   end
 
-  def can_teach_cohort?(cohort)
+  def can_teach_cohort?(cohort, context: SchoolContext.current)
+    return context&.staff? && can_access_cohort?(cohort, context: context) if SchoolContext.enabled?
+
     staff? && can_access_cohort?(cohort)
   end
 
@@ -340,6 +347,10 @@ class User < ApplicationRecord
   end
 
   private
+
+  def sync_legacy_csg_membership
+    LegacyCsgMembership.sync!(self)
+  end
 
   def reset_cable_connections
     CableConnectionReset.call(self)

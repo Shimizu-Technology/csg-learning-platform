@@ -4,8 +4,8 @@ require "set"
 require "yaml"
 
 class SchoolBoundaryTest < ActiveSupport::TestCase
-  SCOPES = %w[cohort_gated platform_global public webhook legacy_unscoped].freeze
-  SCHOOL_PATHS = %w[cohort enrollment curriculum workspace user].freeze
+  SCOPES = %w[school_scoped cohort_gated platform_global public webhook legacy_unscoped].freeze
+  SCHOOL_PATHS = %w[membership cohort enrollment curriculum workspace user].freeze
   MANIFEST_PATH = Rails.root.join("config/school_boundary_manifest.yml")
   BASELINE_LEGACY_ACTIONS = YAML.safe_load_file(
     Rails.root.join("config/school_boundary_legacy_baseline.yml"), freeze: true
@@ -41,6 +41,12 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
       assert_kind_of Array, entry["routes"], "Missing routes for #{key}"
       assert_inventory_matches "routes for #{key}", route_signatures.fetch(key), entry["routes"]
       assert_kind_of Array, entry["reviewed_lookups"], "Missing reviewed lookups for #{key}"
+      if entry["scope"] == "school_scoped"
+        tests = entry.fetch("tests", [])
+        assert_kind_of Array, tests, "Invalid school boundary coverage for #{key}"
+        assert tests.any?, "Missing school boundary coverage for #{key}"
+        tests.each { |test| assert Rails.root.join(test).file?, "Missing school boundary test #{test} for #{key}" }
+      end
       if entry["scope"] == "legacy_unscoped" && !BASELINE_LEGACY_ACTIONS.include?(key)
         assert_present_string entry["reason"], "Missing legacy reason for #{key}"
       end

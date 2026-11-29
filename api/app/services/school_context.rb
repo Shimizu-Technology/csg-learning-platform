@@ -1,0 +1,119 @@
+# Authorization for an already verified platform principal. The request
+# snapshot carries IDs and frozen values, never a mutable User or membership.
+class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membership_id, :state, :role)
+  SELECTOR_HEADER = "X-School-Slug".freeze
+
+  class Denied < StandardError
+    attr_reader :code
+
+    def initialize(message = "School access required", code: "school_access_required")
+      super(message)
+      @code = code
+    end
+  end
+
+  class Request < ActiveSupport::CurrentAttributes
+    attribute :context
+  end
+
+  def self.current = Request.context
+
+  def self.active_slugs
+    ENV.fetch("ACTIVE_SCHOOL_SLUGS", "").split(",").map(&:strip).reject(&:empty?)
+  end
+
+  def self.enabled? = active_slugs.any?
+
+  def self.role_for(user, context: current)
+    return user&.role unless enabled?
+
+    context.role if context&.for_user?(user)
+  end
+
+  # A supplied selector (including an empty header) must match precisely.
+  # Disabled schools do not participate in implicit selection.
+  def self.resolve(user:, selector: nil, optional: false, invitation: nil)
+    slugs = active_slugs
+    return if slugs.empty?
+    raise Denied unless user&.persisted? && !user.archived? && School.csg
+
+    if invitation
+      SchoolInvitation.redeem!(user: user, selector: selector, token: invitation, active_slugs: slugs)
+    end
+
+    eligible = active_memberships(user, slugs: slugs).includes(:school)
+    if selector.nil?
+      memberships = eligible.limit(2).to_a
+      if memberships.size > 1
+        raise Denied.new("Select a school to continue", code: "school_selection_required")
+      end
+      membership = memberships.first
+      return if optional && membership.nil?
+    else
+      membership = eligible.where(schools: { slug: selector }).first
+    end
+    raise Denied unless membership
+
+    new(user_id: user.id, school_id: membership.school_id, school_slug: membership.school.slug.dup.freeze,
+      membership_id: membership.id, state: membership.state.dup.freeze, role: membership.role.dup.freeze)
+  end
+
+  def self.unambiguous_csg?(user)
+    active_memberships(user).limit(2).pluck(:school_id) == [ School::CSG_ID ]
+  end
+
+  def self.active_memberships(user, slugs: active_slugs)
+    user.school_memberships.active.joins(:school).where(schools: { slug: slugs })
+  end
+  private_class_method :active_memberships
+
+  def csg? = school_id == School::CSG_ID
+  def admin? = role == "admin"
+  def instructor? = role == "instructor"
+  def student? = role == "student"
+  def staff? = admin? || instructor?
+
+  def for_user?(user)
+    user&.id == user_id && !user.archived?
+  end
+
+  def memberships = SchoolMembership.where(school_id: school_id)
+
+  # Ownership columns arrive with the domain migrations. Refuse unowned rows
+  # even for CSG admins. The flag-off controller paths have their own legacy scopes.
+  def scope(model)
+    return model.none unless model.column_names.include?("school_id")
+
+    model.where(school_id: school_id)
+  end
+
+  def owns?(record)
+    record&.has_attribute?(:school_id) && record[:school_id] == school_id
+  end
+
+  def cohorts = scope(Cohort)
+
+  def enrollments_for(user)
+    school_cohorts = cohorts.where(curriculum_id: scope(Curriculum).select(:id))
+    user.enrollments.where(cohort_id: school_cohorts.select(:id))
+  end
+
+  def assignments_for(user)
+    user.cohort_instructor_assignments.where(cohort_id: cohorts.select(:id))
+  end
+
+  def accessible_cohorts(user)
+    return Cohort.none unless for_user?(user)
+    return cohorts if admin?
+    return cohorts.where(id: assignments_for(user).select(:cohort_id)) if instructor?
+
+    cohorts.where(id: enrollments_for(user).with_read_access.select(:cohort_id))
+  end
+
+  def can_access_cohort?(user, cohort)
+    return false unless for_user?(user) && owns?(cohort)
+    return true if admin?
+
+    accessible_cohorts(user).exists?(cohort.id)
+  end
+end

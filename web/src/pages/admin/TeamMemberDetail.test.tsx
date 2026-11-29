@@ -124,3 +124,10 @@ it('a failed load keeps Back from return_to and retries', async () => {
   await flush()
   expect(container.querySelector('h1')?.textContent).toBe('Ina Teacher')
 })
+
+it('keeps staff detail available when school safety counts are unavailable', async () => {
+  mocks.getTeamMember.mockResolvedValue({ data: { team_member: { ...member, safety: null } } })
+  await mount()
+  expect(container.textContent).toContain('Ina Teacher')
+  expect(container.textContent).not.toContain('Open reports about them')
+})

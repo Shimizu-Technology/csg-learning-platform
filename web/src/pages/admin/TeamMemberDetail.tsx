@@ -120,7 +120,7 @@ function TeamMemberRecord({ memberId }: { memberId: number }) {
     { key: 'editing', icon: PencilLine, label: 'Lesson editing access', count: editing.length, onSelect: () => scrollToSection('cohorts') },
     { key: 'activity', icon: Activity, label: 'Recent activity', value: 'View', onSelect: () => scrollToSection('activity') },
     // Reports by and about them and blocks they made or received (L-3.2), listed on Safety.
-    safetyRow(member),
+    ...(member.safety ? [safetyRow(member.id, member.safety)] : []),
     ...(member.message_cohort_id ? [{ key: 'message', icon: MessageSquareText, label: `Message ${firstName}`, value: null, onSelect: () => void openMessage() }] : []),
   ]
 
@@ -247,9 +247,8 @@ function TeamMemberRecord({ memberId }: { memberId: number }) {
   </div></ReturnOrigin>
 }
 
-function safetyRow(member: TeamMember): RelatedRow {
-  const { safety } = member
+function safetyRow(memberId: number, safety: NonNullable<TeamMember['safety']>): RelatedRow {
   const total = safety.reports_about + safety.reports_by + safety.blocks_made + safety.blocked_by
   const count = safety.open_reports_about
-  return { key: 'safety', icon: ShieldAlert, label: 'Open reports about them', ...(count || !total ? { count } : { value: 'View' }), attention: count > 0, to: total ? safetyPersonPath(member.id) : null }
+  return { key: 'safety', icon: ShieldAlert, label: 'Open reports about them', ...(count || !total ? { count } : { value: 'View' }), attention: count > 0, to: total ? safetyPersonPath(memberId) : null }
 }

@@ -3,9 +3,8 @@
 # slug `csg`; the database constraint `schools_csg_is_id_1` holds that pairing,
 # the ID sequence starts at 2, and only CsgSchoolBootstrap creates that row.
 #
-# Not yet read by any request, job or authorization path. Branding, sender
-# and calendar settings stay on SchoolSetting/SchoolBrand/SchoolTime until the
-# later scoped slices move them here.
+# SchoolContext uses this identity for activated requests. Flag-off CSG
+# requests retain their deployment settings.
 class School < ApplicationRecord
   CSG_ID = 1
   CSG_SLUG = "csg".freeze
