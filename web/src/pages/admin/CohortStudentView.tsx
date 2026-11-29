@@ -577,15 +577,18 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   // Rows open preview sections, never the staff or real learner pages.
   const rows = related.related ? relatedRows(related.related, { viewer: 'student', returnTo: `${location.pathname}${location.search}`, learnerLesson: previewLesson })
     .map((row) => row.key === 'recordings' ? { ...row, to: `${base}/recordings${studentQuery}` } : row.key === 'help' ? { ...row, onSelect: undefined } : row) : []
-  return <section className="space-y-5">
-    <RecordHeader
-      back={{ to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
-      breadcrumb={learnerBreadcrumb({ cohort: { label: data.cohort.name, to: `${base}${studentQuery}` }, learn: `${base}/materials${studentQuery}`, module: module?.name ? { label: module.name } : null, lesson: lesson.title })}
-      type={<>Lesson{module?.name ? <> · {module.name}</> : null}</>}
-      title={lesson.title}
-      copyPath={false}
-    />
-    {lesson.content_blocks.map((block) => <ContentBlockRenderer key={block.id} block={block} readOnly />)}
-    {studentId && <RelatedPanel rows={rows} loading={related.loading} error={related.error} />}
-  </section>
+  const previewV2 = studentExperienceOn(data.cohort.features)
+  return <StudentExperienceProvider v2={previewV2}>
+    <section className="space-y-5">
+      <RecordHeader
+        back={{ to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
+        breadcrumb={learnerBreadcrumb({ cohort: { label: data.cohort.name, to: `${base}${studentQuery}` }, learn: `${base}/materials${studentQuery}`, module: module?.name ? { label: module.name } : null, lesson: lesson.title })}
+        type={<>Lesson{module?.name ? <> · {module.name}</> : null}</>}
+        title={lesson.title}
+        copyPath={false}
+      />
+      {lesson.content_blocks.map((block) => <ContentBlockRenderer key={block.id} block={block} readOnly />)}
+      {studentId && <RelatedPanel rows={rows} loading={related.loading} error={related.error} truncateValues={previewV2} />}
+    </section>
+  </StudentExperienceProvider>
 }

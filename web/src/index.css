@@ -1060,6 +1060,22 @@ details[open] > :not(summary) {
   min-height: 48px;
 }
 
+@media (max-width: 639.98px) {
+  .md-editor-surface--compact {
+    min-height: 44px;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .md-editor-surface--compact p:first-child {
+    margin-top: 0;
+  }
+
+  .md-editor-surface--compact p:last-child {
+    margin-bottom: 0;
+  }
+}
+
 @media (min-width: 640px) {
   .md-editor-surface {
     font-size: 0.875rem;

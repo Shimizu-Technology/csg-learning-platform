@@ -32,6 +32,8 @@ it.each([
   ['/admin/cohorts/1?tab=settings', true],
   ['/admin/cohorts/1/students/3/access', true],
   ['/admin/cohorts/1/students/3/learning', true],
+  ['/admin/grading', true],
+  ['/admin/submissions/42', true],
   ['/messages/dm/1', true],
   ['/admin/cohorts', false],
   ['/admin/students', false],

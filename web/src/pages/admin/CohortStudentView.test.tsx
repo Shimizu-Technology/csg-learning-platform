@@ -5,15 +5,32 @@ import { createRoot, type Root } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CohortProvider } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
+import { clearRecordRelatedCache } from '../../lib/recordRelatedCache'
 import type { CohortDetail, CohortStudentView as CohortStudentViewData, StudentProgressResponse } from '../../types/api'
 import { CohortStudentView, previewSectionsForCohort } from './CohortStudentView'
+
+const auth = vi.hoisted(() => ({ user: null as null | { id: number; is_staff: boolean; is_admin: boolean } }))
+vi.mock('../../contexts/AuthContext', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../contexts/AuthContext')>()
+  return {
+    ...actual,
+    useAuthContext: () => {
+      const value = actual.useAuthContext()
+      return auth.user ? { ...value, user: auth.user as never } : value
+    },
+  }
+})
 
 vi.mock('../../lib/api', () => ({
   api: {
     getCohortStudentView: vi.fn(),
     getCohort: vi.fn(),
     getStudentProgress: vi.fn(),
+    getAccessibleCohorts: vi.fn(),
+    getLesson: vi.fn(),
+    getRecordRelated: vi.fn(),
   },
 }))
 
@@ -142,17 +159,24 @@ describe('CohortStudentView routing', () => {
   let root: Root
 
   beforeEach(() => {
+    auth.user = null
+    clearRecordRelatedCache()
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     vi.mocked(api.getCohortStudentView).mockResolvedValue({ data: { student_view: studentView }, error: null })
     vi.mocked(api.getCohort).mockResolvedValue({ data: { cohort }, error: null })
     vi.mocked(api.getStudentProgress).mockResolvedValue({ data: progress, error: null })
+    vi.mocked(api.getAccessibleCohorts).mockResolvedValue({ data: { cohorts: [] }, error: null })
+    vi.mocked(api.getLesson).mockResolvedValue({ data: { lesson: { title: 'Preview lesson', content_blocks: [] } } as never, error: null })
+    vi.mocked(api.getRecordRelated).mockResolvedValue({ data: { related: { type: 'lesson', id: 99, view: 'learner', context: {}, items: [] } }, error: null })
   })
 
   afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    clearRecordRelatedCache()
+    auth.user = null
     vi.clearAllMocks()
   })
 
@@ -250,6 +274,138 @@ describe('CohortStudentView routing', () => {
       expect(router.state.location.search).toBe('?student_id=12')
       expect(container.textContent).toContain('Standard Cohort')
     })
+  })
+
+  it('uses the fresh preview response Off flag for RelatedPanel even when the cached cohort list still has v2 On', async () => {
+    auth.user = { id: 1, is_staff: true, is_admin: true }
+    const lessonProgress: StudentProgressResponse = {
+      ...progress,
+      modules: [
+        {
+          id: 9,
+          name: 'Week 1 - Foundations and Interactive Prework Exercises',
+          module_type: 'live_class',
+          position: 0,
+          total_blocks: 1,
+          completed_blocks: 0,
+          progress_percentage: 0,
+          lessons: [
+            {
+              id: 99,
+              title: 'Make decisions',
+              lesson_type: 'exercise',
+              position: 0,
+              release_day: 0,
+              required: true,
+              assigned: true,
+              available: true,
+              unlock_date: '2026-10-24',
+              total_blocks: 1,
+              completed_blocks: 0,
+              completed: false,
+              blocks: [],
+              lesson_assignment: { id: 1, unlocked: true, unlock_date_override: null },
+            },
+          ],
+        },
+      ],
+    }
+    const relatedResponse = {
+      type: 'lesson' as const,
+      id: 99,
+      view: 'learner' as const,
+      context: { cohort: { id: 4, name: 'CSG Alumni' }, student: { id: 12, name: 'Alumni Student' }, lesson: { id: 99, title: 'Make decisions' } },
+      items: [
+        { key: 'your_work', count: 1, value: 'redo_requested', content_block_id: 81, work_count: 1 },
+        { key: 'help', count: 1, value: null, open_count: 0 },
+        { key: 'recordings', count: 4, value: null, cohort_id: 4 },
+      ],
+    }
+
+    // Cached cohort list still says On (school default was toggled Off without leaving the tab).
+    vi.mocked(api.getAccessibleCohorts).mockResolvedValue({
+      data: {
+        cohorts: [
+          {
+            id: 4,
+            name: 'CSG Alumni',
+            cohort_type: 'alumni',
+            status: 'active',
+            features: { student_experience_v2: true },
+            capabilities: { features: { student_experience_v2: true } },
+          } as never,
+        ],
+      },
+      error: null,
+    })
+    // Fresh student-view response says Off.
+    vi.mocked(api.getCohortStudentView).mockResolvedValue({
+      data: {
+        student_view: {
+          ...studentView,
+          cohort: { ...studentView.cohort, features: { student_experience_v2: false } },
+        },
+      },
+      error: null,
+    })
+    vi.mocked(api.getStudentProgress).mockResolvedValue({ data: lessonProgress, error: null })
+    vi.mocked(api.getLesson).mockResolvedValue({ data: { lesson: { title: 'Make decisions', content_blocks: [] } } as never, error: null })
+    vi.mocked(api.getRecordRelated).mockResolvedValue({ data: { related: relatedResponse }, error: null })
+
+    const router = createMemoryRouter(
+      [{ path: '/admin/cohorts/:id/student-view/*', element: <CohortProvider><CohortStudentView /></CohortProvider> }],
+      { initialEntries: ['/admin/cohorts/4/student-view/lessons/99?student_id=12'] },
+    )
+    await act(async () => { root.render(<RouterProvider key="off" router={router} />) })
+    await vi.waitFor(() => expect(container.querySelector('[data-related-row="your_work"]')).not.toBeNull())
+
+    expect(api.getAccessibleCohorts).toHaveBeenCalled()
+    const trailing = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] a > span.ml-auto')!
+    expect(trailing.className).toBe('ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold tabular-nums text-ink-muted')
+    const valueSpan = trailing.querySelector<HTMLSpanElement>('span')!
+    expect(valueSpan.textContent).toBe('Redo requested')
+    expect(valueSpan.hasAttribute('title')).toBe(false)
+    expect(valueSpan.className).toBe('text-warning-ink')
+    const countBadge = container.querySelector<HTMLSpanElement>('[data-related-row="recordings"] [data-related-count]')!
+    expect(countBadge.className).not.toContain('shrink-0')
+    const chevron = container.querySelector<SVGSVGElement>('[data-related-row="your_work"] a > span.ml-auto svg')!
+    expect(chevron.getAttribute('class')).toBe('lucide lucide-chevron-right h-4 w-4 text-ink-muted')
+
+    // Conversely, when the preview response says On while the cached cohort list says Off, truncation applies.
+    clearRecordRelatedCache()
+    vi.mocked(api.getAccessibleCohorts).mockResolvedValue({
+      data: {
+        cohorts: [
+          {
+            id: 4,
+            name: 'CSG Alumni',
+            cohort_type: 'alumni',
+            status: 'active',
+            features: { student_experience_v2: false },
+            capabilities: { features: { student_experience_v2: false } },
+          } as never,
+        ],
+      },
+      error: null,
+    })
+    vi.mocked(api.getCohortStudentView).mockResolvedValue({
+      data: {
+        student_view: {
+          ...studentView,
+          cohort: { ...studentView.cohort, features: { student_experience_v2: true } },
+        },
+      },
+      error: null,
+    })
+    const onRouter = createMemoryRouter(
+      [{ path: '/admin/cohorts/:id/student-view/*', element: <CohortProvider><CohortStudentView /></CohortProvider> }],
+      { initialEntries: ['/admin/cohorts/4/student-view/lessons/99?student_id=12'] },
+    )
+    await act(async () => { root.render(<RouterProvider key="on" router={onRouter} />) })
+    await vi.waitFor(() => expect(container.querySelector('[data-related-row="your_work"] span[title="Redo requested"]')).not.toBeNull())
+    const onValueSpan = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] span[title="Redo requested"]')!
+    expect(onValueSpan.className).toContain('truncate')
+    expect(onValueSpan.parentElement?.className).toContain('max-w-[55%]')
   })
 })
 
