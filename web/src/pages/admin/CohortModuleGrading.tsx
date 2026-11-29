@@ -60,6 +60,7 @@ const CELL_TONES = {
   success: 'bg-success-soft text-success-ink hover:bg-success-line',
   warning:
     'bg-warning-soft text-warning-ink ring-1 ring-inset ring-warning-line hover:bg-warning-line',
+  missed: 'bg-surface-sunken text-ink-muted ring-1 ring-inset ring-line-strong',
   progress: 'bg-surface-raised text-ink-secondary ring-1 ring-inset ring-line-strong',
   empty: 'bg-surface-sunken text-ink-muted',
 } as const
@@ -73,7 +74,7 @@ const MISSED = 'Missed (submissions closed)'
 const MANUAL_COMPLETE = 'Completed (no submission needed)'
 const WITHOUT_ATTEMPT: Record<StatusWithoutAttempt, Omit<LegendItem, 'label'> & { badge: BadgeTone; title?: string }> = {
   [MARKED_COMPLETE]: { tone: 'success', icon: ClipboardCheck, badge: 'success' },
-  [MISSED]: { tone: 'warning', icon: CalendarX, badge: 'warning' },
+  [MISSED]: { tone: 'missed', icon: CalendarX, badge: 'neutral' },
   [MANUAL_COMPLETE]: { tone: 'success', icon: Check, badge: 'success', title: 'Completed by student — no submission required' },
   'In progress': { tone: 'progress', icon: CircleDashed, badge: 'info', title: 'In progress — no submission required' },
   'Upcoming': { tone: 'empty', icon: CalendarClock, badge: 'neutral' },
@@ -632,7 +633,7 @@ export function CohortModuleGrading() {
                 <span key={label} className="flex items-center gap-1.5">
                   <span
                     aria-hidden="true"
-                    className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold ${CELL_TONES[tone]}`}
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${CELL_TONES[tone]}`}
                   >
                     {Icon ? <Icon className="h-3.5 w-3.5" /> : text}
                   </span>
@@ -1027,7 +1028,7 @@ export function CohortModuleGrading() {
                           aria-current={isSelected ? 'true' : undefined}
                           className={`pressable min-h-11 w-full rounded-2xl border p-3 text-left sm:p-4 ${statusTone} ${clickable ? '' : 'cursor-default'}`}
                         >
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0">
                               <p
                                 className="truncate text-sm font-semibold text-ink"
@@ -1060,12 +1061,16 @@ export function CohortModuleGrading() {
                                 </p>
                               )}
                             </div>
-                            <div className="flex max-w-[55%] shrink-0 items-center gap-2">
+                            <div className="flex shrink-0 items-center gap-2 sm:max-w-[55%]">
                               {submission ? (
                                 <SubmissionStatus grade={submission.grade} />
                               ) : (
-                                <Badge tone={WITHOUT_ATTEMPT[status].badge} className="max-w-full">
-                                  <span className="whitespace-normal">{status === MANUAL_COMPLETE ? 'Completed' : status}</span>
+                                <Badge
+                                  tone={WITHOUT_ATTEMPT[status].badge}
+                                  className="max-w-full"
+                                  multiline={status === MARKED_COMPLETE || status === MISSED}
+                                >
+                                  {status === MANUAL_COMPLETE ? 'Completed' : status}
                                 </Badge>
                               )}
                               {clickable && (

@@ -47,22 +47,32 @@ it('uses server statuses for the grid, legend and by-student list', async () => 
   const router = await render(matrix({
     students: [{
       ...base.students[0],
-      total_exercises: 3,
+      total_exercises: 4,
       statuses_without_attempt: { 8: completed, 9: missed, 10: 'Not submitted' },
     }],
-    exercises: ['Reflection', 'Practice', 'Extended practice'].map((title, index) => ({
+    exercises: ['Reflection', 'Practice', 'Extended practice', 'Revise'].map((title, index) => ({
       ...base.exercises[0], id: 8 + index, title, filename: null, submission_window: { submissions_closed: true },
     })),
+    submissions: [{ id: 31, user_id: 20, content_block_id: 11, grade: 'R', num_submissions: 1, created_at: '2026-11-10T00:00:00Z' }],
   }))
   expect(container.querySelector('#grading-cell-20-8')?.getAttribute('title')).toBe(completed)
-  expect(container.querySelector('#grading-cell-20-9')?.getAttribute('title')).toBe(missed)
   expect(container.querySelector('#grading-cell-20-10')?.getAttribute('title')).toBe('Not submitted')
+  const missedCell = container.querySelector<HTMLButtonElement>('#grading-cell-20-9')!
+  const redoCell = container.querySelector<HTMLButtonElement>('#grading-cell-20-11')!
+  expect(missedCell.title).toBe(missed)
+  expect(missedCell.disabled).toBe(true)
+  expect(missedCell.classList).toContain('bg-surface-sunken')
+  expect(missedCell.className).not.toMatch(/hover:bg|bg-warning/)
+  expect(redoCell.disabled).toBe(false)
+  expect(redoCell.classList).toContain('bg-warning-soft')
   expect(container.querySelector('[data-grid-legend]')?.textContent).toContain(completed)
   expect(container.querySelector('[data-grid-legend]')?.textContent).toContain(missed)
 
   await act(async () => { await router.navigate('/admin/cohorts/4/modules/2/grading?view=students&student=20') })
   expect(button('Reflection').textContent).toContain(completed)
   expect(button('Practice').textContent).toContain(missed)
+  expect(button('Reflection').querySelector('[data-tone]')?.classList).toContain('rounded-lg')
+  expect(button('Practice').querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('neutral')
   expect(button('Extended practice').textContent).toContain('Not submitted')
 })
 
