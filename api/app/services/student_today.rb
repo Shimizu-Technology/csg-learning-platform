@@ -133,7 +133,7 @@ class StudentToday
       status: @progress.lesson_progress(lesson).status
     }.tap do |json|
       window = @progress.lesson_progress(lesson).submission_window
-      json[:submission_window] = window if window[:submissions_close_at].present?
+      json[:submission_window] = window if window[:submissions_close_at].present? && !window[:submissions_closed]
     end
   end
 

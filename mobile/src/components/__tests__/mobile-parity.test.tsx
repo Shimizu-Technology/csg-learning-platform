@@ -139,8 +139,8 @@ test.each([
   }
 });
 
-test('Today hides submission deadline when self-paced lesson has no window', () => {
-  const dashboard = {
+test('Today hides submission deadline when self-paced lesson has no window or window is closed', () => {
+  const selfPaced = {
     cohort: { id: 3 },
     student_today: {
       mode: 'self_paced',
@@ -149,6 +149,26 @@ test('Today hides submission deadline when self-paced lesson has no window', () 
       waiting: { items: [], count: 0 },
     },
   } as unknown as StudentDashboard;
-  const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
-  expect(screen.queryByText(/Submission deadline:/)).toBeNull();
+  const openScreen = withQuery(<StudentTodayV2 dashboard={selfPaced} githubApp={false} refresh={jest.fn()} />);
+  expect(openScreen.queryByText(/Submission deadline:/)).toBeNull();
+  openScreen.unmount();
+
+  const closed = {
+    cohort: { id: 3 },
+    student_today: {
+      mode: 'program',
+      next_lesson: {
+        id: 42,
+        title: 'Intro reading',
+        module_name: 'Foundations',
+        week: 1,
+        status: 'open',
+        submission_window: { week_number: 1, submissions_close_at: '2026-11-15T13:59:00Z', submissions_closed: true, status: 'closed' },
+      },
+      needs_you: { items: [], count: 0 },
+      waiting: { items: [], count: 0 },
+    },
+  } as unknown as StudentDashboard;
+  const closedScreen = withQuery(<StudentTodayV2 dashboard={closed} githubApp={false} refresh={jest.fn()} />);
+  expect(closedScreen.queryByText(/Submission deadline:/)).toBeNull();
 });

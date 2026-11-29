@@ -43,7 +43,7 @@ module LessonSerialization
         json[:repository_name] = mod_gh["repository_name"].presence || cohort.repository_name
         submission_window = SubmissionWindowStatus.for_lesson(cohort: cohort, lesson: lesson, enrollment: enrollment)
         json[:submission_window] = submission_window
-        json[:show_personal_deadline] = true if submission_window[:submissions_close_at].present?
+        json[:show_personal_deadline] = !submission_window[:submissions_closed] if submission_window[:submissions_close_at].present?
       end
     end
 

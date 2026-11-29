@@ -29,12 +29,12 @@ export function formatCourseDateTime(value: string | Date | null | undefined, { 
   return `${formatted} ${schoolTimeLabel(date, zone)}`;
 }
 
-/** Official or personally extended submission deadline formatted in the cohort/school time zone. */
+/** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
 export function formatSubmissionDeadline(
-  window: { submissions_close_at?: string | null; extended?: boolean } | null | undefined,
+  window: { submissions_close_at?: string | null; submissions_closed?: boolean; extended?: boolean } | null | undefined,
   timeZone?: string | null,
 ): string | null {
-  if (!window?.submissions_close_at) return null;
+  if (!window?.submissions_close_at || window.submissions_closed) return null;
   const formatted = formatCourseDateTime(window.submissions_close_at, { fallback: '', withYear: true, timeZone });
   if (!formatted) return null;
   return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`;

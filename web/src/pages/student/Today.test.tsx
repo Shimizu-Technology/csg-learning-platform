@@ -462,9 +462,18 @@ it.each([
   } finally { configureSchoolTime() }
 })
 
-it('shows no deadline on Today for a self-paced cohort without submission windows', async () => {
+it('shows no deadline on Today for a self-paced cohort without submission windows or when closed', async () => {
   state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
   mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({ mode: 'self_paced' })) } })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(text()).not.toContain('Submission deadline:')
+
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({
+    next_lesson: {
+      ...studentToday().next_lesson,
+      submission_window: { week_number: 1, submissions_close_at: '2026-11-15T13:59:00Z', submissions_closed: true, status: 'closed' },
+    },
+  })) } })
   await render('/dashboard?cohort_id=9', <TodayRoute />)
   expect(text()).not.toContain('Submission deadline:')
 })

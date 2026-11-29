@@ -54,8 +54,62 @@ class LessonDeadlinesTest < ActionDispatch::IntegrationTest
     travel_to close_at do
       lesson_payload = fetch_lesson(@lesson)
       assert_equal true, lesson_payload.dig("submission_window", "submissions_closed")
+      assert_equal false, lesson_payload["show_personal_deadline"], "hides duplicate deadline line on old signed iOS builds once closed"
       post "/api/v1/submissions", params: { content_block_id: @block.id, cohort_id: @cohort.id, text: "At close" }, headers: headers(@student), as: :json
       assert_response :forbidden
+    end
+  end
+
+  test "closed reading lesson stays next on Today without a passed deadline and sets show_personal_deadline false on Lesson" do
+    reading = @mod.lessons.create!(title: "Intro reading", position: 1, release_day: 0, lesson_type: :reading, required: true)
+    reading.content_blocks.create!(block_type: :text, position: 0, title: "Read", body: "Overview text")
+    close_at = Time.find_zone!("Pacific/Guam").local(2027, 1, 15, 23, 59, 0)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 1, submissions_close_at: close_at)
+
+    travel_to close_at + 1.hour do
+      today_payload = fetch_today
+      assert_equal reading.id, today_payload.dig("next_lesson", "id"), "closed reading with no work blocks remains next"
+      assert_not today_payload.fetch("next_lesson").key?("submission_window"), "Today must not send a closed deadline"
+
+      reading_payload = fetch_lesson(reading)
+      assert_equal true, reading_payload.dig("submission_window", "submissions_closed")
+      assert_equal false, reading_payload["show_personal_deadline"]
+
+      closed_exercise = fetch_lesson(@lesson)
+      assert_equal true, closed_exercise.dig("submission_window", "submissions_closed")
+      assert_equal false, closed_exercise["show_personal_deadline"]
+    end
+  end
+
+  test "personal extension label clears when learner re-paces to a plan date equal to the extension" do
+    zone = Time.find_zone!("Pacific/Guam")
+    @cohort.update!(course_delivery: "guided", learner_pace_weeks: [ 3, 6 ])
+    @enrollment.update!(first_opened_at: nil, starts_on: Date.new(2027, 2, 1))
+
+    travel_to zone.local(2027, 2, 10, 12, 0, 0) do
+      # 3-week pace ends 2027-02-21; 6-week pace ends 2027-03-14.
+      LearnerPace.new(@enrollment.reload).choose!(weeks: 3, actor: @student)
+      assert_equal Date.new(2027, 2, 21), @enrollment.learning_plan.reload.target_date
+
+      six_week_end = zone.local(2027, 3, 14, 23, 59, 59)
+      @enrollment.learner_extensions.new(
+        scope: "final",
+        submissions_close_at: six_week_end,
+        reason: "Extra time"
+      ).record_change!(actor: @teacher)
+
+      extended_payload = fetch_lesson(@project)
+      assert_equal true, extended_payload.dig("submission_window", "extended")
+      assert_equal six_week_end.utc.iso8601, Time.iso8601(extended_payload.dig("submission_window", "submissions_close_at")).utc.iso8601
+
+      # Re-pace to 6 weeks: nominal end is now 2027-03-14, equal to the extension.
+      LearnerPace.new(@enrollment.reload).choose!(weeks: 6, actor: @student)
+      assert_equal Date.new(2027, 3, 14), @enrollment.learning_plan.reload.target_date
+
+      repaced_payload = fetch_lesson(@project)
+      assert_equal six_week_end.utc.iso8601, Time.iso8601(repaced_payload.dig("submission_window", "submissions_close_at")).utc.iso8601
+      assert_not repaced_payload.fetch("submission_window").key?("extended"),
+        "extension equal to the re-paced plan date adds no extra time and must not show (personal extension)"
     end
   end
 

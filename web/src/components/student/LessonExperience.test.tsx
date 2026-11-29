@@ -333,6 +333,11 @@ it('shows configured cohort submission deadlines without show_personal_deadline,
   const open = await render({ ...lesson, submission_window: { week_number: 1, submissions_close_at: null, submissions_closed: false, status: 'open' as const } })
   expect(open.host.textContent).not.toContain('Submission deadline:')
   await open.close()
+
+  const closed = await render({ ...lesson, submission_window: { ...window, submissions_closed: true, status: 'closed' as const, extended: true } })
+  expect(closed.host.textContent).not.toContain('Submission deadline:')
+  expect(closed.host.textContent).toContain('Submissions are closed for this week. Your work and feedback are saved.')
+  await closed.close()
 })
 
 it.each([

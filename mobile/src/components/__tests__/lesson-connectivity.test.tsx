@@ -148,6 +148,14 @@ it('shows the Guam official deadline without show_personal_deadline, labels exte
   const open = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
   await waitFor(() => expect(open.getByText('Connectivity lesson')).toBeTruthy());
   expect(open.queryByText(/Submission deadline:/)).toBeNull();
+  open.unmount();
+
+  client.clear();
+  mockLesson.mockResolvedValue({ lesson: { ...savedLesson,
+    submission_window: { week_number: 1, submissions_close_at: '2026-01-15T00:00:00Z', submissions_closed: true } } });
+  const closed = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+  await waitFor(() => expect(closed.getByText('Week 1 submissions are closed · review remains available')).toBeTruthy());
+  expect(closed.queryByText(/Submission deadline:/)).toBeNull();
 });
 
 const readingLesson = {

@@ -9428,7 +9428,7 @@
           },
           "show_personal_deadline": {
             "type": "boolean",
-            "description": "Included when the lesson has a finite submission deadline (cohort submission window, personal-pace final date, or active extension). Retained for backward compatibility with older mobile builds; clients should read submission_window directly."
+            "description": "Included when the lesson has a finite submission deadline (true while open, false once closed). Retained for backward compatibility with older mobile builds; clients should read submission_window directly."
           },
           "attached_recordings": {
             "type": "array",
