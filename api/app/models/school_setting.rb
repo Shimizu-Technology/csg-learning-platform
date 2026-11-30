@@ -26,7 +26,9 @@ class SchoolSetting < ApplicationRecord
 
   def self.for_school_id(school_id)
     return current unless SchoolContext.enabled?
-    return unless school_id && column_names.include?("school_id")
+    return unless school_id
+    return for_context(SchoolContext.current) if SchoolContext.current&.school_id == school_id
+    return unless column_names.include?("school_id")
 
     cache = RequestCache.scoped_settings
     return find_by(school_id: school_id) unless cache

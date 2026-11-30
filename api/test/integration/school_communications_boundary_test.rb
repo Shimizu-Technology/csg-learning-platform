@@ -154,23 +154,23 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,hafa-other,unconfigured-school"
 
     post "/api/v1/sessions", headers: auth(unconfigured_user, "unconfigured-school")
-    assert_response :service_unavailable
+    assert_response :forbidden
     assert_equal "community_policy_not_configured", json["code"]
     refute_includes response.body, "codeschoolofguam.com"
 
     get "/api/v1/community_policy", headers: auth(unconfigured_user, "unconfigured-school")
-    assert_response :service_unavailable
+    assert_response :forbidden
     assert_equal "community_policy_not_configured", json["code"]
     refute_includes response.body, "codeschoolofguam.com"
 
     post "/api/v1/community_policy/accept", params: { accepted: true, version: CommunityPolicy::VERSION }, headers: auth(unconfigured_user, "unconfigured-school"), as: :json
-    assert_response :service_unavailable
+    assert_response :forbidden
     assert_equal "community_policy_not_configured", json["code"]
 
     # Partial policy (missing URLs) is also rejected without falling back to CSG URLs.
     SchoolCommunityPolicy.create!(school: unconfigured, version: "2026-12-01", privacy_url: "https://unconfigured.example.test/privacy")
     post "/api/v1/sessions", headers: auth(unconfigured_user, "unconfigured-school")
-    assert_response :service_unavailable
+    assert_response :forbidden
     assert_equal "community_policy_not_configured", json["code"]
     refute_includes response.body, "codeschoolofguam.com"
   end

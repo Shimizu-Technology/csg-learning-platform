@@ -35,7 +35,7 @@ class ApplicationController < ActionController::API
   end
 
   rescue_from CommunityPolicy::NotConfigured do |error|
-    render json: { error: error.message, code: "community_policy_not_configured" }, status: :service_unavailable
+    render json: { error: error.message, code: "community_policy_not_configured" }, status: :forbidden
   end
 
   private
