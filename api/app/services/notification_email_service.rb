@@ -161,10 +161,12 @@ class NotificationEmailService
         },
         body: payload.to_json, timeout: 5, follow_redirects: false
       )
-      return :rejected if (400..499).cover?(response.code)
-      return :transient unless (200..299).cover?(response.code) && provider_message_id(response.parsed_response).present?
+      code = response.code
+      return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+      return :sent if (200..299).cover?(code) && provider_message_id(response.parsed_response).present?
 
-      :sent
+      yield retry_after_seconds(response.headers["retry-after"]) if block_given?
+      :transient
     rescue StandardError => e
       log_redo_failure(user, submission, e)
       :transient
@@ -259,6 +261,16 @@ class NotificationEmailService
     end
 
     private
+
+    def retry_after_seconds(value)
+      header = value.to_s.strip
+      return if header.empty?
+      return header.to_i if header.match?(/\A[0-9]+\z/)
+
+      Time.httpdate(header) - Time.current
+    rescue ArgumentError
+      nil
+    end
 
     def redo_payload(user:, submission:, feedback:, school_brand:)
       return unless (sender = sender_for(school_brand))

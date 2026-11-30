@@ -481,17 +481,21 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
   test "transient redo email failures back off and stop at the attempt limit without duplicating other delivery" do
     with_redo_transport do |requests, responses|
-      responses.concat([ Net::ReadTimeout.new, 503, 503, 503 ])
-      intent = record_redo("Please revise")
       now = Time.current
+      responses.concat([ [ 429, { "retry-after" => "3600" } ], [ 408, { "retry-after" => (now + 3.hours).httpdate } ], 409, Net::ReadTimeout.new ])
+      intent = record_redo("Please revise")
       assert_one_redo_push do
         SubmissionGradeNotificationIntent.deliver!(intent.id, now: now)
         assert_equal [ "sent", "pending", 1 ], intent.reload.values_at(:status, :email_status, :email_attempts)
-        assert_in_delta (now + 5.minutes).to_f, intent.email_available_at.to_f, 1
-        SubmissionGradeNotificationIntent.deliver!(intent.id, now: now + 1.minute)
+        assert_in_delta (now + 1.hour).to_f, intent.email_available_at.to_f, 1
+        SubmissionGradeNotificationIntent.deliver!(intent.id, now: now + 45.minutes)
         assert_equal 1, requests.size
 
-        [ 1, 2, 4, 8 ].each { |hours| drain_grade_notifications(now: now + hours.hours) }
+        travel_to(now + 1.hour + 1.second) { drain_grade_notifications }
+        assert_in_delta (now + 3.hours).to_f, intent.reload.email_available_at.to_f, 2
+        drain_grade_notifications(now: now + 2.hours)
+        assert_equal 2, requests.size
+        [ 4, 7, 8 ].each { |hours| drain_grade_notifications(now: now + hours.hours) }
       end
       assert_equal [ "sent", "failed", 4, "transient" ],
         intent.reload.values_at(:status, :email_status, :email_attempts, :email_error)
@@ -500,6 +504,27 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       assert_equal 1, requests.map { |request| request.fetch(:headers).fetch("Idempotency-Key") }.uniq.size
       assert_equal [ 5 ], requests.pluck(:timeout).uniq
       assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+    end
+  end
+
+  test "the grade drain carries ordered email work over after the shared deadline" do
+    with_redo_transport do |requests, responses|
+      responses.concat([ 201, 201 ])
+      first = record_redo("First")
+      second = record_redo("Second", submission: @second_csg_submission)
+      clock = -> { requests.empty? ? 0 : 60 }
+      metrics = { claimed: 0, sent: 0, failed: 0 }
+
+      SubmissionGradeNotificationIntent.drain_pending!(now: Time.current, metrics: metrics, monotonic: clock)
+
+      assert_equal 2, metrics[:sent]
+      assert_equal "sent", first.reload.email_status
+      assert_equal [ "sent", "pending", 0 ], second.reload.values_at(:status, :email_status, :email_attempts)
+      assert_equal [ @student.email ], requests.map { |request| JSON.parse(request.fetch(:body)).fetch("to") }
+
+      drain_grade_notifications(now: 1.hour.from_now)
+      assert_equal "sent", second.reload.email_status
+      assert_equal [ @student.email, @other_csg_student.email ], requests.map { |request| JSON.parse(request.fetch(:body)).fetch("to") }
     end
   end
 
@@ -1239,12 +1264,12 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
   private
 
-  def record_redo(feedback)
-    patch "/api/v1/submissions/#{@submission.id}/grade",
-      params: { grade: "R", feedback: feedback, base_submission_updated_at: @submission.reload.updated_at.iso8601(6) },
+  def record_redo(feedback, submission: @submission)
+    patch "/api/v1/submissions/#{submission.id}/grade",
+      params: { grade: "R", feedback: feedback, base_submission_updated_at: submission.reload.updated_at.iso8601(6) },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
-    SubmissionGradeNotificationIntent.find_by!(submission_id: @submission.id, grade_version: @submission.reload.graded_at.iso8601(6))
+    SubmissionGradeNotificationIntent.find_by!(submission_id: submission.id, grade_version: submission.reload.graded_at.iso8601(6))
   end
 
   def assert_one_redo_push
@@ -1277,7 +1302,8 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       result = responses.shift
       raise result if result.is_a?(Exception)
 
-      Struct.new(:code, :parsed_response).new(result, { "id" => "email-receipt" })
+      code, headers = Array(result)
+      Struct.new(:code, :parsed_response, :headers).new(code, { "id" => "email-receipt" }, headers || {})
     end
     yield requests, responses
   ensure

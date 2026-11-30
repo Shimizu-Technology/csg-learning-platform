@@ -4,6 +4,7 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
   class DeliveryFailed < StandardError; end
 
   DRAIN_LIMIT = 100
+  DRAIN_BUDGET_SECONDS = 60
   EMAIL_BACKOFF = [ 5.minutes, 30.minutes, 2.hours ].freeze
   MAX_EMAIL_ATTEMPTS = EMAIL_BACKOFF.size + 1
   EMAIL_LEASE = 2.minutes
@@ -51,21 +52,27 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
     outcome
   end
 
-  def self.drain_pending!(now:, metrics:)
+  def self.drain_pending!(now:, metrics:, monotonic: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
     return unless SchoolContext.enabled?
 
+    deadline = monotonic.call + DRAIN_BUDGET_SECONDS
+    within_budget = -> { monotonic.call < deadline }
     active = where(school_id: School.where(slug: SchoolContext.active_slugs).select(:id))
     # Commit notices and request their pushes before doing any email I/O.
-    drain_stage(active.pending.order(:updated_at, :id), metrics) do |intent|
+    drain_stage(active.pending.order(:updated_at, :id), metrics, within_budget) do |intent|
       metrics[:sent] += 1 if intent.deliver_notification!(now) == :sent
     end
-    drain_stage(active.email_due(now).order(:email_attempts, :email_available_at, :id), metrics) do |intent|
-      ActiveRecord.after_all_transactions_commit { intent.deliver_email!(now) }
+    drain_stage(active.email_due(now).order(:email_attempts, :email_available_at, :id), metrics, within_budget) do |intent|
+      ActiveRecord.after_all_transactions_commit { intent.deliver_email!(now) if within_budget.call }
     end
   end
 
-  def self.drain_stage(scope, metrics)
+  def self.drain_stage(scope, metrics, within_budget)
+    return unless within_budget.call
+
     scope.limit(DRAIN_LIMIT).to_a.each do |intent|
+      break unless within_budget.call
+
       metrics[:claimed] += 1
       yield intent
     rescue StandardError => error
@@ -119,12 +126,15 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
     return unless claim
 
     attempt, current, user, brand_school = claim
+    retry_after = nil
     outcome = NotificationEmailService.send_scoped_redo_notification(
       user: user, submission: current, school: brand_school,
       idempotency_key: "submission-grade/#{school_id}/#{submission_id}/#{grade_version}"
-    )
+    ) { |delay| retry_after = delay }
     completed_at = [ now, Time.current ].max
-    retry_at = completed_at + EMAIL_BACKOFF.fetch(attempt - 1) if outcome == :transient && attempt < MAX_EMAIL_ATTEMPTS
+    if outcome == :transient && attempt < MAX_EMAIL_ATTEMPTS
+      retry_at = completed_at + [ EMAIL_BACKOFF.fetch(attempt - 1).to_i, retry_after ].compact.max
+    end
     state = if retry_at
       "pending"
     elsif outcome == :sent
