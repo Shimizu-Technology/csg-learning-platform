@@ -15,10 +15,12 @@ function useLegalContext() {
   const { isSignedIn, schoolSlug, user } = useAuthContext()
   const school = useSchoolBrand()
   const slug = isSignedIn && user ? schoolSlug : null
+  const nonCsgSchool = isNonCsgSchool(slug)
   return {
     brand: legalBrandForSchool(slug, school),
-    policy: isNonCsgSchool(slug) ? user?.community_policy : undefined,
-    platformDeletion: isHafaClassHost || isNonCsgSchool(slug),
+    nonCsgSchool,
+    policy: nonCsgSchool ? user?.community_policy : undefined,
+    platformDeletion: isHafaClassHost || nonCsgSchool,
   }
 }
 
@@ -69,14 +71,14 @@ function PublishedPolicy({ brand, eyebrow, title, href }: { brand: Readonly<Bran
 }
 
 export function PrivacyPolicyPage() {
-  const { brand, policy } = useLegalContext()
+  const { brand, policy, nonCsgSchool } = useLegalContext()
   const privacyEmail = brand.privacyEmail
   const href = publishedPolicyUrl(policy?.privacy_url)
   if (href) return <PublishedPolicy brand={brand} eyebrow="Privacy" title="Privacy policy" href={href} />
   return (
     <LegalShell brand={brand} eyebrow="Privacy" title="Privacy policy" intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
       <h2>Who operates {brand.productName}</h2>
-      <p>{brand.operatorName} operates {brand.productName}{brand === hafaClassBrand ? ' for participating schools' : <>, on the web and in the {brand.schoolName} mobile app, for {brand.schoolName}</>}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
+      <p>{brand.operatorName} operates {brand.productName}{brand === hafaClassBrand ? ' for participating schools' : <>, on the web and in the {nonCsgSchool ? `${hafaClassBrand.productName} app` : `${brand.schoolName} mobile app`}, for {brand.schoolName}</>}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
 
       <h2>Information we handle</h2>
       <ul>

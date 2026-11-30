@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
+    <script>
+      if ('%%neutralHosts%%'.split(',').includes(location.hostname.toLowerCase())) {
+        document.documentElement.dataset.publicBrand = 'hafa-class';
+      }
+    </script>
+
     <!-- Primary Meta Tags -->
     <title>%%productName%% · %%schoolName%%</title>
     <meta name="title" content="%%productName%% · %%schoolName%%" />
@@ -56,8 +62,7 @@
         // Keep in sync with surfaceForPath() in src/lib/brand.ts (asserted in brand.test.ts).
         var PUBLIC_SURFACE = /^\/((sign-in|sign-up|courses|certificates|privacy|terms|account-deletion)(\/.*)?)?$/;
         var isPublic = PUBLIC_SURFACE.test(location.pathname);
-        var neutral = '%%neutralHosts%%'.split(',').includes(location.hostname.toLowerCase());
-        if (neutral) root.dataset.publicBrand = 'hafa-class';
+        var neutral = root.dataset.publicBrand === 'hafa-class';
         root.setAttribute('data-surface', isPublic ? 'public' : 'app');
         // Keep in sync with readThemePreference() and THEME_COLORS in src/lib/theme.ts (asserted in theme.test.ts).
         var preference = 'system';
@@ -171,7 +176,7 @@
       (function () {
         if (document.documentElement.dataset.publicBrand !== 'hafa-class') return;
         var description = 'Hafa Class is a learning platform for schools by Shimizu Technology.';
-        document.title = 'Hafa Class';
+        if (document.documentElement.dataset.bootBrand !== 'school') document.title = 'Hafa Class';
         document.querySelector('link[rel="manifest"]').href = '/hafa-class/manifest.json';
         document.querySelector('link[rel="canonical"]').href = location.origin + '/';
         document.querySelector('link[rel="apple-touch-icon"]').href = '/hafa-class/icon-180-PLACEHOLDER.png';
@@ -192,9 +197,9 @@
   <body>
     <div id="root">
       <div id="boot-shell" role="status" aria-live="polite">
-        <img src="%%logoSrc%%" alt="" width="48" height="48" />
-        <p class="boot-name">%%productName%%</p>
-        <p class="boot-sub">%%schoolName%%</p>
+        <img data-csg-src="%%logoSrc%%" alt="" width="48" height="48" />
+        <p class="boot-name" data-csg-label="%%productName%%"></p>
+        <p class="boot-sub" data-csg-label="%%schoolName%%"></p>
         <p id="boot-slow" class="boot-slow" hidden>
           Still loading. Check your connection, then try again.<br />
           <button type="button" onclick="window.location.reload()">Reload</button>
@@ -206,11 +211,13 @@
         var root = document.documentElement;
         var shell = document.getElementById('boot-shell');
         if (root.dataset.bootBrand !== 'school') {
-          if (root.dataset.publicBrand === 'hafa-class') {
-            shell.querySelector('img').src = '/hafa-class/icon-192-PLACEHOLDER.png';
-            shell.querySelector('.boot-name').textContent = 'Hafa Class';
-            shell.querySelector('.boot-sub').textContent = 'by Shimizu Technology';
-          }
+          var neutral = root.dataset.publicBrand === 'hafa-class';
+          var image = shell.querySelector('img');
+          var name = shell.querySelector('.boot-name');
+          var byline = shell.querySelector('.boot-sub');
+          image.src = neutral ? '/hafa-class/icon-192-PLACEHOLDER.png' : image.dataset.csgSrc;
+          name.textContent = neutral ? 'Hafa Class' : name.dataset.csgLabel;
+          byline.textContent = neutral ? 'by Shimizu Technology' : byline.dataset.csgLabel;
           return;
         }
         try {

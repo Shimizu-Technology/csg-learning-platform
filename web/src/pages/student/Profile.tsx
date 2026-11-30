@@ -42,8 +42,9 @@ export function Profile() {
   const toast = useToast()
   const confirmAction = useConfirm()
   const { user: sessionUser, schoolSlug, signOut: signOutSession } = useAuthContext()
-  const policy = sessionUser?.community_policy
-  const deletionSupport = isHafaClassHost || isNonCsgSchool(schoolSlug)
+  const nonCsgSchool = isNonCsgSchool(schoolSlug)
+  const policy = nonCsgSchool ? sessionUser?.community_policy : undefined
+  const deletionSupport = isHafaClassHost || nonCsgSchool
     ? HAFA_CLASS_DELETION_SUPPORT : `the ${brand.schoolShortName} team`
   const { openUserProfile, signOut } = useClerk()
   const [data, setData] = useState<ProfileData | null>(null)
