@@ -20,7 +20,7 @@ module Api
           return
         end
 
-        ActiveRecord::Base.transaction do
+        with_school_admin_write(legacy_transaction: true) do
           lock_cohort_for_module_write!(@cohort, @curriculum_module)
           raw_windows.each do |raw_window|
             item = window_param_to_hash(raw_window)

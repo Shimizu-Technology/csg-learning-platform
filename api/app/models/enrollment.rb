@@ -373,11 +373,16 @@ class Enrollment < ApplicationRecord
     LearnerPace.new(self).regenerate!(actor: user)
   end
 
-  def ensure_alumni_curriculum_modules!
+  def ensure_alumni_curriculum_modules!(context: SchoolContext.current)
     return unless active? && cohort.alumni?
+    if SchoolContext.enabled?
+      return unless context&.owns?(self) && cohort.roster(context: context).exists?(id)
+    end
 
-    cohort.teaching_modules(context: SchoolContext.current).find_each do |curriculum_module|
+    cohort.teaching_modules(context: context).find_each do |curriculum_module|
       assignment = module_assignments.find_or_initialize_by(curriculum_module: curriculum_module)
+      next if context && assignment.persisted? && !context.owns?(assignment)
+
       assignment.unlocked = true
       assignment.unlock_date_override = nil
       assignment.save!

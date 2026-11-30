@@ -56,7 +56,7 @@ class StaffCohortScope
   def enrollment_ids(curriculum_id)
     return nil if !@scoped && other_count(curriculum_id).zero?
 
-    enrollments = @scoped ? Enrollment.roster_for_school(context: @context) : Enrollment.all
+    enrollments = @scoped ? Enrollment.for_school(context: @context) : Enrollment.all
     enrollments.where(cohort_id: visible_ids(curriculum_id)).select(:id)
   end
 

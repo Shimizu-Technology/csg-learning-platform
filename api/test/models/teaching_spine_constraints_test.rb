@@ -40,7 +40,7 @@ class TeachingSpineConstraintsTest < ActiveSupport::TestCase
     first = @curriculum.modules.create!(name: "First", school_id: @school.id)
     second = @same_school_curriculum.modules.create!(name: "Second", school_id: @school.id)
     lesson = second.lessons.create!(title: "Second lesson", school_id: @school.id, curriculum_id: @same_school_curriculum.id)
-    enrollment = @cohort.enrollments.create!(user: @learner)
+    enrollment = @cohort.enrollments.create!(user: @learner, school_id: @school.id, curriculum_id: @curriculum.id)
     keys = enrollment.teaching_assignment_keys
 
     assert_difference "ModuleAssignment.count" do

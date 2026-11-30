@@ -63,14 +63,15 @@ class WorkspaceTest < ActiveSupport::TestCase
     membership_student = workspace_user("membership-student", :admin)
     legacy_admin = workspace_user("legacy-admin", :admin)
     support = workspace_user("support", :instructor)
-    curriculum = Curriculum.create!(name: "Directory curriculum")
+    csg.school_memberships.create!(user: support, role: :instructor, state: :active)
+    curriculum = Curriculum.create!(name: "Directory curriculum", school_id: csg.id)
     cohort = Cohort.create!(curriculum: curriculum, name: "Cohort directory", start_date: Date.current, status: :active)
     community = Workspace.create!(name: "Community directory", slug: "community-directory", workspace_type: :community)
-    peer_course = Cohort.create!(curriculum: curriculum, name: "Peer directory", start_date: Date.current, status: :active,
+    peer_course = Cohort.create!(curriculum: curriculum, school_id: csg.id, name: "Peer directory", start_date: Date.current, status: :active,
       course_delivery: "self_paced", settings: { "features" => { "self_paced_peer_space" => true } })
-    peer_course.cohort_instructor_assignments.create!(user: support)
+    peer_course.cohort_instructor_assignments.create!(user: support, school_id: csg.id)
     peer_course.update!(support_instructor: support)
-    SchoolSetting.current.update!(features: { "self_paced_peer_space" => true })
+    csg_settings = SchoolSetting.current.tap { |settings| settings.update!(features: { "self_paced_peer_space" => true }) }
 
     [ cohort.workspace, community ].each do |workspace|
       assert_includes workspace.available_users_for(actor), foreign_admin
@@ -86,6 +87,13 @@ class WorkspaceTest < ActiveSupport::TestCase
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,workspace-other"
     context = SchoolContext.resolve(user: actor, selector: "csg")
 
+    # The scoped settings column arrives in another slice. Supply the
+    # selected school's opt-in independently of the legacy settings reader.
+    original_settings_lookup = SchoolSetting.method(:for_context)
+    SchoolSetting.define_singleton_method(:for_context) do |selected|
+      csg_settings if selected&.school_id == csg.id
+    end
+
     SchoolContext::Request.set(context: context) do
       [ cohort.workspace, community ].each do |workspace|
         assert_equal [ school_admin.id ], workspace.messageable_users_for(actor).reorder(nil).pluck(:id)
@@ -97,6 +105,7 @@ class WorkspaceTest < ActiveSupport::TestCase
 
     assert_empty community.recipient_users, "missing context cannot contribute global admins"
   ensure
+    SchoolSetting.define_singleton_method(:for_context, original_settings_lookup) if original_settings_lookup
     ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
   end
 
