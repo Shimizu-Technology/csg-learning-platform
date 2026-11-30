@@ -24,6 +24,17 @@ class SchoolSetting < ApplicationRecord
     cache.fetch(key) { cache[key] = find_by(school_id: context.school_id) }
   end
 
+  def self.for_school_id(school_id)
+    return current unless SchoolContext.enabled?
+    return unless school_id && column_names.include?("school_id")
+
+    cache = RequestCache.scoped_settings
+    return find_by(school_id: school_id) unless cache
+
+    key = [ :school_id, school_id ]
+    cache.fetch(key) { cache[key] = find_by(school_id: school_id) }
+  end
+
   def self.load_current
     # Isolate a failed lazy INSERT so reads can continue in an outer transaction.
     find_by(id: 1) || transaction(requires_new: true) { create_or_find_by!(id: 1) }

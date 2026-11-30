@@ -34,6 +34,10 @@ class ApplicationController < ActionController::API
     render_forbidden(error.message, code: error.code, schools: error.schools)
   end
 
+  rescue_from CommunityPolicy::NotConfigured do |error|
+    render json: { error: error.message, code: "community_policy_not_configured" }, status: :service_unavailable
+  end
+
   private
 
   def authorize_school_request!
@@ -152,12 +156,12 @@ class ApplicationController < ActionController::API
   end
 
   def require_community_terms!
-    return if CommunityPolicy.accepted?(current_user)
+    return if CommunityPolicy.accepted?(current_user, context: current_school_context)
 
     render json: {
       error: "Accept the current Community Guidelines and Terms before sharing content",
       code: "community_terms_required",
-      community_policy: CommunityPolicy.as_json(current_user)
+      community_policy: CommunityPolicy.as_json(current_user, context: current_school_context)
     }, status: :forbidden
   end
 

@@ -124,6 +124,9 @@ class NotificationDeliveryService
     return [] if message.deleted?
 
     destination = message.destination
+    if SchoolContext.enabled?
+      return [] if message.school_id.nil? || destination.nil? || destination.school_id != message.school_id
+    end
     recipients = (SchoolContext.enabled? ? destination.recipients(context: nil) : destination.recipients).to_a
     mentioned_user_ids = mentioned_user_ids_for(message, recipients)
     channel_mention = channel_mention?(message)
@@ -413,6 +416,8 @@ class NotificationDeliveryService
   def staff_for_cohort(cohort, school: nil)
     if SchoolContext.enabled?
       sid = SchoolRecipients.school_id_for(school) || cohort&.school_id || SchoolContext.current&.school_id
+      return SchoolRecipients.admins(school: sid) unless cohort
+
       return SchoolRecipients.cohort_staff(school: sid, cohort: cohort)
     end
 

@@ -7,6 +7,12 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "PLATFORM_OWNER_USER_ID", "OWNER_ADMIN_EMAILS", "ALLOW_OPEN_SIGNUPS")
     @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
     @actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago", accent_color: "#0f766e")
+    SchoolCommunityPolicy.create!(
+      school: @actualize, version: "2026-12-01",
+      privacy_url: "https://actualize.example.test/privacy",
+      terms_url: "https://actualize.example.test/terms",
+      deletion_url: "https://actualize.example.test/account-deletion"
+    )
     @admin = account("school-admin", role: :student)
     @peer = account("school-peer", role: :student, first_name: "Private name")
     @foreign = account("foreign-admin", role: :admin)
@@ -938,15 +944,28 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   test "activated staff channels use active school roles for cohort and community recipients" do
     teacher = account("activated-channel-instructor", role: :instructor)
     @csg.school_memberships.create!(user: teacher, role: :instructor, state: :active)
-    legacy_cohort.cohort_instructor_assignments.create!(user: teacher)
-    community = Workspace.create!(name: "Activated community", slug: "activated-channel-community", workspace_type: :community)
-    [ teacher, @foreign, @owner ].each { |user| community.workspace_memberships.create!(user: user) }
-    channels = [ legacy_cohort.workspace, community ].map do |workspace|
-      workspace.channels.create!(name: "Staff only", visibility: :staff_only)
+
+    # Untagged channels fail closed under activation even when a request school context is active.
+    untagged_community = Workspace.create!(name: "Untagged community", slug: "untagged-channel-community", workspace_type: :community)
+    untagged_channel = untagged_community.channels.create!(name: "Staff only", visibility: :staff_only)
+    legacy_channel = legacy_cohort.workspace.channels.create!(name: "Staff only", visibility: :staff_only)
+
+    csg_curriculum = Curriculum.create!(name: "CSG Staff Channel Curriculum", school_id: @csg.id)
+    csg_cohort = Cohort.create!(name: "CSG Staff Channel Cohort", start_date: Date.current, status: :active,
+      curriculum: csg_curriculum, school_id: @csg.id)
+    csg_cohort.cohort_instructor_assignments.create!(user: teacher, school_id: @csg.id)
+    cohort_ws = Workspace.create!(name: csg_cohort.name, slug: "csg-staff-cohort-#{csg_cohort.id}",
+      workspace_type: :cohort, cohort: csg_cohort, school_id: @csg.id)
+    community = Workspace.create!(name: "Activated community", slug: "activated-channel-community",
+      workspace_type: :community, school_id: @csg.id)
+    [ teacher ].each { |user| community.workspace_memberships.create!(user: user, school_id: @csg.id) }
+    channels = [ cohort_ws, community ].map do |workspace|
+      workspace.channels.create!(name: "Staff only", visibility: :staff_only, school_id: @csg.id)
     end
-    channels.each { |channel| assert_empty channel.recipients }
+
     context = SchoolContext.resolve(user: @admin, selector: "csg")
     SchoolContext::Request.set(context: context) do
+      [ untagged_channel, legacy_channel ].each { |channel| assert_empty channel.recipients }
       channels.each do |channel|
         assert_equal [ @admin.id, teacher.id ].sort, channel.recipients.reorder(nil).pluck(:id).sort
       end
