@@ -3,6 +3,9 @@ require "test_helper"
 # Bootstrap cases that change the schema inside the test transaction. They live
 # under test/migrations so the pooler suite runs them on a direct connection.
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
+require Rails.root.join("db/migrate/20261129231000_add_curriculum_authoring_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261129231100_index_curriculum_authoring_ownership").to_s
+require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_columns").to_s
 require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
@@ -62,12 +65,15 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
 
   private
 
-  # The incomplete bootstrap schema predates teaching-spine and communications references.
+  # The incomplete bootstrap schema predates teaching-spine, curriculum authoring, and communications references.
   def remove_teaching_spine_constraints
     [
       ConstrainCommunicationsOwnership,
       IndexCommunicationsOwnership,
       AddCommunicationsOwnershipColumns,
+      ConstrainCurriculumAuthoringOwnership,
+      IndexCurriculumAuthoringOwnership,
+      AddCurriculumAuthoringOwnershipColumns,
       ConstrainTeachingSpineOwnership
     ].each do |klass|
       klass.new.tap { |migration| migration.verbose = false }.migrate(:down)

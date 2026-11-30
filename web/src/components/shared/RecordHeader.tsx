@@ -207,8 +207,8 @@ export function RecordHeader({ back, onBack, headingRef, breadcrumb = [], type, 
 }
 
 /** Staff breadcrumb: Cohort › Student › Record. Steps with no name yet are left out. */
-export function staffBreadcrumb({ cohort, student, record }: { cohort?: Crumb | null; student?: Crumb | null; record: string }): Crumb[] {
-  return [cohort, student].filter((crumb): crumb is Crumb => Boolean(crumb?.label)).concat({ label: record })
+export function staffBreadcrumb({ cohort, student, record }: { cohort?: Crumb | null; student?: Crumb | null; record?: string }): Crumb[] {
+  return [cohort, student, record ? { label: record } : null].filter((crumb): crumb is Crumb => Boolean(crumb?.label))
 }
 
 /** Learner breadcrumb: Cohort › Learn › Module › Lesson. */

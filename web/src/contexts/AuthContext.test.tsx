@@ -33,6 +33,7 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('../lib/api', () => ({
   api: { createSession },
   clearApiCache: vi.fn(),
+  clearApiCacheForAccount: vi.fn(),
   setApiCacheScope: vi.fn(),
   setAuthTokenGetter: vi.fn(),
 }))
@@ -610,5 +611,51 @@ describe('AuthProvider grading drafts', () => {
     expect(writeGradingDraft(41, draft(2))).toBe(false)
     expect(readPlaybackRate(41)).toBe(1)
     expect(readPlaybackRate(77)).toBe(1)
+  })
+
+  it('keeps legacy clerk key for CSG and uses school+role scopes only for non-CSG schools without clearing learner scopes', async () => {
+    const apiModule = await import('../lib/api')
+    vi.mocked(apiModule.setApiCacheScope).mockClear()
+    vi.mocked(apiModule.clearApiCache).mockClear()
+
+    let triggerSync: (() => Promise<boolean>) | null = null
+    function SyncTrigger() {
+      const { syncSession } = useAuthContext()
+      useEffect(() => { triggerSync = syncSession }, [syncSession])
+      return null
+    }
+
+    // 1. Flag-off / CSG keeps exact legacy key clerk:<user>
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'student' }, enrollments: [], school: { slug: 'csg', brand: { slug: 'csg' } } },
+      error: null,
+    })
+
+    container = document.createElement('div')
+    root = createRoot(container)
+    await act(async () => { root?.render(<AuthProvider><SyncTrigger /></AuthProvider>) })
+
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user', 'student', false)
+    expect(apiModule.clearApiCache).not.toHaveBeenCalled()
+
+    // 2. Switching to a non-CSG school as admin uses school+role key and does NOT delete the CSG learner key
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'admin' }, enrollments: [], school: { slug: 'actualize', brand: { slug: 'actualize' } } },
+      error: null,
+    })
+    await act(async () => { await triggerSync?.() })
+
+    expect(apiModule.clearApiCache).not.toHaveBeenCalledWith('clerk:clerk-user')
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:admin')
+
+    // 3. Demotion in the non-CSG school drops the departing admin scope and switches to student scope
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'student' }, enrollments: [], school: { slug: 'actualize', brand: { slug: 'actualize' } } },
+      error: null,
+    })
+    await act(async () => { await triggerSync?.() })
+
+    expect(apiModule.clearApiCache).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:admin')
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:student')
   })
 })

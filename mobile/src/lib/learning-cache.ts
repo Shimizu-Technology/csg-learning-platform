@@ -2,6 +2,7 @@ import { hashKey } from '@tanstack/react-query';
 import type { PersistedClient, Persister } from '@tanstack/react-query-persist-client';
 import * as SQLite from 'expo-sqlite';
 import { IMPLICIT_CSG_SCHOOL_SLUG, isImplicitCsgScope, resolveSchoolScope, type SchoolScope } from './school-context';
+import { containsStaffOnlyAuthoringFields, isStaffAuthoringQueryKey } from './server-state';
 import { beginUserStorageCleanup, userStorageCleanupIsCurrent, userStorageGeneration, userStorageGenerationIsCurrent, type UserStorageCleanup } from './user-storage-lifecycle';
 
 const CACHE_DATABASE = 'csg-connect.db';
@@ -12,9 +13,18 @@ export function legacyLearningCacheKey(userId: number) {
   return `learning-v${CACHE_VERSION}:user:${userId}`;
 }
 
-export function learningCacheKey(userId: number, school?: SchoolScope | null) {
+function legacyLearningRoleKey(userId: number) {
+  return `learning-role-v${CACHE_VERSION}:user:${userId}`;
+}
+
+export function learningCacheKey(userId: number, school?: SchoolScope | null, role?: string | null) {
   const scope = resolveSchoolScope(school);
-  if (isImplicitCsgScope(scope)) return legacyLearningCacheKey(userId);
+  if (isImplicitCsgScope(scope)) {
+    return legacyLearningCacheKey(userId);
+  }
+  if (role) {
+    return `learning-v${CACHE_VERSION}:school:${scope}:role:${role}:user:${userId}`;
+  }
   return `learning-v${CACHE_VERSION}:school:${scope}:user:${userId}`;
 }
 
@@ -38,6 +48,18 @@ const database = createRetryableInitializer(async () => {
 });
 
 type LearningDatabase = Pick<SQLite.SQLiteDatabase, 'getFirstAsync' | 'runAsync'>;
+
+const legacyCacheOperations = new Map<string, Promise<unknown>>();
+
+function queueLegacyCacheOperation<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const next = (legacyCacheOperations.get(key) ?? Promise.resolve()).catch(() => undefined).then(operation);
+  legacyCacheOperations.set(key, next);
+  const forget = () => {
+    if (legacyCacheOperations.get(key) === next) legacyCacheOperations.delete(key);
+  };
+  void next.then(forget, forget);
+  return next;
+}
 
 type NotificationPages = { pages?: { notifications?: { notification_type?: string }[] }[] };
 
@@ -88,55 +110,98 @@ export function withoutPrivateNotifications(client: PersistedClient): PersistedC
   return { ...client, clientState: { ...client.clientState, queries } };
 }
 
+export function withoutStaffAuthoringPayloads(client: PersistedClient): PersistedClient {
+  const withoutPrivate = withoutPrivateNotifications(client);
+  const queries = withoutPrivate.clientState.queries.filter(
+    (query) => !isStaffAuthoringQueryKey(query.queryKey) && !containsStaffOnlyAuthoringFields(query.state.data),
+  );
+  return { ...withoutPrivate, clientState: { ...withoutPrivate.clientState, queries } };
+}
+
 export function createLearningPersister(
   userId: number,
   loadDatabaseOrSchool: (() => Promise<LearningDatabase>) | SchoolScope = database,
+  roleOrLoadDatabase: string | (() => Promise<LearningDatabase>) | null = database,
   maybeLoadDatabase: () => Promise<LearningDatabase> = database,
 ): Persister {
   const school = typeof loadDatabaseOrSchool === 'string' ? resolveSchoolScope(loadDatabaseOrSchool) : resolveSchoolScope();
-  const loadDatabase = typeof loadDatabaseOrSchool === 'function' ? loadDatabaseOrSchool : maybeLoadDatabase;
-  const cacheKey = learningCacheKey(userId, school);
+  const role = typeof roleOrLoadDatabase === 'string' ? roleOrLoadDatabase : null;
+  const loadDatabase = typeof loadDatabaseOrSchool === 'function'
+    ? loadDatabaseOrSchool
+    : typeof roleOrLoadDatabase === 'function'
+      ? roleOrLoadDatabase
+      : maybeLoadDatabase;
+  const cacheKey = learningCacheKey(userId, school, role);
+  const legacy = isImplicitCsgScope(school);
+  const roleKey = legacy && role ? legacyLearningRoleKey(userId) : null;
+  const readPayload = (db: LearningDatabase, key: string) =>
+    db.getFirstAsync<{ payload: string }>(`SELECT payload FROM ${CACHE_TABLE} WHERE cache_key = ?`, key);
+  const writePayload = (db: LearningDatabase, key: string, payload: string) =>
+    db.runAsync(
+      `INSERT OR REPLACE INTO ${CACHE_TABLE} (cache_key, payload, updated_at) VALUES (?, ?, ?)`,
+      key,
+      payload,
+      Date.now(),
+    );
+  const removePayload = (db: LearningDatabase) =>
+    db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
+
+  function withDatabase<T>(operation: (db: LearningDatabase, isCurrent: () => boolean) => Promise<T>) {
+    const generation = userStorageGeneration(userId);
+    const isCurrent = () => userStorageGenerationIsCurrent(userId, generation);
+    const run = async () => {
+      if (!isCurrent()) return undefined;
+      const db = await loadDatabase();
+      if (isCurrent()) return operation(db, isCurrent);
+    };
+    return roleKey ? queueLegacyCacheOperation(cacheKey, run) : run();
+  }
+
   return {
-    persistClient: async (client) => {
-      const generation = userStorageGeneration(userId);
-      if (!userStorageGenerationIsCurrent(userId, generation)) return;
-      const db = await loadDatabase();
-      if (!userStorageGenerationIsCurrent(userId, generation)) return;
-      await db.runAsync(
-        `INSERT OR REPLACE INTO ${CACHE_TABLE} (cache_key, payload, updated_at) VALUES (?, ?, ?)`,
-        cacheKey,
-        JSON.stringify(withoutPrivateNotifications(client)),
-        Date.now(),
-      );
-    },
-    restoreClient: async () => {
-      const generation = userStorageGeneration(userId);
-      if (!userStorageGenerationIsCurrent(userId, generation)) return undefined;
-      const db = await loadDatabase();
-      if (!userStorageGenerationIsCurrent(userId, generation)) return undefined;
-      const row = await db.getFirstAsync<{ payload: string }>(`SELECT payload FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
-      if (!userStorageGenerationIsCurrent(userId, generation)) return undefined;
-      if (!row) return undefined;
+    persistClient: (client) => withDatabase(async (db, isCurrent) => {
+      // A save queued by the previous role can arrive after the new role restores.
+      const storedRole = roleKey ? await readPayload(db, roleKey) : null;
+      if (storedRole && storedRole.payload !== role) return;
+      if (!isCurrent()) return;
+      const snapshot = legacy ? withoutPrivateNotifications(client) : withoutStaffAuthoringPayloads(client);
+      await writePayload(db, cacheKey, JSON.stringify(snapshot));
+    }),
+    restoreClient: () => withDatabase(async (db, isCurrent) => {
+      if (roleKey && role) {
+        const previousRole = (await readPayload(db, roleKey))?.payload;
+        if (!isCurrent()) return undefined;
+        if (previousRole !== undefined && previousRole !== role) {
+          await removePayload(db);
+          if (!isCurrent()) return undefined;
+          await writePayload(db, roleKey, role);
+          return undefined;
+        }
+        if (previousRole === undefined) {
+          try {
+            await writePayload(db, roleKey, role);
+          } catch {
+            // A full database can still contain a usable legacy snapshot.
+          }
+        }
+      }
+      const row = await readPayload(db, cacheKey);
+      if (!isCurrent() || !row) return undefined;
       try {
         const parsed = JSON.parse(row.payload) as PersistedClient;
-        if (isImplicitCsgScope(school)) {
+        if (legacy) {
           return withoutPrivateNotifications(migratePersistedClientToSchool(parsed, userId, school));
         }
-        return parsed;
+        return withoutStaffAuthoringPayloads(parsed);
       } catch {
-        if (userStorageGenerationIsCurrent(userId, generation)) {
-          await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
-        }
+        if (isCurrent()) await removePayload(db);
         return undefined;
       }
-    },
-    removeClient: async () => {
-      const generation = userStorageGeneration(userId);
-      if (!userStorageGenerationIsCurrent(userId, generation)) return;
-      const db = await loadDatabase();
-      if (!userStorageGenerationIsCurrent(userId, generation)) return;
-      await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, cacheKey);
-    },
+    }),
+    removeClient: () => withDatabase(async (db, isCurrent) => {
+      const storedRole = roleKey ? await readPayload(db, roleKey) : null;
+      if (storedRole && storedRole.payload !== role) return;
+      if (isCurrent()) await removePayload(db);
+    }),
   };
 }
 
@@ -150,12 +215,17 @@ export async function clearLearningCache(
   if (!userStorageCleanupIsCurrent(cleanup)) return;
   if (school != null) {
     const scope = resolveSchoolScope(school);
-    await db.runAsync(`DELETE FROM ${CACHE_TABLE} WHERE cache_key = ?`, learningCacheKey(userId, scope));
+    await db.runAsync(
+      `DELETE FROM ${CACHE_TABLE} WHERE cache_key = ? OR cache_key LIKE ?`,
+      learningCacheKey(userId, scope),
+      `learning-v${CACHE_VERSION}:school:${scope}:role:%:user:${userId}`,
+    );
     return;
   }
   await db.runAsync(
-    `DELETE FROM ${CACHE_TABLE} WHERE cache_key = ? OR cache_key LIKE ?`,
+    `DELETE FROM ${CACHE_TABLE} WHERE cache_key = ? OR cache_key LIKE ? OR cache_key = ?`,
     legacyLearningCacheKey(userId),
     `learning-v${CACHE_VERSION}:school:%:user:${userId}`,
+    legacyLearningRoleKey(userId),
   );
 }

@@ -1,7 +1,12 @@
 class KnowledgeCheck < ApplicationRecord
+  include CurriculumOwnership
+
   belongs_to :content_block
+  curriculum_owned_by :content_block
   belongs_to :learning_objective, optional: true
   has_many :attempts, class_name: "KnowledgeCheckAttempt", dependent: :restrict_with_error
+
+  before_destroy :detach_content_redirects
 
   validates :prompt, presence: true, length: { maximum: 1_000 }
   validates :explanation, presence: true, length: { maximum: 2_000 }
@@ -29,8 +34,16 @@ class KnowledgeCheck < ApplicationRecord
     errors.add(:content_block, "must be a checkpoint") unless content_block&.checkpoint?
   end
 
+  def detach_content_redirects
+    ContentRedirect.where(new_knowledge_check_id: id).update_all(new_knowledge_check_id: nil)
+  end
+
   def objective_matches_curriculum
-    return if learning_objective.nil? || learning_objective.curriculum_id == content_block&.lesson&.curriculum_module&.curriculum_id
+    return if learning_objective.nil?
+
+    same_curriculum = learning_objective.curriculum_id == content_block&.lesson&.curriculum_module&.curriculum_id
+    same_school = school_id.nil? || learning_objective.school_id == school_id
+    return if same_curriculum && same_school
 
     errors.add(:learning_objective, "must belong to the lesson curriculum")
   end

@@ -1,15 +1,20 @@
 class Lesson < ApplicationRecord
+  include CurriculumOwnership
+
   before_update :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries
     return unless will_save_change_to_release_day? || will_save_change_to_module_id?
 
-    Enrollment.capture_missing_paused_libraries!(Enrollment.joins(:cohort).where(cohorts: { curriculum_id: curriculum_module.curriculum_id }))
+    enrollments = Enrollment.joins(:cohort).where(cohorts: { curriculum_id: curriculum_module.curriculum_id })
+    enrollments = enrollments.where(school_id: school_id, cohorts: { school_id: school_id }) if school_id
+    Enrollment.capture_missing_paused_libraries!(enrollments)
   end
 
   enum :lesson_type, { video: 0, exercise: 1, reading: 2, project: 3, checkpoint: 4 }
 
   belongs_to :curriculum_module, foreign_key: :module_id
+  curriculum_owned_by :curriculum_module
   has_many :lesson_recordings, dependent: :destroy
   has_many :recordings, through: :lesson_recordings
   has_many :content_blocks, -> { order(:position) }, dependent: :destroy
@@ -27,6 +32,7 @@ class Lesson < ApplicationRecord
     self.class.where(id: id).lock.pluck(:id)
     ContentBlock.lock_against_learner_writes!(ContentBlock.where(lesson_id: id).pluck(:id))
   }, prepend: true
+  before_destroy :detach_content_redirects
 
   validates :title, presence: true
   validates :position, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
@@ -140,6 +146,10 @@ class Lesson < ApplicationRecord
   end
 
   private
+
+  def detach_content_redirects
+    ContentRedirect.where(new_lesson_id: id).update_all(new_lesson_id: nil)
+  end
 
   def release_day_matches_module_schedule
     return if archived?

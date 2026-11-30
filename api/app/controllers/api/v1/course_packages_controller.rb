@@ -3,8 +3,12 @@ require "base64"
 module Api
   module V1
     class CoursePackagesController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      after_action :no_store_staff_response!
       before_action :require_admin!
 
       def preview
@@ -22,12 +26,12 @@ module Api
       private
 
       def importer
-        return CoursePackageImporter.new(decoded_package) if params.key?(:package_base64)
+        return CoursePackageImporter.new(decoded_package, context: current_school_context) if params.key?(:package_base64)
 
         package = params.require(:package)
         raise CoursePackageImporter::InvalidPackage, "Package must be an object" unless package.is_a?(ActionController::Parameters)
         reject_null_video_segments_in_json_body!
-        CoursePackageImporter.new(package.to_unsafe_h)
+        CoursePackageImporter.new(package.to_unsafe_h, context: current_school_context)
       end
 
       def reject_null_video_segments_in_json_body!

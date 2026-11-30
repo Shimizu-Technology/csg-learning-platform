@@ -202,6 +202,7 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
           const pattern = String(args[1]);
           const [prefix, suffix] = pattern.split('%');
           rows.delete(legacyKey);
+          if (args.length === 3) rows.delete(String(args[2]));
           for (const key of Array.from(rows.keys())) {
             if (key.startsWith(prefix) && key.endsWith(suffix)) rows.delete(key);
           }
@@ -282,9 +283,11 @@ describe('SQLite learning cache partitioning and CSG migration', () => {
     // Clearing all caches for user 42 on sign-out removes every school partition.
     await actualizePersister.persistClient({ ...legacyPersisted, clientState: { mutations: [], queries: [] } });
     expect(db.rows.has(learningCacheKey(42, 'actualize'))).toBe(true);
+    db.rows.set('learning-role-v1:user:42', 'student');
+    db.rows.set('learning-role-v1:user:43', 'instructor');
     const cleanup = beginUserStorageCleanup(42);
     await clearLearningCache(42, cleanup, async () => db as never);
-    expect(db.rows.size).toBe(0);
+    expect([...db.rows]).toEqual([['learning-role-v1:user:43', 'instructor']]);
 
     legacyClient.clear();
     hydrated.clear();

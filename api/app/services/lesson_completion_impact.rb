@@ -4,18 +4,21 @@
 class LessonCompletionImpact
   # Visibility limits the breakdown, never the total used for confirmation.
   # Hidden cohorts contribute one distinct-learner aggregate without names/ids.
-  def self.for_lesson(lesson, viewer:)
-    visible_ids = StaffCohortScope.new(viewer).visible_ids(lesson.curriculum_module.curriculum_id)
-    for_lessons([ lesson ], visible_cohort_ids: visible_ids).fetch(lesson.id)
+  def self.for_lesson(lesson, viewer:, context: SchoolContext.current)
+    visible_ids = StaffCohortScope.new(viewer, context: context).visible_ids(lesson.curriculum_module.curriculum_id)
+    for_lessons([ lesson ], visible_cohort_ids: visible_ids, context: context).fetch(lesson.id)
   end
 
-  def self.for_lessons(lessons, visible_cohort_ids: nil)
+  def self.for_lessons(lessons, visible_cohort_ids: nil, context: SchoolContext.current)
     lessons = lessons.uniq(&:id)
     return {} if lessons.empty?
 
-    cohorts = Cohort.where(curriculum_id: lessons.map { |lesson| lesson.curriculum_module.curriculum_id }.uniq)
-    enrollments = Enrollment.where(cohort_id: cohorts.select(:id))
-    school = FeatureSwitches.school(read_only: true)
+    scoped = SchoolContext.enabled?
+    cohorts = (scoped ? (context ? context.cohorts : Cohort.none) : Cohort.all)
+      .where(curriculum_id: lessons.map { |lesson| lesson.curriculum_module.curriculum_id }.uniq)
+    enrollments = (scoped ? (context ? Enrollment.for_school(context: context) : Enrollment.none) : Enrollment.all)
+      .where(cohort_id: cohorts.select(:id))
+    school = scoped && context ? FeatureSwitches.for_setting(SchoolSetting.for_context(context)) : FeatureSwitches.school(read_only: true)
     projections = LearnerProgress.for_all(enrollments, school_features: school)
     target_ids = lessons.map(&:id).to_set
     completed = Hash.new { |hash, key| hash[key] = {} }

@@ -10,8 +10,12 @@ module Api
     # (LessonEditAccess: admins, or instructors with editing access for every
     # cohort using the curriculum). Everyone else sees it read-only.
     class LessonBlockEditorsController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      after_action :no_store_staff_response!
       include LessonSerialization
       include LessonEditAuthorization
       before_action :require_staff!
@@ -28,7 +32,8 @@ module Api
         curriculum = @lesson.curriculum_module.curriculum
         LessonBlockEditor.new(
           lesson: @lesson, params: editor_params, user: current_user,
-          before_lock: -> { recheck_lesson_edit_access!(curriculum) }
+          before_lock: -> { recheck_lesson_edit_access!(curriculum) },
+          context: current_school_context
         ).save!
         set_lesson
         render json: editor_json
@@ -44,7 +49,7 @@ module Api
       private
 
       def set_lesson
-        @lesson = Lesson.includes(
+        @lesson = lesson_scope.includes(
           { curriculum_module: :curriculum },
           { content_blocks: [ :s3_video_uploaded_by, { rubric: { rubric_criteria: :learning_objective } }, { knowledge_check: [ :learning_objective, :attempts ] } ] },
           :objective_alignments
@@ -79,8 +84,8 @@ module Api
           lesson: lesson_json(@lesson, include_content: true),
           block_activity: block_activity_json,
           context: context_json,
-          completion_impact: LessonCompletionImpact.for_lesson(@lesson, viewer: current_user),
-          access: LessonEditAccess.for(current_user, @lesson.curriculum_module.curriculum).as_json
+          completion_impact: LessonCompletionImpact.for_lesson(@lesson, viewer: current_user, context: current_school_context),
+          access: LessonEditAccess.for(current_user, @lesson.curriculum_module.curriculum, context: current_school_context).as_json
         }
       end
 
@@ -90,7 +95,7 @@ module Api
       # itself always checks every learner's work (LessonBlockEditor).
       def block_activity_json
         curriculum_id = @lesson.curriculum_module.curriculum_id
-        evidence = ContentBlock.learner_evidence_for(@lesson.content_blocks.map(&:id), enrollment_ids: cohort_scope.enrollment_ids(curriculum_id))
+        evidence = ContentBlock.learner_evidence_for(scoped_lesson_blocks(@lesson).map(&:id), enrollment_ids: cohort_scope.enrollment_ids(curriculum_id))
         evidence.map do |id, counts|
           { content_block_id: id, **counts }
         end
@@ -102,12 +107,12 @@ module Api
       def context_json
         mod = @lesson.curriculum_module
         curriculum = mod.curriculum
-        block_ids = @lesson.content_blocks.map(&:id)
+        block_ids = scoped_lesson_blocks(@lesson).map(&:id)
         visible_ids = cohort_scope.visible_ids(curriculum.id)
-        submissions = Submission.where(content_block_id: block_ids, enrollment_id: Enrollment.where(cohort_id: visible_ids).select(:id))
+        submissions = Submission.where(content_block_id: block_ids, enrollment_id: school_enrollments.where(cohort_id: visible_ids).select(:id))
         weeks = [ mod.week_count, @lesson.release_day / 7 + 1 ].max + 1
         {
-          curriculum: CurriculumName.new(current_user).ref(curriculum),
+          curriculum: CurriculumName.new(current_user, context: current_school_context).ref(curriculum),
           module: {
             id: mod.id,
             name: mod.name,
@@ -118,7 +123,7 @@ module Api
               end
             end
           },
-          used_in: Cohort.where(id: visible_ids).order(:start_date, :id).map do |cohort|
+          used_in: school_cohorts.where(id: visible_ids).order(:start_date, :id).map do |cohort|
             { id: cohort.id, name: cohort.name, status: cohort.effective_status, start_date: cohort.start_date&.iso8601 }
           end,
           other_cohorts_count: cohort_scope.other_count(curriculum.id),

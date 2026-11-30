@@ -24,6 +24,6 @@ it('handles unavailable, loading, error, and read-only lesson states using only 
     await act(async () => root.render(<MemoryRouter><PreviewLesson key="ready" lessonId={12} data={data(true)} /></MemoryRouter>))
     expect(host.textContent).toContain('Lesson preview'); expect(host.textContent).toContain('Read only block')
     expect(host.querySelector('button,form')).toBeNull()
-    expect(api.getLesson).toHaveBeenLastCalledWith(12, 1)
+    expect(api.getLesson).toHaveBeenLastCalledWith(12, 1, { view: 'student' })
   } finally { await act(async () => root.unmount()) }
 })

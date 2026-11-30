@@ -113,7 +113,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "definition_map", default: {}, null: false
-    t.index ["user_id", "client_request_id"], name: "index_authoring_clones_on_user_id_and_client_request_id", unique: true
+    t.bigint "school_id"
+    t.index ["school_id", "user_id", "client_request_id"], name: "idx_authoring_clones_school_id_user_id_client_request_id", unique: true, where: "(school_id IS NOT NULL)"
+    t.index ["user_id", "client_request_id"], name: "idx_authoring_clones_legacy_user_request", unique: true, where: "(school_id IS NULL)"
   end
 
   create_table "cable_token_nonces", force: :cascade do |t|
@@ -454,10 +456,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "old_id", null: false
     t.bigint "new_id", null: false
     t.datetime "created_at", null: false
+    t.bigint "school_id"
+    t.bigint "destination_curriculum_id"
+    t.bigint "new_module_id"
+    t.bigint "new_lesson_id"
+    t.bigint "new_content_block_id"
+    t.bigint "new_knowledge_check_id"
     t.index ["cohort_id", "record_type", "old_id"], name: "index_content_redirects_on_cohort_type_old", unique: true
     t.index ["curriculum_copy_id"], name: "index_content_redirects_on_curriculum_copy_id"
+    t.index ["new_content_block_id"], name: "idx_content_redirects_new_content_block_id", where: "(new_content_block_id IS NOT NULL)"
+    t.index ["new_knowledge_check_id"], name: "idx_content_redirects_new_knowledge_check_id", where: "(new_knowledge_check_id IS NOT NULL)"
+    t.index ["new_lesson_id"], name: "idx_content_redirects_new_lesson_id", where: "(new_lesson_id IS NOT NULL)"
+    t.index ["new_module_id"], name: "idx_content_redirects_new_module_id", where: "(new_module_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "record_type", "old_id"], name: "idx_content_redirects_school_cohort_type_old", where: "(school_id IS NOT NULL)"
     t.check_constraint "record_type::text = ANY (ARRAY['CurriculumModule'::character varying::text, 'Lesson'::character varying::text, 'ContentBlock'::character varying::text, 'KnowledgeCheck'::character varying::text])", name: "content_redirects_record_type_valid"
   end
+
+  add_check_constraint "content_redirects", "(school_id IS NULL) = (destination_curriculum_id IS NULL)", name: "chk_content_redirects_ownership_keys", validate: false
+  add_check_constraint "content_redirects", "school_id IS NULL AND new_module_id IS NULL AND new_lesson_id IS NULL AND new_content_block_id IS NULL AND new_knowledge_check_id IS NULL OR school_id IS NOT NULL AND num_nonnulls(new_module_id, new_lesson_id, new_content_block_id, new_knowledge_check_id) <= 1 AND (new_module_id IS NULL OR record_type::text = 'CurriculumModule'::text AND new_module_id = new_id) AND (new_lesson_id IS NULL OR record_type::text = 'Lesson'::text AND new_lesson_id = new_id) AND (new_content_block_id IS NULL OR record_type::text = 'ContentBlock'::text AND new_content_block_id = new_id) AND (new_knowledge_check_id IS NULL OR record_type::text = 'KnowledgeCheck'::text AND new_knowledge_check_id = new_id)", name: "chk_content_redirects_typed_target", validate: false
 
   create_table "content_reports", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -524,7 +540,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.string "grading_scale", default: "letter_abc_redo", null: false
     t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(name, ''::character varying))::text || ' '::text) || COALESCE(description, ''::text)))", name: "index_curricula_search_document", using: :gin
-    t.index ["course_package_key"], name: "index_curricula_on_course_package_key", unique: true
+    t.index ["course_package_key"], name: "idx_curricula_legacy_course_package_key", unique: true, where: "((school_id IS NULL) AND (course_package_key IS NOT NULL))"
+    t.index ["school_id", "course_package_key"], name: "idx_curricula_school_id_course_package_key", unique: true, where: "((school_id IS NOT NULL) AND (course_package_key IS NOT NULL))"
     t.index ["school_id", "id"], name: "idx_curricula_school_id_id", unique: true
     t.check_constraint "grading_scale::text = ANY (ARRAY['letter_abc_redo'::character varying::text, 'pass_redo'::character varying::text])", name: "curricula_grading_scale_valid"
   end
@@ -536,9 +553,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "created_by_id"
     t.jsonb "counts", default: {}, null: false
     t.datetime "created_at", null: false
+    t.bigint "school_id"
     t.index ["cohort_id", "source_curriculum_id"], name: "index_curriculum_copies_once_per_cohort_source", unique: true
     t.index ["copy_curriculum_id"], name: "index_curriculum_copies_on_copy_curriculum_id", unique: true
     t.index ["created_by_id"], name: "index_curriculum_copies_on_created_by_id"
+    t.index ["school_id", "copy_curriculum_id", "id"], name: "idx_curriculum_copies_school_id_copy_curriculum_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_curriculum_copies_school_id_id", unique: true
     t.index ["source_curriculum_id"], name: "index_curriculum_copies_on_source_curriculum_id"
   end
 
@@ -707,14 +727,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "created_by_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
+    t.bigint "curriculum_id"
     t.index ["content_block_id", "version"], name: "index_exercise_check_policies_on_block_and_version", unique: true
     t.index ["content_block_id"], name: "index_exercise_check_policies_active_per_block", unique: true, where: "(active = true)"
     t.index ["content_block_id"], name: "index_exercise_check_policies_on_content_block_id"
     t.index ["created_by_id"], name: "index_exercise_check_policies_on_created_by_id"
+    t.index ["school_id", "curriculum_id", "id"], name: "idx_exercise_check_policies_school_id_curriculum_id_id", unique: true
     t.check_constraint "jsonb_typeof(allowed_app_slugs) = 'array'::text AND jsonb_array_length(allowed_app_slugs) > 0", name: "exercise_check_policies_allowed_app_slugs_array"
     t.check_constraint "jsonb_typeof(required_checks) = 'array'::text AND jsonb_array_length(required_checks) > 0", name: "exercise_check_policies_required_checks_array"
     t.check_constraint "version > 0", name: "exercise_check_policies_version_positive"
   end
+
+  add_check_constraint "exercise_check_policies", "(school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_exercise_check_policies_ownership_keys", validate: false
 
   create_table "expo_push_receipts", force: :cascade do |t|
     t.datetime "available_at", null: false
@@ -1008,10 +1033,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.jsonb "options", default: [], null: false
     t.text "prompt", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
+    t.bigint "curriculum_id"
     t.index ["content_block_id"], name: "index_knowledge_checks_on_content_block_id", unique: true
     t.index ["learning_objective_id"], name: "index_knowledge_checks_on_learning_objective_id"
+    t.index ["school_id", "curriculum_id", "id"], name: "idx_knowledge_checks_school_id_curriculum_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_knowledge_checks_school_id_id", unique: true
     t.check_constraint "correct_option >= 0", name: "knowledge_checks_correct_option_nonnegative"
   end
+
+  add_check_constraint "knowledge_checks", "(school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_knowledge_checks_ownership_keys", validate: false
 
   create_table "learner_extensions", force: :cascade do |t|
     t.bigint "enrollment_id", null: false
@@ -1994,6 +2025,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "announcements", "users", column: "edited_by_id", name: "fk_announcements_edited_by", on_delete: :nullify
   add_foreign_key "announcements", "users", column: "scheduled_by_id", name: "fk_announcements_scheduled_by", on_delete: :nullify
   add_foreign_key "auth_sessions", "users"
+  add_foreign_key "authoring_clones", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_authoring_clones_user_membership", validate: false
+  add_foreign_key "authoring_clones", "schools", name: "fk_authoring_clones_school", validate: false
   add_foreign_key "authoring_clones", "users"
   add_foreign_key "cable_token_nonces", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cable_token_nonces_user_membership", validate: false
   add_foreign_key "cable_token_nonces", "schools", name: "fk_cable_token_nonces_school", validate: false
@@ -2056,9 +2089,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "content_blocks", "lessons", column: ["school_id", "curriculum_id", "lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_blocks_lesson_school", validate: false
   add_foreign_key "content_blocks", "rubrics"
   add_foreign_key "content_blocks", "rubrics", column: ["school_id", "curriculum_id", "rubric_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_blocks_rubric_school", validate: false
+  add_foreign_key "content_blocks", "school_memberships", column: ["school_id", "s3_video_uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_content_blocks_s3_video_uploaded_by_membership", validate: false
   add_foreign_key "content_blocks", "users", column: "s3_video_uploaded_by_id"
+  add_foreign_key "content_redirects", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_content_redirects_cohort_school", on_delete: :cascade, validate: false
   add_foreign_key "content_redirects", "cohorts", on_delete: :cascade
+  add_foreign_key "content_redirects", "content_blocks", column: ["school_id", "destination_curriculum_id", "new_content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_content_block_school", validate: false
+  add_foreign_key "content_redirects", "curriculum_copies", column: ["school_id", "destination_curriculum_id", "curriculum_copy_id"], primary_key: ["school_id", "copy_curriculum_id", "id"], name: "fk_content_redirects_curriculum_copy_school", on_delete: :cascade, validate: false
   add_foreign_key "content_redirects", "curriculum_copies", on_delete: :cascade
+  add_foreign_key "content_redirects", "knowledge_checks", column: ["school_id", "destination_curriculum_id", "new_knowledge_check_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_knowledge_check_school", validate: false
+  add_foreign_key "content_redirects", "lessons", column: ["school_id", "destination_curriculum_id", "new_lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_lesson_school", validate: false
+  add_foreign_key "content_redirects", "modules", column: ["school_id", "destination_curriculum_id", "new_module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_module_school", validate: false
   add_foreign_key "content_reports", "messages"
   add_foreign_key "content_reports", "users", column: "reported_user_id"
   add_foreign_key "content_reports", "users", column: "reporter_id"
@@ -2066,9 +2106,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "course_purchases", "cohorts"
   add_foreign_key "course_purchases", "users"
   add_foreign_key "curricula", "schools", name: "fk_curricula_school", validate: false
+  add_foreign_key "curriculum_copies", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_cohort_school", on_delete: :cascade, validate: false
   add_foreign_key "curriculum_copies", "cohorts", on_delete: :cascade
   add_foreign_key "curriculum_copies", "curricula", column: "copy_curriculum_id", on_delete: :cascade
   add_foreign_key "curriculum_copies", "curricula", column: "source_curriculum_id", on_delete: :nullify
+  add_foreign_key "curriculum_copies", "curricula", column: ["school_id", "copy_curriculum_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_copy_curriculum_school", on_delete: :cascade, validate: false
+  add_foreign_key "curriculum_copies", "curricula", column: ["school_id", "source_curriculum_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_source_curriculum_school", validate: false
+  add_foreign_key "curriculum_copies", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_curriculum_copies_created_by_membership", validate: false
   add_foreign_key "curriculum_copies", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "curriculum_files", "curricula", column: "curriculum_id"
   add_foreign_key "curriculum_files", "users", column: "doc_updated_by_id", on_delete: :nullify
@@ -2094,7 +2138,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "enrollments", "cohorts", column: ["school_id", "curriculum_id", "cohort_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_enrollments_cohort_school", deferrable: :immediate, validate: false
   add_foreign_key "enrollments", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_enrollments_user_membership", validate: false
   add_foreign_key "enrollments", "users"
+  add_foreign_key "exercise_check_policies", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_exercise_check_policies_content_block_school", on_delete: :cascade, validate: false
   add_foreign_key "exercise_check_policies", "content_blocks", on_delete: :cascade
+  add_foreign_key "exercise_check_policies", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_exercise_check_policies_created_by_membership", validate: false
   add_foreign_key "exercise_check_policies", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "expo_push_receipts", "mobile_push_tokens", on_delete: :cascade
   add_foreign_key "feature_switch_changes", "cohorts"
@@ -2126,7 +2172,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "knowledge_check_attempts", "knowledge_checks"
   add_foreign_key "knowledge_check_attempts", "users"
   add_foreign_key "knowledge_checks", "content_blocks"
+  add_foreign_key "knowledge_checks", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_knowledge_checks_content_block_school", validate: false
   add_foreign_key "knowledge_checks", "learning_objectives"
+  add_foreign_key "knowledge_checks", "learning_objectives", column: ["school_id", "curriculum_id", "learning_objective_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_knowledge_checks_learning_objective_school", validate: false
   add_foreign_key "learner_extensions", "enrollments"
   add_foreign_key "learner_extensions", "lessons", on_delete: :nullify
   add_foreign_key "learner_extensions", "modules"
