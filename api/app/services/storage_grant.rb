@@ -30,6 +30,8 @@ require "digest"
 #   another school's objects.
 class StorageGrant
   RECONCILIATION_WINDOW = 24.hours
+  RECONCILED_ATTACHMENT_WINDOW = 1.hour
+  MULTIPART_NONCE_KEY = "upload-nonce"
   MD5_HEX_PATTERN = /\A[0-9a-f]{32}\z/i
   MULTIPART_ETAG_PATTERN = /\A[0-9a-f]{32}-([1-9]\d*)\z/i
 
@@ -82,7 +84,7 @@ class StorageGrant
   class << self
     # Issues a durable upload grant bound to school, actor, object key, exact
     # purpose, parent record, expiration, and optional multipart upload ID.
-    def issue!(context:, actor:, s3_key:, purpose:, parent:, expires_at:, content_type: nil, max_size: nil, multipart_upload_id: nil)
+    def issue!(context:, actor:, s3_key:, purpose:, parent:, expires_at:, content_type: nil, max_size: nil, multipart_upload_id: nil, multipart_nonce: nil)
       return nil unless SchoolContext.enabled?
 
       purpose = purpose.to_s
@@ -98,6 +100,7 @@ class StorageGrant
         parent_type: parent.class.name,
         parent_id: parent.id,
         multipart_upload_id: multipart_upload_id.presence,
+        multipart_nonce: multipart_nonce,
         content_type: content_type.presence,
         max_size: max_size,
         state: "issued",
@@ -125,7 +128,9 @@ class StorageGrant
     # with all S3 calls strictly outside DB locks so completion and cancellation
     # cannot race or deadlock on grant/storage locks.
     #
-    # - Unexpired grants transition issued -> completing -> uploaded.
+    # - Each attempt claims issued -> completing with its own token. Only the
+    #   holder can settle or reset the claim. Competing requests get a conflict.
+    #   A process that dies before releasing its claim requires operator recovery.
     # - If a prior attempt completed in S3 but failed to persist state="uploaded",
     #   catches Aws::S3::Errors::NoSuchUpload and reconciles via HEAD.
     # - Expired grants within RECONCILIATION_WINDOW (24h) enter a bounded
@@ -139,70 +144,60 @@ class StorageGrant
 
       validate_context_and_actor!(context, actor)
 
-      phase = nil
-      grant_snapshot = nil
-      S3ObjectGrant.transaction do
+      claim = S3ObjectGrant.transaction do
         grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
         verify_grant_record!(grant, context: context, actor: actor, purposes: purposes,
           multipart_upload_id: multipart_upload_id,
           allow_states: %w[issued completing uploaded completed cancelled aborted],
           require_actor: true, check_expiry: false, now: now)
 
-        if grant.uploaded? || grant.completed?
-          phase = :already_uploaded
-        elsif grant.cancelled? || grant.aborted?
+        next if grant.uploaded? || grant.completed?
+        if grant.cancelled? || grant.aborted?
           raise Denied.new("Storage grant has been cancelled", code: "storage_grant_cancelled", status: :conflict)
-        elsif grant.expired?(now)
-          if now <= grant.expires_at + RECONCILIATION_WINDOW
-            phase = :reconcile_only
-            grant_snapshot = grant.dup
-          else
-            raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
-          end
-        elsif grant.issued?
-          grant.update!(state: "completing")
-          phase = :complete
-          grant_snapshot = grant.dup
-        else
-          phase = :retry_completing
-          grant_snapshot = grant.dup
         end
-      end
-
-      return :already_uploaded if phase == :already_uploaded
-
-      if phase == :reconcile_only
-        metadata = S3Service.object_metadata(grant_snapshot.s3_key)
-        unless reconcile_completed_multipart?(grant_snapshot, metadata, parts: parts)
+        if grant.completing?
+          raise Denied.new("Upload completion is already in progress", code: "storage_grant_in_progress", status: :conflict)
+        end
+        if now > grant.expires_at + RECONCILIATION_WINDOW
           raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
         end
 
-        return finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :reconciled)
+        grant.update!(state: "completing", completion_attempt_token: SecureRandom.uuid)
+        grant
       end
 
-      if phase == :retry_completing
-        metadata = S3Service.object_metadata(grant_snapshot.s3_key)
-        if reconcile_completed_multipart?(grant_snapshot, metadata, parts: parts)
-          return finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :reconciled)
-        end
-      end
+      return :already_uploaded unless claim
 
+      attempt_token = claim.completion_attempt_token
       begin
-        yield
-      rescue Aws::S3::Errors::NoSuchUpload
-        metadata = S3Service.object_metadata(grant_snapshot.s3_key)
-        if reconcile_completed_multipart?(grant_snapshot, metadata, parts: parts)
-          return finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :reconciled)
+        result = if claim.expired?(now)
+          unless reconcile_completed_multipart?(claim, S3Service.object_metadata(claim.s3_key), parts: parts)
+            raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
+          end
+          :reconciled
+        else
+          begin
+            yield
+            :completed
+          rescue Aws::S3::Errors::NoSuchUpload
+            raise unless reconcile_completed_multipart?(claim, S3Service.object_metadata(claim.s3_key), parts: parts)
+
+            :reconciled
+          end
         end
 
-        revert_completing_grant!(context: context, s3_key: grant_snapshot.s3_key)
-        raise
+        claim.with_lock do
+          unless owns_completion_claim?(claim, attempt_token)
+            raise Denied.new("Upload completion claim was lost", code: "storage_grant_in_progress", status: :conflict)
+          end
+          claim.update!(state: "uploaded", completion_attempt_token: nil,
+            attach_until: (now + RECONCILED_ATTACHMENT_WINDOW if result == :reconciled))
+        end
+        result
       rescue StandardError
-        revert_completing_grant!(context: context, s3_key: grant_snapshot.s3_key)
+        release_completion_claim!(claim, attempt_token)
         raise
       end
-
-      finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :completed)
     end
 
     # Finalizes an upload grant when its DB record is published/attached.
@@ -332,7 +327,7 @@ class StorageGrant
           grant.update!(state: "cancelled", aborted_at: now)
         end
 
-        if enqueue_deletion && !grant.aborted?
+        if enqueue_deletion
           PendingS3Deletion.enqueue_all!([ grant.s3_key ], reason: deletion_reason, school_id: context.school_id, now: now)
         end
 
@@ -340,7 +335,7 @@ class StorageGrant
       end
     end
 
-    # Marks a cancelled grant as aborted after storage deletion/abort succeeds.
+    # Records successful multipart abort. Object deletion is tracked separately.
     def mark_aborted!(context:, s3_key:, now: Time.current)
       return nil unless SchoolContext.enabled? && context
 
@@ -489,34 +484,24 @@ class StorageGrant
 
     private
 
-    def finalize_multipart_upload!(context:, s3_key:, result:)
+    def owns_completion_claim?(grant, attempt_token)
+      grant.completing? && grant.completion_attempt_token == attempt_token
+    end
+
+    def release_completion_claim!(claim, attempt_token)
       S3ObjectGrant.transaction do
-        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
-        raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
-        return :already_uploaded if grant.uploaded? || grant.completed?
-        if grant.cancelled? || grant.aborted?
-          raise Denied.new("Storage grant has been cancelled", code: "storage_grant_cancelled", status: :conflict)
+        grant = S3ObjectGrant.lock.find_by(id: claim.id)
+        if grant && owns_completion_claim?(grant, attempt_token)
+          grant.update!(state: "issued", completion_attempt_token: nil)
         end
-
-        grant.update!(state: "uploaded")
-        result
       end
     end
 
-    def revert_completing_grant!(context:, s3_key:)
-      S3ObjectGrant.transaction do
-        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
-        grant.update!(state: "issued") if grant&.completing?
-      end
-    end
-
-    # Strictly reconciles an already-completed S3 multipart object against the
-    # grant's declared size, MIME type (missing MIME fails), and upload-bound
-    # multipart metadata (upload ID if present, exact S3 multipart ETag from
-    # part MD5s when available, or strict multipart ETag format). Never accepts
-    # a caller-supplied ETag.
+    # Match server-written multipart metadata as well as the declared size,
+    # MIME type and multipart ETag. ETag and size alone do not identify an upload.
     def reconcile_completed_multipart?(grant, metadata, parts: nil)
-      return false unless metadata.present?
+      return false unless grant.multipart_nonce.present? &&
+        metadata&.dig(:metadata, MULTIPART_NONCE_KEY) == grant.multipart_nonce
       return false unless grant.max_size.present? && grant.max_size.to_i.positive?
       return false unless metadata[:content_length].to_i == grant.max_size.to_i
 
@@ -524,9 +509,6 @@ class StorageGrant
       actual_mime = metadata[:content_type].to_s.split(";").first.to_s.strip.downcase
       expected_mime = grant.content_type.to_s.split(";").first.to_s.strip.downcase
       return false unless actual_mime.present? && actual_mime == expected_mime
-
-      object_upload_id = metadata[:upload_id].presence || metadata.dig(:metadata, "upload_id").presence
-      return false if object_upload_id && object_upload_id.to_s != grant.multipart_upload_id.to_s
 
       actual_etag = metadata[:etag].to_s.delete('"').strip
       return false if actual_etag.blank?
@@ -557,7 +539,7 @@ class StorageGrant
       unless states.include?(grant.state)
         raise Denied.new("Storage grant is no longer usable", code: "storage_grant_stale")
       end
-      if !grant.completed? && grant.expired?(now)
+      if !grant.completed? && grant.attachment_expired?(now)
         raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
       end
 
@@ -671,7 +653,7 @@ class StorageGrant
       unless Array(allow_states).include?(grant.state)
         raise Denied.new("Storage grant is no longer usable", code: "storage_grant_stale")
       end
-      if check_expiry && grant.expired?(now)
+      if check_expiry && grant.attachment_expired?(now)
         raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
       end
       if !allow_missing_parent && live_parent(grant).nil?

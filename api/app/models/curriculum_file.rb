@@ -18,6 +18,12 @@ class CurriculumFile < ApplicationRecord
 
   include CabinetItem
   before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
+
+  validate if: -> { SchoolContext.enabled? && school_id && will_save_change_to_doc_updated_by_id? && doc_updated_by_id } do
+    unless SchoolMembership.exists?(school_id: school_id, user_id: doc_updated_by_id)
+      errors.add(:doc_updated_by, "must belong to this school")
+    end
+  end
   # Locks the row, clears cohort_files template links without nullifying school_id,
   # and queues both stored keys in the deleting transaction.
   before_destroy :queue_stored_objects, prepend: true
@@ -84,12 +90,11 @@ class CurriculumFile < ApplicationRecord
 
   def queue_stored_objects
     locked = self.class.lock.find_by(id: id)
-    CohortFile.where(source_curriculum_file_id: id).update_all(source_curriculum_file_id: nil, curriculum_id: nil)
+    cleared = { source_curriculum_file_id: nil }
+    cleared[:curriculum_id] = nil if CohortFile.column_names.include?("curriculum_id")
+    CohortFile.where(source_curriculum_file_id: id).update_all(cleared)
     @stored_keys_to_delete = (locked || self).stored_keys
-    if @stored_keys_to_delete.any?
-      now = Time.current
-      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued completing uploaded cancelled]).update_all(state: "aborted", aborted_at: now, updated_at: now)
-    end
+    S3ObjectGrant.abort_file_uploads!(@stored_keys_to_delete)
     PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "curriculum_file_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 

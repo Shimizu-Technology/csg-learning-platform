@@ -31,6 +31,9 @@ class AddFileAndRecordingOwnershipSchema < ActiveRecord::Migration[8.1]
       t.string :parent_type, limit: 64, null: false
       t.bigint :parent_id, null: false
       t.string :multipart_upload_id, limit: 255
+      t.string :multipart_nonce
+      t.string :completion_attempt_token
+      t.datetime :attach_until
       t.string :content_type, limit: 160
       t.bigint :max_size
       t.string :state, limit: 20, null: false, default: "issued"

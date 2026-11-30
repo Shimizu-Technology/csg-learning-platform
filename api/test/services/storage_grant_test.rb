@@ -183,12 +183,13 @@ class StorageGrantTest < ActiveSupport::TestCase
       context: @csg_context, actor: @admin, s3_key: key,
       purpose: "recording_multipart_upload", parent: @csg_cohort,
       expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 4096,
-      multipart_upload_id: "mp-reconcile"
+      multipart_upload_id: "mp-reconcile", multipart_nonce: "trusted-nonce"
     )
 
     open_tx_during_s3 = nil
     state_during_s3 = nil
-    metadata = { content_type: "video/mp4", content_length: 4096, etag: expected_mp_etag, last_modified: Time.current }
+    nonce_metadata = { StorageGrant::MULTIPART_NONCE_KEY => "trusted-nonce" }
+    metadata = { content_type: "video/mp4", content_length: 4096, etag: expected_mp_etag, metadata: nonce_metadata }
     with_fake_metadata(key => metadata) do
       status = StorageGrant.complete_multipart!(
         context: @csg_context, actor: @admin, s3_key: key, multipart_upload_id: "mp-reconcile", parts: valid_parts
@@ -209,7 +210,7 @@ class StorageGrantTest < ActiveSupport::TestCase
       context: @csg_context, actor: @admin, s3_key: exp_key,
       purpose: "recording_multipart_upload", parent: @csg_cohort,
       expires_at: 2.hours.ago, content_type: "video/mp4", max_size: 4096,
-      multipart_upload_id: "mp-exp-ok"
+      multipart_upload_id: "mp-exp-ok", multipart_nonce: "trusted-nonce"
     )
     complete_called = false
     with_fake_metadata(exp_key => metadata) do
@@ -223,14 +224,15 @@ class StorageGrantTest < ActiveSupport::TestCase
       assert_equal "uploaded", exp_grant.reload.state
     end
 
-    # 3. Post-expiry reconciliation fails on missing MIME, wrong MIME, wrong size, plain/wrong ETag, wrong upload_id, or >24h past expiry.
+    # 3. Post-expiry reconciliation fails on missing MIME, wrong MIME, wrong size, plain/wrong ETag, missing/wrong nonce, or >24h past expiry.
     mismatch_cases = {
       missing_mime: { content_type: nil, content_length: 4096, etag: expected_mp_etag },
       wrong_mime: { content_type: "application/pdf", content_length: 4096, etag: expected_mp_etag },
       wrong_size: { content_type: "video/mp4", content_length: 1024, etag: expected_mp_etag },
       plain_etag: { content_type: "video/mp4", content_length: 4096, etag: "\"#{part1_md5}\"" },
       wrong_mp_etag: { content_type: "video/mp4", content_length: 4096, etag: "\"#{'0' * 32}-2\"" },
-      wrong_upload_id: { content_type: "video/mp4", content_length: 4096, etag: expected_mp_etag, upload_id: "mp-other" }
+      missing_nonce: { metadata: {} },
+      wrong_nonce: { metadata: { StorageGrant::MULTIPART_NONCE_KEY => "other-upload" } }
     }
     mismatch_cases.each_with_index do |(label, bad_meta), idx|
       m_key = "recordings/cohort_#{@csg_cohort.id}/20261129100000_ab00000#{idx}_#{label}.mp4"
@@ -238,10 +240,10 @@ class StorageGrantTest < ActiveSupport::TestCase
         context: @csg_context, actor: @admin, s3_key: m_key,
         purpose: "recording_multipart_upload", parent: @csg_cohort,
         expires_at: 1.hour.ago, content_type: "video/mp4", max_size: 4096,
-        multipart_upload_id: "mp-bad-#{idx}"
+        multipart_upload_id: "mp-bad-#{idx}", multipart_nonce: "trusted-nonce"
       )
       called = false
-      with_fake_metadata(m_key => bad_meta) do
+      with_fake_metadata(m_key => metadata.merge(bad_meta)) do
         assert_denied("storage_grant_expired") do
           StorageGrant.complete_multipart!(
             context: @csg_context, actor: @admin, s3_key: m_key, multipart_upload_id: "mp-bad-#{idx}", parts: valid_parts
@@ -258,7 +260,7 @@ class StorageGrantTest < ActiveSupport::TestCase
       context: @csg_context, actor: @admin, s3_key: ancient_key,
       purpose: "recording_multipart_upload", parent: @csg_cohort,
       expires_at: 25.hours.ago, content_type: "video/mp4", max_size: 4096,
-      multipart_upload_id: "mp-ancient"
+      multipart_upload_id: "mp-ancient", multipart_nonce: "trusted-nonce"
     )
     with_fake_metadata(ancient_key => metadata) do
       assert_denied("storage_grant_expired") do
@@ -274,9 +276,9 @@ class StorageGrantTest < ActiveSupport::TestCase
       context: @csg_context, actor: @admin, s3_key: bad_key,
       purpose: "recording_multipart_upload", parent: @csg_cohort,
       expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 4096,
-      multipart_upload_id: "mp-missing"
+      multipart_upload_id: "mp-missing", multipart_nonce: "trusted-nonce"
     )
-    with_fake_metadata(bad_key => { content_type: "video/mp4", content_length: 1024, etag: expected_mp_etag, last_modified: Time.current }) do
+    with_fake_metadata(bad_key => metadata.merge(content_length: 1024)) do
       assert_raises(Aws::S3::Errors::NoSuchUpload) do
         StorageGrant.complete_multipart!(
           context: @csg_context, actor: @admin, s3_key: bad_key, multipart_upload_id: "mp-missing", parts: valid_parts
@@ -285,6 +287,7 @@ class StorageGrantTest < ActiveSupport::TestCase
         end
       end
       assert_equal "issued", bad_grant.reload.state
+      assert_nil bad_grant.completion_attempt_token
     end
   end
 
@@ -309,7 +312,7 @@ class StorageGrantTest < ActiveSupport::TestCase
       context: @csg_context, actor: @admin, s3_key: key,
       purpose: "lesson_video_new_multipart", parent: lesson,
       expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 2048,
-      multipart_upload_id: "mp-new-lesson"
+      multipart_upload_id: "mp-new-lesson", multipart_nonce: "lesson-nonce"
     )
     assert_equal "Lesson", grant.parent_type
     assert_equal lesson.id, grant.parent_id
@@ -325,14 +328,33 @@ class StorageGrantTest < ActiveSupport::TestCase
         purposes: %w[lesson_video_new lesson_video_new_multipart], parent: block, allow_states: %w[issued uploaded])
     end
 
-    StorageGrant.complete_multipart!(context: @csg_context, actor: @admin, s3_key: key, multipart_upload_id: "mp-new-lesson") { true }
+    grant.update!(expires_at: 1.hour.ago)
+    multipart_head = {
+      content_type: "video/mp4", content_length: 2048, etag: "#{'a' * 32}-1",
+      metadata: { StorageGrant::MULTIPART_NONCE_KEY => grant.multipart_nonce }
+    }
+    with_fake_metadata(key => multipart_head) do
+      assert_equal :reconciled, StorageGrant.complete_multipart!(
+        context: @csg_context, actor: @admin, s3_key: key, multipart_upload_id: "mp-new-lesson"
+      ) { flunk "an expired upload must reconcile via HEAD only" }
+    end
 
     # Cannot attach to a block in a different lesson.
     assert_denied("storage_grant_parent_mismatch") do
       StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: wrong_block)
     end
 
-    # Attaching through shared consume! succeeds once uploaded and re-binds the grant to ContentBlock.
+    # Both attachment entry points accept a reconciled expired grant.
+    S3ObjectGrant.transaction(requires_new: true) do
+      consumed = StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: block)
+      assert_equal "completed", consumed.state
+      raise ActiveRecord::Rollback
+    end
+    assert_denied("storage_grant_expired") do
+      StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: block, now: grant.reload.attach_until)
+    end
+
+    # Shared consume! re-binds the grant to ContentBlock.
     consumed = StorageGrant.consume!(context: @csg_context, actor: @admin, s3_key: key,
       purposes: %w[lesson_video_new lesson_video_new_multipart], parent: block)
     assert_equal "completed", consumed.state

@@ -48,7 +48,7 @@ class S3ObjectGrant < ApplicationRecord
   belongs_to :school
   belongs_to :actor, class_name: "User"
 
-  attr_readonly :school_id, :actor_id, :s3_key, :purpose, :parent_type, :parent_id, :multipart_upload_id
+  attr_readonly :school_id, :actor_id, :s3_key, :purpose, :parent_type, :parent_id, :multipart_upload_id, :multipart_nonce
 
   validates :s3_key, presence: true, length: { maximum: 1024 }, uniqueness: true
   validates :purpose, inclusion: { in: PURPOSES }
@@ -60,10 +60,21 @@ class S3ObjectGrant < ApplicationRecord
 
   # Cancelled and aborted grants are never active, so S3ObjectCleanup treats them
   # as unreferenced and PendingS3Deletion.drain! can delete their objects.
+  # A completion claim protects the key until its owner releases it.
   scope :active, ->(now = Time.current) {
     where(state: %w[issued uploaded]).where("expires_at > ?", now)
-      .or(where(state: "completing").where("expires_at > ?", now - StorageGrant::RECONCILIATION_WINDOW))
+      .or(where(state: "uploaded").where("attach_until > ?", now))
+      .or(where(state: "completing"))
   }
+
+  # Cron can run the new code before the web service applies the schema.
+  def self.abort_file_uploads!(keys, now: Time.current)
+    return if keys.empty? || !table_exists?
+    return unless (%w[s3_key state aborted_at updated_at] - column_names).empty?
+
+    where(s3_key: keys, state: %w[issued uploaded cancelled])
+      .update_all(state: "aborted", aborted_at: now, updated_at: now)
+  end
 
   def issued? = state == "issued"
   def completing? = state == "completing"
@@ -72,6 +83,10 @@ class S3ObjectGrant < ApplicationRecord
   def cancelled? = state == "cancelled"
   def aborted? = state == "aborted"
   def expired?(now = Time.current) = expires_at <= now
+
+  def attachment_expired?(now)
+    expired?(now) && !(uploaded? && attach_until && attach_until > now)
+  end
 
   def matches_parent?(parent)
     return false unless parent&.persisted?

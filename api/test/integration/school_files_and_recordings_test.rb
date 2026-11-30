@@ -753,41 +753,81 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "multipart_complete reconciles expired grant within 24h via HEAD only and rejects mismatched metadata" do
+  test "abandon queues deletion after multipart abort returns NoSuchUpload and storage is unavailable" do
+    real_abort = S3Service.method(:abort_multipart_upload)
     with_fake_storage do |store|
+      headers = headers_for(@csg_admin, "csg")
+      post "/api/v1/uploads/multipart/initiate",
+        params: { cohort_id: @csg_cohort.id, filename: "lost.mp4", file_size: MP4_BYTES.bytesize }, headers: headers, as: :json
+      assert_response :ok
+      key, upload_id = response.parsed_body.values_at("s3_key", "upload_id")
+      store.put(key, MP4_BYTES, "video/mp4")
+
+      client = Aws::S3::Client.new(stub_responses: { abort_multipart_upload: "NoSuchUpload" })
+      S3Service.define_singleton_method(:s3_client) { client }
+      S3Service.define_singleton_method(:bucket_name) { "test-bucket" }
+      S3Service.define_singleton_method(:abort_multipart_upload, real_abort)
+      delete "/api/v1/uploads/multipart/abort", params: { s3_key: key, upload_id: upload_id }, headers: headers, as: :json
+      assert_response :no_content
+      assert_equal "aborted", S3ObjectGrant.find_by!(s3_key: key).state
+      assert store.objects.key?(key)
+      refute PendingS3Deletion.exists?(key: key)
+
+      S3Service.define_singleton_method(:configured?) { false }
+      delete "/api/v1/uploads/abandon", params: { s3_key: key }, headers: headers, as: :json
+      assert_response :no_content
+      pending = PendingS3Deletion.find_by!(key: key, school_id: @csg.id)
+      assert_equal 0, PendingS3Deletion.drain!(now: pending.next_attempt_at)
+      assert store.objects.key?(key)
+      assert PendingS3Deletion.exists?(pending.id)
+
+      S3Service.define_singleton_method(:configured?) { true }
+      assert_equal 1, PendingS3Deletion.drain!(now: pending.next_attempt_at)
+      refute store.objects.key?(key)
+      refute PendingS3Deletion.exists?(pending.id)
+    end
+  end
+
+  test "an expired multipart upload reconciles via its S3 nonce and can then create a recording" do
+    with_fake_storage do |store|
+      headers = headers_for(@csg_admin, "csg")
       post "/api/v1/uploads/multipart/initiate",
         params: { cohort_id: @csg_cohort.id, filename: "late.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
-        headers: headers_for(@csg_admin, "csg"), as: :json
+        headers: headers, as: :json
       assert_response :ok
-      key = response.parsed_body["s3_key"]
-      upload_id = response.parsed_body["upload_id"]
+      key, upload_id = response.parsed_body.values_at("s3_key", "upload_id")
       grant = S3ObjectGrant.find_by!(s3_key: key)
       grant.update!(expires_at: 2.hours.ago)
+      initiated_metadata = store.multipart_metadata.fetch(key)
+      assert_match(/\A[0-9a-f]{64}\z/, grant.multipart_nonce)
+      assert_equal({ "upload-nonce" => grant.multipart_nonce }, initiated_metadata)
 
       part_md5 = Digest::MD5.hexdigest(MP4_BYTES)
       mp_etag = "\"#{Digest::MD5.hexdigest([ part_md5 ].pack('H*'))}-1\""
       store.objects[key] = { bytes: MP4_BYTES, content_type: "video/mp4", etag: mp_etag }
+      S3Service.define_singleton_method(:complete_multipart_upload) { |*| raise "Expired grant must only call HEAD" }
 
-      complete_calls = 0
-      S3Service.define_singleton_method(:complete_multipart_upload) { |_k, _u, _p| complete_calls += 1; true }
-
-      # Missing MIME fails without calling CompleteMultipartUpload.
-      store.objects[key][:content_type] = nil
-      post "/api/v1/uploads/multipart/complete",
-        params: { s3_key: key, upload_id: upload_id, parts: [ { part_number: 1, etag: "\"#{part_md5}\"" } ] },
-        headers: headers_for(@csg_admin, "csg"), as: :json
+      complete_params = { s3_key: key, upload_id: upload_id, parts: [ { part_number: 1, etag: "\"#{part_md5}\"" } ] }
+      post "/api/v1/uploads/multipart/complete", params: complete_params, headers: headers, as: :json
       assert_response :forbidden
       assert_equal "storage_grant_expired", response.parsed_body["code"]
-      assert_equal 0, complete_calls
 
-      # Matching size + MIME + part-derived multipart ETag succeeds via HEAD only.
-      store.objects[key][:content_type] = "video/mp4"
-      post "/api/v1/uploads/multipart/complete",
-        params: { s3_key: key, upload_id: upload_id, parts: [ { part_number: 1, etag: "\"#{part_md5}\"" } ] },
-        headers: headers_for(@csg_admin, "csg"), as: :json
+      store.objects[key][:metadata] = initiated_metadata
+      post "/api/v1/uploads/multipart/complete", params: complete_params, headers: headers, as: :json
       assert_response :no_content
-      assert_equal 0, complete_calls
       assert_equal "uploaded", grant.reload.state
+      assert grant.attach_until.future?
+      deadline = grant.attach_until
+
+      post "/api/v1/uploads/multipart/complete", params: complete_params, headers: headers, as: :json
+      assert_response :no_content
+      assert_equal deadline, grant.reload.attach_until
+
+      recording_params = { title: "Late recording", s3_key: key, content_type: "video/mp4", file_size: MP4_BYTES.bytesize }
+      post "/api/v1/cohorts/#{@csg_cohort.id}/recordings", params: recording_params, headers: headers, as: :json
+      assert_response :created
+      assert_equal key, @csg_cohort.recordings.find(response.parsed_body.dig("recording", "id")).s3_key
+      assert_equal "completed", grant.reload.state
     end
   end
 
@@ -798,11 +838,12 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
   end
 
   class FakeStore
-    attr_reader :objects, :deleted
+    attr_reader :objects, :deleted, :multipart_metadata
 
     def initialize
       @objects = {}
       @deleted = []
+      @multipart_metadata = {}
     end
 
     def put(key, bytes, content_type)
@@ -814,7 +855,7 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     store = FakeStore.new
     post_struct = Struct.new(:url, :fields)
     originals = %i[
-      configured? generate_presigned_post generate_presigned_url create_multipart_upload
+      configured? s3_client bucket_name generate_presigned_post generate_presigned_url create_multipart_upload
       generate_presigned_upload_part_url complete_multipart_upload abort_multipart_upload
       delete_object object_exists? object_metadata read_prefix stream_object copy_object
     ].index_with { |name| S3Service.method(name) }
@@ -822,7 +863,10 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     S3Service.define_singleton_method(:configured?) { true }
     S3Service.define_singleton_method(:generate_presigned_post) { |key, content_type, **_opts| post_struct.new("https://s3.test/post", { "key" => key, "Content-Type" => content_type }) }
     S3Service.define_singleton_method(:generate_presigned_url) { |key, expires_in: 300, **_opts| "https://s3.test/get/#{key}?ttl=#{expires_in}" }
-    S3Service.define_singleton_method(:create_multipart_upload) { |_key, _ct| "upload-#{SecureRandom.hex(4)}" }
+    S3Service.define_singleton_method(:create_multipart_upload) do |key, _ct, metadata: nil|
+      store.multipart_metadata[key] = metadata
+      "upload-#{SecureRandom.hex(4)}"
+    end
     S3Service.define_singleton_method(:generate_presigned_upload_part_url) { |key, upload_id, part_number, **_opts| "https://s3.test/part/#{key}?upload=#{upload_id}&part=#{part_number}" }
     S3Service.define_singleton_method(:complete_multipart_upload) { |_key, _upload_id, _parts| true }
     S3Service.define_singleton_method(:abort_multipart_upload) { |_key, _upload_id| true }
@@ -830,7 +874,7 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     S3Service.define_singleton_method(:object_exists?) { |key| store.objects.key?(key) }
     S3Service.define_singleton_method(:object_metadata) do |key|
       obj = store.objects[key]
-      obj && { content_type: obj[:content_type], content_length: obj[:bytes].bytesize, etag: obj[:etag], last_modified: Time.current }
+      obj && { content_type: obj[:content_type], content_length: obj[:bytes].bytesize, etag: obj[:etag], metadata: obj[:metadata], last_modified: Time.current }
     end
     S3Service.define_singleton_method(:read_prefix) do |key, bytes: 512, if_match: nil|
       obj = store.objects[key]
@@ -857,5 +901,6 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     yield store
   ensure
     originals.each { |name, method| S3Service.define_singleton_method(name, method) }
+    S3Service.singleton_class.send(:private, :s3_client, :bucket_name)
   end
 end

@@ -10,6 +10,12 @@ class CohortDocRevision < ApplicationRecord
   belongs_to :edited_by, class_name: "User", optional: true
 
   before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
+
+  validate if: -> { SchoolContext.enabled? && school_id && will_save_change_to_edited_by_id? && edited_by_id } do
+    unless SchoolMembership.exists?(school_id: school_id, user_id: edited_by_id)
+      errors.add(:edited_by, "must belong to this school")
+    end
+  end
   before_validation :normalize_text
 
   validates :revision_number, numericality: { only_integer: true, greater_than: 0 }

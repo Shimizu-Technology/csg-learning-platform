@@ -86,6 +86,27 @@ class FileAndRecordingConstraintsTest < ActiveSupport::TestCase
     end
   end
 
+  test "activated file attribution checks membership even without database foreign keys" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    doc = @cohort.cohort_files.create!(school_id: @school.id, kind: "doc", title: "Owned doc",
+      doc_content: "hello", doc_updated_by: @admin, uploaded_by: @admin, ready: true)
+    doc.assign_attributes(doc_updated_by: @outsider, reviewed_by: @outsider)
+    refute doc.valid?
+    assert_equal [ "must belong to this school" ], doc.errors[:doc_updated_by]
+    assert_equal [ "must belong to this school" ], doc.errors[:reviewed_by]
+
+    revision = doc.doc_revisions.build(revision_number: 1, title: doc.title, content: doc.doc_content, edited_by: @outsider)
+    refute revision.valid?
+    assert_equal [ "must belong to this school" ], revision.errors[:edited_by]
+
+    template = @curriculum.curriculum_files.build(kind: "doc", title: "Template", doc_content: "hello", doc_updated_by: @outsider, ready: true)
+    refute template.valid?
+    assert_equal [ "must belong to this school" ], template.errors[:doc_updated_by]
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+  end
+
   test "cohort files pair cohort, course templates, same-cohort source copies, versions, revisions, comments, and student membership" do
     template = @curriculum.curriculum_files.create!(school_id: @school.id, kind: "link", title: "Template",
       external_url: "https://example.com/t", uploaded_by: @admin, ready: true)

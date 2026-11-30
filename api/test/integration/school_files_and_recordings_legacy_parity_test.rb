@@ -1,6 +1,8 @@
 require "test_helper"
 
 class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
+  GOLDENS = Rails.root.join("test/fixtures/school_files_and_recordings_legacy.json")
+  VOLATILE_HEADERS = %w[date x-request-id x-runtime].freeze
   PDF_BYTES = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n".b
   MD_BYTES = "# Notes\n\nLegacy CSG bytes.\n".b
   ZIP_BYTES = "PK\x03\x04\x14\x00\x00\x00\x08\x00zip".b
@@ -19,7 +21,15 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
-  test "flag-off CSG bytes, signed-URL shape, and TTL survive equivalent memberships, other-school roles, and stale selectors" do
+  %w[no_memberships csg_memberships].each do |scenario|
+    test "flag off matches main with #{scenario}" do
+      check_golden_scenario(scenario)
+      assert_equal 0, S3ObjectGrant.count unless ENV["CAPTURE_FILE_RECORDING_GOLDENS"]
+    end
+  end
+
+  private def check_golden_scenario(scenario)
+    restart_fixture_sequences
     travel_to Time.utc(2026, 11, 29, 10) do
       school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
       admin = User.create!(email: "p5-admin@example.test", clerk_id: "p5-admin", first_name: "Admin", last_name: "User", role: :admin)
@@ -30,7 +40,7 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
       mod = curriculum.modules.create!(name: "Week 1", position: 0)
       lesson = mod.lessons.create!(title: "Lesson 1", release_day: 1, position: 0)
       block = lesson.content_blocks.create!(block_type: :video, title: "Lesson Video", position: 0,
-        s3_video_key: "content_videos/block_1/20261129100000_demo.mp4", s3_video_duration_seconds: 120)
+        s3_video_key: "content_videos/block_900001/20261129100000_demo.mp4", s3_video_duration_seconds: 120)
       cohort = Cohort.create!(name: "CSG Cohort", curriculum: curriculum, start_date: Date.current - 7,
         settings: { "class_resources" => [ { "title" => "Slides", "url" => "https://example.com/slides" } ] })
       cohort.cohort_instructor_assignments.create!(user: teacher, can_edit_lessons: true, edit_granted_by: admin, edit_granted_at: Time.current)
@@ -72,6 +82,16 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
       WatchProgress.create!(user: student, recording: recording, duration_seconds: 600, last_position_seconds: 120, total_watched_seconds: 120, last_watched_at: Time.current)
       Progress.create!(user: student, enrollment: enrollment, content_block: block, video_last_position: 60, video_total_watched: 60, video_duration: 120, status: :in_progress)
 
+      if scenario == "csg_memberships"
+        [ admin, student, teacher ].each do |user|
+          school.school_memberships.create!(user: user, role: user.role, state: :active)
+        end
+        other = School.create!(name: "Other school", slug: "other", time_zone: "UTC")
+        other.school_memberships.create!(user: admin, role: :student, state: :revoked)
+        other.school_memberships.create!(user: student, role: :admin, state: :active)
+      end
+
+      orphan_key = "recordings/cohort_#{cohort.id}/20261129100000_abcd5678_abandoned.mp4"
       requests = [
         [ :get, "/api/v1/cohorts/#{cohort.id}/files", admin ],
         [ :get, "/api/v1/cohorts/#{cohort.id}/files", student ],
@@ -100,31 +120,23 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
         [ :get, "/api/v1/watch_progress/student/#{student.id}", admin ],
         [ :get, "/api/v1/watch_progress/student/#{student.id}/lesson_videos", admin ],
         [ :get, "/api/v1/cohorts/#{cohort.id}/watch_progress", teacher ],
-        [ :get, "/api/v1/cohorts/#{cohort.id}/lesson_video_progress", teacher ]
+        [ :get, "/api/v1/cohorts/#{cohort.id}/lesson_video_progress", teacher ],
+        [ :post, "/api/v1/uploads/multipart/complete", teacher, { s3_key: orphan_key, upload_id: "mp-legacy", parts: [ { part_number: 1, etag: "part-etag" } ] }, :no_content ],
+        [ :delete, "/api/v1/uploads/multipart/abort", teacher, { s3_key: orphan_key, upload_id: "mp-legacy" }, :no_content ],
+        [ :delete, "/api/v1/uploads/abandon", teacher, { s3_key: orphan_key }, :no_content ]
       ]
 
       with_deterministic_s3(file_s3_key => PDF_BYTES, tpl_s3_key => MD_BYTES, res_s3_key => ZIP_BYTES, rec_s3_key => "mp4") do
-        baseline = legacy_responses(requests)
-        # Verify signed URL shape and exact CSG TTLs.
-        cohort_dl = JSON.parse(baseline[2][1])
-        assert_equal CohortFile::DOWNLOAD_EXPIRY, cohort_dl["expires_in"]
-        assert_equal "https://s3.csg.test/#{file_s3_key}?expires_in=#{CohortFile::DOWNLOAD_EXPIRY}&disposition=attachment%3B+filename%3D%22syllabus.pdf%22", cohort_dl["url"]
-        rec_stream = JSON.parse(baseline[17][1])
-        assert_equal "https://s3.csg.test/#{rec_s3_key}?expires_in=#{S3Service::VIDEO_STREAM_EXPIRY}", rec_stream["stream_url"]
-        # Stale lesson_id is ignored when flag is off, returning 200 with a generic content_videos key.
-        stale_mp = JSON.parse(baseline[21][1])
-        assert_equal "content_videos/00000000-0000-0000-0000-000000000099/stale_lesson.mp4", stale_mp["s3_key"]
-        assert_equal 0, S3ObjectGrant.count
-
-        other = School.create!(name: "Other school", slug: "other", time_zone: "UTC")
-        [ admin, student, teacher ].each do |user|
-          school.school_memberships.create!(user: user, role: user.role, state: :active)
+        actual = legacy_responses(requests)
+        if (capture_dir = ENV["CAPTURE_FILE_RECORDING_GOLDENS"])
+          File.write(File.join(capture_dir, "#{scenario}.json"), JSON.pretty_generate(actual) + "\n")
+        else
+          expected = JSON.parse(GOLDENS.read).fetch(scenario)
+          assert_equal expected.size, actual.size
+          requests.zip(expected, actual).each do |request, golden, observed|
+            assert_equal golden, observed, "#{scenario} #{request[0]} #{request[1]} #{request[3]}"
+          end
         end
-        other.school_memberships.create!(user: admin, role: :student, state: :revoked)
-        other.school_memberships.create!(user: student, role: :admin, state: :active)
-
-        assert_equal baseline, legacy_responses(requests, selector: "stale-school")
-        assert_equal 0, S3ObjectGrant.count
       end
     end
   end
@@ -186,11 +198,37 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_nil owned_student_doc.comments.last.school_id
 
-    patch "/api/v1/cohorts/#{cohort.id}/files/#{owned_student_doc.id}/doc",
+    headers = { "Authorization" => "Bearer #{global_admin.clerk_id}" }
+    file_path = "/api/v1/cohorts/#{cohort.id}/files/#{owned_student_doc.id}"
+    patch "#{file_path}/doc",
       params: { doc_content: "# V2", base_doc_version: owned_student_doc.doc_version, save_revision: true },
-      headers: { "Authorization" => "Bearer #{member_owner.clerk_id}" }, as: :json
+      headers: headers, as: :json
     assert_response :ok
+    assert_equal global_admin.id, owned_student_doc.reload.doc_updated_by_id
+    assert_equal "# V2", owned_student_doc.doc_content
     assert_nil owned_student_doc.doc_revisions.last.school_id
+    assert_equal global_admin.id, owned_student_doc.doc_revisions.last.edited_by_id
+
+    revision = owned_student_doc.doc_revisions.find_by!(content: "# V1")
+    post "#{file_path}/revisions/#{revision.id}/restore",
+      params: { base_doc_version: owned_student_doc.doc_version }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "# V1", owned_student_doc.reload.doc_content
+    assert_equal global_admin.id, owned_student_doc.doc_revisions.last.edited_by_id
+
+    patch "#{file_path}/review", params: { review_status: "reviewed" }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "reviewed", owned_student_doc.reload.review_status
+    assert_equal global_admin.id, owned_student_doc.reviewed_by_id
+    assert_equal school.id, owned_student_doc.school_id
+
+    template_doc = curriculum.curriculum_files.create!(school_id: school.id, uploaded_by: member_owner,
+      kind: "doc", title: "Owned template doc", doc_content: "# V1", doc_updated_by: member_owner, ready: true)
+    patch "/api/v1/curricula/#{curriculum.id}/files/#{template_doc.id}",
+      params: { doc_content: "# V2", base_doc_version: template_doc.doc_version }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal global_admin.id, template_doc.reload.doc_updated_by_id
+    assert_equal "# V2", template_doc.doc_content
 
     post "/api/v1/cohorts/#{cohort.id}/files",
       params: { kind: "doc", title: "Flag-off Admin Doc", doc_content: "# Draft" },
@@ -271,23 +309,41 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
 
   private
 
-  def legacy_responses(requests, selector: nil)
-    requests.map do |method, path, user, params|
-      headers = { "Authorization" => "Bearer #{user.clerk_id}" }
-      headers["X-School-Slug"] = selector if selector
+  def restart_fixture_sequences
+    # Transactional sequence resets keep IDs, response bytes and ETags stable
+    # regardless of the order of the other tests.
+    connection = ApplicationRecord.connection
+    %w[users curricula modules lessons content_blocks cohorts enrollments
+       cohort_instructor_assignments module_assignments cohort_files cohort_file_comments
+       curriculum_files curriculum_resources recordings lesson_recordings watch_progresses progresses
+       schools school_memberships].each do |table|
+      connection.execute("ALTER SEQUENCE #{connection.quote_table_name("#{table}_id_seq")} RESTART WITH 900001")
+    end
+  end
+
+  def legacy_responses(requests)
+    requests.map do |method, path, user, params, expected_status|
+      headers = { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => "stale-school" }
       public_send(method, path, headers: headers, params: params, as: :json)
-      assert_response :ok, "#{method} #{path}"
-      [ response.status, response.body.dup ]
+      assert_response(expected_status || :ok, "#{method} #{path}")
+      {
+        "status" => response.status,
+        "headers" => response.headers.to_h.transform_keys(&:downcase).except(*VOLATILE_HEADERS).sort.to_h,
+        "body" => response.body.dup
+      }.as_json
     end
   end
 
   def with_deterministic_s3(objects)
-    originals = %i[configured? generate_presigned_url create_multipart_upload generate_presigned_upload_part_url read_prefix object_exists?].index_with { |m| S3Service.method(m) }
+    originals = %i[configured? generate_presigned_url create_multipart_upload generate_presigned_upload_part_url complete_multipart_upload abort_multipart_upload delete_object read_prefix object_exists?].index_with { |m| S3Service.method(m) }
     orig_uuid = SecureRandom.method(:uuid)
     orig_hex = SecureRandom.method(:hex)
     SecureRandom.define_singleton_method(:uuid) { "00000000-0000-0000-0000-000000000099" }
     SecureRandom.define_singleton_method(:hex) { |n = 16| "a" * (n * 2) }
     S3Service.define_singleton_method(:configured?) { true }
+    S3Service.define_singleton_method(:complete_multipart_upload) { |_key, _upload_id, _parts| true }
+    S3Service.define_singleton_method(:abort_multipart_upload) { |_key, _upload_id| true }
+    S3Service.define_singleton_method(:delete_object) { |_key| true }
     S3Service.define_singleton_method(:object_exists?) { |key| objects.key?(key) }
     S3Service.define_singleton_method(:read_prefix) { |key, bytes: 512, **_opts| objects[key]&.byteslice(0, bytes) }
     S3Service.define_singleton_method(:create_multipart_upload) { |key, content_type| "mp-#{key}-#{content_type}" }

@@ -146,6 +146,18 @@ class CohortFile < ApplicationRecord
   # Title, folder, kind, type, link and Markdown rules, shared with CurriculumFile.
   include CabinetItem
   before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
+
+  validate if: -> { SchoolContext.enabled? && school_id && will_save_change_to_doc_updated_by_id? && doc_updated_by_id } do
+    unless SchoolMembership.exists?(school_id: school_id, user_id: doc_updated_by_id)
+      errors.add(:doc_updated_by, "must belong to this school")
+    end
+  end
+
+  validate if: -> { SchoolContext.enabled? && school_id && will_save_change_to_reviewed_by_id? && reviewed_by_id } do
+    unless SchoolMembership.exists?(school_id: school_id, user_id: reviewed_by_id)
+      errors.add(:reviewed_by, "must belong to this school")
+    end
+  end
   before_save :record_shared_date
   after_destroy_commit :delete_stored_objects
 
@@ -463,10 +475,7 @@ class CohortFile < ApplicationRecord
     self.class.where(source_file_id: id).update_all(source_file_id: nil)
     self.class.where(source_cohort_file_id: id).update_all(source_cohort_file_id: nil)
     @stored_keys_to_delete = (locked || self).stored_keys
-    if @stored_keys_to_delete.any?
-      now = Time.current
-      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued completing uploaded cancelled]).update_all(state: "aborted", aborted_at: now, updated_at: now)
-    end
+    S3ObjectGrant.abort_file_uploads!(@stored_keys_to_delete)
     PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "cohort_file_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 

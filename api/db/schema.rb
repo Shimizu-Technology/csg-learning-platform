@@ -1570,6 +1570,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_230200) do
     t.string "parent_type", limit: 64, null: false
     t.bigint "parent_id", null: false
     t.string "multipart_upload_id", limit: 255
+    t.string "multipart_nonce"
+    t.string "completion_attempt_token"
+    t.datetime "attach_until"
     t.string "content_type", limit: 160
     t.bigint "max_size"
     t.string "state", limit: 20, default: "issued", null: false
@@ -1982,7 +1985,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_230200) do
   add_foreign_key "clerk_identities", "users"
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
-  add_foreign_key "cohort_doc_revisions", "school_memberships", column: ["school_id", "edited_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_doc_revisions_edited_by_membership", validate: false
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
   add_foreign_key "cohort_file_comments", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_file_comments_cohort_file_school", validate: false
   add_foreign_key "cohort_file_comments", "cohort_files", on_delete: :cascade
@@ -2001,8 +2003,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_230200) do
   add_foreign_key "cohort_files", "cohorts", on_delete: :cascade
   add_foreign_key "cohort_files", "curriculum_files", column: "source_curriculum_file_id", on_delete: :nullify
   add_foreign_key "cohort_files", "curriculum_files", column: ["school_id", "curriculum_id", "source_curriculum_file_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_cohort_files_source_curriculum_file_school", deferrable: :immediate, validate: false
-  add_foreign_key "cohort_files", "school_memberships", column: ["school_id", "doc_updated_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_files_doc_updated_by_membership", validate: false
-  add_foreign_key "cohort_files", "school_memberships", column: ["school_id", "reviewed_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_files_reviewed_by_membership", validate: false
   add_foreign_key "cohort_files", "school_memberships", column: ["school_id", "student_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_files_student_membership", validate: false
   add_foreign_key "cohort_files", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_files_uploaded_by_membership", validate: false
   add_foreign_key "cohort_files", "users", column: "doc_updated_by_id", on_delete: :nullify
@@ -2052,7 +2052,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_230200) do
   add_foreign_key "curriculum_copies", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "curriculum_files", "curricula", column: "curriculum_id"
   add_foreign_key "curriculum_files", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_files_curriculum_school", validate: false
-  add_foreign_key "curriculum_files", "school_memberships", column: ["school_id", "doc_updated_by_id"], primary_key: ["school_id", "user_id"], name: "fk_curriculum_files_doc_updated_by_membership", validate: false
   add_foreign_key "curriculum_files", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_curriculum_files_uploaded_by_membership", validate: false
   add_foreign_key "curriculum_files", "users", column: "doc_updated_by_id", on_delete: :nullify
   add_foreign_key "curriculum_files", "users", column: "uploaded_by_id", on_delete: :nullify

@@ -26,8 +26,9 @@ class ConstrainFileAndRecordingOwnership < ActiveRecord::Migration[8.1]
     member_edge.call(:s3_object_grants, :actor)
     add_fk.call(:pending_s3_deletions, :schools, validate: false, name: "fk_pending_s3_deletions_school")
 
+    # Mutable attribution stays model-validated until rollback compatibility and backfill are approved.
     school_edge.call(:curriculum_files, :curriculum, :curricula)
-    %i[uploaded_by doc_updated_by].each { |actor| member_edge.call(:curriculum_files, actor) }
+    member_edge.call(:curriculum_files, :uploaded_by)
 
     school_edge.call(:curriculum_resources, :curriculum, :curricula)
 
@@ -41,13 +42,12 @@ class ConstrainFileAndRecordingOwnership < ActiveRecord::Migration[8.1]
     add_fk.call(:cohort_files, :cohort_files, column: %i[school_id cohort_id source_file_id],
       primary_key: %i[school_id cohort_id id], name: "fk_cohort_files_source_file_school", validate: false)
     school_edge.call(:cohort_files, :source_cohort_file, :cohort_files)
-    %i[student uploaded_by doc_updated_by reviewed_by].each { |person| member_edge.call(:cohort_files, person) }
+    %i[student uploaded_by].each { |person| member_edge.call(:cohort_files, person) }
 
     school_edge.call(:cohort_file_versions, :cohort_file, :cohort_files)
     member_edge.call(:cohort_file_versions, :uploaded_by)
 
     school_edge.call(:cohort_doc_revisions, :cohort_file, :cohort_files)
-    member_edge.call(:cohort_doc_revisions, :edited_by)
 
     school_edge.call(:cohort_file_comments, :cohort_file, :cohort_files)
     member_edge.call(:cohort_file_comments, :user)

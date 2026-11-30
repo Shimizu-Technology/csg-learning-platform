@@ -32,7 +32,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     School.where(id: @csg&.id).delete_all if @created_csg
   end
 
-  test "abandon racing in-flight complete_multipart! gets 409 conflict without blocking on S3 or deleting the object" do
+  test "a second complete and an abandon cannot release an in-flight completion claim" do
     key = "recordings/cohort_#{@cohort.id}/20261129100000_#{@suffix}_race1.mp4"
     @created_keys << key
     grant = StorageGrant.issue!(
@@ -58,8 +58,19 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
       end
     end
 
-    entered_s3.pop
+    assert entered_s3.pop(timeout: 5), "first completion never entered S3"
     assert_equal "completing", grant.reload.state
+    attempt_token = grant.completion_attempt_token
+    assert attempt_token.present?
+
+    retry_error = assert_raises(StorageGrant::Denied) do
+      StorageGrant.complete_multipart!(
+        context: @context, actor: @admin, s3_key: key, multipart_upload_id: "mp-race-1"
+      ) { flunk "a concurrent request must not call S3" }
+    end
+    assert_equal :conflict, retry_error.status
+    assert_equal "storage_grant_in_progress", retry_error.code
+    assert_equal attempt_token, grant.reload.completion_attempt_token
 
     # Concurrent abandon locks the grant row (no S3 wait!), sees state="completing", and returns 409.
     abandon_error = nil
@@ -85,6 +96,14 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     release_s3 << true
     assert_equal :completed, completer.value
     assert_equal "uploaded", grant.reload.state
+    assert_nil grant.completion_attempt_token
+    assert_equal :already_uploaded, StorageGrant.complete_multipart!(
+      context: @context, actor: @admin, s3_key: key, multipart_upload_id: "mp-race-1"
+    ) { flunk "a settled completion must not call S3" }
+  ensure
+    release_s3 << true if completer&.alive?
+    completer&.join
+    abandoner&.join
   end
 
   test "concurrent complete_multipart! and abandon serialize on the grant lock with exactly one winner and zero deadlocks" do

@@ -48,16 +48,14 @@ module Api
           # PendingS3Deletion row, outside any grant row lock.
           status = S3ObjectCleanup.delete_unreferenced(key, school_id: current_school_context.school_id)
           case status
-          when :deleted, :skipped
+          when :deleted
             PendingS3Deletion.where(key: key, school_id: current_school_context.school_id).delete_all
-            StorageGrant.mark_aborted!(context: current_school_context, s3_key: key)
           when :failed
             render json: { error: "Could not delete uploaded object. Please try again." }, status: :bad_gateway
             return
           when :rejected
             raise StorageGrant::Denied.new("Object cleanup is not allowed for this school", code: "storage_cleanup_denied")
           when :referenced
-            PendingS3Deletion.where(key: key, school_id: current_school_context.school_id).delete_all
             render json: { error: "S3 key is still referenced by a row" }, status: :conflict
             return
           end
@@ -85,11 +83,13 @@ module Api
         key, purpose, parent = build_multipart_target
         return if performed?
 
-        upload_id = S3Service.create_multipart_upload(key, content_type)
+        multipart_nonce = SecureRandom.hex(32) if current_school_context
+        options = multipart_nonce ? { metadata: { StorageGrant::MULTIPART_NONCE_KEY => multipart_nonce } } : {}
+        upload_id = S3Service.create_multipart_upload(key, content_type, **options)
         begin
           StorageGrant.issue!(context: current_school_context, actor: current_user, s3_key: key,
             purpose: purpose, parent: parent, expires_at: Time.current + S3Service::MULTIPART_PRESIGN_EXPIRY,
-            content_type: content_type, max_size: params[:file_size].to_i, multipart_upload_id: upload_id)
+            content_type: content_type, max_size: params[:file_size].to_i, multipart_upload_id: upload_id, multipart_nonce: multipart_nonce)
         rescue StandardError
           S3Service.abort_multipart_upload(key, upload_id)
           raise

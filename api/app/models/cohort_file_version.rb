@@ -80,10 +80,7 @@ class CohortFileVersion < ApplicationRecord
     return if destroyed_by_association
 
     keys = [ upload_key, s3_key ].compact_blank.uniq
-    if keys.any?
-      now = Time.current
-      S3ObjectGrant.where(s3_key: keys, state: %w[issued completing uploaded cancelled]).update_all(state: "aborted", aborted_at: now, updated_at: now)
-    end
+    S3ObjectGrant.abort_file_uploads!(keys)
     PendingS3Deletion.enqueue_all!(keys, reason: "cohort_file_version_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 
