@@ -27,7 +27,7 @@ module Api
       def create
         require_school_provider_binding! if send_invite?
         user, enrollment = with_school_admin_write do
-          users = current_school_context ? school_users(:student) : User.all
+          users = current_school_context ? school_users(:student) : LegacyCsgMembership.csg_people(User.all)
           user = users.find(params[:user_id])
           enrollment = nil
 
@@ -90,6 +90,7 @@ module Api
 
         users = User.where("LOWER(email) IN (?)", rows.filter_map { |row| row[:email].to_s.strip.downcase if row.is_a?(ActionController::Parameters) }).index_by { |user| user.email.downcase }
         enrollments = @cohort.enrollments.index_by(&:user_id)
+        neutral_invites = SchoolMembership.exists?
 
         seen = Set.new
         results = rows.map.with_index do |row, index|
@@ -106,14 +107,29 @@ module Api
                 created = false
                 user = nil
                 enrollment = nil
-                User.transaction(requires_new: true) do
+                outcome = User.transaction(requires_new: true) do
                   user = users[email]
-                  raise ArgumentError, "This email belongs to a staff or archived account" if user && (!user.student? || user.archived?)
-                  raise ArgumentError, "Enroll this learner before sending an invitation" if dispatch_only && (!user || !enrollments[user.id])
+                  if dispatch_only && !user
+                    next :accepted if neutral_invites
+
+                    raise ArgumentError, "Enroll this learner before sending an invitation"
+                  end
+
+                  existing_account = user.present?
                   user ||= User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
                     first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip)
                   users[email] = user
                   user.with_lock do
+                    if existing_account && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
+                      next :accepted
+                    end
+                    raise ArgumentError, "This email belongs to a staff or archived account" if !user.student? || user.archived?
+                    if dispatch_only && !enrollments[user.id]
+                      next :accepted if neutral_invites && user.invite_pending?
+
+                      raise ArgumentError, "Enroll this learner before sending an invitation"
+                    end
+
                     @cohort.with_lock do
                       enrollment = enrollments[user.id]
                       unless enrollment
@@ -137,10 +153,14 @@ module Api
                 retry if attempts < 3
                 raise
               end
+              next result.merge(status: "accepted") if outcome == :accepted
+
               if enrollment.dropped?
                 result.merge(status: "previously_dropped", user_id: user.id, enrollment_id: enrollment.id)
               else
                 invitation = dispatch_invitation(user)
+                next result.merge(status: "accepted") if neutral_invites && user.invite_pending?
+
                 if created && !user.invite_pending?
                   notification = Notification.create!(user: user, actor: current_user, notifiable: enrollment, notification_type: :system,
                     title: "You've been added to #{@cohort.name}",

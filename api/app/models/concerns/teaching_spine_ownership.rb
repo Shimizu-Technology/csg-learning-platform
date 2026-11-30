@@ -7,7 +7,7 @@ module TeachingSpineOwnership
     def teaching_spine_parent(association)
       attr_readonly :school_id
 
-      before_validation do
+      before_validation if: -> { SchoolContext.enabled? } do
         canonical = public_send(association)
         if canonical&.school_id && (new_record? || school_id)
           self.school_id ||= canonical.school_id

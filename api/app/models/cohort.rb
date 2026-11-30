@@ -169,7 +169,7 @@ class Cohort < ApplicationRecord
   end
 
   def setup_readiness(context: nil)
-    offering_readiness.merge(
+    offering_readiness(context: context).merge(
       catalog_copy: public_title.present? && public_description.present? && public_image_url.present?,
       school_checkout_enabled: !context && CourseCheckout.enabled?
     )
@@ -224,11 +224,16 @@ class Cohort < ApplicationRecord
     update!(content_defaults: teaching_modules(context: SchoolContext.current).to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] })
   end
 
-  def module_schedule_for(curriculum_module)
-    if cohort_module_schedules.loaded?
-      cohort_module_schedules.find { |schedule| schedule.module_id == curriculum_module.id }
+  def teaching_schedules(context:)
+    teaching_rows(cohort_module_schedules, context)
+  end
+
+  def module_schedule_for(curriculum_module, context: SchoolContext.current)
+    schedules = teaching_schedules(context: context)
+    if schedules.is_a?(Array) || schedules.loaded?
+      schedules.find { |schedule| schedule.module_id == curriculum_module.id }
     else
-      cohort_module_schedules.find_by(module_id: curriculum_module.id)
+      schedules.find_by(module_id: curriculum_module.id)
     end
   end
 
@@ -326,11 +331,15 @@ class Cohort < ApplicationRecord
   end
 
   def teaching_modules(context:)
+    return CurriculumModule.none if context && !context.owns?(self)
+
     context ? context.scope(curriculum.modules) : curriculum.modules
   end
 
   # Use the module's published, ordered association (often already preloaded).
   def published_teaching_lessons(curriculum_module, context:)
+    return Lesson.none if context && (!context.owns?(self) || !context.owns?(curriculum_module) || curriculum_module.curriculum_id != curriculum_id)
+
     lessons = curriculum_module.lessons
     return lessons unless context
 
@@ -338,6 +347,8 @@ class Cohort < ApplicationRecord
   end
 
   def teaching_lessons(context:)
+    return Lesson.none if context && !context.owns?(self)
+
     scope = Lesson.where(module_id: teaching_modules(context: context).reorder(nil).select(:id))
     context ? context.scope(scope).where(curriculum_id: curriculum_id) : scope
   end
@@ -397,13 +408,13 @@ class Cohort < ApplicationRecord
     end
   end
 
-  def offering_readiness
+  def offering_readiness(context: SchoolContext.current)
     {
       curriculum_assigned: curriculum.present? && curriculum.active?,
       price_set: stripe_price_id.present? && public_price_cents.to_i.positive?,
       price_verified: offering_price_verification.present?,
       support_instructor_set: valid_support_instructor?,
-      published_content: published_selected_content?,
+      published_content: published_selected_content?(context: context),
       cohort_active: active?
     }
   end
@@ -416,15 +427,21 @@ class Cohort < ApplicationRecord
     stamp
   end
 
-  def published_selected_content?
+  def published_selected_content?(context: SchoolContext.current)
     return false unless curriculum
 
+    modules = teaching_modules(context: context)
     selected_ids = if content_defaults.nil?
-      curriculum.modules.ids # Same legacy fallback as enrollment assignment.
+      modules.ids # Same legacy fallback as enrollment assignment.
     else
       content_defaults.filter_map { |id, defaults| id if defaults["assigned"] }
     end
-    curriculum.modules.where(id: selected_ids).joins(lessons: :content_blocks).merge(Lesson.active).exists?
+    content = modules.where(id: selected_ids).joins(lessons: :content_blocks).merge(Lesson.active)
+    if context
+      content = content.merge(context.scope(Lesson).where(curriculum_id: curriculum_id))
+        .merge(context.scope(ContentBlock).where(curriculum_id: curriculum_id))
+    end
+    content.exists?
   end
 
   def valid_support_instructor?
@@ -486,15 +503,24 @@ class Cohort < ApplicationRecord
     errors.add(:support_instructor, "must be an active instructor assigned to this cohort") unless valid_support_instructor?
   end
 
-  def submission_window_for(module_id:, week_number:)
-    if cohort_module_submission_windows.loaded?
-      cohort_module_submission_windows.find { |window| window.module_id == module_id && window.week_number == week_number }
+  def submission_window_for(module_id:, week_number:, context: SchoolContext.current)
+    windows = teaching_rows(cohort_module_submission_windows, context)
+    if windows.is_a?(Array) || windows.loaded?
+      windows.find { |window| window.module_id == module_id && window.week_number == week_number }
     else
-      cohort_module_submission_windows.find_by(module_id: module_id, week_number: week_number)
+      windows.find_by(module_id: module_id, week_number: week_number)
     end
   end
 
   private
+
+  def teaching_rows(rows, context)
+    return rows unless context
+    return rows.none unless context.owns?(self)
+    return rows.select { |row| context.owns?(row) && row.curriculum_id == curriculum_id } if rows.loaded?
+
+    context.scope(rows).where(curriculum_id: curriculum_id)
+  end
 
   def clear_offering_price_verification
     self.settings = settings.to_h.except("offering_price_verified")
@@ -606,7 +632,11 @@ class Cohort < ApplicationRecord
   end
 
   def complete_alumni_enrollments
-    enrollments.active.find_each(&:ensure_alumni_curriculum_modules!)
+    context = SchoolContext.current
+    return if SchoolContext.enabled? && !context
+
+    learners = context ? roster(context: context) : enrollments
+    learners.active.find_each { |enrollment| enrollment.ensure_alumni_curriculum_modules!(context: context) }
   end
 
   def detach_content_audit_events

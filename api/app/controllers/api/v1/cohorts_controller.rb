@@ -140,7 +140,7 @@ module Api
         if ActiveModel::Type::Boolean.new.cast(cohort_params[:public_checkout_enabled]) && !cohort.setup_readiness(context: current_school_context).values.all?
           return render json: { errors: cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
         end
-        if cohort.save
+        if with_school_admin_write { cohort.save }
           # Every new cohort starts with its curriculum's template files.
           CohortFileImport.seed_new_cohort(cohort, actor: current_user) unless current_school_context
           render json: { cohort: cohort_json(cohort) }, status: :created
@@ -153,7 +153,7 @@ module Api
 
       # PATCH /api/v1/cohorts/:id
       def update
-        Cohort.transaction do
+        with_school_admin_write(legacy_transaction: true) do
           lock_cohort_for_update!
           @cohort.assign_attributes(authorized_cohort_params)
           assign_next_step(@cohort)
@@ -180,7 +180,7 @@ module Api
         lesson_ids = curriculum_module.lessons.map(&:id)
         module_start_date = normalized_module_start_date
         return if performed?
-        ActiveRecord::Base.transaction do
+        with_school_admin_write(legacy_transaction: true) do
           # Locks and reloads the cohort, and refuses with content_moved when
           # a cohort copy (CurriculumCopyForCohort) moved it to new module ids
           # while this waited. Determine selection only after taking that
@@ -261,10 +261,12 @@ module Api
 
       # PATCH /api/v1/cohorts/:id/announcements
       def announcements
-        saved = @cohort.with_lock do
-          settings = (@cohort.settings || {}).deep_dup
-          settings["announcements"] = normalize_announcements(params[:announcements])
-          @cohort.update(settings: settings)
+        saved = with_school_admin_write do
+          @cohort.with_lock do
+            settings = (@cohort.settings || {}).deep_dup
+            settings["announcements"] = normalize_announcements(params[:announcements])
+            @cohort.update(settings: settings)
+          end
         end
 
         if saved
@@ -278,10 +280,12 @@ module Api
 
       # PATCH /api/v1/cohorts/:id/class_resources
       def class_resources
-        saved = @cohort.with_lock do
-          settings = (@cohort.settings || {}).deep_dup
-          settings["class_resources"] = normalize_class_resources(params[:class_resources])
-          @cohort.update(settings: settings)
+        saved = with_school_admin_write do
+          @cohort.with_lock do
+            settings = (@cohort.settings || {}).deep_dup
+            settings["class_resources"] = normalize_class_resources(params[:class_resources])
+            @cohort.update(settings: settings)
+          end
         end
 
         if saved
@@ -295,7 +299,7 @@ module Api
 
       # DELETE /api/v1/cohorts/:id
       def destroy
-        if @cohort.destroy
+        if with_school_admin_write { @cohort.destroy }
           head :no_content
         else
           render json: { errors: @cohort.errors.full_messages }, status: :conflict
@@ -469,7 +473,7 @@ module Api
 
       def cohort_student_view_json(cohort)
         modules = cohort.teaching_modules(context: current_school_context).sort_by(&:position)
-        schedule_index = cohort.cohort_module_schedules.index_by(&:module_id)
+        schedule_index = cohort.teaching_schedules(context: current_school_context).index_by(&:module_id)
         active_enrollments = (current_school_context ? cohort.roster(context: current_school_context) : cohort.enrollments).active.includes(module_assignments: :curriculum_module).to_a
         assignment_index = active_enrollments.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |enrollment, hash|
           enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context)
@@ -537,7 +541,7 @@ module Api
             lesson_count: module_data.sum { |mod| mod[:lessons_count] },
             recording_count: cohort.teaching_modules(context: current_school_context).sum do |mod|
               cohort.published_teaching_lessons(mod, context: current_school_context).count do |lesson|
-                lesson.content_blocks.any? { |block| block.video? || block.recording? }
+                lesson.teaching_content_blocks.any? { |block| block.video? || block.recording? }
               end
             end
           },
@@ -658,7 +662,7 @@ module Api
           required: lesson.required,
           unlock_date: unlock_date,
           available: available,
-          content_blocks_count: lesson.content_blocks.size,
+          content_blocks_count: lesson.teaching_content_blocks.size,
           completion_blocks_count: lesson.completion_block_ids.size,
           requires_submission: lesson.effective_requires_submission(requires_github: requires_github, feature_cohort: cohort),
           submission_type: lesson.effective_submission_type(requires_github: requires_github, feature_cohort: cohort),
@@ -781,7 +785,7 @@ module Api
           public_checkout_enabled: cohort.public_checkout_enabled?,
           unlisted: cohort.unlisted?,
           **cohort.seat_capacity(include_breakdown: current_school_admin?, context: current_school_context),
-          offering_readiness: cohort.offering_readiness,
+          offering_readiness: cohort.offering_readiness(context: current_school_context),
           offering_price_verified: cohort.offering_price_verification,
           instructor_assigned: current_school_context ? cohort.current_instructor_assignments(context: current_school_context).exists? : cohort.instructors.not_archived.exists?,
           public_slug: cohort.public_slug,
@@ -873,7 +877,7 @@ module Api
             enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context)
             .each { |assignment| hash[assignment.module_id] << assignment }
           end
-          schedule_index = cohort.cohort_module_schedules.index_by(&:module_id)
+          schedule_index = cohort.teaching_schedules(context: current_school_context).index_by(&:module_id)
 
           github_config = (cohort.settings || {}).dig("module_github_config") || {}
 
