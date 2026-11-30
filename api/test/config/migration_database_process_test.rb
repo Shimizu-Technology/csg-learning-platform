@@ -9,7 +9,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
-    @database = "csg_411p3_#{SecureRandom.hex(8)}"
+    @database = "csg_411p4_#{SecureRandom.hex(8)}"
     url = URI.parse(ENV.fetch("MIGRATION_PROCESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/postgres"))
     raise "Migration process tests require local PostgreSQL" unless %w[postgres postgresql].include?(url.scheme) && %w[127.0.0.1 localhost].include?(url.host)
     url.path = "/postgres"
@@ -57,7 +57,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
-    20261129230000 20261129230100 20261129230200
+    20261129230000 20261129230100 20261129230200 20261130060000
   ].freeze
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
@@ -187,7 +187,22 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
       end
 
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[4]}")
+      claim_lease_version = WAVE2_VERSIONS.last
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE s3_object_grants IN ACCESS SHARE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{claim_lease_version}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ claim_lease_version ]).ntuples
+      end
+
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      claim_column = lock.exec(<<~SQL).first
+        SELECT is_nullable, column_default FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 's3_object_grants' AND column_name = 'completion_claimed_at'
+      SQL
+      assert_equal({ "is_nullable" => "YES", "column_default" => nil }, claim_column)
       placeholders = (1..WAVE2_VERSIONS.size).map { |i| "$#{i}" }.join(", ")
       assert_equal WAVE2_VERSIONS.size, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN (#{placeholders})", WAVE2_VERSIONS).ntuples
     end
@@ -197,7 +212,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
   def assert_disposable_database!
     expected = @url + "?pgbouncer=TRUE"
-    unless @database.match?(/\Acsg_411p3_[0-9a-f]{16}\z/) && URI.parse(@url).path == "/#{@database}" &&
+    unless @database.match?(/\Acsg_411p4_[0-9a-f]{16}\z/) && URI.parse(@url).path == "/#{@database}" &&
         @env.values_at("DATABASE_URL", "PRIMARY_DATABASE_URL") == [ expected, expected ]
       raise "Migration process test requires matching disposable database URLs"
     end

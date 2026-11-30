@@ -25,6 +25,9 @@ class S3ObjectGrant < ApplicationRecord
     lesson_video_new_multipart
   ].freeze
 
+  VIDEO_UPLOAD_PURPOSES = (%w[recording_upload content_video_upload lesson_video_new] + MULTIPART_PURPOSES).freeze
+  COMPLETION_CLAIM_LEASE = 15.minutes
+
   NEW_LESSON_VIDEO_PURPOSES = %w[
     lesson_video_new
     lesson_video_new_multipart
@@ -60,11 +63,11 @@ class S3ObjectGrant < ApplicationRecord
 
   # Cancelled and aborted grants are never active, so S3ObjectCleanup treats them
   # as unreferenced and PendingS3Deletion.drain! can delete their objects.
-  # A completion claim protects the key until its owner releases it.
+  # A completion claim protects the key while its lease is live.
   scope :active, ->(now = Time.current) {
     where(state: %w[issued uploaded]).where("expires_at > ?", now)
       .or(where(state: "uploaded").where("attach_until > ?", now))
-      .or(where(state: "completing"))
+      .or(where(state: "completing").where("completion_claimed_at > ?", now - COMPLETION_CLAIM_LEASE))
   }
 
   # Cron can run the new code before the web service applies the schema.
@@ -83,6 +86,10 @@ class S3ObjectGrant < ApplicationRecord
   def cancelled? = state == "cancelled"
   def aborted? = state == "aborted"
   def expired?(now = Time.current) = expires_at <= now
+
+  def completion_claim_active?(now)
+    completing? && completion_claimed_at && completion_claimed_at > now - COMPLETION_CLAIM_LEASE
+  end
 
   def attachment_expired?(now)
     expired?(now) && !(uploaded? && attach_until && attach_until > now)

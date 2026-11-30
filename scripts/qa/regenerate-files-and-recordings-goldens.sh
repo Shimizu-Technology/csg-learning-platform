@@ -3,8 +3,8 @@ set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
 # origin/main at the time of capture. Advance deliberately after reviewing main changes.
-baseline=92642b5f90969ebe051a3af5a34b38b1ae1c84ff
-database="csg_411p3_$(ruby -rsecurerandom -e 'puts SecureRandom.hex(8)')"
+baseline=467e3a253824709c2661207dc1a0597d2a67ef23
+database="csg_411p4_$(ruby -rsecurerandom -e 'puts SecureRandom.hex(8)')"
 db_user=${FILE_RECORDING_GOLDENS_DB_USER:-agent}
 [[ "$db_user" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
 database_url="postgresql://$db_user@127.0.0.1:5432/$database"
@@ -17,7 +17,7 @@ fixture_temp=
 database_owned=0
 db() {
   printf 'DATABASE_URL=%s\nPRIMARY_DATABASE_URL=%s\n' "$DATABASE_URL" "$PRIMARY_DATABASE_URL"
-  [[ "$DATABASE_URL" == "$database_url" && "$PRIMARY_DATABASE_URL" == "$database_url" && "$database" =~ ^csg_411p3_[0-9a-f]{16}$ ]] || return 1
+  [[ "$DATABASE_URL" == "$database_url" && "$PRIMARY_DATABASE_URL" == "$database_url" && "$database" =~ ^csg_411p4_[0-9a-f]{16}$ ]] || return 1
   "$@"
 }
 cleanup() {

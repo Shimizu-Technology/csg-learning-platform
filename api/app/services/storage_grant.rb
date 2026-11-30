@@ -128,9 +128,9 @@ class StorageGrant
     # with all S3 calls strictly outside DB locks so completion and cancellation
     # cannot race or deadlock on grant/storage locks.
     #
-    # - Each attempt claims issued -> completing with its own token. Only the
-    #   holder can settle or reset the claim. Competing requests get a conflict.
-    #   A process that dies before releasing its claim requires operator recovery.
+    # - Each attempt claims completion with its own token. Only the holder can
+    #   settle or reset it. Competing requests get a conflict during the lease
+    #   and can replace the token once the lease expires.
     # - If a prior attempt completed in S3 but failed to persist state="uploaded",
     #   catches Aws::S3::Errors::NoSuchUpload and reconciles via HEAD.
     # - Expired grants within RECONCILIATION_WINDOW (24h) enter a bounded
@@ -155,14 +155,14 @@ class StorageGrant
         if grant.cancelled? || grant.aborted?
           raise Denied.new("Storage grant has been cancelled", code: "storage_grant_cancelled", status: :conflict)
         end
-        if grant.completing?
+        if grant.completion_claim_active?(now)
           raise Denied.new("Upload completion is already in progress", code: "storage_grant_in_progress", status: :conflict)
         end
         if now > grant.expires_at + RECONCILIATION_WINDOW
           raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
         end
 
-        grant.update!(state: "completing", completion_attempt_token: SecureRandom.uuid)
+        grant.update!(state: "completing", completion_attempt_token: SecureRandom.uuid, completion_claimed_at: now)
         grant
       end
 
@@ -190,7 +190,7 @@ class StorageGrant
           unless owns_completion_claim?(claim, attempt_token)
             raise Denied.new("Upload completion claim was lost", code: "storage_grant_in_progress", status: :conflict)
           end
-          claim.update!(state: "uploaded", completion_attempt_token: nil,
+          claim.update!(state: "uploaded", completion_attempt_token: nil, completion_claimed_at: nil,
             attach_until: (now + RECONCILED_ATTACHMENT_WINDOW if result == :reconciled))
         end
         result
@@ -316,7 +316,7 @@ class StorageGrant
         if grant.completed?
           raise Denied.new("Completed storage grant cannot be cancelled", code: "storage_grant_completed", status: :conflict)
         end
-        if grant.completing?
+        if grant.completion_claim_active?(now)
           raise Denied.new("Upload completion is already in progress", code: "storage_grant_in_progress", status: :conflict)
         end
         if enqueue_deletion && (Recording.exists?(s3_key: grant.s3_key) || ContentBlock.exists?(s3_video_key: grant.s3_key))
@@ -324,7 +324,7 @@ class StorageGrant
         end
 
         unless grant.cancelled? || grant.aborted?
-          grant.update!(state: "cancelled", aborted_at: now)
+          grant.update!(state: "cancelled", aborted_at: now, completion_attempt_token: nil, completion_claimed_at: nil)
         end
 
         if enqueue_deletion
@@ -492,7 +492,7 @@ class StorageGrant
       S3ObjectGrant.transaction do
         grant = S3ObjectGrant.lock.find_by(id: claim.id)
         if grant && owns_completion_claim?(grant, attempt_token)
-          grant.update!(state: "issued", completion_attempt_token: nil)
+          grant.update!(state: "issued", completion_attempt_token: nil, completion_claimed_at: nil)
         end
       end
     end

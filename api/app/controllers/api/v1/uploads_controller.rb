@@ -36,7 +36,7 @@ module Api
             context: current_school_context,
             actor: current_user,
             s3_key: key,
-            purposes: S3ObjectGrant::PURPOSES,
+            purposes: S3ObjectGrant::VIDEO_UPLOAD_PURPOSES,
             allow_admin: true,
             allow_missing_parent: current_school_admin?,
             enqueue_deletion: true,

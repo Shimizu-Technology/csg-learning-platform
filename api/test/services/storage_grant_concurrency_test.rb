@@ -23,6 +23,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
+    Recording.where(s3_key: @created_keys).delete_all if @created_keys.any?
     PendingS3Deletion.where(key: @created_keys).delete_all if @created_keys.any?
     S3ObjectGrant.where(s3_key: @created_keys).delete_all if @created_keys.any?
     Cohort.where(id: @cohort&.id).delete_all
@@ -30,6 +31,77 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     SchoolMembership.where(id: @membership&.id).delete_all
     User.where(id: @admin&.id).delete_all
     School.where(id: @csg&.id).delete_all if @created_csg
+  end
+
+  test "a stale completion claim can be taken over and its recording attached once" do
+    key = "recordings/cohort_#{@cohort.id}/20261129100000_#{@suffix}_takeover.mp4"
+    @created_keys << key
+    claimed_at = 16.minutes.ago
+    retry_at = Time.current
+    attempt = { context: @context, actor: @admin, s3_key: key, multipart_upload_id: "mp-takeover" }
+    grant = StorageGrant.issue!(**attempt, purpose: "recording_multipart_upload", parent: @cohort,
+      expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 4096, multipart_nonce: "original-nonce")
+    entered_s3 = Queue.new
+    release_s3 = Queue.new
+
+    completer = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        StorageGrant.complete_multipart!(**attempt, now: claimed_at) do
+          entered_s3 << true
+          release_s3.pop
+        end
+      end
+    rescue StorageGrant::Denied => error
+      error
+    end
+
+    assert entered_s3.pop(timeout: 5), "original completion never entered S3"
+    stale_token = grant.reload.completion_attempt_token
+    assert S3ObjectGrant.active(claimed_at + 14.minutes).exists?(grant.id)
+    refute S3ObjectGrant.active(retry_at).exists?(grant.id)
+
+    metadata = { content_type: "video/mp4", content_length: 4096, etag: "#{'a' * 32}-1",
+      metadata: { "upload-nonce" => grant.multipart_nonce } }
+    original_metadata = S3Service.method(:object_metadata)
+    S3Service.define_singleton_method(:object_metadata) do |requested_key|
+      metadata if requested_key == key
+    end
+    result = StorageGrant.complete_multipart!(**attempt, now: retry_at) do
+      replacement_token = grant.reload.completion_attempt_token
+      assert_not_equal stale_token, replacement_token
+      assert S3ObjectGrant.active(retry_at).exists?(grant.id)
+
+      release_s3 << true
+      assert completer.join(5), "original completion did not settle"
+      assert_kind_of StorageGrant::Denied, completer.value
+      assert_equal :conflict, completer.value.status
+      assert_equal "Upload completion claim was lost", completer.value.message
+      assert_equal replacement_token, grant.reload.completion_attempt_token
+
+      raise Aws::S3::Errors::NoSuchUpload.new(nil, "Already assembled by the original attempt")
+    end
+    assert_equal :reconciled, result
+    assert grant.reload.uploaded?
+    assert_nil grant.completion_claimed_at
+
+    attach = -> {
+      Recording.transaction do
+        StorageGrant.consume!(context: @context, actor: @admin, s3_key: key,
+          purposes: "recording_multipart_upload", parent: @cohort)
+        @cohort.recordings.create!(title: "Recovered recording", s3_key: key,
+          source_kind: "uploaded", content_type: "video/mp4", file_size: 4096, position: 0)
+      end
+    }
+    assert_difference -> { Recording.where(s3_key: key).count }, 1, &attach
+    assert_no_difference -> { Recording.where(s3_key: key).count } do
+      error = assert_raises(StorageGrant::Denied, &attach)
+      assert_equal "storage_grant_stale", error.code
+    end
+    assert grant.reload.completed?
+  ensure
+    release_s3 << true if completer&.alive?
+    completer&.join
+    S3Service.define_singleton_method(:object_metadata, original_metadata) if original_metadata
   end
 
   test "a second complete and an abandon cannot release an in-flight completion claim" do

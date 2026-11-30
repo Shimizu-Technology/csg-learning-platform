@@ -753,6 +753,33 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "video abandon refuses a pending cohort file upload without changing its grant" do
+    with_fake_storage do |store|
+      headers = headers_for(@csg_admin, "csg")
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files",
+        params: { kind: "file", filename: "pending.pdf", content_type: "application/pdf", file_size: PDF_BYTES.bytesize },
+        headers: headers, as: :json
+      assert_response :created
+      file = CohortFile.find(response.parsed_body.dig("file", "id"))
+      key = file.upload_key
+      assert_match(%r{\Acohort_file_uploads/}, key)
+      grant = S3ObjectGrant.find_by!(s3_key: key)
+      original_grant = grant.attributes
+      store.put(key, PDF_BYTES, "application/pdf")
+
+      delete "/api/v1/uploads/abandon", params: { s3_key: key }, headers: headers, as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_purpose_mismatch", response.parsed_body["code"]
+      assert_equal original_grant, grant.reload.attributes
+      refute PendingS3Deletion.exists?(key: key)
+      assert store.objects.key?(key)
+
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{file.id}/complete", headers: headers, as: :json
+      assert_response :ok
+      assert grant.reload.completed?
+    end
+  end
+
   test "abandon queues deletion after multipart abort returns NoSuchUpload and storage is unavailable" do
     real_abort = S3Service.method(:abort_multipart_upload)
     with_fake_storage do |store|
