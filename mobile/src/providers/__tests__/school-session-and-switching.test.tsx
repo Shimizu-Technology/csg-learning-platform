@@ -642,10 +642,10 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
       await observedSession!.selectSchool('actualize', { id: 2, name: 'Actualize', shortName: 'AC' });
     });
     await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('Actualize Fullstack'));
-    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'actualize'))).toBe(true));
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'actualize', 'student'))).toBe(true));
     expect(mockSqliteRows.get(learningCacheKey(7, 'csg'))).toContain('CSG Bootcamp');
-    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).toContain('Actualize Fullstack');
-    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).not.toContain('CSG Bootcamp');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize', 'student'))).toContain('Actualize Fullstack');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize', 'student'))).not.toContain('CSG Bootcamp');
 
     // If the second membership is later revoked, session refresh updates availableSchools authoritatively.
     await act(async () => {

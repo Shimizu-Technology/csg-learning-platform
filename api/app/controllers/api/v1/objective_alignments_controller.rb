@@ -1,10 +1,14 @@
 module Api
   module V1
     class ObjectiveAlignmentsController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       MAX_ALIGNMENTS = 50
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      after_action :no_store_staff_response!
       include LessonEditAuthorization
       before_action :require_staff!
       before_action :set_lesson
@@ -22,8 +26,12 @@ module Api
           @lesson.with_authoring_lock do
             @lesson.objective_alignments.destroy_all
             requested.each_with_index do |alignment, position|
-              objective = LearningObjective.find(alignment.fetch(:learning_objective_id))
-              content_block = alignment[:content_block_id].present? ? @lesson.content_blocks.find(alignment[:content_block_id]) : nil
+              objective = if current_school_context
+                learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(alignment[:learning_objective_id])
+              else
+                learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+              end
+              content_block = alignment[:content_block_id].present? ? scoped_lesson_blocks(@lesson).find(alignment[:content_block_id]) : nil
               @lesson.objective_alignments.create!(
                 learning_objective: objective,
                 lesson: @lesson,
@@ -35,14 +43,18 @@ module Api
         end
 
         render json: { objectives: objective_json }
-      rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotFound, KeyError => error
+      rescue ActiveRecord::RecordNotFound => error
+        raise if current_school_context
+
+        render json: { errors: [ error.message ] }, status: :unprocessable_entity
+      rescue ActiveRecord::RecordInvalid, KeyError => error
         render json: { errors: [ error.message ] }, status: :unprocessable_entity
       end
 
       private
 
       def set_lesson
-        @lesson = Lesson.find(params[:lesson_id])
+        @lesson = lesson_scope.find(params[:lesson_id])
       end
 
       def alignment_params

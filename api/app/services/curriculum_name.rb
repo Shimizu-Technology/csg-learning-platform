@@ -22,16 +22,28 @@ class CurriculumName
     "#{source_name}#{COPY_SUFFIX}"
   end
 
-  def initialize(viewer)
+  def initialize(viewer, context: SchoolContext.current)
     @viewer = viewer
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(viewer)
     @copies = {}
   end
 
-  def preload(curriculum_ids)
+  def preload(curriculum_ids, in_cohort: nil)
     ids = Array(curriculum_ids).compact.uniq - @copies.keys
     return self if ids.empty?
 
-    found = CurriculumCopy.includes(:cohort).where(copy_curriculum_id: ids).index_by(&:copy_curriculum_id)
+    scope = CurriculumCopy.includes(:cohort).where(copy_curriculum_id: ids)
+    if @scoped
+      scope = if in_cohort&.school_id
+        scope.where(school_id: in_cohort.school_id, cohort_id: in_cohort.id)
+      elsif @context
+        @context.scope(scope).where(cohort_id: @context.cohorts.select(:id))
+      else
+        scope.none
+      end
+    end
+    found = scope.index_by(&:copy_curriculum_id)
     ids.each { |id| @copies[id] = found[id] }
     self
   end
@@ -50,9 +62,12 @@ class CurriculumName
     name = curriculum.name.to_s
     # A list that preloaded `cohort_copy: :cohort` costs nothing more here.
     if !@copies.key?(curriculum.id) && curriculum.is_a?(Curriculum) && curriculum.association(:cohort_copy).loaded?
-      @copies[curriculum.id] = curriculum.cohort_copy
+      copy_record = curriculum.cohort_copy
+      if !@scoped || (copy_record && copy_owned?(copy_record, in_cohort: in_cohort))
+        @copies[curriculum.id] = copy_record
+      end
     end
-    preload([ curriculum.id ]) unless @copies.key?(curriculum.id)
+    preload([ curriculum.id ], in_cohort: in_cohort) unless @copies.key?(curriculum.id)
     copy = @copies[curriculum.id]
     return name unless copy&.cohort
 
@@ -79,7 +94,21 @@ class CurriculumName
 
   private
 
+  def copy_owned?(copy, in_cohort:)
+    return copy.school_id == in_cohort.school_id && copy.cohort_id == in_cohort.id if in_cohort&.school_id
+
+    @context.present? && @context.owns?(copy) && @context.owns?(copy.cohort)
+  end
+
   def visible?(cohort_id)
+    if @scoped
+      return false unless @context
+      return @context.cohorts.exists?(cohort_id) if @context.admin?
+
+      @visible_ids ||= @context.accessible_cohorts(@viewer).pluck(:id).to_set
+      return @visible_ids.include?(cohort_id)
+    end
+
     return false if @viewer.nil? || @viewer.archived?
     return true if @viewer.admin?
 

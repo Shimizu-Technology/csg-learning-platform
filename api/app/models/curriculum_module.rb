@@ -1,10 +1,14 @@
 class CurriculumModule < ApplicationRecord
+  include CurriculumOwnership
+
   before_update :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries
     return unless will_save_change_to_day_offset? || will_save_change_to_schedule_days?
 
-    Enrollment.capture_missing_paused_libraries!(Enrollment.joins(:cohort).where(cohorts: { curriculum_id: curriculum_id }))
+    enrollments = Enrollment.joins(:cohort).where(cohorts: { curriculum_id: curriculum_id })
+    enrollments = enrollments.where(school_id: school_id, cohorts: { school_id: school_id }) if school_id
+    Enrollment.capture_missing_paused_libraries!(enrollments)
   end
 
   has_many :github_repository_bindings, dependent: :destroy
@@ -25,6 +29,7 @@ class CurriculumModule < ApplicationRecord
   enum :module_type, { prework: 0, live_class: 1, capstone: 2, advanced: 3, workshop: 4, recording: 5 }
 
   belongs_to :curriculum
+  curriculum_owned_by :curriculum
   has_many :all_lessons,
     -> { order(:release_day, :position, :id) },
     class_name: "Lesson",
@@ -45,6 +50,7 @@ class CurriculumModule < ApplicationRecord
   validate :schedule_change_preserves_lesson_release_days
 
   before_destroy :preserve_learner_data, prepend: true
+  before_destroy :detach_content_redirects
   after_create :assign_to_active_alumni_enrollments
 
   scope :ordered, -> { order(:position) }
@@ -161,13 +167,18 @@ class CurriculumModule < ApplicationRecord
     throw :abort
   end
 
+  def detach_content_redirects
+    ContentRedirect.where(new_module_id: id).update_all(new_module_id: nil)
+  end
+
   def assign_to_active_alumni_enrollments
-    Enrollment.active
+    enrollments = Enrollment.active
       .joins(:cohort)
       .where(cohorts: { curriculum_id: curriculum_id, cohort_type: Cohort.cohort_types.fetch("alumni") })
-      .find_each do |enrollment|
-        enrollment.module_assignments.create!(curriculum_module: self, unlocked: true)
-      end
+    enrollments = enrollments.where(school_id: school_id, cohorts: { school_id: school_id }) if school_id
+    enrollments.find_each do |enrollment|
+      enrollment.module_assignments.create!(curriculum_module: self, unlocked: true)
+    end
   end
 
   def schedule_change_preserves_lesson_release_days

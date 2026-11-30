@@ -1,28 +1,36 @@
 module Api
   module V1
     class RubricsController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      after_action :no_store_staff_response!
       include LessonEditAuthorization
       # Instructors with editing access to a curriculum can add to it from the
       # lesson editor; changing or deleting shared items stays admin-only.
       before_action :require_admin!, except: [ :index, :create ]
       # One require_staff! declaration: a second one would replace this one.
       before_action :require_staff!, only: [ :index, :create ]
-      before_action -> { require_lesson_edit_access!(Curriculum.find(params.dig(:rubric, :curriculum_id))) }, only: [ :create ]
+      before_action -> { require_lesson_edit_access!(curriculum_scope.find(params.dig(:rubric, :curriculum_id))) }, only: [ :create ]
       before_action :set_rubric, only: [ :update, :destroy ]
 
       def index
-        curriculum = Curriculum.find(params.require(:curriculum_id))
-        render json: { rubrics: curriculum.rubrics.includes(rubric_criteria: :learning_objective).ordered.map { |rubric| rubric_json(rubric) } }
+        curriculum = curriculum_scope.find(params.require(:curriculum_id))
+        rubrics = curriculum.rubrics.includes(rubric_criteria: :learning_objective).ordered
+        rubrics = current_school_context.scope(rubrics) if current_school_context
+        render json: { rubrics: rubrics.map { |rubric| rubric_json(rubric) } }
       end
 
       def create
         rubric = nil
         Rubric.transaction do
+          curriculum = curriculum_scope.find(rubric_params[:curriculum_id])
           # Re-check under the curriculum and grant locks (LessonEditAccess).
-          recheck_lesson_edit_access!(Curriculum.find(rubric_params[:curriculum_id]))
-          rubric = Rubric.new(rubric_params.except(:criteria))
+          recheck_lesson_edit_access!(curriculum)
+          verify_criteria_objectives!
+          rubric = curriculum.rubrics.build(rubric_params.except(:criteria, :curriculum_id))
           criteria_params.each_with_index do |criterion, position|
             rubric.rubric_criteria.build(criterion.merge(position: position))
           end
@@ -36,7 +44,10 @@ module Api
       def update
         Rubric.transaction do
           @rubric.assign_attributes(rubric_params.except(:criteria, :curriculum_id))
-          replace_criteria! if rubric_params.key?(:criteria)
+          if rubric_params.key?(:criteria)
+            verify_criteria_objectives!
+            replace_criteria!
+          end
           @rubric.save!
         end
         render json: { rubric: rubric_json(@rubric.reload) }
@@ -55,7 +66,7 @@ module Api
       private
 
       def set_rubric
-        @rubric = Rubric.find(params[:id])
+        @rubric = rubric_scope.find(params[:id])
       end
 
       def rubric_params
@@ -64,6 +75,17 @@ module Api
 
       def criteria_params
         rubric_params[:criteria] || []
+      end
+
+      def verify_criteria_objectives!
+        return unless current_school_context
+
+        criteria_params.each do |criterion|
+          objective_id = criterion[:learning_objective_id].presence
+          next unless objective_id
+
+          learning_objective_scope.find(objective_id)
+        end
       end
 
       def replace_criteria!

@@ -1,8 +1,12 @@
 module Api
   module V1
     class ExerciseCheckPoliciesController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      after_action :no_store_staff_response!
       before_action :require_staff!
       include LessonEditAuthorization
       before_action :set_content_block
@@ -63,7 +67,7 @@ module Api
       private
 
       def set_content_block
-        @content_block = ContentBlock.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])
+        @content_block = content_block_scope.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])
       end
 
       def curriculum
@@ -106,7 +110,9 @@ module Api
       end
 
       def policy_payload
-        versions = @content_block.exercise_check_policies.includes(:created_by).newest_first.to_a
+        scope = @content_block.exercise_check_policies
+        scope = current_school_context.scope(scope).where(curriculum_id: @content_block.curriculum_id) if current_school_context
+        versions = scope.includes(:created_by).newest_first.to_a
         {
           content_block_id: @content_block.id,
           active_policy: versions.find(&:active?)&.to_staff_json,

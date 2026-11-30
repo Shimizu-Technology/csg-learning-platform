@@ -20,15 +20,17 @@ class CoursePackageImporter
   MEDIA_BODY_URI_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_URI_PATTERN
   MEDIA_BODY_S3_KEY_PATTERN = CoursePackageMediaValidation::MEDIA_BODY_S3_KEY_PATTERN
 
-  def initialize(package)
+  def initialize(package, school: nil, context: SchoolContext.current)
     @package = package
+    @school_id = resolve_school_id(school: school, context: context)
     validate!
     @raw_digest = Digest::SHA256.hexdigest(JSON.generate(@package))
     @digest = Digest::SHA256.hexdigest(JSON.generate(canonical_package(@package)))
   end
 
   def preview
-    existing = Curriculum.find_by(course_package_key: @package.fetch("key"))
+    require_school_if_scoped!
+    existing = curriculum_scope.find_by(course_package_key: @package.fetch("key"))
     unchanged = matching_digest?(existing)
     validate_revision!(existing) if existing && !unchanged
     {
@@ -37,19 +39,20 @@ class CoursePackageImporter
       lessons: @package.fetch("modules").sum { |mod| mod.fetch("lessons").size },
       blocks: @package.fetch("modules").sum { |mod| mod.fetch("lessons").sum { |lesson| lesson.fetch("blocks").size } },
       existing_curriculum_id: existing&.id, unchanged: unchanged,
-      status: existing&.status || "draft", assigned: existing&.cohorts&.exists? || false,
+      status: existing&.status || "draft", assigned: existing ? existing_cohorts(existing).exists? : false,
       **where_used(existing)
     }
   end
 
   def call
+    require_school_if_scoped!
     Curriculum.transaction do
-      curriculum = Curriculum.lock.find_by(course_package_key: @package.fetch("key"))
+      curriculum = curriculum_scope.lock.find_by(course_package_key: @package.fetch("key"))
       if curriculum
         return { curriculum_id: curriculum.id, unchanged: true } if matching_digest?(curriculum)
         validate_revision!(curriculum)
       else
-        curriculum = Curriculum.create!(name: @package.fetch("title"), status: :draft, course_package_key: @package.fetch("key"))
+        curriculum = Curriculum.create!(name: @package.fetch("title"), status: :draft, course_package_key: @package.fetch("key"), school_id: @school_id)
       end
       staff_section_block_ids = if curriculum.course_package_digest.present?
         lock_imported_content!(curriculum)
@@ -79,6 +82,37 @@ class CoursePackageImporter
 
   private
 
+  def resolve_school_id(school:, context:)
+    unless SchoolContext.enabled?
+      if school.present?
+        id = school.is_a?(School) ? school.id : Integer(school.to_s, 10)
+        unless id == School::CSG_ID
+          raise InvalidPackage, "Non-CSG course package imports require multi-school activation (ACTIVE_SCHOOL_SLUGS)"
+        end
+      end
+      return nil
+    end
+
+    return school.id if school.is_a?(School)
+    return Integer(school.to_s, 10) if school.present?
+
+    context&.school_id
+  end
+
+  def require_school_if_scoped!
+    return unless SchoolContext.enabled? && @school_id.nil?
+
+    raise InvalidPackage, "An explicit school context is required to import a course package"
+  end
+
+  def curriculum_scope
+    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.where(school_id: nil)
+  end
+
+  def existing_cohorts(curriculum)
+    @school_id ? curriculum.cohorts.where(school_id: @school_id) : curriculum.cohorts
+  end
+
   # The curriculum this package already updates and the cohorts and offerings
   # using it (L-3.2 "imported package → curriculum and cohorts"), so an admin
   # sees what a re-import reaches before it runs. Importing is admin-only, so
@@ -86,7 +120,7 @@ class CoursePackageImporter
   def where_used(existing)
     return { curriculum: nil, cohorts: [] } unless existing
 
-    cohorts = existing.cohorts.order(:start_date, :id).to_a
+    cohorts = existing_cohorts(existing).order(:start_date, :id).to_a
     {
       curriculum: { id: existing.id, name: existing.name, revision: existing.course_package_revision },
       cohorts: cohorts.map do |cohort|
@@ -134,7 +168,7 @@ class CoursePackageImporter
 
   def validate_revision!(curriculum)
     raise InvalidPackage, "Use a new revision for changed content" if curriculum.course_package_revision == @package.fetch("revision")
-    raise InvalidPackage, "Assigned or active curricula must be revised through the content editor" if !curriculum.draft? || curriculum.cohorts.exists?
+    raise InvalidPackage, "Assigned or active curricula must be revised through the content editor" if !curriculum.draft? || existing_cohorts(curriculum).exists?
     verify_imported_content!(curriculum)
   end
 
