@@ -1,9 +1,10 @@
 require "test_helper"
 
-# Captured on origin/main at 92642b5f. To regenerate, fetch origin, export that
-# main commit into a disposable scratch directory (git archive 92642b5f api docs
+# Captured on origin/main at 2849eed4fc3bc5baa3279874070bc6227fe46f90.
+# To regenerate, fetch origin and export that pinned main commit into a
+# disposable scratch directory (git archive 2849eed4fc3bc5baa3279874070bc6227fe46f90 api docs
 # | tar -x -C "$scratch"), copy this test to the same path inside "$scratch/api",
-# guard and print a unique local test DATABASE_URL, then run
+# assert and print both DATABASE_URL and PRIMARY_DATABASE_URL for a unique local test DB, then run
 # RAILS_ENV=test bin/rails db:schema:load and:
 # CAPTURE_GRADING_AND_SUPPORT_GOLDENS=/absolute/path/to/school_grading_and_support_legacy.json \
 #   bin/rails test test/integration/school_grading_and_support_legacy_parity_test.rb
@@ -81,8 +82,14 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
         submissions_close_at: Time.utc(2026, 12, 2, 10, 0, 0), created_by: admin, updated_by: admin
       )
 
-      sub = Submission.create!(id: 41901, user: student, enrollment: enrollment, content_block: ex_block, text: "puts 'fb'")
-      batch_sub = Submission.create!(id: 41902, user: student, enrollment: enrollment, content_block: batch_block, text: "puts 1")
+      # The submissions index sorts on created_at alone.
+      sub = Submission.create!(id: 41901, user: student, enrollment: enrollment, content_block: ex_block, text: "puts 'fb'", created_at: 2.minutes.ago)
+      batch_sub = Submission.create!(id: 41902, user: student, enrollment: enrollment, content_block: batch_block, text: "puts 1", created_at: 1.minute.ago)
+      stagger_batch_completion = lambda do
+        # Recent activity sorts on completed_at alone. Both grade requests use
+        # the same frozen clock, so stagger the earlier request's fixture row.
+        enrollment.progresses.find_by!(content_block: batch_block).update_columns(completed_at: 5.seconds.ago)
+      end
 
       hr = HelpRequest.create!(
         id: 42001, student: student, cohort: cohort,
@@ -136,7 +143,10 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
             { submission_id: batch_sub.id, expected_content_block_id: batch_block.id, base_submission_updated_at: batch_sub.updated_at.iso8601(6) },
             { submission_id: 999_999, expected_content_block_id: batch_block.id, base_submission_updated_at: Time.current.iso8601(6) }
           ]
-        }, :ok ],
+        }, :ok, stagger_batch_completion ],
+        # The learner progress index has no explicit ordering. Capture it
+        # after one completion, then use both in the staff activity response.
+        [ :get, "/api/v1/progress", student, nil, :ok ],
         [ :patch, "/api/v1/submissions/#{sub.id}/grade", teacher, {
           grade: "A", feedback: "Nice", base_submission_updated_at: sub.updated_at.iso8601(6),
           criterion_results: [ { rubric_criterion_id: criterion.id, rating: "meets", comment: "Clear" } ]
@@ -146,7 +156,6 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
         [ :post, "/api/v1/feedback_snippets", teacher, { feedback_snippet: { title: "Parity", body: "Great" } }, :created ],
 
         # Learner progress and plans family
-        [ :get, "/api/v1/progress", student, nil, :ok ],
         [ :get, "/api/v1/progress/student/#{student.id}", teacher, nil, :ok ],
         [ :get, "/api/v1/progress/student/39999", admin, nil, :not_found ],
         [ :patch, "/api/v1/progress", student, { content_block_id: read_block.id, status: "in_progress" }, :ok ],
@@ -483,11 +492,12 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     captured = nil
     reset_deterministic_sequences!
     ActiveRecord::Base.transaction(requires_new: true) do
-      captured = requests.map do |method, path, user, params, expected_status|
+      captured = requests.map do |method, path, user, params, expected_status, after_response|
         headers = { "Authorization" => "Bearer #{user.clerk_id}" }
         headers["X-School-Slug"] = selector if selector
         public_send(method, path, headers: headers, params: params, as: :json)
         assert_response expected_status, "#{method} #{path}"
+        after_response&.call
         [ response.status, response.body.dup, normalized_headers(response) ]
       end
       raise ActiveRecord::Rollback
