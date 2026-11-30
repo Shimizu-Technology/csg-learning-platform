@@ -1,5 +1,7 @@
 class KnowledgeCheckAttempt < ApplicationRecord
   include LearnerWorkBlockLock
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, :knowledge_check, curriculum: true
 
   belongs_to :enrollment, optional: true
   belongs_to :knowledge_check

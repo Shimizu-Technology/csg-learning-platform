@@ -1,5 +1,7 @@
 class Progress < ApplicationRecord
   include LearnerWorkBlockLock
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, :content_block, curriculum: true
 
   enum :status, { not_started: 0, in_progress: 1, completed: 2 }
 

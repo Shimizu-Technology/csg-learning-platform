@@ -9,6 +9,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Routes, Route, useLocati
 import { applySurface, invitationDestination } from './lib/brand'
 import { applySchoolFavicon, isSchoolBrandPending, useSchoolBrand } from './lib/schoolBrand'
 import { documentTitleForPath } from './lib/pageTitles'
+import { legalBrandForSchool } from './lib/legalBrand'
 import { useAuthContext } from './contexts/AuthContext'
 import { HomePage } from './pages/Home'
 import { PostHogPageView } from './providers/PostHogProvider'
@@ -95,15 +96,18 @@ function SuspendedRoute({ children }: { children: ReactNode }) {
 export function RouteTitle() {
   const location = useLocation()
   // The school brand can arrive after the first render (session sync).
-  const { productName, logoSrc, accentColor } = useSchoolBrand()
+  const schoolBrand = useSchoolBrand()
+  const { productName, logoSrc, accentColor } = schoolBrand
+  const { isSignedIn, user, schoolSlug } = useAuthContext()
+  const legalSlug = isSignedIn && user && /^\/(privacy|terms|account-deletion)\/?$/.test(location.pathname) ? schoolSlug : null
   const pending = isSchoolBrandPending()
 
   useLayoutEffect(() => {
     delete document.documentElement.dataset.bootBrand
     const surface = applySurface(location.pathname)
-    document.title = pending && surface === 'app' ? 'Loading…' : documentTitleForPath(location.pathname)
+    document.title = pending && surface === 'app' ? 'Loading…' : documentTitleForPath(location.pathname, legalSlug ? legalBrandForSchool(legalSlug, schoolBrand) : undefined)
     applySchoolFavicon(location.pathname)
-  }, [location.pathname, productName, logoSrc, accentColor, pending])
+  }, [location.pathname, productName, logoSrc, accentColor, pending, legalSlug, schoolBrand])
 
   return null
 }

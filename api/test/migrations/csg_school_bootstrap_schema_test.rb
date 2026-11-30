@@ -11,6 +11,7 @@ require Rails.root.join("db/migrate/20261129230200_constrain_file_and_recording_
 require Rails.root.join("db/migrate/20261129231000_add_curriculum_authoring_ownership_columns").to_s
 require Rails.root.join("db/migrate/20261129231100_index_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
+require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_columns").to_s
 require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
@@ -80,6 +81,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
       ConstrainCommunicationsOwnership,
       IndexCommunicationsOwnership,
       AddCommunicationsOwnershipColumns,
+      ConstrainGradingLearnerWorkAndSupportOwnership,
       ConstrainCurriculumAuthoringOwnership,
       IndexCurriculumAuthoringOwnership,
       AddCurriculumAuthoringOwnershipColumns,

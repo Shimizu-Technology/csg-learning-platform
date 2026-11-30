@@ -1,6 +1,9 @@
 module Api
   module V1
     class OfficeHoursController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       class InvalidOfficeHourTime < StandardError; end
 
       LOCAL_TIME_PATTERN = /\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\z/
@@ -16,7 +19,7 @@ module Api
 
       # GET /api/v1/cohorts/:cohort_id/office_hours
       def index
-        office_hours = OfficeHourSerializer.active_for(@cohort)
+        office_hours = OfficeHourSerializer.active_for(@cohort, context: current_school_context)
         render json: OfficeHourSerializer.collection_json(office_hours, upcoming_limit: 6)
       end
 
@@ -54,11 +57,11 @@ module Api
       private
 
       def set_cohort
-        @cohort = Cohort.find(params[:cohort_id])
+        @cohort = school_cohorts.find(params[:cohort_id])
       end
 
       def set_office_hour
-        @office_hour = @cohort.office_hours.find(params[:id])
+        @office_hour = school_office_hours.where(cohort_id: @cohort.id).find(params[:id])
       end
 
       def authorize_cohort_read!
@@ -71,7 +74,7 @@ module Api
 
       def office_hour_params
         permitted = params.permit(:title, :description, :starts_at, :ends_at, :meeting_url, :timezone, :recurrence, :event_kind, :active)
-        timezone = permitted[:timezone].presence || @office_hour&.timezone || OfficeHour::DEFAULT_TIMEZONE
+        timezone = permitted[:timezone].presence || @office_hour&.timezone || default_school_timezone
         zone = Time.find_zone!(timezone)
 
         permitted[:timezone] = timezone
