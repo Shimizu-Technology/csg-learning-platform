@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -205,6 +205,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "edited_by_id"
     t.string "summary", limit: 200
     t.datetime "created_at", null: false
+    t.bigint "school_id"
     t.index ["cohort_file_id", "revision_number"], name: "index_cohort_doc_revisions_one_number_per_doc", unique: true
     t.index ["cohort_file_id"], name: "index_cohort_doc_revisions_on_cohort_file_id"
     t.index ["edited_by_id"], name: "index_cohort_doc_revisions_on_edited_by_id"
@@ -216,6 +217,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.text "body", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
     t.index ["cohort_file_id", "created_at"], name: "index_cohort_file_comments_on_cohort_file_id_and_created_at"
     t.index ["cohort_file_id"], name: "index_cohort_file_comments_on_cohort_file_id"
     t.index ["user_id"], name: "index_cohort_file_comments_on_user_id"
@@ -236,6 +238,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.datetime "ready_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
     t.index ["cohort_file_id", "version_number"], name: "index_cohort_file_versions_one_number_per_file", unique: true
     t.index ["cohort_file_id"], name: "index_cohort_file_versions_on_cohort_file_id"
     t.index ["ready", "upload_expires_at"], name: "index_cohort_file_versions_on_ready_and_upload_expires_at"
@@ -276,6 +279,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.boolean "auto_copy_to_students", default: false, null: false
     t.bigint "source_curriculum_file_id"
     t.bigint "source_cohort_file_id"
+    t.bigint "school_id"
+    t.bigint "curriculum_id"
     t.index "to_tsvector('simple'::regconfig, (((((COALESCE(title, ''::character varying))::text || ' '::text) || (COALESCE(filename, ''::character varying))::text) || ' '::text) || (COALESCE(folder, ''::character varying))::text))", name: "index_cohort_files_search_document", using: :gin
     t.index ["cohort_id", "folder"], name: "index_cohort_files_on_cohort_id_and_folder"
     t.index ["cohort_id", "kind"], name: "index_cohort_files_on_cohort_id_and_kind"
@@ -288,6 +293,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.index ["doc_updated_by_id"], name: "index_cohort_files_on_doc_updated_by_id"
     t.index ["reviewed_by_id"], name: "index_cohort_files_on_reviewed_by_id"
     t.index ["s3_key"], name: "index_cohort_files_on_s3_key", unique: true
+    t.index ["school_id", "cohort_id", "id"], name: "idx_cohort_files_school_id_cohort_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_cohort_files_school_id_id", unique: true
     t.index ["source_cohort_file_id"], name: "index_cohort_files_on_source_cohort_file_id"
     t.index ["source_curriculum_file_id"], name: "index_cohort_files_on_source_curriculum_file_id"
     t.index ["source_file_id"], name: "index_cohort_files_on_source_file_id"
@@ -297,6 +304,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.check_constraint "NOT (student_id IS NOT NULL AND auto_copy_to_students = true)", name: "cohort_files_auto_copy_class_only"
     t.check_constraint "NOT (visibility::text = 'staff_only'::text AND auto_copy_to_students = true)", name: "cohort_files_auto_copy_shared"
   end
+
+  add_check_constraint "cohort_files", "(curriculum_id IS NULL OR school_id IS NOT NULL) AND (school_id IS NULL OR source_curriculum_file_id IS NULL OR curriculum_id IS NOT NULL)", name: "chk_cohort_files_source_curriculum_key", validate: false
 
   create_table "cohort_instructor_assignments", force: :cascade do |t|
     t.bigint "cohort_id", null: false
@@ -587,11 +596,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "uploaded_by_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
     t.index ["curriculum_id", "folder"], name: "index_curriculum_files_on_curriculum_id_and_folder"
     t.index ["curriculum_id"], name: "index_curriculum_files_on_curriculum_id"
     t.index ["doc_updated_by_id"], name: "index_curriculum_files_on_doc_updated_by_id"
     t.index ["ready", "upload_expires_at"], name: "index_curriculum_files_on_ready_and_upload_expires_at"
     t.index ["s3_key"], name: "index_curriculum_files_on_s3_key"
+    t.index ["school_id", "curriculum_id", "id"], name: "idx_curriculum_files_school_id_curriculum_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_curriculum_files_school_id_id", unique: true
     t.index ["upload_key"], name: "index_curriculum_files_on_upload_key", unique: true
     t.index ["uploaded_by_id"], name: "index_curriculum_files_on_uploaded_by_id"
     t.check_constraint "NOT (visibility::text = 'staff_only'::text AND auto_copy_to_students = true)", name: "curriculum_files_auto_copy_shared"
@@ -611,9 +623,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.datetime "upload_expires_at", null: false
     t.string "upload_key", null: false
     t.datetime "ready_at"
+    t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(title, ''::character varying))::text || ' '::text) || (COALESCE(filename, ''::character varying))::text))", name: "index_curriculum_resources_search_document", using: :gin
     t.index ["curriculum_id"], name: "index_curriculum_resources_on_curriculum_id"
     t.index ["s3_key"], name: "index_curriculum_resources_on_shared_s3_key"
+    t.index ["school_id", "id"], name: "idx_curriculum_resources_school_id_id", unique: true
     t.index ["upload_key"], name: "index_curriculum_resources_on_upload_key", unique: true
   end
 
@@ -1161,9 +1175,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.integer "position", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
+    t.bigint "cohort_id"
+    t.bigint "curriculum_id"
     t.index ["lesson_id", "position"], name: "index_lesson_recordings_on_lesson_id_and_position"
     t.index ["recording_id", "lesson_id"], name: "index_lesson_recordings_on_recording_id_and_lesson_id", unique: true
   end
+
+  add_check_constraint "lesson_recordings", "(school_id IS NULL) = (cohort_id IS NULL) AND (school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_lesson_recordings_ownership_keys", validate: false
 
   create_table "lessons", force: :cascade do |t|
     t.datetime "archived_at"
@@ -1418,8 +1437,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.string "last_error", limit: 200
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
     t.index ["key"], name: "index_pending_s3_deletions_on_key", unique: true
     t.index ["next_attempt_at"], name: "index_pending_s3_deletions_on_next_attempt_at"
+    t.index ["school_id", "next_attempt_at"], name: "idx_pending_s3_deletions_school_id_next_attempt_at"
   end
 
   create_table "private_meeting_booking_events", force: :cascade do |t|
@@ -1544,12 +1565,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.datetime "updated_at", null: false
     t.bigint "uploaded_by_id"
     t.datetime "published_at"
+    t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(title, ''::character varying))::text || ' '::text) || COALESCE(description, ''::text)))", name: "index_recordings_search_document", using: :gin
     t.index ["cohort_id", "legacy_key"], name: "index_recordings_on_cohort_id_and_legacy_key", unique: true, where: "(legacy_key IS NOT NULL)"
     t.index ["cohort_id", "position"], name: "index_recordings_on_cohort_id_and_position"
     t.index ["cohort_id", "status", "position"], name: "index_recordings_on_cohort_id_and_status_and_position"
     t.index ["cohort_id"], name: "index_recordings_on_cohort_id"
     t.index ["s3_key"], name: "index_recordings_on_s3_key", unique: true
+    t.index ["school_id", "cohort_id", "id"], name: "idx_recordings_school_id_cohort_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_recordings_school_id_id", unique: true
     t.index ["uploaded_by_id"], name: "index_recordings_on_uploaded_by_id"
   end
 
@@ -1620,6 +1644,37 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "school_id"
     t.index ["curriculum_id"], name: "index_rubrics_on_curriculum_id"
     t.index ["school_id", "curriculum_id", "id"], name: "idx_rubrics_school_id_curriculum_id_id", unique: true
+  end
+
+  create_table "s3_object_grants", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "actor_id", null: false
+    t.string "s3_key", limit: 1024, null: false
+    t.string "purpose", limit: 64, null: false
+    t.string "parent_type", limit: 64, null: false
+    t.bigint "parent_id", null: false
+    t.string "multipart_upload_id", limit: 255
+    t.string "multipart_nonce"
+    t.string "completion_attempt_token"
+    t.datetime "attach_until"
+    t.string "content_type", limit: 160
+    t.bigint "max_size"
+    t.string "state", limit: 20, default: "issued", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "completed_at"
+    t.datetime "aborted_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.datetime "completion_claimed_at"
+    t.index ["s3_key"], name: "index_s3_object_grants_on_s3_key", unique: true
+    t.index ["school_id", "actor_id", "id"], name: "idx_s3_object_grants_school_id_actor_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_s3_object_grants_school_id_id", unique: true
+    t.index ["school_id", "parent_type", "parent_id"], name: "idx_s3_object_grants_school_parent"
+    t.index ["state", "expires_at"], name: "idx_s3_object_grants_state_expires_at"
+    t.check_constraint "(purpose::text = ANY (ARRAY['recording_multipart_upload'::character varying::text, 'content_video_multipart_upload'::character varying::text, 'lesson_video_new_multipart'::character varying::text])) = (multipart_upload_id IS NOT NULL)", name: "chk_s3_object_grants_multipart_binding"
+    t.check_constraint "parent_type::text = ANY (ARRAY['Cohort'::character varying::text, 'CohortFile'::character varying::text, 'CohortFileVersion'::character varying::text, 'Curriculum'::character varying::text, 'CurriculumFile'::character varying::text, 'CurriculumResource'::character varying::text, 'Lesson'::character varying::text, 'ContentBlock'::character varying::text, 'Channel'::character varying::text, 'DirectConversation'::character varying::text])", name: "chk_s3_object_grants_parent_type_valid"
+    t.check_constraint "purpose::text = ANY (ARRAY['cohort_file_upload'::character varying::text, 'cohort_file_version_upload'::character varying::text, 'curriculum_file_upload'::character varying::text, 'curriculum_resource_upload'::character varying::text, 'recording_upload'::character varying::text, 'recording_multipart_upload'::character varying::text, 'content_video_upload'::character varying::text, 'content_video_multipart_upload'::character varying::text, 'lesson_video_new'::character varying::text, 'lesson_video_new_multipart'::character varying::text, 'message_attachment_upload'::character varying::text])", name: "chk_s3_object_grants_purpose_valid"
+    t.check_constraint "state::text = ANY (ARRAY['issued'::character varying::text, 'completing'::character varying::text, 'uploaded'::character varying::text, 'completed'::character varying::text, 'cancelled'::character varying::text, 'aborted'::character varying::text])", name: "chk_s3_object_grants_state_valid"
   end
 
   create_table "scheduled_notification_attempts", force: :cascade do |t|
@@ -1973,6 +2028,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "user_id", null: false
     t.datetime "watch_credit_at"
     t.float "watch_credit_fraction", default: 0.0, null: false
+    t.bigint "school_id"
     t.index ["recording_id"], name: "index_watch_progresses_on_recording_id"
     t.index ["user_id", "recording_id"], name: "index_watch_progresses_on_user_id_and_recording_id", unique: true
     t.index ["user_id"], name: "index_watch_progresses_on_user_id"
@@ -2045,16 +2101,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
   add_foreign_key "clerk_identities", "users"
+  add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
+  add_foreign_key "cohort_file_comments", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_file_comments_cohort_file_school", validate: false
   add_foreign_key "cohort_file_comments", "cohort_files", on_delete: :cascade
+  add_foreign_key "cohort_file_comments", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_file_comments_user_membership", validate: false
   add_foreign_key "cohort_file_comments", "users", on_delete: :cascade
+  add_foreign_key "cohort_file_versions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_file_versions_cohort_file_school", validate: false
   add_foreign_key "cohort_file_versions", "cohort_files", on_delete: :cascade
+  add_foreign_key "cohort_file_versions", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_file_versions_uploaded_by_membership", validate: false
   add_foreign_key "cohort_file_versions", "users", column: "uploaded_by_id", on_delete: :nullify
   add_foreign_key "cohort_files", "cohort_files", column: "source_cohort_file_id", on_delete: :nullify
   add_foreign_key "cohort_files", "cohort_files", column: "source_file_id", on_delete: :nullify
+  add_foreign_key "cohort_files", "cohort_files", column: ["school_id", "cohort_id", "source_file_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_cohort_files_source_file_school", validate: false
+  add_foreign_key "cohort_files", "cohort_files", column: ["school_id", "source_cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_files_source_cohort_file_school", validate: false
+  add_foreign_key "cohort_files", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_files_cohort_school", validate: false
+  add_foreign_key "cohort_files", "cohorts", column: ["school_id", "curriculum_id", "cohort_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_cohort_files_cohort_curriculum_school", deferrable: :immediate, validate: false
   add_foreign_key "cohort_files", "cohorts", on_delete: :cascade
   add_foreign_key "cohort_files", "curriculum_files", column: "source_curriculum_file_id", on_delete: :nullify
+  add_foreign_key "cohort_files", "curriculum_files", column: ["school_id", "curriculum_id", "source_curriculum_file_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_cohort_files_source_curriculum_file_school", deferrable: :immediate, validate: false
+  add_foreign_key "cohort_files", "school_memberships", column: ["school_id", "student_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_files_student_membership", validate: false
+  add_foreign_key "cohort_files", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_files_uploaded_by_membership", validate: false
   add_foreign_key "cohort_files", "users", column: "doc_updated_by_id", on_delete: :nullify
   add_foreign_key "cohort_files", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "cohort_files", "users", column: "student_id", on_delete: :cascade
@@ -2115,9 +2183,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "curriculum_copies", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_curriculum_copies_created_by_membership", validate: false
   add_foreign_key "curriculum_copies", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "curriculum_files", "curricula", column: "curriculum_id"
+  add_foreign_key "curriculum_files", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_files_curriculum_school", validate: false
+  add_foreign_key "curriculum_files", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_curriculum_files_uploaded_by_membership", validate: false
   add_foreign_key "curriculum_files", "users", column: "doc_updated_by_id", on_delete: :nullify
   add_foreign_key "curriculum_files", "users", column: "uploaded_by_id", on_delete: :nullify
   add_foreign_key "curriculum_resources", "curricula", column: "curriculum_id"
+  add_foreign_key "curriculum_resources", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_resources_curriculum_school", validate: false
   add_foreign_key "data_deletion_requests", "users"
   add_foreign_key "data_deletion_requests", "users", column: "resolved_by_id"
   add_foreign_key "direct_conversation_members", "direct_conversations"
@@ -2189,7 +2260,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "lesson_assignments", "enrollments", column: ["school_id", "curriculum_id", "enrollment_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lesson_assignments_enrollment_school", deferrable: :immediate, validate: false
   add_foreign_key "lesson_assignments", "lessons"
   add_foreign_key "lesson_assignments", "lessons", column: ["school_id", "curriculum_id", "lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lesson_assignments_lesson_school", validate: false
+  add_foreign_key "lesson_recordings", "cohorts", column: ["school_id", "curriculum_id", "cohort_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lesson_recordings_cohort_school", deferrable: :immediate, validate: false
+  add_foreign_key "lesson_recordings", "lessons", column: ["school_id", "curriculum_id", "lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lesson_recordings_lesson_school", deferrable: :immediate, validate: false
   add_foreign_key "lesson_recordings", "lessons", on_delete: :cascade
+  add_foreign_key "lesson_recordings", "recordings", column: ["school_id", "cohort_id", "recording_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_lesson_recordings_recording_school", validate: false
   add_foreign_key "lesson_recordings", "recordings", on_delete: :cascade
   add_foreign_key "lessons", "modules"
   add_foreign_key "lessons", "modules", column: ["school_id", "curriculum_id", "module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lessons_module_school", validate: false
@@ -2236,6 +2310,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "objective_alignments", "lessons", column: ["school_id", "curriculum_id", "lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_objective_alignments_lesson_school", validate: false
   add_foreign_key "office_hours", "cohorts"
   add_foreign_key "office_hours", "users", column: "created_by_id"
+  add_foreign_key "pending_s3_deletions", "schools", name: "fk_pending_s3_deletions_school", validate: false
   add_foreign_key "private_meeting_booking_events", "private_meeting_bookings"
   add_foreign_key "private_meeting_booking_events", "users", column: "actor_id"
   add_foreign_key "private_meeting_bookings", "cohorts"
@@ -2252,6 +2327,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "progresses", "users"
   add_foreign_key "push_subscriptions", "users"
   add_foreign_key "recordings", "cohorts"
+  add_foreign_key "recordings", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_recordings_cohort_school", validate: false
+  add_foreign_key "recordings", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_recordings_uploaded_by_membership", validate: false
   add_foreign_key "recordings", "users", column: "uploaded_by_id", on_delete: :nullify
   add_foreign_key "recovery_plan_check_ins", "recovery_plans"
   add_foreign_key "recovery_plan_check_ins", "users", column: "author_id"
@@ -2266,6 +2343,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "rubric_criteria", "rubrics", column: ["school_id", "curriculum_id", "rubric_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_rubric_criteria_rubric_school", validate: false
   add_foreign_key "rubrics", "curricula", column: "curriculum_id"
   add_foreign_key "rubrics", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_rubrics_curriculum_school", validate: false
+  add_foreign_key "s3_object_grants", "school_memberships", column: ["school_id", "actor_id"], primary_key: ["school_id", "user_id"], name: "fk_s3_object_grants_actor_membership", validate: false
+  add_foreign_key "s3_object_grants", "schools", name: "fk_s3_object_grants_school", validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"
@@ -2291,6 +2370,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "user_blocks", "users", column: "blocked_user_id"
   add_foreign_key "user_blocks", "users", column: "blocker_id"
   add_foreign_key "watch_progresses", "recordings"
+  add_foreign_key "watch_progresses", "recordings", column: ["school_id", "recording_id"], primary_key: ["school_id", "id"], name: "fk_watch_progresses_recording_school", validate: false
+  add_foreign_key "watch_progresses", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_watch_progresses_user_membership", validate: false
   add_foreign_key "watch_progresses", "users"
   add_foreign_key "workspace_memberships", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_workspace_memberships_user_membership", validate: false
   add_foreign_key "workspace_memberships", "users"

@@ -1,0 +1,980 @@
+{
+  "no_memberships": [
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1854",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"0e982de0efacfd2a449c3ecfcc367f64\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"class_files\":[{\"id\":900001,\"cohort_id\":900001,\"student_id\":null,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"file\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"Syllabus\",\"description\":null,\"filename\":\"syllabus.pdf\",\"content_type\":\"application/pdf\",\"file_size\":29,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":true,\"preview_mode\":\"pdf\",\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Admin User\",\"uploaded_by_role\":\"staff\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":0,\"doc_version\":null,\"doc_updated_at\":null,\"doc_updated_by_name\":null,\"can_edit_doc\":false}],\"student_folders\":[{\"student_id\":900002,\"enrollment_id\":900001,\"student_name\":\"Student User\",\"student_email\":\"p5-student@example.test\",\"enrollment_status\":\"active\",\"file_count\":1,\"needs_review_count\":0,\"files\":[{\"id\":900002,\"cohort_id\":900001,\"student_id\":900002,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"doc\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"My Doc\",\"description\":null,\"filename\":null,\"content_type\":null,\"file_size\":null,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":false,\"preview_mode\":null,\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Student User\",\"uploaded_by_role\":\"student\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":1,\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true}]}],\"folders\":[\"General\"],\"storage_configured\":true,\"can_upload_personal\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1653",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"3782c5cee2145a0d85cd61ec08c973ad\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"class_files\":[{\"id\":900001,\"cohort_id\":900001,\"student_id\":null,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"file\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"Syllabus\",\"description\":null,\"filename\":\"syllabus.pdf\",\"content_type\":\"application/pdf\",\"file_size\":29,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":true,\"preview_mode\":\"pdf\",\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Admin User\",\"uploaded_by_role\":\"staff\",\"can_manage\":false,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":0,\"doc_version\":null,\"doc_updated_at\":null,\"doc_updated_by_name\":null,\"can_edit_doc\":false}],\"my_files\":[{\"id\":900002,\"cohort_id\":900001,\"student_id\":900002,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"doc\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"My Doc\",\"description\":null,\"filename\":null,\"content_type\":null,\"file_size\":null,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":false,\"preview_mode\":null,\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Student User\",\"uploaded_by_role\":\"student\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":1,\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true}],\"folders\":[\"General\"],\"storage_configured\":true,\"can_upload_personal\":true}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "227",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"483df14befa1066a684c78cd24e5cc62\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"url\":\"https://s3.csg.test/cohort_files/cohort_900001/shared/00000000-0000-0000-0000-000000000001/syllabus.pdf?expires_in=300&disposition=attachment%3B+filename%3D%22syllabus.pdf%22\",\"expires_in\":300,\"filename\":\"syllabus.pdf\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "382",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"16ca49e4dfc10a94a4d00476287bf0a8\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"preview_mode\":\"pdf\",\"filename\":\"syllabus.pdf\",\"content_type\":\"application/pdf\",\"file_size\":29,\"version_number\":1,\"version_id\":null,\"url\":\"https://s3.csg.test/cohort_files/cohort_900001/shared/00000000-0000-0000-0000-000000000001/syllabus.pdf?expires_in=300&disposition=inline%3B+filename%3D%22syllabus.pdf%22&type=application%2Fpdf\",\"expires_in\":300,\"text\":null,\"truncated\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "15",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"e64db0fde59206a0cf85c783e644f5e2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"versions\":[]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "951",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"e39e7ba6a9242444d963200b372645ea\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"file\":{\"id\":900002,\"cohort_id\":900001,\"student_id\":900002,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"doc\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"My Doc\",\"description\":null,\"filename\":null,\"content_type\":null,\"file_size\":null,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":false,\"preview_mode\":null,\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Student User\",\"uploaded_by_role\":\"student\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":1,\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true},\"doc_content\":\"# Hello\",\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true,\"revision_count\":0}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "16",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6b5d7971ca9371788d35b4f04d6e7fce\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"revisions\":[]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "220",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"5a0b3df548a7103eaf69325fd8ad4c44\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"comments\":[{\"id\":900001,\"cohort_file_id\":900002,\"body\":\"First comment\",\"created_at\":\"2026-11-29T10:00:00Z\",\"author_id\":900002,\"author_name\":\"Student User\",\"author_role\":\"student\",\"can_delete\":true}],\"can_comment\":true}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "593",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"873c853c612c8b942f353f74daa7f2f2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"files\":[{\"id\":900001,\"curriculum_id\":900001,\"kind\":\"file\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"Notes\",\"description\":null,\"auto_copy_to_students\":false,\"filename\":\"notes.md\",\"content_type\":\"text/markdown\",\"file_size\":27,\"external_url\":null,\"link_provider\":null,\"previewable\":true,\"preview_mode\":\"markdown\",\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Admin User\",\"doc_version\":null,\"doc_updated_at\":null,\"doc_updated_by_name\":null,\"can_manage\":false}],\"folders\":[\"General\"],\"storage_configured\":true,\"can_manage\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "216",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a89e62fc721682ba33b33163a7121f74\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"url\":\"https://s3.csg.test/curriculum_files/curriculum_900001/00000000-0000-0000-0000-000000000002/notes.md?expires_in=300&disposition=attachment%3B+filename%3D%22notes.md%22\",\"expires_in\":300,\"filename\":\"notes.md\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "219",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"3e76e01a6af93a4735e3252c74aa4147\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"preview_mode\":\"markdown\",\"filename\":\"notes.md\",\"content_type\":\"text/markdown\",\"file_size\":27,\"version_number\":1,\"version_id\":null,\"url\":null,\"expires_in\":null,\"text\":\"# Notes\\n\\nLegacy CSG bytes.\\n\",\"truncated\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "219",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"7b13049fb692f23c0191ff3c76acdfba\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"resources\":[{\"id\":\"file-900001\",\"download_id\":900001,\"title\":\"Starter Pack\",\"filename\":\"pack.zip\",\"file_size\":13,\"ready\":true,\"url\":\"\",\"category\":\"download\",\"description\":\"Course learner ZIP\",\"curriculum_id\":900001}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "142",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"77697b9027654a596234b09b5d651d92\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"url\":\"https://s3.csg.test/course_resources/curriculum_900001/00000000-0000-0000-0000-000000000003/pack.zip?expires_in=300\",\"expires_in\":300}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "412",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9964603407b5b5e03e2f6c4a758831e0\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"resources\":[{\"id\":1,\"title\":\"Slides\",\"url\":\"https://example.com/slides\",\"category\":\"general\",\"description\":null,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\"},{\"id\":\"file-900001\",\"download_id\":900001,\"title\":\"Starter Pack\",\"filename\":\"pack.zip\",\"file_size\":13,\"ready\":true,\"url\":\"\",\"category\":\"download\",\"description\":\"Course learner ZIP\",\"curriculum_id\":900001,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "498",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"998851d3418230cd4714f9a15de00a8e\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recordings\":[{\"id\":900001,\"cohort_id\":900001,\"title\":\"Day 1\",\"description\":null,\"source\":\"uploaded\",\"url\":null,\"content_type\":\"video/mp4\",\"file_size\":2048,\"file_size_display\":\"2.0 KB\",\"duration_seconds\":600,\"duration_display\":\"10:00\",\"status\":\"published\",\"position\":0,\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "127",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"08e4114f46a9a22298bc0dd7d70eb0fa\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lessons\":[{\"id\":900001,\"title\":\"Lesson 1\",\"module_id\":900001,\"module_name\":\"Week 1\",\"week\":1,\"week_starts_on\":\"2026-11-22\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "495",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a040b60b433268bbf1db2d467f441fc9\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recording\":{\"id\":900001,\"cohort_id\":900001,\"title\":\"Day 1\",\"description\":null,\"source\":\"uploaded\",\"url\":null,\"content_type\":\"video/mp4\",\"file_size\":2048,\"file_size_display\":\"2.0 KB\",\"duration_seconds\":600,\"duration_display\":\"10:00\",\"status\":\"published\",\"position\":0,\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "146",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"c2e1336df47aca1f71aa6f6c84399675\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"stream_url\":\"https://s3.csg.test/recordings/cohort_900001/20261129100000_abcd1234_day1.mp4?expires_in=7200\",\"expires_at\":\"2026-11-29T12:00:00Z\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1491",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6e0ce614ea2a5f25b25171af341004a8\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recordings\":[],\"s3_recordings\":[{\"id\":900001,\"destination\":{\"kind\":\"recording\",\"id\":900001,\"context\":{\"cohort_id\":900001},\"anchor\":{}},\"destination_path\":\"/recordings?cohort_id=900001&recording=900001\",\"legacy_item_key\":null,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"title\":\"Day 1\",\"learning_path\":\"/materials?cohort_id=900001\",\"learning_label\":\"Open Learn\",\"description\":null,\"duration_seconds\":600,\"duration_display\":\"10:00\",\"file_size_display\":\"2.0 KB\",\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"source\":\"uploaded\",\"url\":null,\"status\":\"published\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}],\"items\":[{\"id\":900001,\"destination\":{\"kind\":\"recording\",\"id\":900001,\"context\":{\"cohort_id\":900001},\"anchor\":{}},\"destination_path\":\"/recordings?cohort_id=900001&recording=900001\",\"legacy_item_key\":null,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"title\":\"Day 1\",\"learning_path\":\"/materials?cohort_id=900001\",\"learning_label\":\"Open Learn\",\"description\":null,\"duration_seconds\":600,\"duration_display\":\"10:00\",\"file_size_display\":\"2.0 KB\",\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"source\":\"uploaded\",\"url\":null,\"status\":\"published\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"},\"item_key\":\"recording-900001\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "155",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"22bceddf6b6d5180c5c9e40bf24813c9\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"s3_key\":\"recordings/cohort_900001/20261129100000_aaaaaaaa_day2.mp4\",\"upload_id\":\"mp-recordings/cohort_900001/20261129100000_aaaaaaaa_day2.mp4-video/mp4\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "163",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"c2337f5d164c105dc80ab07ebc3b424c\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"s3_key\":\"content_videos/block_900001/20261129100000_aaaaaaaa_block.mp4\",\"upload_id\":\"mp-content_videos/block_900001/20261129100000_aaaaaaaa_block.mp4-video/mp4\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "177",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"99c121ad14185261d93f0d2b6204bcf1\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"s3_key\":\"content_videos/00000000-0000-0000-0000-000000000099/stale_lesson.mp4\",\"upload_id\":\"mp-content_videos/00000000-0000-0000-0000-000000000099/stale_lesson.mp4-video/mp4\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "143",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"360eb3c74564049b5c6611f33b973d34\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"upload_url\":\"https://s3.csg.test/part/recordings/cohort_900001/20261129100000_abcd1234_day1.mp4?upload_id=mp-legacy&part=1&expires_in=86400\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "188",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6c7d0c52357fb766e792161fc884a2c9\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"watch_progress\":{\"recording_id\":900001,\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "287",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"2cc59de5501ed14b0eb6437b352cf402\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"watch_progresses\":[{\"recording_id\":900001,\"recording_title\":\"Day 1\",\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"last_position_seconds\":120,\"total_watched_seconds\":120,\"duration_seconds\":600,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "353",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6871072c3eecbc58965cad2243fb6b23\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_videos\":[{\"content_block_id\":900001,\"title\":\"Lesson Video\",\"lesson_title\":\"Lesson 1\",\"module_title\":\"Week 1\",\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"duration_seconds\":120,\"last_position_seconds\":60,\"total_watched_seconds\":60,\"progress_percentage\":50.0,\"completed\":false,\"completed_at\":null,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "240",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9ffa6f455d216f7f78c80f9a5bd7bae7\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recordings\":[{\"id\":900001,\"title\":\"Day 1\",\"duration_seconds\":600}],\"students\":[{\"user_id\":900002,\"full_name\":\"Student User\",\"recordings\":[{\"recording_id\":900001,\"progress_percentage\":20.0,\"completed\":false,\"total_watched_seconds\":120}]}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "292",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f1359d29d2b0d8c07967902e434666e2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"videos\":[{\"id\":900001,\"title\":\"Lesson Video\",\"lesson_title\":\"Lesson 1\",\"module_title\":\"Week 1\",\"duration_seconds\":120}],\"students\":[{\"user_id\":900002,\"full_name\":\"Student User\",\"videos\":[{\"content_block_id\":900001,\"progress_percentage\":50.0,\"completed\":false,\"total_watched_seconds\":60}]}]}"
+    },
+    {
+      "status": 204,
+      "headers": {
+        "cache-control": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": ""
+    },
+    {
+      "status": 204,
+      "headers": {
+        "cache-control": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": ""
+    },
+    {
+      "status": 204,
+      "headers": {
+        "cache-control": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": ""
+    }
+  ],
+  "csg_memberships": [
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1854",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"0e982de0efacfd2a449c3ecfcc367f64\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"class_files\":[{\"id\":900001,\"cohort_id\":900001,\"student_id\":null,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"file\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"Syllabus\",\"description\":null,\"filename\":\"syllabus.pdf\",\"content_type\":\"application/pdf\",\"file_size\":29,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":true,\"preview_mode\":\"pdf\",\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Admin User\",\"uploaded_by_role\":\"staff\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":0,\"doc_version\":null,\"doc_updated_at\":null,\"doc_updated_by_name\":null,\"can_edit_doc\":false}],\"student_folders\":[{\"student_id\":900002,\"enrollment_id\":900001,\"student_name\":\"Student User\",\"student_email\":\"p5-student@example.test\",\"enrollment_status\":\"active\",\"file_count\":1,\"needs_review_count\":0,\"files\":[{\"id\":900002,\"cohort_id\":900001,\"student_id\":900002,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"doc\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"My Doc\",\"description\":null,\"filename\":null,\"content_type\":null,\"file_size\":null,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":false,\"preview_mode\":null,\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Student User\",\"uploaded_by_role\":\"student\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":1,\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true}]}],\"folders\":[\"General\"],\"storage_configured\":true,\"can_upload_personal\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1653",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"3782c5cee2145a0d85cd61ec08c973ad\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"class_files\":[{\"id\":900001,\"cohort_id\":900001,\"student_id\":null,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"file\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"Syllabus\",\"description\":null,\"filename\":\"syllabus.pdf\",\"content_type\":\"application/pdf\",\"file_size\":29,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":true,\"preview_mode\":\"pdf\",\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Admin User\",\"uploaded_by_role\":\"staff\",\"can_manage\":false,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":0,\"doc_version\":null,\"doc_updated_at\":null,\"doc_updated_by_name\":null,\"can_edit_doc\":false}],\"my_files\":[{\"id\":900002,\"cohort_id\":900001,\"student_id\":900002,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"doc\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"My Doc\",\"description\":null,\"filename\":null,\"content_type\":null,\"file_size\":null,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":false,\"preview_mode\":null,\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Student User\",\"uploaded_by_role\":\"student\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":1,\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true}],\"folders\":[\"General\"],\"storage_configured\":true,\"can_upload_personal\":true}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "227",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"483df14befa1066a684c78cd24e5cc62\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"url\":\"https://s3.csg.test/cohort_files/cohort_900001/shared/00000000-0000-0000-0000-000000000001/syllabus.pdf?expires_in=300&disposition=attachment%3B+filename%3D%22syllabus.pdf%22\",\"expires_in\":300,\"filename\":\"syllabus.pdf\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "382",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"16ca49e4dfc10a94a4d00476287bf0a8\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"preview_mode\":\"pdf\",\"filename\":\"syllabus.pdf\",\"content_type\":\"application/pdf\",\"file_size\":29,\"version_number\":1,\"version_id\":null,\"url\":\"https://s3.csg.test/cohort_files/cohort_900001/shared/00000000-0000-0000-0000-000000000001/syllabus.pdf?expires_in=300&disposition=inline%3B+filename%3D%22syllabus.pdf%22&type=application%2Fpdf\",\"expires_in\":300,\"text\":null,\"truncated\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "15",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"e64db0fde59206a0cf85c783e644f5e2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"versions\":[]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "951",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"e39e7ba6a9242444d963200b372645ea\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"file\":{\"id\":900002,\"cohort_id\":900001,\"student_id\":900002,\"source_file_id\":null,\"source_curriculum_file_id\":null,\"source_cohort_file_id\":null,\"auto_copy_to_students\":false,\"kind\":\"doc\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"My Doc\",\"description\":null,\"filename\":null,\"content_type\":null,\"file_size\":null,\"external_url\":null,\"link_provider\":null,\"version_number\":1,\"previewable\":false,\"preview_mode\":null,\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Student User\",\"uploaded_by_role\":\"student\",\"can_manage\":true,\"review_status\":\"none\",\"reviewed_by_name\":null,\"reviewed_at\":null,\"comment_count\":1,\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true},\"doc_content\":\"# Hello\",\"doc_version\":1,\"doc_updated_at\":\"2026-11-29T10:00:00.000000Z\",\"doc_updated_by_name\":\"Student User\",\"can_edit_doc\":true,\"revision_count\":0}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "16",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6b5d7971ca9371788d35b4f04d6e7fce\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"revisions\":[]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "220",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"5a0b3df548a7103eaf69325fd8ad4c44\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"comments\":[{\"id\":900001,\"cohort_file_id\":900002,\"body\":\"First comment\",\"created_at\":\"2026-11-29T10:00:00Z\",\"author_id\":900002,\"author_name\":\"Student User\",\"author_role\":\"student\",\"can_delete\":true}],\"can_comment\":true}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "593",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"873c853c612c8b942f353f74daa7f2f2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"files\":[{\"id\":900001,\"curriculum_id\":900001,\"kind\":\"file\",\"folder\":\"General\",\"visibility\":\"students\",\"title\":\"Notes\",\"description\":null,\"auto_copy_to_students\":false,\"filename\":\"notes.md\",\"content_type\":\"text/markdown\",\"file_size\":27,\"external_url\":null,\"link_provider\":null,\"previewable\":true,\"preview_mode\":\"markdown\",\"ready\":true,\"ready_at\":\"2026-11-29T10:00:00Z\",\"created_at\":\"2026-11-29T10:00:00Z\",\"uploaded_by_name\":\"Admin User\",\"doc_version\":null,\"doc_updated_at\":null,\"doc_updated_by_name\":null,\"can_manage\":false}],\"folders\":[\"General\"],\"storage_configured\":true,\"can_manage\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "216",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a89e62fc721682ba33b33163a7121f74\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"url\":\"https://s3.csg.test/curriculum_files/curriculum_900001/00000000-0000-0000-0000-000000000002/notes.md?expires_in=300&disposition=attachment%3B+filename%3D%22notes.md%22\",\"expires_in\":300,\"filename\":\"notes.md\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "219",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"3e76e01a6af93a4735e3252c74aa4147\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"preview_mode\":\"markdown\",\"filename\":\"notes.md\",\"content_type\":\"text/markdown\",\"file_size\":27,\"version_number\":1,\"version_id\":null,\"url\":null,\"expires_in\":null,\"text\":\"# Notes\\n\\nLegacy CSG bytes.\\n\",\"truncated\":false}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "219",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"7b13049fb692f23c0191ff3c76acdfba\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"resources\":[{\"id\":\"file-900001\",\"download_id\":900001,\"title\":\"Starter Pack\",\"filename\":\"pack.zip\",\"file_size\":13,\"ready\":true,\"url\":\"\",\"category\":\"download\",\"description\":\"Course learner ZIP\",\"curriculum_id\":900001}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "no-store",
+        "content-length": "142",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"77697b9027654a596234b09b5d651d92\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"url\":\"https://s3.csg.test/course_resources/curriculum_900001/00000000-0000-0000-0000-000000000003/pack.zip?expires_in=300\",\"expires_in\":300}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "412",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9964603407b5b5e03e2f6c4a758831e0\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"resources\":[{\"id\":1,\"title\":\"Slides\",\"url\":\"https://example.com/slides\",\"category\":\"general\",\"description\":null,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\"},{\"id\":\"file-900001\",\"download_id\":900001,\"title\":\"Starter Pack\",\"filename\":\"pack.zip\",\"file_size\":13,\"ready\":true,\"url\":\"\",\"category\":\"download\",\"description\":\"Course learner ZIP\",\"curriculum_id\":900001,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "498",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"998851d3418230cd4714f9a15de00a8e\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recordings\":[{\"id\":900001,\"cohort_id\":900001,\"title\":\"Day 1\",\"description\":null,\"source\":\"uploaded\",\"url\":null,\"content_type\":\"video/mp4\",\"file_size\":2048,\"file_size_display\":\"2.0 KB\",\"duration_seconds\":600,\"duration_display\":\"10:00\",\"status\":\"published\",\"position\":0,\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "127",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"08e4114f46a9a22298bc0dd7d70eb0fa\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lessons\":[{\"id\":900001,\"title\":\"Lesson 1\",\"module_id\":900001,\"module_name\":\"Week 1\",\"week\":1,\"week_starts_on\":\"2026-11-22\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "495",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a040b60b433268bbf1db2d467f441fc9\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recording\":{\"id\":900001,\"cohort_id\":900001,\"title\":\"Day 1\",\"description\":null,\"source\":\"uploaded\",\"url\":null,\"content_type\":\"video/mp4\",\"file_size\":2048,\"file_size_display\":\"2.0 KB\",\"duration_seconds\":600,\"duration_display\":\"10:00\",\"status\":\"published\",\"position\":0,\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "146",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"c2e1336df47aca1f71aa6f6c84399675\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"stream_url\":\"https://s3.csg.test/recordings/cohort_900001/20261129100000_abcd1234_day1.mp4?expires_in=7200\",\"expires_at\":\"2026-11-29T12:00:00Z\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1491",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6e0ce614ea2a5f25b25171af341004a8\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recordings\":[],\"s3_recordings\":[{\"id\":900001,\"destination\":{\"kind\":\"recording\",\"id\":900001,\"context\":{\"cohort_id\":900001},\"anchor\":{}},\"destination_path\":\"/recordings?cohort_id=900001&recording=900001\",\"legacy_item_key\":null,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"title\":\"Day 1\",\"learning_path\":\"/materials?cohort_id=900001\",\"learning_label\":\"Open Learn\",\"description\":null,\"duration_seconds\":600,\"duration_display\":\"10:00\",\"file_size_display\":\"2.0 KB\",\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"source\":\"uploaded\",\"url\":null,\"status\":\"published\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}],\"items\":[{\"id\":900001,\"destination\":{\"kind\":\"recording\",\"id\":900001,\"context\":{\"cohort_id\":900001},\"anchor\":{}},\"destination_path\":\"/recordings?cohort_id=900001&recording=900001\",\"legacy_item_key\":null,\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"title\":\"Day 1\",\"learning_path\":\"/materials?cohort_id=900001\",\"learning_label\":\"Open Learn\",\"description\":null,\"duration_seconds\":600,\"duration_display\":\"10:00\",\"file_size_display\":\"2.0 KB\",\"recorded_date\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"source\":\"uploaded\",\"url\":null,\"status\":\"published\",\"watch_progress\":{\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"},\"item_key\":\"recording-900001\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "155",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"22bceddf6b6d5180c5c9e40bf24813c9\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"s3_key\":\"recordings/cohort_900001/20261129100000_aaaaaaaa_day2.mp4\",\"upload_id\":\"mp-recordings/cohort_900001/20261129100000_aaaaaaaa_day2.mp4-video/mp4\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "163",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"c2337f5d164c105dc80ab07ebc3b424c\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"s3_key\":\"content_videos/block_900001/20261129100000_aaaaaaaa_block.mp4\",\"upload_id\":\"mp-content_videos/block_900001/20261129100000_aaaaaaaa_block.mp4-video/mp4\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "177",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"99c121ad14185261d93f0d2b6204bcf1\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"s3_key\":\"content_videos/00000000-0000-0000-0000-000000000099/stale_lesson.mp4\",\"upload_id\":\"mp-content_videos/00000000-0000-0000-0000-000000000099/stale_lesson.mp4-video/mp4\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "143",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"360eb3c74564049b5c6611f33b973d34\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"upload_url\":\"https://s3.csg.test/part/recordings/cohort_900001/20261129100000_abcd1234_day1.mp4?upload_id=mp-legacy&part=1&expires_in=86400\"}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "188",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6c7d0c52357fb766e792161fc884a2c9\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"watch_progress\":{\"recording_id\":900001,\"last_position_seconds\":120,\"total_watched_seconds\":120,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "287",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"2cc59de5501ed14b0eb6437b352cf402\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"watch_progresses\":[{\"recording_id\":900001,\"recording_title\":\"Day 1\",\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"last_position_seconds\":120,\"total_watched_seconds\":120,\"duration_seconds\":600,\"progress_percentage\":20.0,\"completed\":false,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "353",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6871072c3eecbc58965cad2243fb6b23\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_videos\":[{\"content_block_id\":900001,\"title\":\"Lesson Video\",\"lesson_title\":\"Lesson 1\",\"module_title\":\"Week 1\",\"cohort_id\":900001,\"cohort_name\":\"CSG Cohort\",\"duration_seconds\":120,\"last_position_seconds\":60,\"total_watched_seconds\":60,\"progress_percentage\":50.0,\"completed\":false,\"completed_at\":null,\"last_watched_at\":\"2026-11-29T10:00:00.000Z\"}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "240",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9ffa6f455d216f7f78c80f9a5bd7bae7\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"recordings\":[{\"id\":900001,\"title\":\"Day 1\",\"duration_seconds\":600}],\"students\":[{\"user_id\":900002,\"full_name\":\"Student User\",\"recordings\":[{\"recording_id\":900001,\"progress_percentage\":20.0,\"completed\":false,\"total_watched_seconds\":120}]}]}"
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "292",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f1359d29d2b0d8c07967902e434666e2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"videos\":[{\"id\":900001,\"title\":\"Lesson Video\",\"lesson_title\":\"Lesson 1\",\"module_title\":\"Week 1\",\"duration_seconds\":120}],\"students\":[{\"user_id\":900002,\"full_name\":\"Student User\",\"videos\":[{\"content_block_id\":900001,\"progress_percentage\":50.0,\"completed\":false,\"total_watched_seconds\":60}]}]}"
+    },
+    {
+      "status": 204,
+      "headers": {
+        "cache-control": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": ""
+    },
+    {
+      "status": 204,
+      "headers": {
+        "cache-control": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": ""
+    },
+    {
+      "status": 204,
+      "headers": {
+        "cache-control": "no-cache",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": ""
+    }
+  ]
+}

@@ -9,23 +9,29 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
-    @database = "csg_pooler_safety_process_#{SecureRandom.hex(8)}"
+    @database = "csg_411p4_#{SecureRandom.hex(8)}"
     url = URI.parse(ENV.fetch("MIGRATION_PROCESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/postgres"))
     raise "Migration process tests require local PostgreSQL" unless %w[postgres postgresql].include?(url.scheme) && %w[127.0.0.1 localhost].include?(url.host)
     url.path = "/postgres"
     url.query = nil
-    @admin = PG.connect(url.to_s)
-    @admin.exec("CREATE DATABASE #{@database}")
+    maintenance_url = url.to_s
     url.path = "/#{@database}"
     @url = url.to_s
     @env = { "RAILS_ENV" => "production", "SECRET_KEY_BASE" => "local-test-only-" * 8,
-      "DATABASE_URL" => @url + "?pgbouncer=TRUE", "PRIMARY_DATABASE_URL" => @url + "?pgbouncer=TRUE",
-      "MIGRATION_DATABASE_URL" => nil,
+      "DATABASE_URL" => @url + "?pgbouncer=TRUE", "PRIMARY_DATABASE_URL" => @url + "?pgbouncer=TRUE", "MIGRATION_DATABASE_URL" => nil,
       "RAILS_LOG_LEVEL" => "fatal", "AWS_S3_BUCKET" => "", "AWS_ACCESS_KEY_ID" => "", "AWS_SECRET_ACCESS_KEY" => "" }
+    assert_disposable_database!
+    @admin = PG.connect(maintenance_url)
+    @admin.exec("CREATE DATABASE #{@database}")
+    @database_owned = true
   end
 
   teardown do
-    @admin&.exec("DROP DATABASE IF EXISTS #{@database} WITH (FORCE)")
+    if @database_owned
+      assert_disposable_database!
+      @admin.exec("DROP DATABASE #{@database} WITH (FORCE)")
+    end
+  ensure
     @admin&.close
   end
 
@@ -40,7 +46,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     refute status.success?
     assert_includes err, "Migration blocked"
     refute_includes err, @database
-    PG.connect(@url) do |db|
+    with_probe_database do |db|
       assert_nil db.exec("SELECT to_regclass('public.schema_migrations')").getvalue(0, 0)
     end
   end
@@ -49,15 +55,47 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     prepare_and_check(locks: false)
   end
 
-  test "production upgrades an existing teaching spine through the pooler-style URL" do
-    versions = %w[20261129220000 20261129220100 20261129220200 20261129231000 20261129231100 20261129231200 20261130022000 20261130022100 20261130022200]
-    assert_migration_succeeds("db:schema:load")
-    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+  test "production refuses activation before school-scoped Drive delivery exists" do
+    skip "school-scoped Drive delivery is available" if NotificationDeliveryService.respond_to?(:cohort_file_for_school)
 
-    versions.each do |version|
+    _, err, status = run_rails("runner", "abort 'guard missed' ", extra_env: { "ACTIVE_SCHOOL_SLUGS" => "csg" })
+    refute status.success?
+    assert_includes err, "ACTIVE_SCHOOL_SLUGS requires scoped Drive notifications"
+  end
+
+  WAVE2_VERSIONS = %w[
+    20261129220000 20261129220100 20261129220200
+    20261129230000 20261129230100 20261129230200
+    20261129231000 20261129231100 20261129231200
+    20261130022000 20261130022100 20261130022200
+    20261130060000
+  ].freeze
+
+  test "production upgrades an existing teaching spine through the pooler-style URL" do
+    assert_migration_succeeds("db:schema:load")
+    # Out-of-order rollback of #405's index migration while #411's FKs are still applied
+    # must fail fast with a clear message before dropping any index.
+    _out, err, status = run_rails("db:migrate:down", "VERSION=20261129220100")
+    refute status.success?
+    assert_includes err, "fk_lesson_recordings_lesson_school"
+    assert_includes err, "newest-first"
+
+    _out, err, status = run_rails("db:migrate:down", "VERSION=20261129230100")
+    refute status.success?
+    assert_includes err, "ActiveRecord::IrreversibleMigration"
+    assert_includes err, "fk_lesson_recordings_recording_school"
+    assert_includes err, "newest-first"
+    with_probe_database do |db|
+      assert_equal "idx_recordings_school_id_cohort_id_id",
+        db.exec("SELECT to_regclass('idx_recordings_school_id_cohort_id_id')").getvalue(0, 0)
+    end
+
+    WAVE2_VERSIONS.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    WAVE2_VERSIONS.each do |version|
       err = assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
       assert_includes err, "ADVISORY LOCKS DISABLED"
-      PG.connect(@url) do |db|
+      with_probe_database do |db|
         assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
       end
     end
@@ -66,11 +104,9 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "teaching spine index rollback names dependent foreign keys before dropping indexes" do
     version = "20261129220100"
     assert_migration_succeeds("db:schema:load")
-    %w[20261130022200 20261130022100 20261130022000 20261129231200 20261129231100 20261129231000 20261129220200].each do |later_version|
-      assert_migration_succeeds("db:migrate:down", "VERSION=#{later_version}")
-    end
+    WAVE2_VERSIONS.drop(2).reverse_each { |applied| assert_migration_succeeds("db:migrate:down", "VERSION=#{applied}") }
 
-    PG.connect(@url) do |db|
+    with_probe_database do |db|
       db.exec(<<~SQL)
         CREATE TABLE teaching_spine_rollback_probe (
           school_id bigint, curriculum_id bigint, lesson_id bigint,
@@ -97,8 +133,9 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback names dependent foreign keys before dropping indexes" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
 
-    PG.connect(@url) do |db|
+    with_probe_database do |db|
       _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
       refute status.success?
       assert_includes err, "ActiveRecord::IrreversibleMigration"
@@ -117,8 +154,9 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback reports duplicate retry keys across schools" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
     assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
-    PG.connect(@url) do |db|
+    with_probe_database do |db|
       db.exec(<<~SQL)
         INSERT INTO users (id, email, clerk_id, created_at, updated_at)
         VALUES (1, 'rollback@example.test', 'rollback_author', NOW(), NOW());
@@ -143,13 +181,14 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
-    teaching_versions = %w[20261129220000 20261129220100 20261129220200]
-    comms_versions = %w[20261130022000 20261130022100 20261130022200]
     assert_migration_succeeds("db:schema:load")
-    versions = teaching_versions + %w[20261129231000 20261129231100 20261129231200] + comms_versions
-    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+    WAVE2_VERSIONS.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
-    script = <<~RUBY
+    script = <<~'RUBY'
+      require "active_support/testing/time_helpers"
+      extend ActiveSupport::Testing::TimeHelpers
+      first_tick_at = Time.utc(2026, 11, 30, 4)
+      travel_to first_tick_at
       ENV.delete("ACTIVE_SCHOOL_SLUGS")
       curriculum = Curriculum.create!(name: "Old schema")
       cohort = Cohort.create!(name: "Cron cohort", curriculum: curriculum, start_date: Date.current)
@@ -157,28 +196,83 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       enrollment = cohort.enrollments.create!(user: user)
       enrollment.send(:copy_auto_copy_files)
       abort unless enrollment.persisted? && !cohort.has_attribute?(:school_id) && !enrollment.has_attribute?(:school_id)
+      abort if S3ObjectGrant.table_exists? || PendingS3Deletion.column_names.include?("school_id")
+      nonce = SecureRandom.uuid
+      upload_key = "cohort_file_uploads/cohort_#{cohort.id}/#{nonce}/old.pdf"
+      object_key = "cohort_files/cohort_#{cohort.id}/shared/#{nonce}/old.pdf"
+      file = cohort.cohort_files.create!(kind: "file", title: "Old file", filename: "old.pdf",
+        content_type: "application/pdf", file_size: 1024, ready: false, s3_key: object_key,
+        upload_key: upload_key, upload_expires_at: 1.hour.ago)
+      task = ScheduledTick::TASKS.find { |entry| entry.name == "s3_cleanup_retries" }
+      abort "old-schema cleanup task failed" unless ScheduledTick.new(tasks: [ task ]).call
+      abort "expired upload survived" if CohortFile.exists?(file.id)
+      pending_keys = [ upload_key, object_key ]
+      abort "deletion did not queue both keys" unless PendingS3Deletion.where(key: pending_keys).count == 2
+      deleted = []
+      S3Service.define_singleton_method(:configured?) { true }
+      S3Service.define_singleton_method(:delete_object) { |key| deleted << key; true }
+      # The queue becomes due before the scheduler permits another run of this hourly task.
+      same_hour = first_tick_at + 10.minutes
+      abort "both keys should be due during the first hour" unless PendingS3Deletion.due(same_hour).where(key: pending_keys).count == 2
+      abort "same-hour tick failed" unless ScheduledTick.new(now: same_hour, tasks: [ task ]).call
+      abort "cleanup ran twice in one hour" unless deleted.empty?
+
+      travel_to first_tick_at + 1.hour
+      abort "old-schema cleanup drain failed" unless ScheduledTick.new(tasks: [ task ]).call
+      abort "cleanup did not delete both objects" unless deleted.sort == pending_keys.sort
+      abort "confirmed deletions stayed queued" if PendingS3Deletion.exists?(key: pending_keys)
     RUBY
     assert_migration_succeeds("runner", script)
-    assert_migration_succeeds("db:migrate:up", "VERSION=#{teaching_versions.first}")
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[0]}")
 
-    PG.connect(@url) do |lock|
+    with_probe_database do |lock|
       lock.transaction do |locked|
         locked.exec("LOCK TABLE content_blocks IN ROW EXCLUSIVE MODE")
-        _out, err, status = run_rails("db:migrate:up", "VERSION=#{teaching_versions[1]}")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[1]}")
         refute status.success?
         assert_includes err, "lock timeout"
-        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ teaching_versions[1] ]).ntuples
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ WAVE2_VERSIONS[1] ]).ntuples
         assert_nil locked.exec("SELECT to_regclass('idx_curricula_school_id_id')").getvalue(0, 0)
       end
+
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[1]}")
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[2]}")
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[3]}")
+
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE cohort_files IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[4]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ WAVE2_VERSIONS[4] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
+      end
+
+      WAVE2_VERSIONS[4...-1].each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
+      claim_lease_version = WAVE2_VERSIONS.last
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE s3_object_grants IN ACCESS SHARE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{claim_lease_version}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ claim_lease_version ]).ntuples
+      end
+
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
-      assert_equal versions.length, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{versions.join(',')}}" ]).ntuples
+      claim_column = lock.exec(<<~SQL).first
+        SELECT is_nullable, column_default FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 's3_object_grants' AND column_name = 'completion_claimed_at'
+      SQL
+      assert_equal({ "is_nullable" => "YES", "column_default" => nil }, claim_column)
+      placeholders = (1..WAVE2_VERSIONS.size).map { |i| "$#{i}" }.join(", ")
+      assert_equal WAVE2_VERSIONS.size, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN (#{placeholders})", WAVE2_VERSIONS).ntuples
     end
   end
 
   test "head comms writers tolerate the pre-deploy schema and a held lock rolls index deployment back" do
     comms_versions = %w[20261130022000 20261130022100 20261130022200]
     assert_migration_succeeds("db:schema:load")
-    comms_versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+    (comms_versions + [ WAVE2_VERSIONS.last ]).reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
     script = <<~RUBY
       ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -194,7 +288,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     assert_migration_succeeds("runner", script)
     assert_migration_succeeds("db:migrate:up", "VERSION=#{comms_versions.first}")
 
-    PG.connect(@url) do |lock|
+    with_probe_database do |lock|
       lock.transaction do |locked|
         locked.exec("LOCK TABLE messages IN ROW EXCLUSIVE MODE")
         _out, err, status = run_rails("db:migrate:up", "VERSION=#{comms_versions[1]}")
@@ -210,8 +304,26 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
   private
 
-  def run_rails(*args)
-    Open3.capture3(@env, Rails.root.join("bin/rails").to_s, *args)
+  def assert_disposable_database!
+    expected = @url + "?pgbouncer=TRUE"
+    unless @database.match?(/\Acsg_411p4_[0-9a-f]{16}\z/) && URI.parse(@url).path == "/#{@database}" &&
+        @env.values_at("DATABASE_URL", "PRIMARY_DATABASE_URL") == [ expected, expected ]
+      raise "Migration process test requires matching disposable database URLs"
+    end
+
+    safe_url = URI.parse(expected)
+    safe_url.password = nil
+    puts "DATABASE_URL=#{safe_url}\nPRIMARY_DATABASE_URL=#{safe_url}"
+  end
+
+  def with_probe_database(&block)
+    assert_disposable_database!
+    PG.connect(@url, &block)
+  end
+
+  def run_rails(*args, extra_env: {})
+    assert_disposable_database!
+    Open3.capture3(@env.merge(extra_env), Rails.root.join("bin/rails").to_s, *args)
   end
 
   def assert_migration_succeeds(*args)
@@ -228,18 +340,19 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     Tempfile.create([ "migration-policy", ".rb" ]) do |file|
       file.write("at_exit { #{probe} if defined?(ActiveRecord::Base) && !$! }")
       file.flush
-      out, err, status = Open3.capture3(@env.merge("RUBYOPT" => "-r#{file.path}"), Rails.root.join("bin/rails").to_s, "db:prepare")
+      out, err, status = run_rails("db:prepare", extra_env: { "RUBYOPT" => "-r#{file.path}" })
       assert status.success?, "production db:prepare failed"
       assert_equal !locks, err.include?("WARNING:")
       assert_includes out, "POLICY:#{locks}:false"
     end
+    assert_disposable_database!
     _out, _err, status = Open3.capture3(@env, "bundle", "exec", "rails", "db:prepare", chdir: Rails.root)
     assert status.success?, "exact native build migration command failed"
     %w[db:migrate:status db:rollback db:migrate].each do |task|
       _out, _err, status = run_rails(task)
       assert status.success?, "production emergency task failed"
     end
-    PG.connect(@url) { |db| assert_equal "0", db.exec("SELECT count(*) FROM users").getvalue(0, 0) }
+    with_probe_database { |db| assert_equal "0", db.exec("SELECT count(*) FROM users").getvalue(0, 0) }
     # A fresh runtime process ignores the migration secret and keeps runtime locks.
     out, err, status = run_rails("runner", probe)
     assert status.success?, "runtime policy probe failed"
