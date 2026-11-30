@@ -56,6 +56,8 @@ Rails.application.configure do
   job_runtime = JobRuntimeConfiguration.new
   config.active_job.queue_adapter = job_runtime.adapter
   config.after_initialize do
+    DriveNotificationDispatch.ensure_activation_ready!
+
     Rails.logger.info(
       "[JobRuntime] adapter=#{job_runtime.adapter_name} execution_path=#{job_runtime.execution_path}"
     )

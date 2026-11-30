@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent, type ReactNode } from 'react'
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router-dom'
 import { isPlainLeftClick } from './links'
 
@@ -38,6 +38,7 @@ type GuardRecord = { current: GuardState }
 
 interface Registry {
   register: (guard: GuardRecord) => () => void
+  navigateAfterLeave: (pathname: string) => Promise<boolean>
 }
 const LeaveGuardContext = createContext<Registry | null>(null)
 
@@ -56,10 +57,38 @@ export const leavesPathOrParam = (...params: string[]) => (args: BlockArgs) => {
 }
 
 export function LeaveGuardProvider({ children }: { children: ReactNode }) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const navigation = useRef<{ pathname: string; settle: (committed: boolean) => void } | null>(null)
+  const finishNavigation = useCallback((committed: boolean) => {
+    const attempt = navigation.current
+    navigation.current = null
+    attempt?.settle(committed)
+  }, [])
+  useLayoutEffect(() => {
+    const attempt = navigation.current
+    if (attempt) finishNavigation(location.pathname === attempt.pathname && !location.search && !location.hash)
+  }, [location, finishNavigation])
+  useEffect(() => () => finishNavigation(false), [finishNavigation])
+
+  const navigateAfterLeave = useCallback(async (pathname: string) => {
+    if (navigation.current) return false
+    return new Promise<boolean>((settle) => {
+      navigation.current = { pathname, settle }
+      // A blocked router navigate can resolve before the confirmation. Only
+      // the committed location (or a rejected confirmation) settles this move.
+      void Promise.resolve(navigate(pathname, { replace: true })).catch(() => finishNavigation(false))
+    })
+  }, [finishNavigation, navigate])
+
   const guards = useRef(new Set<GuardRecord>())
   const pending = useRef<GuardRecord[]>([])
   const shouldBlock = useCallback<BlockerFunction>((args) => {
-    pending.current = Array.from(guards.current).filter((guard) => guard.current.dirty && !guard.current.released && guard.current.blocks(args))
+    // A school transition remounts the protected tree even at the same URL.
+    const remountsCurrentPage = navigation.current?.pathname === args.nextLocation.pathname
+    pending.current = Array.from(guards.current).filter((guard) =>
+      guard.current.dirty && !guard.current.released && (remountsCurrentPage || guard.current.blocks(args))
+    )
     return pending.current.length > 0
   }, [])
   const blocker = useBlocker(shouldBlock)
@@ -79,6 +108,7 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
           // Nothing is discarded: every draft, including ones already answered, stays guarded.
           for (const other of guards.current) other.current.confirmed = false
           if (latest.current.state === 'blocked') latest.current.reset()
+          finishNavigation(false)
           return
         }
       }
@@ -91,8 +121,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
     }
   // Two attempts can both be "blocked" when reset and the next navigation
   // land in one render. Each blocker instance still needs its own question.
-  }, [blocker])
-  const registry = useRef<Registry>({
+  }, [blocker, finishNavigation])
+  const registry = useRef<Pick<Registry, 'register'>>({
     register: (guard) => {
       guards.current.add(guard)
       return () => {
@@ -100,7 +130,13 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
       }
     },
   })
-  return <LeaveGuardContext.Provider value={registry.current}>{children}</LeaveGuardContext.Provider>
+  const context = useMemo(() => ({ ...registry.current, navigateAfterLeave }), [navigateAfterLeave])
+  return <LeaveGuardContext.Provider value={context}>{children}</LeaveGuardContext.Provider>
+}
+
+export function useNavigateAfterLeave() {
+  const registry = useContext(LeaveGuardContext)
+  return registry?.navigateAfterLeave
 }
 
 /** The leave went through: this draft is let go and its owner may clear it. */
@@ -145,11 +181,11 @@ export interface LeaveGuardOptions {
  * and `rearm` for when a confirmed leave did not happen after all.
  */
 export function useLeaveGuard({ dirty, confirm, blocks = leavesPath, onDiscard }: LeaveGuardOptions) {
-  const registry = useContext(LeaveGuardContext)
+  const register = useContext(LeaveGuardContext)?.register
   const { key } = useLocation()
   const guard = useRef<GuardState>({ dirty, released: false, confirmed: false, blocks, confirm, onDiscard })
   Object.assign(guard.current, { dirty, blocks, confirm, onDiscard })
-  useEffect(() => registry?.register(guard), [registry])
+  useEffect(() => register?.(guard), [register])
   // A confirmed leave or save covers one move: any later edit, or arriving somewhere new, guards again.
   useEffect(() => {
     if (!dirty) Object.assign(guard.current, { released: false, confirmed: false })

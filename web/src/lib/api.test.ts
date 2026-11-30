@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, setApiCacheScope, setAuthTokenGetter } from './api'
+import { api, clearApiCache, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from './api'
 
 function successfulFetch() {
   return vi.fn().mockResolvedValue({
@@ -14,6 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   setAuthTokenGetter(async () => null)
   setApiCacheScope(null)
+  setApiSchoolSlug(null)
 })
 
 describe('course-scoped response cache', () => {
@@ -342,4 +343,45 @@ describe('bulk enrollment chunks', () => {
     expect(response.data?.results.map(r => r.row)).toEqual(Array.from({ length: 60 }, (_, i) => i + 1))
     expect(progress).toHaveBeenLastCalledWith(60, 'inviting')
   })
+})
+
+it('uses a request-local session selector and exposes the schools in the selection error', async () => {
+  const schools = [{ id: 1, slug: 'csg' }, { id: 2, slug: 'other' }]
+  const fetchMock = successfulFetch().mockResolvedValueOnce({
+    ok: false, status: 403,
+    json: async () => ({ error: 'Select a school to continue', code: 'school_selection_required', schools }),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  setAuthTokenGetter(async () => 'token')
+  setApiSchoolSlug('csg')
+
+  expect(await api.createSession({ schoolSlug: 'other' })).toMatchObject({ status: 403, errorCode: 'school_selection_required', schools })
+  await api.getProfile()
+  expect(fetchMock.mock.calls.map((call) => call[1].headers['X-School-Slug'])).toEqual(['other', 'csg'])
+})
+
+it('keeps a late read from restoring the departed school cache', async () => {
+  const scope = 'clerk:viewer:school:other'
+  const endpoint = '/api/v1/resources'
+  const legacyKey = `csg-api-cache:clerk:viewer:${endpoint}`
+  const schoolKey = `csg-api-cache:${scope}:${endpoint}`
+  const storage = { [legacyKey]: 'CSG', [schoolKey]: 'old other school' }
+  vi.stubGlobal('localStorage', storage)
+  Object.defineProperties(storage, {
+    removeItem: { value: (key: keyof typeof storage) => { delete storage[key] } },
+    setItem: { value: (key: keyof typeof storage, value: string) => { storage[key] = value } },
+  })
+  setApiCacheScope(scope)
+  let finish!: () => void
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, status: 200, text: async () => '{"resources":[]}' })
+  })))
+  const pending = api.getResources()
+  await Promise.resolve()
+  clearApiCache(scope)
+  setApiCacheScope('clerk:viewer')
+  finish()
+  await pending
+  expect(storage[schoolKey]).toBeUndefined()
+  expect(storage[legacyKey]).toBe('CSG')
 })

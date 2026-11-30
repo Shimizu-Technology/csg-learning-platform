@@ -2,6 +2,7 @@ import {
   Code, FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, FileVideo, HardDrive, Link2, NotebookText, Palette, PenTool, Presentation, Video,
   type LucideIcon,
 } from 'lucide-react'
+import { trackUpload } from './uploadActivity'
 import type { components } from '../types/api.generated'
 import { api } from './api'
 import { sanitizeUrl } from './sanitizeUrl'
@@ -385,7 +386,7 @@ async function confirmUpload(cohortId: number, state: CohortUploadState, details
  * over. One that never received its bytes starts over when its upload window
  * closed or its details changed.
  */
-export async function uploadCohortFile(cohortId: number, file: File, options: CohortFileUploadOptions, onProgress?: (progress: UploadProgress) => void, state?: CohortUploadState): Promise<CohortFile> {
+export const uploadCohortFile = trackUpload(async function uploadCohortFile(cohortId: number, file: File, options: CohortFileUploadOptions, onProgress?: (progress: UploadProgress) => void, state?: CohortUploadState): Promise<CohortFile> {
   const progress: CohortUploadState = state || {}
   const details = {
     title: options.title?.trim() || titleFromFilename(file.name),
@@ -425,10 +426,10 @@ export async function uploadCohortFile(cohortId: number, file: File, options: Co
     }
     throw new Error('The upload expired before it could be saved. Try again.')
   } catch (cause) {
-    if (!state) void abandonCohortUpload(cohortId, progress).catch(() => undefined)
+    if (!state) await abandonCohortUpload(cohortId, progress).catch(() => undefined)
     throw cause
   }
-}
+})
 
 /**
  * Starts a new version of a published file, uploads it, then publishes it.
@@ -439,7 +440,7 @@ export async function uploadCohortFile(cohortId: number, file: File, options: Co
  * upload window closed or its note changed. Abandoned versions are purged
  * once their presigned POST expires.
  */
-export async function uploadCohortFileVersion(cohortId: number, fileId: number, file: File, note: string, onProgress?: (progress: UploadProgress) => void, state: CohortUploadState = {}): Promise<CohortFile> {
+export const uploadCohortFileVersion = trackUpload(async function uploadCohortFileVersion(cohortId: number, fileId: number, file: File, note: string, onProgress?: (progress: UploadProgress) => void, state: CohortUploadState = {}): Promise<CohortFile> {
   const signature = note.trim()
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (state.versionId && !state.uploaded && !state.s3Attempted && (stale(state) || state.details !== signature)) clearUploadState(state)
@@ -464,7 +465,7 @@ export async function uploadCohortFileVersion(cohortId: number, fileId: number, 
     clearUploadState(state)
   }
   throw new Error('The upload expired before it could be saved. Try again.')
-}
+})
 
 export async function downloadCohortFile(cohortId: number, file: Pick<CohortFile, 'id' | 'filename'>, versionId?: number | null) {
   const result = await api.downloadCohortFile(cohortId, file.id, versionId)

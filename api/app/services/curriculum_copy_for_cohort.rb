@@ -132,6 +132,7 @@ class CurriculumCopyForCohort
   MODULE_KEYED_SETTINGS = %w[module_github_config].freeze
   BUSY_MESSAGE = "Someone is saving changes to this curriculum or this cohort right now. Nothing was copied. Try again in a moment.".freeze
   STAGES = %i[locked content resources cohort learner_data references redirects audit verified].freeze
+  # Also includes the four PR 5 (hafa-w2-files) ownership constraints.
   DEFERRED_REPOINT_CONSTRAINTS = %w[
     fk_enrollments_cohort_school
     fk_cohort_module_schedules_cohort_school
@@ -153,6 +154,10 @@ class CurriculumCopyForCohort
     fk_learner_extensions_enrollment_school
     fk_learner_extensions_lesson_school
     fk_learner_extensions_module_school
+    fk_cohort_files_cohort_curriculum_school
+    fk_cohort_files_source_curriculum_file_school
+    fk_lesson_recordings_cohort_school
+    fk_lesson_recordings_lesson_school
   ].freeze
 
   # Every table with a foreign key or polymorphic/JSON reference to curriculum
@@ -470,10 +475,12 @@ class CurriculumCopyForCohort
     settings = remap_module_settings(cohort.settings)
     cohort.update_columns(settings: settings) if settings != cohort.settings
     @counts["cohorts"] = 1
-    @counts["lesson_recordings"] = remap_column(LessonRecording.where(recording_id: cohort.recordings.select(:id)), :lesson_id, @lesson_map)
+    # PR 5 (hafa-w2-files): move both ownership columns with the recording links and imported files.
+    @counts["lesson_recordings"] = remap_column(LessonRecording.where(recording_id: cohort.recordings.select(:id)), :lesson_id, @lesson_map, curriculum_id: @copy.id)
     @counts["cohort_module_schedules"] = remap_column(CohortModuleSchedule.where(cohort_id: cohort.id), :module_id, @module_map, curriculum_id: @copy.id)
     @counts["cohort_module_submission_windows"] = remap_column(CohortModuleSubmissionWindow.where(cohort_id: cohort.id), :module_id, @module_map, curriculum_id: @copy.id)
     remap_column(CohortFile.where(cohort_id: cohort.id), :source_curriculum_file_id, @template_map)
+    CohortFile.where(cohort_id: cohort.id).where.not(school_id: nil).where.not(curriculum_id: nil).update_all(curriculum_id: @copy.id)
   end
 
   def remap_learner_data!

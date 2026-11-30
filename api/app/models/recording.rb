@@ -2,6 +2,9 @@ class Recording < ApplicationRecord
   DURATION_RANGE = (1..86_400)
   SOURCE_KINDS = %w[uploaded youtube vimeo loom direct external].freeze
 
+  attr_readonly :school_id
+
+  belongs_to :school, optional: true
   belongs_to :cohort
   belongs_to :uploaded_by, class_name: "User", optional: true
   has_many :watch_progresses, dependent: :destroy
@@ -9,6 +12,8 @@ class Recording < ApplicationRecord
   has_many :lessons, through: :lesson_recordings
 
   enum :status, { draft: 0, published: 1 }, default: :draft, validate: true
+
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
 
   validates :title, presence: true
   validates :source_kind, inclusion: { in: SOURCE_KINDS }
@@ -98,8 +103,18 @@ class Recording < ApplicationRecord
 
   private
 
+  def derive_school_ownership
+    self.school_id ||= cohort.school_id if cohort&.school_id && (new_record? || school_id)
+  end
+
   def delete_stored_video
-    S3ObjectCleanup.delete_if_unreferenced(s3_key) if uploaded? && s3_key.present?
+    return unless uploaded? && s3_key.present?
+
+    if SchoolContext.enabled? && school_id
+      S3ObjectCleanup.delete_if_unreferenced(s3_key, school_id: school_id)
+    else
+      S3ObjectCleanup.delete_if_unreferenced(s3_key)
+    end
   end
 
   def stored_video_object_is_attachable

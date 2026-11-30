@@ -795,6 +795,11 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
 
   test "curriculum copy repoints tagged cohort, enrollments, schedules, windows, and redirects atomically" do
     second_cohort = Cohort.create!(name: "CSG Cohort 2", curriculum: @curriculum, school_id: @csg.id, start_date: Date.current - 2, status: :active)
+    recording = @cohort.recordings.create!(title: "Course recording", source_kind: "youtube", source_url: "https://www.youtube.com/watch?v=course")
+    recording_link = recording.lesson_recordings.create!(lesson: @lesson)
+    template = @curriculum.curriculum_files.create!(kind: "link", title: "Template", external_url: "https://example.com/template", ready: true)
+    imported = @cohort.cohort_files.create!(kind: "link", title: "Imported", external_url: template.external_url, ready: true, source_curriculum_file: template)
+    ordinary = @cohort.cohort_files.create!(kind: "link", title: "Ordinary", external_url: "https://example.com/ordinary", ready: true)
     @cohort.cohort_module_schedules.create!(curriculum_module: @module, start_date: Date.current.beginning_of_week(:monday))
     @cohort.cohort_module_submission_windows.create!(
       curriculum_module: @module, week_number: 1,
@@ -837,6 +842,10 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     # Copied rows all stamped with school_id and new curriculum_id
     copied_lesson = Lesson.where(curriculum_id: copy_curriculum_id).sole
     assert_equal @csg.id, copied_lesson.school_id
+    assert_equal [ copy_curriculum_id, copied_lesson.id ], [ recording_link.reload.curriculum_id, recording_link.lesson_id ]
+    assert_equal copy_curriculum_id, imported.reload.curriculum_id
+    assert_equal copy_curriculum_id, imported.source_curriculum_file.curriculum_id
+    assert_nil ordinary.reload.curriculum_id
     copied_check = KnowledgeCheck.where(curriculum_id: copy_curriculum_id).sole
     assert_equal @csg.id, copied_check.school_id
     copied_policy = ExerciseCheckPolicy.where(curriculum_id: copy_curriculum_id).sole

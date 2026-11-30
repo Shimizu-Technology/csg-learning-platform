@@ -3,11 +3,13 @@ require "test_helper"
 # Bootstrap cases that change the schema inside the test transaction. They live
 # under test/migrations so the pooler suite runs them on a direct connection.
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
+require Rails.root.join("db/migrate/20261129230200_constrain_file_and_recording_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_columns").to_s
 require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
+require Rails.root.join("db/migrate/20261130060000_add_completion_claimed_at_to_s3_object_grants").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -67,11 +69,13 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates teaching-spine, authoring, learner-work, and communications references.
   def remove_teaching_spine_constraints
     [
+      AddCompletionClaimedAtToS3ObjectGrants,
       ConstrainCommunicationsOwnership,
       IndexCommunicationsOwnership,
       AddCommunicationsOwnershipColumns,
       ConstrainGradingLearnerWorkAndSupportOwnership,
       ConstrainCurriculumAuthoringOwnership,
+      ConstrainFileAndRecordingOwnership,
       ConstrainTeachingSpineOwnership
     ].each do |klass|
       klass.new.tap { |migration| migration.verbose = false }.migrate(:down)

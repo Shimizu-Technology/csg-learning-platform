@@ -23,7 +23,7 @@ class CohortFileExport
   MAX_BYTES = 100.megabytes
   CHUNK_BYTES = 64.kilobytes
 
-  Entry = Struct.new(:kind, :folder, :title, :filename, :s3_key, :file_size, :content, :url, keyword_init: true)
+  Entry = Struct.new(:kind, :folder, :title, :filename, :s3_key, :file_size, :content, :url, :record, keyword_init: true)
 
   # A request that can't be exported, with the status to answer it with.
   class Problem < StandardError
@@ -75,7 +75,7 @@ class CohortFileExport
     when "link"
       Entry.new(kind: "link", folder: file.folder, title: file.title, url: file.external_url)
     else
-      Entry.new(kind: "file", folder: file.folder, title: file.title, filename: shown.filename, s3_key: shown.s3_key, file_size: shown.file_size)
+      Entry.new(kind: "file", folder: file.folder, title: file.title, filename: shown.filename, s3_key: shown.s3_key, file_size: shown.file_size, record: shown)
     end
   end
 
@@ -88,9 +88,11 @@ class CohortFileExport
     text.presence || fallback
   end
 
-  def initialize(entries, storage: S3Service.configured?)
+  def initialize(entries, storage: S3Service.configured?, context: nil, actor: nil)
     @entries = entries
     @storage = storage
+    @context = context
+    @actor = actor
     @paths = Set.new
   end
 
@@ -122,6 +124,10 @@ class CohortFileExport
     missing = []
     Zip::OutputStream.open(path) do |zip|
       uploads.each do |entry|
+        if @context || SchoolContext.enabled?
+          StorageGrant.authorize_read!(context: @context, actor: @actor, record: entry.record, s3_key: entry.s3_key,
+            purpose: "cohort_file_export", require_actor: @actor.present?)
+        end
         zip.put_next_entry(unique_path(entry.folder, entry.filename))
         found = S3Service.stream_object(entry.s3_key) do |chunk|
           emit(zip, chunk)

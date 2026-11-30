@@ -1,6 +1,9 @@
 module Api
   module V1
     class StudentRecordingsController < ApplicationController
+      include FileSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -8,8 +11,9 @@ module Api
       # Returns the first-class recording library plus any unmigrated links
       # across all of the student's active cohorts.
       def index
-        accessible = current_user.accessible_cohorts
+        accessible = current_school_context ? current_user.accessible_cohorts(context: current_school_context) : current_user.accessible_cohorts
         if params[:cohort_id].present?
+          cohort_scope.find(params[:cohort_id]) if current_school_context
           unless accessible.exists?(id: params[:cohort_id])
             render_forbidden("Cannot access this cohort")
             return
@@ -17,27 +21,28 @@ module Api
           # Exact history links can open an assigned past cohort as well.
           cohorts = accessible.where(id: params[:cohort_id]).order(start_date: :desc).to_a
         else
-          cohorts = current_user.staff? ? accessible.where(status: %i[active upcoming]) : accessible
+          cohorts = current_school_staff? ? accessible.where(status: %i[active upcoming]) : accessible
           cohorts = cohorts.order(start_date: :desc).to_a
         end
-        cohorts.select! { |cohort| FeatureSwitches.for(cohort: cohort)["recordings"] } unless current_user.staff?
+        cohorts.select! { |cohort| school_feature_switches_for(cohort)["recordings"] } unless current_school_staff?
         if cohorts.empty?
           render json: { recordings: [], s3_recordings: [], items: [] }
           return
         end
 
-        read_enrollments = current_user.staff? ? {} : current_user.enrollments.with_read_access.where(cohort_id: cohorts.map(&:id)).includes(:cohort).index_by(&:cohort_id)
+        read_enrollments = current_school_staff? ? {} : learner_enrollments.with_read_access.where(cohort_id: cohorts.map(&:id)).includes(:cohort).index_by(&:cohort_id)
         # Preload the schedule once for the whole list, never once per recording.
-        scheduled = read_enrollments.values.select { |enrollment| !enrollment.cohort.self_paced? && !enrollment.cohort.alumni? && FeatureSwitches.for(cohort: enrollment.cohort)["student_experience_v2"] == true }
+        scheduled = read_enrollments.values.select { |enrollment| !enrollment.cohort.self_paced? && !enrollment.cohort.alumni? && school_feature_switches_for(enrollment.cohort)["student_experience_v2"] == true }
         ActiveRecord::Associations::Preloader.new(records: scheduled, associations: [ { module_assignments: :curriculum_module }, :lesson_assignments, { cohort: [ :cohort_module_schedules, { curriculum: { modules: { lessons: :content_blocks } } } ] } ]).call
         @course_weeks = scheduled.to_h { |enrollment| [ enrollment.cohort_id, CourseWeeks.groups(enrollment.cohort, AssignedLearningContent.new(enrollment)) ] }
-        migrated_keys = Recording.where(cohort_id: cohorts.map(&:id)).where.not(legacy_key: nil).pluck(:cohort_id, :legacy_key).to_set
+        recordings_base = current_school_context ? current_school_context.scope(Recording) : Recording.all
+        migrated_keys = recordings_base.where(cohort_id: cohorts.map(&:id)).where.not(legacy_key: nil).pluck(:cohort_id, :legacy_key).to_set
         legacy = cohorts.flat_map do |cohort|
-          next [] unless current_user.staff? || read_enrollments[cohort.id]
+          next [] unless current_school_staff? || read_enrollments[cohort.id]
 
           Array((cohort.settings || {})["recordings"]).map.with_index do |r, i|
             next if migrated_keys.include?([ cohort.id, "settings-#{i + 1}" ])
-            next unless current_user.staff? || cohort.content_link_available_for_read?(r, read_enrollments[cohort.id], date_key: "date")
+            next unless current_school_staff? || cohort.content_link_available_for_read?(r, read_enrollments[cohort.id], date_key: "date")
 
             {
               # Legacy recordings don't have DB ids. Use an explicit synthetic
@@ -59,14 +64,15 @@ module Api
           end.compact
         end
 
-        library_recordings = Recording.where(cohort_id: cohorts.map(&:id))
-        library_recordings = library_recordings.student_visible unless current_user.staff?
+        library_recordings = recordings_base.where(cohort_id: cohorts.map(&:id))
+        library_recordings = library_recordings.student_visible unless current_school_staff?
         library_recordings = library_recordings.includes(:cohort).order(:cohort_id, :position)
-        library_recordings = library_recordings.select { |recording| read_enrollments[recording.cohort_id]&.recording_available_for_read?(recording) } unless current_user.staff?
-        progress_map = if current_user.staff?
+        library_recordings = library_recordings.select { |recording| read_enrollments[recording.cohort_id]&.recording_available_for_read?(recording) } unless current_school_staff?
+        progress_map = if current_school_staff?
           {}
         else
-          current_user.watch_progresses
+          watch_scope = current_school_context ? current_school_context.scope(current_user.watch_progresses) : current_user.watch_progresses
+          watch_scope
             .where(recording_id: library_recordings.map(&:id))
             .index_by(&:recording_id)
         end
@@ -113,7 +119,7 @@ module Api
       # Keep the library link at the dated course week. Explicit lesson
       # attachments appear on the corresponding lesson pages.
       def learning_link(cohort, date)
-        return {} unless FeatureSwitches.for(cohort: cohort)["student_experience_v2"] == true
+        return {} unless school_feature_switches_for(cohort)["student_experience_v2"] == true
 
         recorded_on = Date.parse(date.to_s) if date.present?
         week = CourseWeeks.on(recorded_on, @course_weeks.fetch(cohort.id, [])) if recorded_on
