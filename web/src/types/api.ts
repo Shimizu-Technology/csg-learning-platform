@@ -996,6 +996,7 @@ export type GithubChecksResponse = components['schemas']['GithubChecksResponse']
 // ─── API Response wrappers ───────────────────────────────────────────────────
 
 export type SessionResponse = components['schemas']['SessionResponse'];
+export type SelectableSchool = components['schemas']['SelectableSchool'];
 
 export type DashboardResponse = { dashboard: DashboardData };
 

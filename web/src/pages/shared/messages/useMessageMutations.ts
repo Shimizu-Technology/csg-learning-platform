@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { beginUpload } from '../../../lib/uploadActivity'
 import { api } from '../../../lib/api';
 import { brand } from '../../../lib/brand';
 import { copyText } from '../../../lib/clipboard';
@@ -150,6 +151,7 @@ export function useMessageMutations({ user, toast, sourceRecord, conversation, f
 
     setSending(true)
     setError('')
+    const finishUpload = submittedAttachments.length > 0 ? beginUpload() : undefined
     let uploadedAttachments: UploadedMessageAttachment[] = []
     try {
       uploadedAttachments = await uploadAttachments(submittedAttachments, submittedTarget)
@@ -194,8 +196,10 @@ export function useMessageMutations({ user, toast, sourceRecord, conversation, f
       if (targetMatches(selectedTargetRef.current, submittedTarget)) {
         setMessages((prev) => prev.map((item) => item.id === tempId ? { ...item, pending: false, failed: true, failureError: message, retrySend } : item))
       }
+    } finally {
+      finishUpload?.()
+      setSending(false)
     }
-    setSending(false)
   }
 
   const retryFailedMessage = async (message: LocalMessage) => {
@@ -205,6 +209,7 @@ export function useMessageMutations({ user, toast, sourceRecord, conversation, f
     setSending(true)
     setError('')
     setMessages((current) => current.map((item) => item.id === message.id ? { ...item, pending: true, failed: false } : item))
+    const finishUpload = retry.pendingAttachments.length || retry.uploadedAttachments.length ? beginUpload() : undefined
     let retryAttachments = retry.uploadedAttachments
 
     try {
@@ -263,6 +268,7 @@ export function useMessageMutations({ user, toast, sourceRecord, conversation, f
       setError(failureError)
       toast.error(failureError)
     } finally {
+      finishUpload?.()
       setSending(false)
     }
   }

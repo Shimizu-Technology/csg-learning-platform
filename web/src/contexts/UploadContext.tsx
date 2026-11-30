@@ -10,6 +10,7 @@ import {
   type UploadProgress,
 } from '../lib/uploadToS3'
 import { api } from '../lib/api'
+import { isUploadActive, trackUpload, useUploadInProgress } from '../lib/uploadActivity'
 import { resolvedVideoContentType } from '../lib/videoUploadValidation'
 import { IconButton } from '../components/ui/Button'
 import { TextButton } from '../components/ui/Choice'
@@ -208,6 +209,7 @@ export function prepareUploadAttachment(
 
 interface UploadContextValue {
   uploads: ActiveUpload[]
+  hasActiveUploadsNow: () => boolean
   startVideoUpload: (file: File, opts?: UploadStartOpts) => UploadStartResult
   cancelUpload: (id: string) => void
   completeDeferredUpload: (id: string) => void
@@ -222,20 +224,35 @@ export function useUpload() {
   return ctx
 }
 
+function hasActiveUpload(uploads: ActiveUpload[]) {
+  return uploads.some(({ status }) => status !== 'done' && status !== 'error')
+}
+
+export function useUploadActivity() {
+  const upload = useContext(UploadContext)
+  const transferring = useUploadInProgress()
+  return {
+    active: transferring || Boolean(upload && hasActiveUpload(upload.uploads)),
+    isActive: () => isUploadActive() || Boolean(upload?.hasActiveUploadsNow()),
+  }
+}
+
 export function UploadProvider({ children }: { children: React.ReactNode }) {
   const [uploads, setUploads] = useState<ActiveUpload[]>([])
   const uploadsRef = useRef(uploads)
   const uploadTargetsRef = useRef(new Map<string, UploadStartOpts>())
   const uploadQueueRef = useRef(new UploadConcurrencyQueue(MAX_CONCURRENT_VIDEO_UPLOADS))
-  uploadsRef.current = uploads
+  const hasActiveUploadsNow = () => hasActiveUpload(uploadsRef.current)
 
   const updateUpload = useCallback((id: string, patch: Partial<ActiveUpload>) => {
-    setUploads(prev => prev.map(u => u.id === id ? { ...u, ...patch } : u))
+    uploadsRef.current = uploadsRef.current.map(u => u.id === id ? { ...u, ...patch } : u)
+    setUploads(uploadsRef.current)
   }, [])
 
   const removeUpload = useCallback((id: string) => {
     uploadTargetsRef.current.delete(id)
-    setUploads(prev => prev.filter(u => u.id !== id))
+    uploadsRef.current = uploadsRef.current.filter(u => u.id !== id)
+    setUploads(uploadsRef.current)
   }, [])
 
   const completeUpload = useCallback((id: string) => {
@@ -244,15 +261,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   }, [removeUpload, updateUpload])
 
   useEffect(() => {
-    const hasActiveUploads = uploads.some((upload) => (
-      upload.status === 'queued' ||
-      upload.status === 'presigning' ||
-      upload.status === 'uploading' ||
-      upload.status === 'saving' ||
-      upload.status === 'waiting'
-    ))
-
-    if (!hasActiveUploads) return
+    if (!hasActiveUpload(uploads)) return
 
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault()
@@ -317,9 +326,10 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       linkTo: opts?.linkTo,
       linkLabel: opts?.linkLabel,
     }
-    setUploads(prev => [...prev, upload])
+    uploadsRef.current = [...uploadsRef.current, upload]
+    setUploads(uploadsRef.current)
 
-    const result = (async (): Promise<UploadResult | null> => {
+    const result = trackUpload(async (): Promise<UploadResult | null> => {
       // Track whether the S3 PUT actually completed so the catch handler can
       // clean up an orphaned object if the subsequent DB write fails.
       let uploadedS3Key: string | null = null
@@ -468,7 +478,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
     if (next?.contentBlockId && next.s3Key && next.status === 'waiting') {
       const attachedS3Key = next.s3Key
-      void (async () => {
+      void trackUpload(async () => {
         try {
           const persisted = await persistUploadTarget(
             id,
@@ -488,7 +498,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   }, [completeUpload, persistUploadTarget, updateUpload])
 
   return (
-    <UploadContext.Provider value={{ uploads, startVideoUpload, cancelUpload, attachUpload, completeDeferredUpload: completeUpload }}>
+    <UploadContext.Provider value={{ uploads, hasActiveUploadsNow, startVideoUpload, cancelUpload, attachUpload, completeDeferredUpload: completeUpload }}>
       {children}
       <UploadIndicator uploads={uploads} onCancel={cancelUpload} onDismiss={removeUpload} />
     </UploadContext.Provider>

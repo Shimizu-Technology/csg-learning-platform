@@ -578,3 +578,17 @@ With the harness started, load the fixture from `api/` (each load makes a fresh 
 then from `web/`: `DEV_LIFECYCLE_SESSION=<id> QA_SPEC=in-app-checks-and-batch-grading.spec.ts npx playwright test --config ../scripts/qa/playwright.config.ts`.
 It runs the real Ruby 3.3 WASM and QuickJS WASM runtimes in the browser: lesson editor checks, a student's
 fail-fix-pass and submit, the Grading workbench's check card, and Batch review approval, at 1280 and 390 in light and dark.
+
+### School picker and account switcher
+
+With PostgreSQL and the web and API dependencies available, run
+`scripts/qa/school-switcher-gate.sh` from the project root. It runs the existing
+harness twice with separately owned `csg_qa_*` databases and drops each database
+on exit. The enabled run seeds a synthetic learner with two memberships. The
+spec pauses and restores one membership to verify real Rails rejection and the
+updated school list. It also checks keyboard focus, navigation, branding and
+persistence. The disabled run checks the legacy CSG account menu.
+
+The matrix uses Chromium and WebKit at 1280×800 and 390×844. Use the ASUS runner
+for the full matrix from the headless Mac mini. `QA_CHROMIUM_ONLY=1` limits a
+local pass to Chromium. Screenshots are saved in `.qa-local/screens/`.
