@@ -263,8 +263,8 @@ module Api
       def refresh_management_authorization!
         if SchoolContext.enabled?
           slug = current_school_context&.school_slug
-          @current_user = User.uncached { User.find(current_user.id) }
-          refreshed = begin
+          refreshed = User.uncached do
+            @current_user = User.find(current_user.id)
             SchoolContext.resolve(user: @current_user, selector: slug) if slug.present?
           rescue SchoolContext::Denied
             nil

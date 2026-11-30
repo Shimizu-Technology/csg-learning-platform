@@ -11,9 +11,12 @@ class StudentCommunicationProjection
 
   def call
     @blocked = @viewer.blocked_relationship_user_ids - [ @viewer.id ]
-    can_message = !@blocked.include?(@enrollment.user_id)
+    unblocked = !@blocked.include?(@enrollment.user_id)
+    can_message = unblocked
     if SchoolContext.enabled?
       return empty_payload(can_message: false) unless @context&.for_user?(@viewer) && @context.owns?(@enrollment)
+
+      can_message &&= @context.memberships.active.exists?(user_id: @enrollment.user_id)
 
       conversations = DirectConversation.visible_for(@viewer, context: @context).where(cohort_id: @enrollment.cohort_id)
         .where(id: @context.scope(DirectConversationMember).where(user_id: @enrollment.user_id).select(:direct_conversation_id))
@@ -40,7 +43,7 @@ class StudentCommunicationProjection
     {
       can_message: can_message,
       channels: channels.where(id: channel_ids_with_activity).order(:position, :id).map { |channel| { id: channel.id, name: channel.name } },
-      messages: messages.map { |message| message_json(message).merge(can_open: can_message) },
+      messages: messages.map { |message| message_json(message).merge(can_open: unblocked) },
       channel_activity: activity.map { |message| message_json(message).merge(can_open: true, channel_name: message.channel.name) },
       meetings: meetings.includes(:instructor).order(starts_at: :desc, id: :desc).limit(LIMIT).map { |meeting|
         { id: meeting.id, starts_at: meeting.starts_at, ends_at: meeting.ends_at, status: meeting.status, instructor_name: meeting.instructor.full_name }

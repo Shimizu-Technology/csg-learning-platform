@@ -44,7 +44,8 @@ class ScheduledAnnouncementPublisher
   class BacklogRemaining < StandardError; end
 
   def self.due(now)
-    Announcement.available_to_delivery.scheduled.where(scheduled_for: ..now)
+    scope = Announcement.available_to_delivery.scheduled.where(scheduled_for: ..now)
+    SchoolContext.enabled? ? scope.where(school_id: School.where(slug: SchoolContext.active_slugs).select(:id)) : scope
   end
 
   def self.push_due(now)
@@ -143,10 +144,19 @@ class ScheduledAnnouncementPublisher
       next :gone unless announcement&.scheduled? && announcement.scheduled_for <= now
 
       scheduler = announcement.scheduled_by
-      unless scheduler && announcement.editable_by?(scheduler) && announcement.postable_by?(scheduler)
+      context = nil
+      if SchoolContext.enabled?
+        slug = School.where(id: announcement.school_id, slug: SchoolContext.active_slugs).pick(:slug)
+        next :gone unless slug
+
+        context = scheduler_context(scheduler, slug)
+      end
+
+      unless scheduler && announcement.editable_by?(scheduler, context: context) && announcement.postable_by?(scheduler, context: context)
         reason = announcement.cohort? ? "Not sent: the scheduler no longer teaches #{announcement.cohort.name}." : "Not sent: the scheduler no longer has access to this audience."
         announcement.update!(scheduled_for: nil, scheduled_by: nil, scheduled_send_push: false, schedule_failure: reason)
         notice = Notification.find_or_initialize_by(user_id: announcement.author_id, notifiable: announcement)
+        notice.school_id = announcement.school_id if SchoolContext.enabled? && notice.new_record?
         notice.update!(notification_type: :system, read_at: nil,
           title: reason, body: announcement.title, path: "/announcements?scope=manage&status=draft")
         @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{id} unscheduled: scheduler can no longer post to its audience")
@@ -158,6 +168,12 @@ class ScheduledAnnouncementPublisher
       NotificationDeliveryService.announcement_published(announcement, push: announcement.scheduled_send_push, async: false)
       :published
     end
+  end
+
+  def scheduler_context(scheduler, slug)
+    SchoolContext.resolve(user: scheduler, selector: slug)
+  rescue SchoolContext::Denied
+    nil
   end
 
   # Re-requests an unsettled push, or settles one too old to be worth sending.

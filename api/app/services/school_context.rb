@@ -63,7 +63,11 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
     end
     raise Denied unless membership
 
-    new(user_id: user.id, school_id: membership.school_id, school_slug: membership.school.slug.dup.freeze,
+    from_membership(membership)
+  end
+
+  def self.from_membership(membership)
+    new(user_id: membership.user_id, school_id: membership.school_id, school_slug: membership.school.slug.dup.freeze,
       membership_id: membership.id, state: membership.state.dup.freeze, role: membership.role.dup.freeze)
   end
 

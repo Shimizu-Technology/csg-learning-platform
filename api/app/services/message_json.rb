@@ -1,10 +1,10 @@
 class MessageJson
   class << self
     # `sources` is MessageSource.preload's result when rendering a list.
-    def render(message, current_user: nil, stream_url: false, read_receipts: nil, sources: nil, blocked: nil, reply_count: nil, school_roles: nil, school_id: nil)
+    def render(message, current_user: nil, stream_url: false, read_receipts: nil, sources: nil, blocked: nil, reply_count: nil, school_roles: nil, school_id: nil, context: SchoolContext.current)
       blocked = current_user.present? && message.author_id != current_user.id && current_user.blocked_relationship_with?(message.author) if blocked.nil?
       effective_school_id = if SchoolContext.enabled?
-        school_id || SchoolContext.current&.school_id || message.school_id
+        school_id || context&.school_id || message.school_id
       end
       {
         id: message.id,
@@ -26,7 +26,7 @@ class MessageJson
         reactions: blocked ? [] : reaction_json(message, current_user),
         reply_count: reply_count.nil? ? reply_count(message) : reply_count,
         sent_via_label: message.sent_via_label,
-        source: (blocked || message.deleted?) ? nil : MessageSource.json(message, viewer: current_user, preloaded: sources)
+        source: (blocked || message.deleted?) ? nil : MessageSource.json(message, viewer: current_user, preloaded: sources, context: context)
       }.tap do |json|
         json[:client_message_id] = message.client_message_id if message.author_id == current_user&.id
         json[:read_receipts] = read_receipts if read_receipts
@@ -112,7 +112,7 @@ class MessageJson
         if school_roles&.key?(user.id)
           school_roles[user.id]
         elsif school_id
-          SchoolMembership.where(school_id: school_id, user_id: user.id).pick(:role) || "student"
+          SchoolMembership.active.where(school_id: school_id, user_id: user.id).pick(:role) || "student"
         else
           "student"
         end

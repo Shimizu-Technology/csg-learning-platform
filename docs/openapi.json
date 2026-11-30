@@ -33818,7 +33818,10 @@
         "type": "object",
         "properties": {
           "scope": {
-            "const": "school_wide"
+            "enum": [
+              "school_wide",
+              "platform"
+            ]
           },
           "task_name": {
             "type": "string"

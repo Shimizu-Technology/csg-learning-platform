@@ -14454,8 +14454,8 @@ export interface components {
             note: string | null;
         };
         ReleaseCommunicationsSchedulerHealth: {
-            /** @constant */
-            scope: "school_wide";
+            /** @enum {unknown} */
+            scope: "school_wide" | "platform";
             task_name: string;
             /** @enum {string} */
             status: "healthy" | "error" | "skipped" | "never_run";

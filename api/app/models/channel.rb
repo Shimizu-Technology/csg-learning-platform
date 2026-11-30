@@ -172,7 +172,7 @@ class Channel < ApplicationRecord
   def recipients(context: SchoolContext.current)
     if SchoolContext.enabled?
       sid = effective_school_id(context)
-      return User.none unless sid && workspace&.active? && workspace.school_id == sid
+      return User.none unless sid && school_id == sid && workspace&.active? && workspace.school_id == sid
 
       school_features = FeatureSwitches.for_school_id(sid)
       if staff_only? || !learners_can_access?(school_features: school_features)

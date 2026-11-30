@@ -147,11 +147,11 @@ class Announcement < ApplicationRecord
     when "cohort"
       return User.none unless cohort
 
-      User.not_archived.where(id: cohort.enrollments.active.select(:user_id))
+      User.not_archived.where(id: legacy_recipient_enrollments(cohort.enrollments.active).select(:user_id))
     when "staff"
       LegacyCsgMembership.staff_recipients(User.not_archived)
     else
-      active_student_ids = Enrollment.active.select(:user_id)
+      active_student_ids = legacy_recipient_enrollments(Enrollment.active).select(:user_id)
       User.not_archived.where(id: active_student_ids).or(LegacyCsgMembership.staff_recipients(User.not_archived)).distinct
     end
   end
@@ -204,6 +204,10 @@ class Announcement < ApplicationRecord
   end
 
   private
+
+  def legacy_recipient_enrollments(scope)
+    Enrollment.column_names.include?("school_id") ? scope.where(school_id: LEGACY_SCHOOL_IDS) : scope
+  end
 
   def lock_before_notification_cleanup
     self.class.where(id: id).lock.pick(:id)

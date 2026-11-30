@@ -127,6 +127,11 @@ class MessageBroadcastService
         SchoolRecipients.roles_by_user_id(school: school_id, user_ids: (recipient_ids + author_ids + dm_user_ids).uniq)
       end
 
+      recipient_contexts = if school_id && message.source_type == "Intervention"
+        SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).includes(:school)
+          .index_by(&:user_id).transform_values { |membership| SchoolContext.from_membership(membership) }
+      end
+
       if shared[:channel]
         channel = shared[:channel]
         read_states_scope = ChannelReadState.where(channel_id: channel.id, user_id: recipient_ids)
@@ -136,6 +141,7 @@ class MessageBroadcastService
         context = {
           blocked_pairs: blocked_pairs,
           school_roles: school_roles,
+          recipient_contexts: recipient_contexts,
           read_states: read_states_scope.index_by(&:user_id),
           muted_user_ids: muted_scope.pluck(:user_id).to_set,
           unread_counts: channel_unread_counts(channel, recipient_ids, school_id: school_id)
@@ -156,7 +162,7 @@ class MessageBroadcastService
         end
         context
       else
-        { blocked_pairs: blocked_pairs, school_roles: school_roles }
+        { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts }
       end
     end
 
@@ -223,7 +229,8 @@ class MessageBroadcastService
           blocked: message_blocked,
           reply_count: shared[:reply_count],
           school_roles: batch[:school_roles],
-          school_id: shared[:school_id]
+          school_id: shared[:school_id],
+          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current
         ),
         channel: shared[:channel] && channel_json(shared[:channel], user, shared:, batch:),
         direct_conversation: message.direct_conversation && direct_conversation_json(message.direct_conversation, user, shared:, batch:)

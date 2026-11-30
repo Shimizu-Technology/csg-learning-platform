@@ -264,6 +264,51 @@ class PushNotificationJobTest < ActiveJob::TestCase
     WebPushNotificationService.define_singleton_method(:help_request_changed, original_web_delivery) if defined?(original_web_delivery) && original_web_delivery
     ExpoPushNotificationService.define_singleton_method(:help_request_changed, original_expo_delivery) if defined?(original_expo_delivery) && original_expo_delivery
   end
+  test "push providers use the recipient's staff role in the notification school" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    learner = User.create!(clerk_id: "school_push_learner", email: "school-push-learner@example.test")
+    staff = User.create!(clerk_id: "school_push_instructor", email: "school-push-instructor@example.test", role: :student)
+    school.school_memberships.create!(user: learner, role: :student, state: :active)
+    school.school_memberships.create!(user: staff, role: :instructor, state: :active)
+    curriculum = Curriculum.create!(name: "School push curriculum", school_id: school.id)
+    cohort = Cohort.create!(curriculum: curriculum, school_id: school.id, name: "School push cohort", start_date: Date.current, status: :active)
+    cohort.enrollments.create!(user: learner, school_id: school.id, curriculum_id: curriculum.id)
+    request = HelpRequest.create!(student: learner, cohort: cohort, context_type: :lesson, context_source: :primary,
+      context_id: 1, context_label: "Routes", context_path: "/lessons/1", category: :concept, urgency: :normal, message: "How do these pieces connect?")
+    notification = staff.notifications.create!(school_id: school.id, notifiable: request, notification_type: :help_request,
+      title: "Student asked for help", body: "Routes", path: "/admin/support")
+    web_payloads = []
+    expo_payloads = []
+    web = WebPushNotificationService.new
+    expo = ExpoPushNotificationService.new
+    web.define_singleton_method(:deliver_to_user) { |user_id, payload| web_payloads << [ user_id, JSON.parse(payload) ] }
+    expo.define_singleton_method(:deliver_notifications) do |notifications, &build|
+      notifications.each { |notice| expo_payloads << [ notice.user_id, build.call(notice) ] }
+    end
+    original_web_new = WebPushNotificationService.method(:new)
+    original_web_configured = WebPushNotificationService.method(:configured?)
+    original_expo_new = ExpoPushNotificationService.method(:new)
+    WebPushNotificationService.define_singleton_method(:new) { web }
+    WebPushNotificationService.define_singleton_method(:configured?) { true }
+    ExpoPushNotificationService.define_singleton_method(:new) { expo }
+
+    SchoolContext::Request.set(context: SchoolContext.resolve(user: learner, selector: "csg")) do
+      PushNotificationJob.perform_now("HelpRequest", request.id, [ notification.id ])
+    end
+
+    assert_equal [ [ staff.id, NotificationDeliveryService.staff_help_request_path(request) ] ],
+      web_payloads.map { |user_id, payload| [ user_id, payload.fetch("destination_path") ] }
+    assert_equal [ [ staff.id, "/staff/support/#{request.id}" ] ],
+      expo_payloads.map { |user_id, payload| [ user_id, payload.dig(:data, :destination_path) ] }
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+    WebPushNotificationService.define_singleton_method(:new, original_web_new) if original_web_new
+    WebPushNotificationService.define_singleton_method(:configured?, original_web_configured) if original_web_configured
+    ExpoPushNotificationService.define_singleton_method(:new, original_expo_new) if original_expo_new
+  end
+
   test "enrollment system notices reach both existing providers" do
     curriculum = Curriculum.create!(name: "Enrollment pushes")
     cohort = Cohort.create!(curriculum: curriculum, name: "Enrollment cohort", start_date: Date.current, status: :active)

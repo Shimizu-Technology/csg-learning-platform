@@ -249,7 +249,8 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/cohorts/#{@other_cohort.id}/release_communications", headers: auth(@other_admin, "hafa-other")
     assert_response :ok
-    assert_equal "America/Los_Angeles", json.dig("release_communications", "configuration", "school_time_zone")
+    assert_equal LearningCalendar.time_zone, json.dig("release_communications", "configuration", "school_time_zone")
+    assert_equal "platform", json.dig("release_communications", "scheduler_health", "scope")
 
     get "/api/v1/progress/student/#{@csg_student.id}/communication", params: { cohort_id: @csg_cohort.id }, headers: auth(@csg_teacher, "csg")
     assert_response :ok
@@ -343,6 +344,9 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_response :not_found
     patch "/api/v1/messages/#{other_msg_id}", params: { body: "Edit" }, headers: auth(@csg_admin, "csg"), as: :json
     assert_response :not_found
+    delete "/api/v1/messages/#{other_msg_id}", headers: auth(@csg_admin, "csg")
+    assert_response :not_found
+    assert_nil Message.find(other_msg_id).deleted_at
     patch "/api/v1/messages/#{other_msg_id}/pin", headers: auth(@csg_admin, "csg")
     assert_response :not_found
     post "/api/v1/messages/#{other_msg_id}/reactions", params: { emoji: "👍" }, headers: auth(@csg_admin, "csg"), as: :json
@@ -704,6 +708,10 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     patch "/api/v1/messages/#{owned_msg.id}", params: { body: "Edited during rollback" }, headers: auth(global_admin), as: :json
     assert_response :ok
 
+    delete "/api/v1/messages/#{owned_msg.id}", headers: auth(global_admin)
+    assert_response :ok
+    assert owned_msg.reload.deleted?
+
     # 5. Update preference on school-owned channel as global admin with no membership -> untagged
     patch "/api/v1/message_preferences", params: { target_type: "Channel", target_id: @csg_channel.id, muted: true }, headers: auth(global_admin), as: :json
     assert_response :ok
@@ -941,6 +949,10 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     valid_dm_notif = Notification.create!(school_id: @csg.id, user: @csg_student, actor: @csg_admin, notifiable: csg_msg, notification_type: :direct_message, title: "DM", body: "Scoped DM", path: "/messages/dm/#{@csg_dm.id}")
     wrong_source_notif = Notification.create!(school_id: @other.id, user: @other_student, actor: @other_admin, notifiable: other_dm_msg, notification_type: :direct_message, title: "Other", body: "Other DM", path: "/messages/dm/#{@other_dm.id}")
 
+    same_school_dm = @csg_dm.messages.create!(author: @csg_admin, body: "Different CSG DM", school_id: @csg.id)
+    same_school_wrong_source = Notification.create!(school_id: @csg.id, user: @csg_student, actor: @csg_admin,
+      notifiable: same_school_dm, notification_type: :direct_message, title: "Different DM", path: "/messages/dm/#{@csg_dm.id}")
+
     emailed_ids = []
     mentioned_ids = []
     orig_send_dm = NotificationEmailService.method(:send_message_notification)
@@ -948,7 +960,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     NotificationEmailService.define_singleton_method(:send_message_notification) { |user:, message:, notification:| emailed_ids << [ user.id, message.id, notification.id ] }
     NotificationEmailService.define_singleton_method(:send_message_mention) { |user:, message:| mentioned_ids << [ user.id, message.id ] }
     begin
-      MessageNotificationEmailJob.perform_now(csg_msg.id, [ valid_dm_notif.id, wrong_source_notif.id ])
+      MessageNotificationEmailJob.perform_now(csg_msg.id, [ valid_dm_notif.id, wrong_source_notif.id, same_school_wrong_source.id ])
       MessageNotificationEmailJob.perform_now(unowned_msg.id, [ valid_dm_notif.id ])
       MessageMentionEmailJob.perform_now(unowned_msg.id, [ @csg_student.id ])
     ensure
@@ -963,9 +975,128 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     delivered_users = []
     service = WebPushNotificationService.new
     service.define_singleton_method(:deliver_to_user) { |user_id, _payload| delivered_users << user_id }
-    service.message_created(csg_msg, [ valid_dm_notif, wrong_source_notif ])
+    service.message_created(csg_msg, [ valid_dm_notif, wrong_source_notif, same_school_wrong_source ])
     service.message_created(unowned_msg, [ valid_dm_notif ])
     assert_equal [ @csg_student.id ], delivered_users
+  end
+
+  test "publishing rechecks a membership revoked while the announcement lock was acquired" do
+    draft = Announcement.create!(school_id: @csg.id, author: @csg_admin, title: "Locked draft", body: "Draft", audience: :global, status: :draft)
+    membership = @csg.school_memberships.find_by!(user: @csg_admin)
+    original_lock = Announcement.instance_method(:lock!)
+    Announcement.define_method(:lock!) do |*args|
+      result = original_lock.bind_call(self, *args)
+      if id == draft.id
+        SchoolContext.resolve(user: draft.author, selector: "csg")
+        # Simulate a concurrent commit at the lock boundary without invalidating the request cache.
+        self.class.connection.raw_connection.exec_params("UPDATE school_memberships SET state = 'revoked' WHERE id = $1", [ membership.id ])
+      end
+      result
+    end
+
+    patch "/api/v1/announcements/#{draft.id}", params: { status: "published" }, headers: auth(@csg_admin, "csg"), as: :json
+
+    assert_response :forbidden
+    assert draft.reload.draft?
+    assert_empty draft.notifications
+  ensure
+    Announcement.define_method(:lock!, original_lock) if original_lock
+  end
+
+  test "active attachment replays fail closed while text-only replay still works" do
+    accept_policy!(@csg_admin, @csg)
+    attachment = { s3_key: "message_attachments/channel_#{@csg_channel.id}/existing/replay.png",
+      filename: "replay.png", content_type: "image/png", byte_size: 120 }
+    existing = @csg_channel.messages.create!(school_id: @csg.id, author: @csg_admin, body: "With attachment", client_message_id: "attachment-replay")
+    existing.message_attachments.create!(**attachment, school_id: @csg.id, uploaded_by: @csg_admin)
+    text = @csg_channel.messages.create!(school_id: @csg.id, author: @csg_admin, body: "Text only", client_message_id: "text-replay")
+
+    post "/api/v1/channels/#{@csg_channel.id}/messages",
+      params: { body: existing.body, client_message_id: existing.client_message_id, attachments: [ attachment ] },
+      headers: auth(@csg_admin, "csg"), as: :json
+    assert_response :forbidden
+    assert_equal "school_action_unavailable", json.fetch("code")
+
+    post "/api/v1/channels/#{@csg_channel.id}/messages",
+      params: { body: text.body, client_message_id: text.client_message_id }, headers: auth(@csg_admin, "csg"), as: :json
+    assert_response :ok
+    assert_equal text.id, json.dig("message", "id")
+  end
+
+  test "legacy global publication skips learners enrolled only outside CSG" do
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    announcement = Announcement.create!(author: @csg_admin, title: "CSG update", body: "CSG only", audience: :global, status: :published)
+
+    pushed_user_ids = []
+    providers = [ WebPushNotificationService, ExpoPushNotificationService ]
+    originals = providers.to_h { |provider| [ provider, provider.method(:announcement_published) ] }
+    providers.each do |provider|
+      provider.define_singleton_method(:announcement_published) do |_record, notices|
+        pushed_user_ids.concat(notices.pluck(:user_id))
+      end
+    end
+
+    perform_enqueued_jobs(only: PushNotificationJob) do
+      NotificationDeliveryService.announcement_published(announcement, push: true)
+    end
+
+    assert_includes announcement.notifications.pluck(:user_id), @csg_student.id
+    refute announcement.notifications.exists?(user: @other_student)
+    assert_includes pushed_user_ids, @csg_student.id
+    refute_includes pushed_user_ids, @other_student.id
+  ensure
+    originals&.each { |provider, method| provider.define_singleton_method(:announcement_published, method) }
+  end
+
+  test "activated scheduled announcements use their scheduler's membership and keep disabled-school drafts scheduled" do
+    due_at = 10.minutes.from_now
+    published = Announcement.create!(school_id: @other.id, author: @other_admin, scheduled_by: @other_admin,
+      title: "Scheduled", body: "Scoped update", audience: :global, status: :draft, scheduled_for: due_at)
+    refused = Announcement.create!(school_id: @csg.id, author: @csg_admin, scheduled_by: @csg_admin,
+      title: "Revoked scheduler", body: "Scoped update", audience: :global, status: :draft, scheduled_for: due_at)
+    disabled = Announcement.create!(school_id: @other.id, author: @other_admin, scheduled_by: @other_admin,
+      title: "Disabled school", body: "Scoped update", audience: :global, status: :draft, scheduled_for: 1.day.from_now)
+    @csg.school_memberships.find_by!(user: @csg_admin).update!(state: :revoked)
+
+    metrics = ScheduledAnnouncementPublisher.new.call(now: due_at + 1.minute)
+    assert_equal [ 1, 1 ], metrics.values_at(:sent, :refused)
+    assert published.reload.published?
+    assert_in_delta due_at, published.scheduled_for, 0.001
+    assert published.notifications.exists?(user: @other_student, school_id: @other.id)
+    refute published.notifications.exists?(user: @csg_student)
+    assert_nil refused.reload.scheduled_for
+    assert refused.notifications.exists?(user: @csg_admin, school_id: @csg.id, notification_type: :system)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    assert_equal 0, ScheduledAnnouncementPublisher.new.call(now: 2.days.from_now)[:claimed]
+    assert disabled.reload.scheduled?
+  end
+
+  test "intervention broadcast renders a source only for staff who can teach the cohort" do
+    owner_context = SchoolContext.resolve(user: @csg_teacher, selector: "csg")
+    intervention = SchoolContext::Request.set(context: owner_context) do
+      Intervention.create!(enrollment: @csg_enrollment, owner: @csg_teacher, created_by: @csg_admin,
+        trigger_type: :manual, next_follow_up_at: 1.day.from_now)
+    end
+    staff_context = SchoolContext.resolve(user: @csg_admin, selector: "csg")
+    conversation = DirectConversation.find_or_create_for!(workspace: @csg_ws,
+      users: [ @csg_admin, @csg_teacher, @csg_student ], context: staff_context)
+    message = SchoolContext::Request.set(context: staff_context) do
+      conversation.messages.create!(school_id: @csg.id, author: @csg_admin, source: intervention, body: "Follow up")
+    end
+    sources = {}
+    original_broadcast = UserMessagesChannel.method(:broadcast_to_user)
+    UserMessagesChannel.define_singleton_method(:broadcast_to_user) do |recipient, payload, school_id:|
+      sources[[ recipient.id, school_id ]] = payload.dig(:message, :source)
+    end
+
+    SchoolContext::Request.set(context: staff_context) { MessageBroadcastService.created(message, raise_on_failure: true) }
+
+    assert_equal intervention.id, sources.fetch([ @csg_admin.id, @csg.id ]).fetch(:id)
+    assert_equal intervention.id, sources.fetch([ @csg_teacher.id, @csg.id ]).fetch(:id)
+    assert_nil sources.fetch([ @csg_student.id, @csg.id ])
+  ensure
+    UserMessagesChannel.define_singleton_method(:broadcast_to_user, original_broadcast) if original_broadcast
   end
 
   private

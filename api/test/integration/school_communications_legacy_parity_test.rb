@@ -1,7 +1,7 @@
 require "test_helper"
 
 # Flag-off parity proof comparing HEAD against committed goldens captured on the
-# merge-base (origin/feat/hafa-w2-cohort-spine at 44f2c792).
+# legacy implementation on origin/main.
 # Regenerate goldens from the base commit with scripts/qa/regenerate-comms-goldens.sh.
 class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
   GOLDENS = Rails.root.join("test/fixtures/school_communications_legacy.json")
@@ -142,10 +142,29 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
         [ "nudge_preferences_show", :get, "/api/v1/nudge_preferences", student, nil, {} ],
         [ "agent_posting_tokens_index", :get, "/api/v1/agent_posting_tokens", admin, nil, {} ],
         [ "agent_messages_create", :post, "/api/v1/agent/messages", nil, { channel_id: channel.id, body: "Agent parity post" },
-          { "Authorization" => "Bearer #{agent_plaintext}", "Idempotency-Key" => "parity-agent-0001" } ]
+          { "Authorization" => "Bearer #{agent_plaintext}", "Idempotency-Key" => "parity-agent-0001" } ],
+        [ "direct_conversations_create_success", :post, "/api/v1/direct_conversations", admin,
+          { workspace_id: workspace.id, user_ids: [ teacher.id ] }, {} ]
       ]
 
-      http_actual = requests.map { |name, method, path, actor, params, extra| capture_request(name, method, path, actor, params, extra) }
+      http_actual = requests.map do |name, method, path, actor, params, extra|
+        actor.update_column(:last_seen_at, 1.hour.ago) if name == "presence_create"
+        actor.update_columns(community_terms_version: nil, community_terms_accepted_at: nil) if name == "community_policy_accept"
+
+        entry = capture_request(name, method, path, actor, params, extra)
+        case name
+        when "presence_create"
+          assert_equal Time.current, actor.reload.last_seen_at
+        when "community_policy_accept"
+          assert_equal CommunityPolicy::VERSION, actor.reload.community_terms_version
+          assert_equal Time.current, actor.community_terms_accepted_at
+        when "direct_conversations_create_success"
+          assert_response :created
+          conversation = DirectConversation.find(response.parsed_body.dig("direct_conversation", "id"))
+          assert_equal [ admin.id, teacher.id ].sort, conversation.direct_conversation_members.order(:user_id).pluck(:user_id)
+        end
+        entry
+      end
 
       # Cable token contains a random nonce; compare status, non-etag headers, keys, and expires_in.
       post "/api/v1/cable_token", headers: { "Authorization" => "Bearer #{student.clerk_id}", "Accept" => "application/json", "X-School-Slug" => "stale-foreign-slug" }

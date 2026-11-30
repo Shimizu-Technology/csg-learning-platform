@@ -2566,7 +2566,7 @@ api/v1/lessons#update_editor:
 api/v1/message_attachments#presign:
   scope: school_scoped
   school_path: workspace
-  policy: "authorize_school_request! (required) + require_community_terms! + scoped Channel/DirectConversation + destination.can_post? (+ StorageGrant when present)"
+  policy: "Activation returns school_action_unavailable for presign until StorageGrant integration. Flag off uses require_community_terms!, the legacy destination lookup, and destination.can_post?."
   routes:
     - "POST /api/v1/message_attachments/presign(.:format)"
   tests:

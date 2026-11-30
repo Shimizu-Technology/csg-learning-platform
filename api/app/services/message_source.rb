@@ -70,7 +70,7 @@ class MessageSource
             context.owns?(source) &&
             source.curriculum_module&.curriculum_id == cohort.curriculum_id &&
             author.can_access_cohort?(cohort, context: context) &&
-            (context.staff? || LessonReadAccess.allowed?(author, source, cohort_id: cohort.id))
+            (context.staff? || LessonReadAccess.allowed?(author, source, cohort_id: cohort.id, context: context))
                else
           false
                end
@@ -127,7 +127,7 @@ class MessageSource
           end
           next if lessons.empty?
 
-          LessonReadAccess.check_many(viewer, lessons, cohort_id: cohort_id).each do |lesson_id, result|
+          LessonReadAccess.check_many(viewer, lessons, cohort_id: cohort_id, context: context).each do |lesson_id, result|
             lesson_access[[ lesson_id, cohort_id ]] = result.allowed?
           end
         end
@@ -179,7 +179,7 @@ class MessageSource
         allowed = if preloaded&.viewer == viewer && preloaded.lesson_access.key?([ source.id, cohort_id ])
           preloaded.lesson_access[[ source.id, cohort_id ]]
         else
-          viewer && LessonReadAccess.allowed?(viewer, source, cohort_id: cohort_id)
+          viewer && LessonReadAccess.allowed?(viewer, source, cohort_id: cohort_id, context: context)
         end
         unless allowed
           return payload(message, title: "", lesson_id: nil, cohort_id: cohort_id, learner_path: nil).merge(id: nil)

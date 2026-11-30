@@ -958,6 +958,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       workspace_type: :cohort, cohort: csg_cohort, school_id: @csg.id)
     community = Workspace.create!(name: "Activated community", slug: "activated-channel-community",
       workspace_type: :community, school_id: @csg.id)
+    unowned_child = community.channels.create!(name: "Untagged child", visibility: :staff_only)
     [ teacher ].each { |user| community.workspace_memberships.create!(user: user, school_id: @csg.id) }
     channels = [ cohort_ws, community ].map do |workspace|
       workspace.channels.create!(name: "Staff only", visibility: :staff_only, school_id: @csg.id)
@@ -965,7 +966,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
 
     context = SchoolContext.resolve(user: @admin, selector: "csg")
     SchoolContext::Request.set(context: context) do
-      [ untagged_channel, legacy_channel ].each { |channel| assert_empty channel.recipients }
+      [ untagged_channel, legacy_channel, unowned_child ].each { |channel| assert_empty channel.recipients }
       channels.each do |channel|
         assert_equal [ @admin.id, teacher.id ].sort, channel.recipients.reorder(nil).pluck(:id).sort
       end

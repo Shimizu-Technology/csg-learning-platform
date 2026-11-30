@@ -107,13 +107,16 @@ class Notification < ApplicationRecord
     path
   end
 
+  def staff_recipient?
+    return user.staff? unless SchoolContext.enabled?
+    return false unless school_id
+
+    SchoolMembership.active.exists?(school_id: school_id, user_id: user_id, role: SchoolRecipients::STAFF_ROLES)
+  end
+
   def destination_path(staff_viewer: nil)
-    staff = if !staff_viewer.nil?
-      staff_viewer
-    elsif SchoolContext.enabled?
-      SchoolContext.current&.for_user?(user) ? SchoolContext.current.staff? : false
-    else
-      user.staff?
+    if notifiable.is_a?(Submission) || notifiable.is_a?(HelpRequest)
+      staff = staff_viewer.nil? ? staff_recipient? : staff_viewer
     end
     return LearningDestination.submission(notifiable) if notifiable.is_a?(Submission) && !staff
     return LearningDestination.help_request(notifiable, open: true) if notifiable.is_a?(HelpRequest) && !staff

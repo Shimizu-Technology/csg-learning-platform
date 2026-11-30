@@ -1760,6 +1760,61 @@
         }
       },
       {
+        "name": "direct_conversations_create_success",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "640",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"47b2f6056377fcc6dec29bfb75999aba\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900002,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Tim Teacher\",\"status\":\"active\",\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900002,\"full_name\":\"Tim Teacher\",\"role\":\"instructor\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "DirectConversation": [
+            [
+              900001,
+              900001
+            ],
+            [
+              900002,
+              900001
+            ]
+          ],
+          "DirectConversationMember": [
+            [
+              900001,
+              900001,
+              900001,
+              null
+            ],
+            [
+              900002,
+              900001,
+              900003,
+              900004
+            ],
+            [
+              900003,
+              900002,
+              900001,
+              null
+            ],
+            [
+              900004,
+              900002,
+              900002,
+              null
+            ]
+          ]
+        }
+      },
+      {
         "name": "cable_tokens_create",
         "status": 200,
         "headers": {
@@ -3828,6 +3883,61 @@
               "Message",
               900005,
               "message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "direct_conversations_create_success",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "640",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"47b2f6056377fcc6dec29bfb75999aba\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900002,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Tim Teacher\",\"status\":\"active\",\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900002,\"full_name\":\"Tim Teacher\",\"role\":\"instructor\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "DirectConversation": [
+            [
+              900001,
+              900001
+            ],
+            [
+              900002,
+              900001
+            ]
+          ],
+          "DirectConversationMember": [
+            [
+              900001,
+              900001,
+              900001,
+              null
+            ],
+            [
+              900002,
+              900001,
+              900003,
+              900004
+            ],
+            [
+              900003,
+              900002,
+              900001,
+              null
+            ],
+            [
+              900004,
+              900002,
+              900002,
               null
             ]
           ]
