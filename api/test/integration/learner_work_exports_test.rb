@@ -301,11 +301,11 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
   end
 
   test "access-ending reminders link to export for Actualize only" do
-    now = Time.current
-    [ @enrollment, @foreign ].each { |enrollment| enrollment.update!(access_expires_at: now + 2.days) }
-    csg = LearnerNudges.new.send(:access_ending, @enrollment, now).sole
+    now = Time.utc(2026, 12, 7, 12)
+    @actualize.update!(name: "Actualize Academy", short_name: "AC")
+    [ @enrollment, @foreign ].each { |enrollment| enrollment.update!(access_expires_at: now + 24.hours) }
     actualize = LearnerNudges.new.send(:access_ending, @foreign, now).sole
-    assert_equal "/cohorts/#{@enrollment.cohort_id}", csg.path
+    assert_equal "Your Actualize Academy access on Hafa Class ends tomorrow", actualize.title
     assert_equal LearnerWorkExport::PROFILE_PATH, actualize.path
     assert_equal "Download your work from Profile before access ends.", actualize.body
 
@@ -314,6 +314,25 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
       title: actualize.title, body: actualize.body, path: actualize.path, essential: true, school_brand: brand)
     assert_includes html, "/profile?school_slug=actualize#download-my-work"
     assert_includes html, ">Download my work</a>"
+  end
+
+  test "CSG access-ending copy and destinations match legacy with school activation on and off" do
+    now = Time.utc(2026, 12, 7, 12)
+    @enrollment.update!(access_expires_at: now + 24.hours)
+    [ "csg,actualize", "" ].each do |slugs|
+      ENV["ACTIVE_SCHOOL_SLUGS"] = slugs
+      csg = LearnerNudges.new.send(:access_ending, @enrollment, now).sole
+      assert_equal "Your access to #{@enrollment.cohort.name} ends tomorrow", csg.title
+      assert_equal "After that you can't open its lessons or hand in work. Finish what you're working on and save anything you want to keep.", csg.body
+      assert_equal "/cohorts/#{@enrollment.cohort_id}", csg.path
+
+      brand = SchoolBranding.for_notification(@learner, @csg.id)
+      html = NotificationEmailService.send(:learner_nudge_html, user: @learner, cohort: @enrollment.cohort,
+        title: csg.title, body: csg.body, path: csg.path, essential: true, school_brand: brand)
+      assert_includes html, ">Open Learn</a>"
+      assert_includes html, "#{csg.path}#{"?school_slug=csg" if slugs.present?}\""
+      refute_includes html, "#download-my-work"
+    end
   end
 
   private

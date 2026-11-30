@@ -403,6 +403,11 @@ class LearnerNudges
     cohort = enrollment.cohort
     zone = LearningCalendar.time_zone(school_id: cohort.school_id)
     export_reminder = SchoolContext.enabled? && cohort.school_id.present? && cohort.school_id != School::CSG_ID
+    access_label = if export_reminder
+      "#{SchoolBranding.for_notification_school(cohort.school_id).name} access on Hafa Class"
+    else
+      "access to #{cohort.name}"
+    end
     body = if export_reminder
       "Download your work from Profile before access ends."
     else
@@ -410,7 +415,7 @@ class LearnerNudges
     end
     [ Candidate.new(enrollment: enrollment, kind: "access_ending", threshold: threshold, essential: true, event_at: ends_at, priority: 0,
       key: "access_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
-      title: "Your access to #{cohort.name} ends #{day_phrase(last_moment(ends_at), now, zone)}",
+      title: "Your #{access_label} ends #{day_phrase(last_moment(ends_at), now, zone)}",
       body: body, path: export_reminder ? LearnerWorkExport::PROFILE_PATH : "/cohorts/#{cohort.id}") ]
   end
 
