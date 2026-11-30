@@ -2,7 +2,8 @@ import { CourseCompletionStatus } from '../../components/student/CourseCompletio
 import { GithubRepositorySettings } from '../../components/shared/GithubRepositorySettings'
 import { PurchaseReceipt } from '../../components/student/PurchaseReceipt'
 import { ReminderPreference } from '../../components/student/ReminderPreference'
-import { brand } from '../../lib/brand'
+import { brand, HAFA_CLASS_DELETION_SUPPORT, isHafaClassHost } from '../../lib/brand'
+import { isNonCsgSchool, publishedPolicyUrl } from '../../lib/legalBrand'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { AtSign, Bell, BellRing, Building2, Check, ChevronRight, FileText, Github, History, KeyRound, LogOut, Mail, Palette, Save, ShieldCheck, SlidersHorizontal, Trash2, UserCog, UserX } from 'lucide-react'
@@ -19,6 +20,7 @@ import { Avatar } from '../../components/ui/Avatar'
 import { Badge, type BadgeTone } from '../../components/ui/Badge'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { scrollToSection } from '../../components/shared/RelatedPanel'
+import { mailtoHref } from '../../lib/mailto'
 import { formatShortDate } from '../../lib/format'
 import { Button } from '../../components/ui/Button'
 import type { ProfileResponse as ProfileData, BlockedUser, PushConfigResponse } from '../../types/api'
@@ -39,7 +41,10 @@ export function Profile() {
   const { v2 } = useStudentExperience()
   const toast = useToast()
   const confirmAction = useConfirm()
-  const { user: sessionUser, signOut: signOutSession } = useAuthContext()
+  const { user: sessionUser, schoolSlug, signOut: signOutSession } = useAuthContext()
+  const policy = sessionUser?.community_policy
+  const deletionSupport = isHafaClassHost || isNonCsgSchool(schoolSlug)
+    ? HAFA_CLASS_DELETION_SUPPORT : `the ${brand.schoolShortName} team`
   const { openUserProfile, signOut } = useClerk()
   const [data, setData] = useState<ProfileData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -166,7 +171,7 @@ export function Profile() {
   const requestAccountDeletion = async () => {
     const confirmed = await confirmAction({
       title: 'Request account deletion?',
-      description: `This sends a request to the ${brand.schoolShortName} team. Your account and class records will not be deleted immediately.`,
+      description: `This sends a request to ${deletionSupport}. Your account and class records will not be deleted immediately.`,
       confirmLabel: 'Send request',
       tone: 'danger',
     })
@@ -177,7 +182,7 @@ export function Profile() {
     setRequestingDeletion(false)
     if (!result.data) return toast.error(result.error || 'Could not submit your deletion request.')
     setDeletionRequested(true)
-    toast.success(`Deletion request received. The ${brand.schoolShortName} team will follow up with you.`)
+    toast.success(`Deletion request received. ${deletionSupport.charAt(0).toUpperCase() + deletionSupport.slice(1)} will follow up with you.`)
   }
 
   const unblockUser = async (blockedUser: BlockedUser) => {
@@ -397,12 +402,12 @@ export function Profile() {
           </div>
           <p className="mt-1 text-sm leading-6 text-ink-secondary">Review how your data is handled and control your account.</p>
         </div>
-        <Link to="/privacy" className="pressable flex min-h-16 items-center gap-3 border-b border-line px-5 py-4 hover:bg-surface-sunken sm:px-6">
+        <Link to={publishedPolicyUrl(policy?.privacy_url) ?? '/privacy'} className="pressable flex min-h-16 items-center gap-3 border-b border-line px-5 py-4 hover:bg-surface-sunken sm:px-6">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><ShieldCheck className="h-5 w-5" aria-hidden="true" /></span>
           <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">Privacy policy</span><span className="mt-1 block text-xs leading-5 text-ink-secondary">How {brand.productName} handles account and learning data.</span></span>
           <ChevronRight className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
         </Link>
-        <Link to="/terms" className="pressable flex min-h-16 items-center gap-3 border-b border-line px-5 py-4 hover:bg-surface-sunken sm:px-6">
+        <Link to={publishedPolicyUrl(policy?.terms_url) ?? '/terms'} className="pressable flex min-h-16 items-center gap-3 border-b border-line px-5 py-4 hover:bg-surface-sunken sm:px-6">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><FileText className="h-5 w-5" aria-hidden="true" /></span>
           <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">Terms and community guidelines</span><span className="mt-1 block text-xs leading-5 text-ink-secondary">Rules that keep class conversations safe.</span></span>
           <ChevronRight className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -413,9 +418,18 @@ export function Profile() {
         </div>}
         <button type="button" disabled={requestingDeletion || deletionRequested} onClick={() => void requestAccountDeletion()} className="pressable flex min-h-16 w-full items-center gap-3 px-5 py-4 text-left hover:bg-danger-soft disabled:cursor-default disabled:opacity-65 sm:px-6">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-danger-soft text-danger-ink"><Trash2 className="h-5 w-5" aria-hidden="true" /></span>
-          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-danger-ink">{deletionRequested ? 'Deletion request received' : 'Request account deletion'}</span><span className="mt-1 block text-xs leading-5 text-ink-secondary">Ask the {brand.schoolShortName} team to delete your account and eligible data.</span></span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-danger-ink">{deletionRequested ? 'Deletion request received' : 'Request account deletion'}</span><span className="mt-1 block text-xs leading-5 text-ink-secondary">Ask {deletionSupport} to delete your account and eligible data.</span></span>
           {!deletionRequested && <ChevronRight className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />}
         </button>
+      </section>
+
+      <section className="app-surface p-5 sm:p-6" aria-labelledby="profile-support-title">
+        <h2 id="profile-support-title" className="text-lg font-bold tracking-tight text-ink">Help &amp; support</h2>
+        <p className="mt-1 text-sm leading-6 text-ink-secondary">For curriculum questions, use <strong>Ask for help</strong> on a lesson.</p>
+        <p className="mt-1 text-sm leading-6 text-ink-secondary">
+          For technical or account issues, email{' '}
+          <a className="app-link inline-block min-h-11 max-w-full py-2 [overflow-wrap:anywhere]" href={mailtoHref(brand.supportEmail, `${brand.productName} support`)}>{brand.supportEmail}</a>.
+        </p>
       </section>
 
       {/* Cohorts */}

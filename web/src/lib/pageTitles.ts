@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, brand, publicBrand, surfaceForPath } from './brand'
+import { PRODUCT_NAME, brand, hostPublicBrand, type Brand, surfaceForPath } from './brand'
 import { TERMS, pageTitle } from './glossary'
 
 /**
@@ -100,7 +100,8 @@ export function pageNameForPath(pathname: string): string | null {
 }
 
 /** The browser tab title for a path. */
-export function documentTitleForPath(pathname: string): string {
-  // Public pages keep the build brand; signed-in pages use the school's.
-  return pageTitle(pageNameForPath(pathname) ?? 'Page not found', surfaceForPath(pathname) === 'public' ? publicBrand : brand)
+export function documentTitleForPath(pathname: string, legalBrand?: Readonly<Brand>): string {
+  const publicPage = surfaceForPath(pathname) === 'public'
+  const source = publicPage ? legalBrand ?? hostPublicBrand : brand
+  return pageTitle(pathname === '/' ? null : pageNameForPath(pathname) ?? 'Page not found', source)
 }

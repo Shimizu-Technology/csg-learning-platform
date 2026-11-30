@@ -130,3 +130,9 @@ TypeScript is strict — `npx tsc --noEmit` should pass with zero errors before 
 | Font | Manrope Variable |
 | Icons | Lucide React only — no emojis in UI |
 | CSS | Tailwind v4 only — no CSS modules or styled-components |
+
+### Public host branding
+
+The default public brand is CSG Learn. `class.shimizu-technology.com` uses Hafa Class. Add extra neutral hostnames with the comma-separated build variable `VITE_NEUTRAL_HOSTS` (for example, `class-preview.example.com,localhost`). Use bare hostnames. The CSG production hostname always uses CSG Learn.
+
+Both hosts use the same build. The boot script selects the public theme, favicon, and manifest before the app mounts. The service worker selects the offline fallback and default Web Push artwork for its own host. Hafa Class assets live under `public/hafa-class/`. The files marked `PLACEHOLDER` are temporary pending the W3-APP icon decision.

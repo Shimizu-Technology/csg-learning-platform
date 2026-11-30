@@ -59,4 +59,20 @@ listeners.get('notificationclick')({
 await pending
 assert.equal(opened, true)
 
-console.log('Service worker notification anchor checks passed.')
+const rendered = worker.replaceAll('%%neutralHosts%%', 'class.shimizu-technology.com,preview.example.com')
+  .replaceAll('%%productName%%', 'CSG Learn')
+for (const [host, name, icon, offline] of [
+  ['learn.codeschoolofguam.com', 'CSG Learn', '/icon-192x192.png', '/offline.html'],
+  ['class.shimizu-technology.com', 'Hafa Class', '/hafa-class/icon-192-PLACEHOLDER.png', '/hafa-class/offline.html'],
+  ['preview.example.com', 'Hafa Class', '/hafa-class/icon-192-PLACEHOLDER.png', '/hafa-class/offline.html'],
+]) {
+  context.self.location.origin = `https://${host}`
+  const shell = runInNewContext(`${rendered}\nAPP_SHELL_ASSETS`, { ...context })
+  assert.ok(shell.includes(offline))
+  context.self.registration.showNotification = async (title, options) => { shown = { title, icon: options.icon } }
+  listeners.get('push')({ waitUntil: (promise) => { pending = promise } })
+  await pending
+  assert.deepEqual(shown, { title: name, icon })
+}
+
+console.log('Service worker notification and host branding checks passed.')

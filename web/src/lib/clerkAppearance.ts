@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
-import { PRODUCT_NAME, SCHOOL_NAME } from './brand'
+import { hostPublicBrand, isHafaClassHost } from './brand'
 import { hasCourseIntent } from './courseIntent'
+
+const { productName: PRODUCT_NAME, schoolName: SCHOOL_NAME } = hostPublicBrand
 
 /**
  * Clerk components use the same colour roles as the rest of CSG Learn so the
@@ -79,7 +81,10 @@ export function clerkThemeVariables(theme: ClerkTheme) {
 /** Sign-in and sign-up pages: the CSG site's cream family and 6px radii. */
 export function clerkAuthThemeVariables(theme: ClerkTheme) {
   const c = PALETTE[theme]
-  return { ...sharedVariables(theme), colorMuted: c.brandCream, colorBorder: c.brandLine, borderRadius: '0.375rem' }
+  const colors = isHafaClassHost
+    ? { colorPrimary: theme === 'dark' ? '#315e83' : '#254d70', colorMuted: theme === 'dark' ? '#101820' : '#f4f7fa', colorBorder: c.line }
+    : { colorMuted: c.brandCream, colorBorder: c.brandLine }
+  return { ...sharedVariables(theme), ...colors, borderRadius: '0.375rem' }
 }
 
 export const CLERK_THEME_VARIABLES = clerkThemeVariables('light')
@@ -158,7 +163,7 @@ export function clerkLocalizationFor(mode: ClerkAuthMode) {
         title: `Create your ${PRODUCT_NAME} account`,
         subtitle: course
           ? 'Enter your email to create your account and continue enrolling.'
-          : `Use the email address your ${SCHOOL_NAME} invitation was sent to.`,
+          : `Use the email address your ${isHafaClassHost ? 'school' : SCHOOL_NAME} invitation was sent to.`,
         actionText: 'Already have an account?',
         actionLink: 'Sign in',
       },
