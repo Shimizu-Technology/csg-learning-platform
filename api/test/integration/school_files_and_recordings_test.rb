@@ -197,15 +197,24 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
         params: { base_doc_version: next_version }, headers: headers_for(@dual_learner, "csg"), as: :json
       assert_response :ok
 
-      assert_no_difference "Notification.count" do
+      recipients = [ @csg_admin.id, @csg_admin_2.id, @csg_instructor.id ].sort
+      notices = Notification.where(notifiable_type: "CohortFile", notifiable_id: doc_id)
+
+      assert_difference "Notification.count", recipients.size do
         patch "/api/v1/cohorts/#{@csg_cohort.id}/files/#{doc_id}/review",
           params: { review_status: "needs_review" }, headers: headers_for(@dual_learner, "csg"), as: :json
         assert_response :ok
+      end
+      assert_equal recipients.map { |id| [ id, @csg.id, "File ready for review" ] },
+        notices.order(:user_id).pluck(:user_id, :school_id, :title)
 
+      assert_no_difference "Notification.count" do
         post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{doc_id}/comments",
           params: { body: "Please take a look" }, headers: headers_for(@dual_learner, "csg"), as: :json
         assert_response :created
       end
+      assert_equal recipients.map { |id| [ id, @csg.id, "New file comment" ] },
+        notices.order(:user_id).pluck(:user_id, :school_id, :title)
       comment_id = response.parsed_body.dig("comment", "id")
       get "/api/v1/cohorts/#{@csg_cohort.id}/files/#{doc_id}/comments", headers: headers_for(@csg_admin, "csg")
       assert_response :ok
