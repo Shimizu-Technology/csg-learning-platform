@@ -60,7 +60,7 @@ module MessageCreation
     begin
       Message.transaction(requires_new: true) do
         message.save!
-        persist_files!(message, attachments, destination: destination)
+        persist_files!(message, attachments)
       end
     rescue ActiveRecord::RecordNotUnique => e
       raise unless client_message_id_unique_violation?(e)
@@ -177,7 +177,7 @@ module MessageCreation
     end.sort
   end
 
-  def persist_files!(message, attachments, destination: nil)
+  def persist_files!(message, attachments)
     attachments.each do |attachment|
       if SchoolContext.enabled? && defined?(StorageGrant)
         StorageGrant.consume!(
@@ -185,7 +185,7 @@ module MessageCreation
           actor: current_user,
           s3_key: attachment[:s3_key].to_s,
           purpose: "message_attachment_upload",
-          parent: destination || message.destination
+          parent: message.destination
         )
       end
 

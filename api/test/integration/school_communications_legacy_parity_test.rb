@@ -57,17 +57,16 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
     travel_to Time.utc(2026, 11, 29, 10, 0, 0) do
       school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
       admin = User.create!(email: "cp-admin@example.test", clerk_id: "cp-admin", first_name: "Ada", last_name: "Admin", role: :admin,
-        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+        last_seen_at: Time.current, community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
       teacher = User.create!(email: "cp-teacher@example.test", clerk_id: "cp-teacher", first_name: "Tim", last_name: "Teacher", role: :instructor,
-        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+        last_seen_at: Time.current, community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
       student = User.create!(email: "cp-student@example.test", clerk_id: "cp-student", first_name: "Sam", last_name: "Student", role: :student,
-        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+        last_seen_at: Time.current, community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
       foreign = User.create!(email: "cp-foreign@example.test", clerk_id: "cp-foreign", first_name: "Fay", last_name: "Foreign", role: :student,
-        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+        last_seen_at: Time.current, community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
 
       [ admin, teacher, student, foreign ].each do |u|
         u.clerk_identities.create!(issuer: "https://test.clerk.invalid", clerk_user_id: u.clerk_id, last_seen_at: Time.current)
-        u.update_column(:last_seen_at, Time.current)
       end
 
       if scenario == "csg_memberships"
@@ -96,7 +95,6 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
 
       requests = [
         [ "community_policy_show", :get, "/api/v1/community_policy", student, nil, {} ],
-        [ "community_policy_accept", :post, "/api/v1/community_policy/accept", student, { accepted: true, version: CommunityPolicy::VERSION }, {} ],
         [ "announcements_index", :get, "/api/v1/announcements", student, nil, {} ],
         [ "announcements_index_stale_cohort", :get, "/api/v1/announcements?cohort_id=999999", student, nil, {} ],
         [ "announcements_show", :get, "/api/v1/announcements/#{ann.id}", admin, nil, {} ],
@@ -134,6 +132,7 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
         [ "notifications_index", :get, "/api/v1/notifications", student, nil, {} ],
         [ "notifications_mark_read", :patch, "/api/v1/notifications/#{notif.id}/read", student, nil, {} ],
         [ "presence_create", :post, "/api/v1/presence", student, nil, {} ],
+        [ "community_policy_accept", :post, "/api/v1/community_policy/accept", student, { accepted: true, version: CommunityPolicy::VERSION }, {} ],
         [ "push_subscriptions_config", :get, "/api/v1/push_subscriptions/config", student, nil, {} ],
         [ "mobile_push_tokens_config", :get, "/api/v1/mobile_push_tokens/config", student, nil, {} ],
         [ "nudge_preferences_show", :get, "/api/v1/nudge_preferences", student, nil, {} ],

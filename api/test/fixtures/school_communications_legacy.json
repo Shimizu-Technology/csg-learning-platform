@@ -20,24 +20,6 @@
         "writes": {}
       },
       {
-        "name": "community_policy_accept",
-        "status": 200,
-        "headers": {
-          "cache-control": "max-age=0, private, must-revalidate",
-          "content-length": "285",
-          "content-type": "application/json; charset=utf-8",
-          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
-          "referrer-policy": "strict-origin-when-cross-origin",
-          "vary": "Accept, X-Requested-With, Origin",
-          "x-content-type-options": "nosniff",
-          "x-frame-options": "SAMEORIGIN",
-          "x-permitted-cross-domain-policies": "none",
-          "x-xss-protection": "0"
-        },
-        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
-        "writes": {}
-      },
-      {
         "name": "announcements_index",
         "status": 200,
         "headers": {
@@ -1503,6 +1485,24 @@
         "writes": {}
       },
       {
+        "name": "community_policy_accept",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "285",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
+        "writes": {}
+      },
+      {
         "name": "push_subscriptions_config",
         "status": 200,
         "headers": {
@@ -2077,24 +2077,6 @@
     "http": [
       {
         "name": "community_policy_show",
-        "status": 200,
-        "headers": {
-          "cache-control": "max-age=0, private, must-revalidate",
-          "content-length": "285",
-          "content-type": "application/json; charset=utf-8",
-          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
-          "referrer-policy": "strict-origin-when-cross-origin",
-          "vary": "Accept, X-Requested-With, Origin",
-          "x-content-type-options": "nosniff",
-          "x-frame-options": "SAMEORIGIN",
-          "x-permitted-cross-domain-policies": "none",
-          "x-xss-protection": "0"
-        },
-        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
-        "writes": {}
-      },
-      {
-        "name": "community_policy_accept",
         "status": 200,
         "headers": {
           "cache-control": "max-age=0, private, must-revalidate",
@@ -3574,6 +3556,24 @@
           "x-xss-protection": "0"
         },
         "body": "{\"last_seen_at\":\"2026-11-29T10:00:00.000Z\"}",
+        "writes": {}
+      },
+      {
+        "name": "community_policy_accept",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "285",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
         "writes": {}
       },
       {

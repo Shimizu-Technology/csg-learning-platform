@@ -11,7 +11,7 @@ module Api
         # The heartbeat always records "now"; skip it only when authentication
         # already wrote last_seen_at for this request.
         current_user.update_column(:last_seen_at, Time.current) unless @last_seen_recorded
-        PresenceBroadcastService.user_seen(current_user, context: current_school_context)
+        PresenceBroadcastService.user_seen(current_user)
         render json: { last_seen_at: current_user.last_seen_at }
       end
     end
