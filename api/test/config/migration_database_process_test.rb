@@ -49,7 +49,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
-    versions = %w[20261129220000 20261129220100 20261129220200]
+    versions = %w[20261129220000 20261129220100 20261129220200 20261129231000 20261129231100 20261129231200]
     assert_migration_succeeds("db:schema:load")
     versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
