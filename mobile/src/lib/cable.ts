@@ -104,7 +104,7 @@ export function subscribeToStaffPresence(
   let cancelled = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let attempts = 0;
-  const identifier = JSON.stringify({ channel: 'StaffPresenceChannel' });
+  const identifier = JSON.stringify({ channel: 'PresenceChannel' });
 
   const connect = async () => {
     if (cancelled) return;
@@ -121,9 +121,11 @@ export function subscribeToStaffPresence(
       currentSocket.onmessage = ({ data }) => {
         if (cancelled || socket !== currentSocket) return;
         try {
-          const envelope = JSON.parse(String(data)) as { type?: string; message?: Partial<PresenceEvent> };
+          const envelope = JSON.parse(String(data)) as { type?: string; identifier?: string; message?: { event?: string; user_id?: number; last_seen_at?: string } };
+          if (envelope.identifier !== identifier) return;
           if (envelope.type === 'confirm_subscription') { attempts = 0; return; }
           const msg = envelope.message;
+          if (msg?.event === 'presence.access_revoked') { stop(); return; }
           if (msg?.event === 'presence.updated' && typeof msg.user_id === 'number' && typeof msg.last_seen_at === 'string') {
             onEvent({ event: 'presence.updated', user_id: msg.user_id, last_seen_at: msg.last_seen_at });
           }
@@ -146,9 +148,7 @@ export function subscribeToStaffPresence(
       reconnectTimer = setTimeout(connect, Math.min(1_000 * 2 ** attempts, 30_000));
     }
   };
-  void connect();
-
-  return () => {
+  const stop = () => {
     cancelled = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     const activeSocket = socket;
@@ -164,6 +164,8 @@ export function subscribeToStaffPresence(
       activeSocket.close();
     }
   };
+  void connect();
+  return stop;
 }
 
 export function subscribeToMessages(
