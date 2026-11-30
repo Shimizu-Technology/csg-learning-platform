@@ -115,7 +115,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   const neutralBack = path === cohort ? '/dashboard' : back
   if (['/', '/dashboard', '/cohorts'].includes(path)) {
     return <>
-      <h1 className="text-3xl font-bold">School Overview</h1>
+      <h1 className="text-3xl font-bold">School overview</h1>
       <Read<{ cohort_count: number; learner_count: number }> endpoint="/dashboard" back="/cohorts">
         {(summary) => <p className="text-ink-secondary">{summary.cohort_count} {summary.cohort_count === 1 ? 'cohort' : 'cohorts'} · {summary.learner_count} {summary.learner_count === 1 ? 'learner' : 'learners'}</p>}
       </Read>
@@ -132,7 +132,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
 
   if (path === cohort && cohortId) {
     return <Read<{ cohort: Cohort }> endpoint={cohort} back={neutralBack}>{({ cohort: item }) => <>
-      <Link className={linkStyle} to="/dashboard">School Overview</Link>
+      <Link className={linkStyle} to="/dashboard">School overview</Link>
       <h1 className="text-3xl font-bold">{item.name}</h1>
       <nav aria-label="Cohort views" className="flex flex-wrap gap-2">
         {sections.map((section) => <Link className={`${linkStyle} border border-line`} to={`${cohort}/${section.toLowerCase()}`} key={section}>{section}</Link>)}

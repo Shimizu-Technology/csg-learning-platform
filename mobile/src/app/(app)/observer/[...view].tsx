@@ -53,7 +53,7 @@ export default function ObserverScreen() {
 }
 
 function ViewOnly({ back }: { back: string }) {
-  return <Page title="View only" back={back}><Body>This page isn't available with observer access.</Body></Page>;
+  return <Page title="View only" back={back}><Body>This page isn&apos;t available with observer access.</Body></Page>;
 }
 
 function isViewOnly(error: unknown) {

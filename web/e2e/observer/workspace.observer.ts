@@ -52,7 +52,7 @@ for (const width of [1280, 390]) {
     const outputs = process.env.OBSERVER_SCREENSHOTS
     if (outputs) await mkdir(outputs, { recursive: true })
     await page.goto('/dashboard')
-    await expect(page.getByRole('heading', { name: 'School Overview' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'School overview' })).toBeVisible()
     await expect(page.getByText('1 cohort · 3 learners')).toBeVisible()
     await page.getByRole('link', { name: cohort.name }).click()
     await expect(page.getByRole('heading', { name: cohort.name })).toBeVisible()
