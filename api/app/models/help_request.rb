@@ -1,4 +1,7 @@
 class HelpRequest < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :cohort
+
   enum :context_type, { lesson: 0, exercise: 1, recording: 2 }, prefix: true
   enum :context_source, { primary: 0, legacy: 1 }, prefix: true
   enum :category, { concept: 0, technical: 1, instructions: 2, feedback: 3, other: 4 }, prefix: true
@@ -105,16 +108,25 @@ class HelpRequest < ApplicationRecord
   private
 
   def student_role
-    errors.add(:student, "must be a student") if student && !student.student?
+    return unless student
+
+    allowed = SchoolContext.enabled? ? SupportStaffAccess.student_in_school?(student, school_id: school_id || cohort&.school_id) : student.student?
+    errors.add(:student, "must be a student") unless allowed
   end
 
   def owner_role
-    errors.add(:owner, "must be staff") if owner && !owner.staff?
+    return unless owner
+
+    allowed = SchoolContext.enabled? ? SupportStaffAccess.staff_in_school?(owner, school_id: school_id || cohort&.school_id) : owner.staff?
+    errors.add(:owner, "must be staff") unless allowed
   end
 
   def student_belongs_to_cohort
     return unless student && cohort
-    return if student.enrollments.where(cohort: cohort).exists?
+
+    enrollments = student.enrollments.where(cohort: cohort)
+    enrollments = enrollments.where(school_id: school_id || cohort.school_id) if SchoolContext.enabled? && (school_id || cohort.school_id)
+    return if enrollments.exists?
 
     errors.add(:cohort, "must include the student")
   end

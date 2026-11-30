@@ -1,5 +1,8 @@
 # Extensions live outside plans: choosing a new pace never erases a grant.
 class LearnerExtension < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, curriculum: true
+
   belongs_to :enrollment
   belongs_to :lesson, optional: true
   belongs_to :curriculum_module, foreign_key: :module_id, optional: true
@@ -104,7 +107,11 @@ class LearnerExtension < ApplicationRecord
       errors.add(:lesson, "must be assigned to this learner") unless lesson && enrollment && AssignedLearningContent.new(enrollment).then { |content| content.modules.flat_map { |mod| content.lessons_for(mod) } }.any? { |item| item.id == lesson_id }
       errors.add(:scope, "cannot have a module or week") if module_id || week_number
     when "module"
-      errors.add(:curriculum_module, "must be assigned to this learner") unless enrollment&.module_assignments&.any? { |item| item.module_id == module_id }
+      valid_module = enrollment&.module_assignments&.any? do |item|
+        item.module_id == module_id && (!SchoolContext.enabled? || (item.school_id == enrollment.school_id && item.curriculum_id == enrollment.curriculum_id))
+      end
+      valid_module &&= curriculum_module.present? && (!SchoolContext.enabled? || (curriculum_module.school_id == enrollment.school_id && curriculum_module.curriculum_id == enrollment.curriculum_id))
+      errors.add(:curriculum_module, "must be assigned to this learner") unless valid_module
       errors.add(:week_number, "must be within the module") unless week_number && curriculum_module && week_number.between?(1, curriculum_module.week_count)
       errors.add(:scope, "cannot have a lesson") if lesson_id
     end

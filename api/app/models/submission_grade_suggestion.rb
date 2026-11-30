@@ -1,4 +1,6 @@
 class SubmissionGradeSuggestion < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, :submission, :content_block, curriculum: true
   OUTCOMES = %w[suggest_b suggest_pass review_for_redo no_suggestion stale_evidence].freeze
   # Passing checks suggest B on an A / B / C curriculum and Pass on a Pass / Redo
   # one (Curriculum#grading_scale). Each suggesting outcome names its one grade.

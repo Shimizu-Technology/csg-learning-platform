@@ -26,7 +26,7 @@ class GradingQueue
   STATUSES = %w[ungraded redo all].freeze
 
   def initialize(viewer:, cohort: nil, status: "ungraded", module_id: nil, student_id: nil, lesson_id: nil,
-    suggestion_outcome: nil, sort: "oldest", page: 1, per_page: PER_PAGE, focus_id: nil, now: Time.current)
+    suggestion_outcome: nil, sort: "oldest", page: 1, per_page: PER_PAGE, focus_id: nil, now: Time.current, context: SchoolContext.current)
     @viewer = viewer
     @cohort = cohort
     @status = STATUSES.include?(status.to_s) ? status.to_s : "ungraded"
@@ -39,6 +39,8 @@ class GradingQueue
     @page = positive_id(page) || 1
     @focus_id = positive_id(focus_id)
     @now = now
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(viewer)
   end
 
   def as_json(*)
@@ -53,7 +55,7 @@ class GradingQueue
     @submission_windows = SubmissionWindowContext.for_all(extended_enrollments)
     previous = offset.positive? ? rows.shift : nil
     following = rows.length > @per_page ? rows.pop : nil
-    latest_ids = Submission.latest_attempt_ids_for([ previous, *rows, following ].compact)
+    latest_ids = Submission.latest_attempt_ids_for([ previous, *rows, following ].compact, scope: submission_scope)
 
     {
       submissions: rows.map { |submission| item_json(submission, latest_ids) },
@@ -77,20 +79,28 @@ class GradingQueue
     number if number&.positive?
   end
 
+  def submission_scope = @scoped ? (@context ? @context.scope(Submission) : Submission.none) : Submission.all
+  def enrollment_scope = @scoped ? Enrollment.for_school(context: @context) : Enrollment.all
+  def cohort_scope = @scoped ? (@context ? @context.cohorts : Cohort.none) : Cohort.all
+  def module_scope = @scoped ? (@context ? @context.scope(CurriculumModule) : CurriculumModule.none) : CurriculumModule.all
+  def lesson_scope = @scoped ? (@context ? @context.scope(Lesson) : Lesson.none) : Lesson.all
+  def content_block_scope = @scoped ? (@context ? @context.scope(ContentBlock) : ContentBlock.none) : ContentBlock.all
+  def suggestion_scope = @scoped ? (@context ? @context.scope(SubmissionGradeSuggestion) : SubmissionGradeSuggestion.none) : SubmissionGradeSuggestion.all
+
   # The cohorts this request covers: the one named, or every cohort the viewer teaches.
   def scope_cohort_ids
-    @scope_cohort_ids ||= @cohort ? [ @cohort.id ] : @viewer.accessible_cohorts.select(:id)
+    @scope_cohort_ids ||= @cohort ? [ @cohort.id ] : @viewer.accessible_cohorts(context: @context).select(:id)
   end
 
   def base_scope
-    Submission.where(enrollment_id: Enrollment.where(cohort_id: scope_cohort_ids).select(:id))
+    submission_scope.where(enrollment_id: enrollment_scope.where(cohort_id: scope_cohort_ids).select(:id))
   end
 
   # Labels for a chosen filter come only from records inside the scope: a learner enrolled in
   # one of its cohorts, a module or lesson of a curriculum one of them uses. An id outside it
   # gets the same answer as an id that doesn't exist (no label), so it reveals nothing.
   def visible_curriculum_ids
-    Cohort.where(id: scope_cohort_ids).select(:curriculum_id)
+    cohort_scope.where(id: scope_cohort_ids).select(:curriculum_id)
   end
 
   # The module, student and lesson filters, leaving out the ones named in `except`.
@@ -98,9 +108,9 @@ class GradingQueue
     scope = base_scope
     scope = scope.where(user_id: @student_id) if @student_id && !except.include?(:student)
     if @module_id && !except.include?(:module)
-      scope = scope.where(content_block_id: ContentBlock.joins(:lesson).where(lessons: { module_id: @module_id }).select(:id))
+      scope = scope.where(content_block_id: content_block_scope.joins(:lesson).where(lessons: { module_id: @module_id }).select(:id))
     end
-    scope = scope.where(content_block_id: ContentBlock.where(lesson_id: @lesson_id).select(:id)) if @lesson_id && !except.include?(:lesson)
+    scope = scope.where(content_block_id: content_block_scope.where(lesson_id: @lesson_id).select(:id)) if @lesson_id && !except.include?(:lesson)
     scope
   end
 
@@ -141,20 +151,21 @@ class GradingQueue
     @review_targets ||= if @cohort
       { @cohort.id => @cohort.review_sla_business_days }.compact
     else
-      Cohort.where(id: scope_cohort_ids).where.not(review_sla_business_days: nil).pluck(:id, :review_sla_business_days).to_h
+      cohort_scope.where(id: scope_cohort_ids).where.not(review_sla_business_days: nil).pluck(:id, :review_sla_business_days).to_h
     end
   end
 
   def review_sla
-    @review_sla ||= ReviewSla.new(holidays: SchoolSetting.current.review_sla_holidays)
+    setting = @scoped ? SchoolSetting.for_context(@context) : SchoolSetting.current
+    @review_sla ||= ReviewSla.new(holidays: setting.review_sla_holidays)
   end
 
   def overdue_count(ungraded)
     groups = review_targets.group_by { |_, days| days }
     overdue = groups.map do |days, cohorts|
       cutoff = review_sla.overdue_submitted_before(business_days: days, now: @now)
-      Enrollment.where(cohort_id: cohorts.map(&:first)).select(:id).then do |enrollment_ids|
-        Submission.where(enrollment_id: enrollment_ids).where(created_at: ...cutoff)
+      enrollment_scope.where(cohort_id: cohorts.map(&:first)).select(:id).then do |enrollment_ids|
+        submission_scope.where(enrollment_id: enrollment_ids).where(created_at: ...cutoff)
       end
     end.reduce(&:or)
     ungraded.and(overdue).count
@@ -182,7 +193,7 @@ class GradingQueue
       .count
     options = counts.map { |(id, name, position), count| { id: id, name: name, count: count, position: position.to_i } }
     if @module_id && options.none? { |option| option[:id] == @module_id }
-      chosen = CurriculumModule.where(id: @module_id, curriculum_id: visible_curriculum_ids).pick(:id, :name, :position)
+      chosen = module_scope.where(id: @module_id, curriculum_id: visible_curriculum_ids).pick(:id, :name, :position)
       options << { id: chosen[0], name: chosen[1], count: 0, position: chosen[2].to_i } if chosen
     end
     options.sort_by { |option| [ option[:position], option[:name].to_s, option[:id] ] }
@@ -197,7 +208,7 @@ class GradingQueue
       .count
     options = counts.map { |(id, first, last, email), count| { id: id, name: display_name(first, last, email), count: count } }
     if @student_id && options.none? { |option| option[:id] == @student_id }
-      chosen = User.where(id: @student_id).where(id: Enrollment.where(cohort_id: scope_cohort_ids).select(:user_id))
+      chosen = User.where(id: @student_id).where(id: enrollment_scope.where(cohort_id: scope_cohort_ids).select(:user_id))
         .pick(:id, :first_name, :last_name, :email)
       options << { id: chosen[0], name: display_name(chosen[1], chosen[2], chosen[3]), count: 0 } if chosen
     end
@@ -223,12 +234,12 @@ class GradingQueue
   end
 
   def github_sync_module_ids
-    return [] unless @cohort && FeatureSwitches.for(cohort: @cohort)["github_sync"]
+    return [] unless @cohort && FeatureSwitches.for(cohort: @cohort, school: school_features)["github_sync"]
 
-    modules = @cohort.curriculum.modules.order(:position, :id)
+    modules = @scoped ? @cohort.teaching_modules(context: @context).order(:position, :id) : @cohort.curriculum.modules.order(:position, :id)
     modules = modules.where(id: @module_id) if @module_id
     configs = (@cohort.settings || {})["module_github_config"] || {}
-    blocks_by_module = ContentBlock.joins(:lesson)
+    blocks_by_module = content_block_scope.joins(:lesson)
       .where(lessons: { module_id: modules.reorder(nil).select(:id), archived_at: nil, published: true })
       .where(block_type: [ :exercise, :code_challenge ])
       .where.not(filename: [ nil, "" ])
@@ -243,7 +254,7 @@ class GradingQueue
   def lesson_json
     return nil unless @lesson_id
 
-    id, title = Lesson.joins(:curriculum_module).where(id: @lesson_id, modules: { curriculum_id: visible_curriculum_ids }).pick("lessons.id", "lessons.title")
+    id, title = lesson_scope.joins(:curriculum_module).where(id: @lesson_id, modules: { curriculum_id: visible_curriculum_ids }).pick("lessons.id", "lessons.title")
     id ? { id: id, title: title } : nil
   end
 
@@ -289,7 +300,7 @@ class GradingQueue
   end
 
   def school_features
-    @school_features ||= FeatureSwitches.school(read_only: true)
+    @school_features ||= @scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true)
   end
 
   def school_suggestions_enabled?
@@ -300,7 +311,7 @@ class GradingQueue
     @suggestion_enabled_cohort_ids ||= begin
       return [] unless school_suggestions_enabled?
 
-      cohorts = @cohort ? [ @cohort ] : @viewer.accessible_cohorts.select(:id, :settings).to_a
+      cohorts = @cohort ? [ @cohort ] : @viewer.accessible_cohorts(context: @context).select(:id, :settings).to_a
       cohorts.select { |cohort| GithubGradeSuggestionEvaluator.enabled_for?(cohort, school: school_features) }.map(&:id)
     end
   end
@@ -325,8 +336,8 @@ class GradingQueue
     return scope unless @suggestion_outcome
     return scope.none if suggestion_enabled_cohort_ids.empty?
 
-    enabled_enrollments = Enrollment.where(cohort_id: suggestion_enabled_cohort_ids).select(:id)
-    suggestions = SubmissionGradeSuggestion
+    enabled_enrollments = enrollment_scope.where(cohort_id: suggestion_enabled_cohort_ids).select(:id)
+    suggestions = suggestion_scope
       .joins(:submission)
       .joins(
         "LEFT JOIN exercise_check_policies active_policies " \

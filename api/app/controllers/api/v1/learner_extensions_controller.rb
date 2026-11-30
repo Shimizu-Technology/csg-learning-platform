@@ -1,6 +1,9 @@
 module Api
   module V1
     class LearnerExtensionsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_enrollment
@@ -9,6 +12,7 @@ module Api
       end
 
       def index
+        no_store_scoped_staff_response!
         render json: payload
       end
 
@@ -17,19 +21,24 @@ module Api
       end
 
       def update
-        change(@enrollment.learner_extensions.find(params[:id]))
+        change(extension_scope.find(params[:id]))
       end
 
       def destroy
-        change(@enrollment.learner_extensions.find(params[:id]), removing: true)
+        change(extension_scope.find(params[:id]), removing: true)
       end
 
       private
 
       def set_enrollment
-        raise ActiveRecord::RecordNotFound unless current_user.staff?
+        raise ActiveRecord::RecordNotFound unless current_school_staff?
 
-        @enrollment = Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)).find(params[:enrollment_id])
+        @enrollment = school_enrollments.where(cohort_id: school_staff_scope.visible_cohorts.select(:id)).find(params[:enrollment_id])
+      end
+
+      def extension_scope
+        scope = @enrollment.learner_extensions
+        current_school_context ? current_school_context.scope(scope) : scope
       end
 
       def change(extension, removing: false)
@@ -54,7 +63,7 @@ module Api
       end
 
       def payload
-        { personal_pace: @enrollment.cohort.personal_pace?, extensions: @enrollment.learner_extensions.includes(:granted_by).order(:id).map(&:staff_json) }
+        { personal_pace: @enrollment.cohort.personal_pace?, extensions: extension_scope.includes(:granted_by).order(:id).map(&:staff_json) }
       end
     end
   end

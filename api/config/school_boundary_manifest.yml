@@ -1869,21 +1869,14 @@ api/v1/enrollment_certificates#update:
     - "PUT /api/v1/enrollments/:enrollment_id/certificate(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollment_restarts#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_admin! + EnrollmentRestartService"
+  policy: "authorize_school_request! (required) + school admin + school_enrollments + EnrollmentRestartService"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/restart(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: Enrollment.includes(:user, :cohort).find(params[:enrollment_id])"
-      guard: "require_admin! + EnrollmentRestartService"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollments#bulk:
   scope: school_scoped
   school_path: cohort
@@ -2056,68 +2049,52 @@ api/v1/feature_settings#update:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
 api/v1/feedback_snippets#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + set_active_snippet for use"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
   routes:
     - "POST /api/v1/feedback_snippets(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/feedback_snippets#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + require_owner_or_admin!"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
   routes:
     - "DELETE /api/v1/feedback_snippets/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_snippet: FeedbackSnippet.find(params[:id])"
-      guard: "require_staff! + require_owner_or_admin!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/feedback_snippets#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + set_active_snippet for use"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
   routes:
     - "GET /api/v1/feedback_snippets(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/feedback_snippets#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + require_owner_or_admin!"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
   routes:
     - "PATCH /api/v1/feedback_snippets/:id(.:format)"
     - "PUT /api/v1/feedback_snippets/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_snippet: FeedbackSnippet.find(params[:id])"
-      guard: "require_staff! + require_owner_or_admin!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/feedback_snippets#use:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + set_active_snippet for use"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
   routes:
     - "POST /api/v1/feedback_snippets/:id/use(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_active_snippet: FeedbackSnippet.active.find(params[:id])"
-      guard: "require_staff! allows using any active feedback snippet."
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#callback:
   scope: legacy_unscoped
   school_path: cohort
@@ -2182,98 +2159,64 @@ api/v1/github_repository_bindings#verify:
     - "POST /api/v1/enrollments/:enrollment_id/github_repository_bindings/:id/verify(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/grading_queue#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + require_cohort_access! + GradingQueue"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + GradingQueue(context:)"
   routes:
     - "GET /api/v1/grading_queue(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Cohort.find(params[:cohort_id])"
-      guard: "require_staff! + require_cohort_access! + GradingQueue"
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/help_request_replies#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "current_user.help_requests or accessible_cohorts + learner_can_follow_up?"
-  reason: "Learner follow-ups without a valid owner can notify all admins."
+  policy: "authorize_school_request! (required) + school_help_requests + visible_cohorts (staff) / own student_id + SchoolRecipients"
   routes:
     - "POST /api/v1/help_requests/:help_request_id/replies(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: HelpRequest.where(cohort_id: current_user.accessible_cohorts.select(:id)).find(params[:help_request_id])"
-      guard: "current_user.help_requests or accessible_cohorts + learner_can_follow_up?"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - lookup: "render_reply: HelpRequest.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)"
-      guard: "The action uses current_user.help_requests or an accessible cohort with learner_can_follow_up?, then reloads that same request."
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/help_requests#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "current_user.enrollments + HelpRequestContext"
-  reason: "New help requests notify all admins through the staff recipient scope."
+  policy: "authorize_school_request! (required) + school student + HelpRequestContext(context:) + SchoolRecipients"
   routes:
     - "POST /api/v1/help_requests(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: Cohort.where(id: help_request_params[:cohort_id].to_i)"
-      guard: "current_user.enrollments + HelpRequestContext"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/help_requests#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "current_user.help_requests or User#accessible_cohorts"
-  reason: "The admin listing can span every cohort via accessible_cohorts."
+  policy: "authorize_school_request! (required) + school_help_requests + visible_cohorts (staff) / own student_id (student)"
   routes:
     - "GET /api/v1/help_requests(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Cohort.where(id: scope.select(:cohort_id))"
-      guard: "The feature check uses only cohort IDs from current_user.help_requests."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/help_requests#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "current_user.help_requests or accessible_cohorts + set_help_request"
+  policy: "authorize_school_request! (required) + school_help_requests + visible_cohorts (staff) / own student_id (student)"
   routes:
     - "GET /api/v1/help_requests/:id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/help_requests#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "current_user.help_requests or accessible_cohorts + set_help_request"
+  policy: "authorize_school_request! (required) + school_help_requests + visible_cohorts (staff) / own student_id cancel"
   routes:
     - "PATCH /api/v1/help_requests/:id(.:format)"
     - "PUT /api/v1/help_requests/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - lookup: "reloaded: HelpRequest.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)"
-      guard: "set_help_request loads from current_user.help_requests for learners or current_user.accessible_cohorts for staff. The update reloads that same request."
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/home_base/digests#show:
   scope: legacy_unscoped
   school_path: user
@@ -2283,88 +2226,93 @@ api/v1/home_base/digests#show:
     - "GET /api/v1/home_base/digest(.:format)"
   reviewed_lookups: []
 api/v1/intervention_notes#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_interventions + visible_cohorts"
   routes:
     - "POST /api/v1/interventions/:intervention_id/notes(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: Intervention.find(params[:intervention_id])"
-      guard: "require_staff! + require_cohort_access!"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/interventions#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_intervention / require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + school_member_user + require_cohort_access!"
   routes:
     - "POST /api/v1/interventions(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: Enrollment.includes(:user, :cohort).find(create_params[:enrollment_id])"
-      guard: "require_staff! + set_intervention / require_cohort_access!"
-    - lookup: "create: HelpRequest.find(create_params[:help_request_id])"
-      guard: "require_staff! + set_intervention / require_cohort_access!"
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "owner_for: User.find(owner_id)"
-      guard: "The action requires teaching access to the enrollment's cohort. CohortStaffOwnerValidator checks that the selected owner can teach it."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "school_member_user: User.find(user_id)"
+      guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
+    - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
+      guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
 api/v1/interventions#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + User#accessible_cohorts"
-  reason: "The admin listing can span every cohort via accessible_cohorts."
+  policy: "authorize_school_request! (required) + school staff + school_interventions + visible_cohorts"
   routes:
     - "GET /api/v1/interventions(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/interventions#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_intervention / require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_interventions + visible_cohorts"
   routes:
     - "GET /api/v1/interventions/:id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/interventions#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_intervention / require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_interventions + school_member_user + visible_cohorts"
   routes:
     - "PATCH /api/v1/interventions/:id(.:format)"
     - "PUT /api/v1/interventions/:id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "owner_for: User.find(owner_id)"
-      guard: "The action requires teaching access to the enrollment's cohort. CohortStaffOwnerValidator checks that the selected owner can teach it."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "school_member_user: User.find(user_id)"
+      guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
+    - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
+      guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
 api/v1/knowledge_check_attempts#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "authorize_content_block_write! + require_feature!"
+  policy: "authorize_school_request! (required) + school student + school_knowledge_checks + scoped_authorize_content_block_write!"
   routes:
     - "POST /api/v1/knowledge_checks/:knowledge_check_id/attempts(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: KnowledgeCheck.find(moved_content_id(\"KnowledgeCheck\", params[:knowledge_check_id]))"
-      guard: "authorize_content_block_write! + require_feature!"
     - *clerk_verified_email
     - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
     - lookup: "raise_if_content_moved!: ContentRedirect.where(cohort_id: cohorts, record_type: record_type, old_id: id)"
-      guard: "Redirect check is limited to current_user.enrollments.active and the requested cohort if supplied."
+      guard: "Legacy flag-off redirect check limited to current_user.enrollments.active and the requested cohort if supplied."
     - lookup: "recheck_content_block_write!: ContentBlock.where(id: content_block.id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: Lesson.includes(:curriculum_module).find(lesson_id)"
@@ -2373,92 +2321,69 @@ api/v1/knowledge_check_attempts#create:
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: ModuleAssignment.find_by(enrollment_id: enrollment.id, module_id: lesson.module_id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+    - lookup: "scoped_active_enrollment_for_lesson: scope.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments (already scoped to current_school_context and current_user) by optional cohort_id."
+    - lookup: "scoped_raise_if_content_moved!: cohorts.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments cohort IDs before checking ContentRedirect in the selected school."
+    - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
+      guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
+    - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
+      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
 api/v1/learner_extensions#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment + StaffCohortScope"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + school_staff_scope.visible_cohorts"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/extensions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)).find(params[:enrollment_id])"
-      guard: "set_enrollment + StaffCohortScope"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learner_extensions#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment + StaffCohortScope"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + school_staff_scope.visible_cohorts"
   routes:
     - "DELETE /api/v1/enrollments/:enrollment_id/extensions/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)).find(params[:enrollment_id])"
-      guard: "set_enrollment + StaffCohortScope"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learner_extensions#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment + StaffCohortScope"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + school_staff_scope.visible_cohorts"
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/extensions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)).find(params[:enrollment_id])"
-      guard: "set_enrollment + StaffCohortScope"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learner_extensions#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment + StaffCohortScope"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + school_staff_scope.visible_cohorts"
   routes:
     - "PATCH /api/v1/enrollments/:enrollment_id/extensions/:id(.:format)"
     - "PUT /api/v1/enrollments/:enrollment_id/extensions/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)).find(params[:enrollment_id])"
-      guard: "set_enrollment + StaffCohortScope"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learner_nudges#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "StaffCohortScope#visible_cohorts + LearnerNudges"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + require_cohort_access!"
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/nudges(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "index: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)).includes(:cohort, :user).find(params[:enrollment_id])"
-      guard: "StaffCohortScope#visible_cohorts + LearnerNudges"
-    - lookup: "index: Notification.where(notifiable_type: \"LearnerNudge\", notifiable_id: nudges.map(&:id), user_id: enrollment.user_id)"
-      guard: "StaffCohortScope#visible_cohorts scopes the enrollment. Notifications use the resulting enrollment user and nudge IDs."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "index: Notification.where(notifiable_type: \"LearnerNudge\", notifiable_id: nudges.map(&:id), user_id: enrollment.user_id)"
+      guard: "Scoped to the authorized school enrollment's LearnerNudge IDs and enrollment.user_id."
 api/v1/learning_objectives#create:
   scope: school_scoped
   school_path: curriculum
@@ -2498,38 +2423,24 @@ api/v1/learning_objectives#update:
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/learning_plans#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_enrollment + require_cohort_access!"
+  policy: "authorize_school_request! (required) + school_enrollments + authorize_enrollment_read!"
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/learning_plan(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.includes(:user, cohort: :curriculum).find(params[:enrollment_id])"
-      guard: "require_staff! + set_enrollment + require_cohort_access!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learning_plans#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_enrollment + require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + require_cohort_access!"
   routes:
     - "PATCH /api/v1/enrollments/:enrollment_id/learning_plan(.:format)"
     - "PUT /api/v1/enrollments/:enrollment_id/learning_plan(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.includes(:user, cohort: :curriculum).find(params[:enrollment_id])"
-      guard: "require_staff! + set_enrollment + require_cohort_access!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/lesson_assignments#create:
   scope: school_scoped
   school_path: enrollment
@@ -3298,21 +3209,14 @@ api/v1/modules#update:
     - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
       guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/my_works#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "User#can_access_cohort? + MyWork"
+  policy: "authorize_school_request! (required) + own learner + school_enrollments + MyWork"
   routes:
     - "GET /api/v1/my_work(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "show: Cohort.find_by(id: params[:cohort_id])"
-      guard: "User#can_access_cohort? + MyWork"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/notifications#index:
   scope: platform_global
   school_path: user
@@ -3368,103 +3272,62 @@ api/v1/objective_alignments#update:
     - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
       guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/office_hours#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_teacher! + require_feature!"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + require_cohort_access! + school timezone default"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/office_hours(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_teacher! + require_feature!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/office_hours#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_teacher! + require_feature!"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + school_office_hours + require_cohort_access!"
   routes:
     - "DELETE /api/v1/cohorts/:cohort_id/office_hours/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_teacher! + require_feature!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/office_hours#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_read! + require_feature!"
+  policy: "authorize_school_request! (required) + school_cohorts + require_cohort_access! + school_office_hours"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/office_hours(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_read! + require_feature!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/office_hours#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_cohort_teacher! + require_feature!"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + school_office_hours + require_cohort_access!"
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/office_hours/:id(.:format)"
     - "PUT /api/v1/cohorts/:cohort_id/office_hours/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "authorize_cohort_teacher! + require_feature!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/personal_paces#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment + require_cohort_access!"
+  policy: "authorize_school_request! (required) + school_enrollments + authorize_enrollment_read!"
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/pace(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.includes(:user, cohort: :curriculum).find(params[:enrollment_id])"
-      guard: "set_enrollment + require_cohort_access!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/personal_paces#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment + staff check"
+  policy: "authorize_school_request! (required) + school_enrollments + authorize_enrollment_write! + LearnerPace"
   routes:
     - "PATCH /api/v1/enrollments/:enrollment_id/pace(.:format)"
     - "PUT /api/v1/enrollments/:enrollment_id/pace(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_enrollment: Enrollment.includes(:user, cohort: :curriculum).find(params[:enrollment_id])"
-      guard: "set_enrollment + staff check"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/presence#create:
   scope: legacy_unscoped
   school_path: user
@@ -3474,52 +3337,43 @@ api/v1/presence#create:
     - "POST /api/v1/presence(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/private_meetings#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! + PrivateMeetingScheduler"
+  policy: "authorize_school_request! (required) + school student + school_private_meeting_slots + PrivateMeetingScheduler.book!"
   routes:
     - "POST /api/v1/private_meetings(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: PrivateMeetingSlot.find(params.require(:slot_id))"
-      guard: "require_student! + PrivateMeetingScheduler"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_private_meeting_booking_race_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/private_meetings#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! + PrivateMeetingScheduler"
+  policy: "authorize_school_request! (required) + school student + school_private_meeting_bookings + PrivateMeetingScheduler.cancel!"
   routes:
     - "DELETE /api/v1/private_meetings/:id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/private_meetings#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! + PrivateMeetingScheduler"
+  policy: "authorize_school_request! (required) + school student + school_enrollments + school_private_meeting_slots/bookings"
   routes:
     - "GET /api/v1/private_meetings(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/private_meetings#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! + PrivateMeetingScheduler"
+  policy: "authorize_school_request! (required) + school student + school_private_meeting_bookings + PrivateMeetingScheduler.reschedule!"
   routes:
     - "PATCH /api/v1/private_meetings/:id(.:format)"
     - "PUT /api/v1/private_meetings/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "update: PrivateMeetingSlot.find(params.require(:slot_id))"
-      guard: "require_student! + PrivateMeetingScheduler"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/profile#show:
   scope: school_scoped
   school_path: membership
@@ -3537,31 +3391,22 @@ api/v1/profile#update:
     - "PATCH /api/v1/profile(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/progress#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "current_user.progresses + require_cohort_access!"
+  policy: "authorize_school_request! (required) + own user_id + school_progresses"
   routes:
     - "GET /api/v1/progress(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Cohort.find(params[:cohort_id])"
-      guard: "current_user.progresses + require_cohort_access!"
-    - lookup: "index: CurriculumModule.find(moved_content_id(\"CurriculumModule\", params[:module_id]))"
-      guard: "current_user.progresses + require_cohort_access!"
-    - lookup: "index: Lesson.find(moved_content_id(\"Lesson\", params[:lesson_id]))"
-      guard: "current_user.progresses + require_cohort_access!"
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/progress#student:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + require_cohort_access! + StaffCohortScope"
+  policy: "authorize_school_request! (required) + school staff + school_member_user + school_progresses"
   routes:
     - "GET /api/v1/progress/student/:user_id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3570,27 +3415,32 @@ api/v1/progress#student:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "student: Enrollment.where(id: enrollment.id)"
-      guard: "require_cohort_access!(cohort, teacher: true) gates the cohort. The query uses the student's enrollment in that cohort."
-    - lookup: "student: User.find(params[:user_id])"
-      guard: "require_staff! + require_cohort_access! + StaffCohortScope"
+    - lookup: "school_member_user: User.find(user_id)"
+      guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
+    - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
+      guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
 api/v1/progress#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! + authorize_content_block_write!"
+  policy: "authorize_school_request! (required) + school student + school_content_blocks + scoped_authorize_content_block_write!"
   routes:
     - "PATCH /api/v1/progress(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
     - lookup: "authorize_submission_window_open!: ContentBlock.where(id: content_block.id)"
       guard: "authorize_submission_window_open! uses the current learner's active enrollment and reloads the same content block's lesson for the window check."
     - lookup: "authorize_submission_window_open!: Lesson.includes(:curriculum_module).find(ContentBlock.where(id: content_block.id).pick(:lesson_id))"
       guard: "authorize_submission_window_open! uses the current learner's active enrollment and reloads the same content block's lesson for the window check."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
     - lookup: "raise_if_content_moved!: ContentRedirect.where(cohort_id: cohorts, record_type: record_type, old_id: id)"
-      guard: "Redirect check is limited to current_user.enrollments.active and the requested cohort if supplied."
+      guard: "Legacy flag-off redirect check limited to current_user.enrollments.active and the requested cohort if supplied."
     - lookup: "recheck_content_block_write!: ContentBlock.where(id: content_block.id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: Lesson.includes(:curriculum_module).find(lesson_id)"
@@ -3599,11 +3449,14 @@ api/v1/progress#update:
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: ModuleAssignment.find_by(enrollment_id: enrollment.id, module_id: lesson.module_id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "update: ContentBlock.find(moved_content_id(\"ContentBlock\", params[:content_block_id]))"
-      guard: "require_student! + authorize_content_block_write!"
+    - lookup: "scoped_active_enrollment_for_lesson: scope.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments (already scoped to current_school_context and current_user) by optional cohort_id."
+    - lookup: "scoped_raise_if_content_moved!: cohorts.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments cohort IDs before checking ContentRedirect in the selected school."
+    - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
+      guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
+    - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
+      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
 api/v1/push_subscriptions#config:
   scope: platform_global
   school_path: user
@@ -3825,82 +3678,75 @@ api/v1/recordings#update:
     - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
       guard: "require_staff! + authorize_cohort_access!"
 api/v1/recovery_plan_check_ins#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_recovery_plans + visible_cohorts"
   routes:
     - "POST /api/v1/recovery_plans/:recovery_plan_id/check_ins(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: RecoveryPlan.find(params[:recovery_plan_id])"
-      guard: "require_staff! + require_cohort_access!"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recovery_plans#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_plan / require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_enrollments + school_member_user + require_cohort_access!"
   routes:
     - "POST /api/v1/recovery_plans(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: Enrollment.includes(:user, :cohort).find(create_params[:enrollment_id])"
-      guard: "require_staff! + set_plan / require_cohort_access!"
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "owner_for: User.find(owner_id)"
-      guard: "The action requires teaching access to the enrollment's cohort. CohortStaffOwnerValidator checks that the selected owner can teach it."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "school_member_user: User.find(user_id)"
+      guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
+    - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
+      guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
 api/v1/recovery_plans#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + User#accessible_cohorts"
-  reason: "The admin listing can span every cohort via accessible_cohorts."
+  policy: "authorize_school_request! (required) + school staff + school_recovery_plans + visible_cohorts"
   routes:
     - "GET /api/v1/recovery_plans(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/recovery_plans#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_plan / require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_recovery_plans + visible_cohorts"
   routes:
     - "GET /api/v1/recovery_plans/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_plan: RecoveryPlan.includes(enrollment: [ :user, :cohort ], check_ins: :author)\n          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).find(params[:id])"
-      guard: "require_staff! + set_plan / require_cohort_access!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/recovery_plans#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_plan / require_cohort_access!"
+  policy: "authorize_school_request! (required) + school staff + school_recovery_plans + school_member_user + visible_cohorts"
   routes:
     - "PATCH /api/v1/recovery_plans/:id(.:format)"
     - "PUT /api/v1/recovery_plans/:id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "owner_for: User.find(owner_id)"
-      guard: "The action requires teaching access to the enrollment's cohort. CohortStaffOwnerValidator checks that the selected owner can teach it."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_plan: RecoveryPlan.includes(enrollment: [ :user, :cohort ], check_ins: :author)\n          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).find(params[:id])"
-      guard: "require_staff! + set_plan / require_cohort_access!"
+    - lookup: "school_member_user: User.find(user_id)"
+      guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
+    - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
+      guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
 api/v1/resources#index:
   scope: legacy_unscoped
   school_path: cohort
@@ -4026,93 +3872,64 @@ api/v1/sessions#create:
     - "POST /api/v1/sessions(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/staff_private_meeting_configs#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "require_admin! + instructor.can_teach_cohort?"
+  policy: "authorize_school_request! (required) + school admin + school_cohorts + school_member_user + school timezone default"
   routes:
     - "POST /api/v1/staff/private_meeting_configs(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: Cohort.find(params.require(:cohort_id))"
-      guard: "require_admin! + instructor.can_teach_cohort?"
-    - lookup: "create: User.find(params.require(:instructor_id))"
-      guard: "require_admin! + instructor.can_teach_cohort?"
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "school_member_user: User.find(user_id)"
+      guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
+    - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
+      guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
 api/v1/staff_private_meeting_slots#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + can_manage?"
+  policy: "authorize_school_request! (required) + school staff + school_private_meeting_configs + can_manage?"
   routes:
     - "POST /api/v1/staff/private_meeting_slots(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "create: PrivateMeetingConfig.find_by!(cohort_id: params.require(:cohort_id))"
-      guard: "require_staff! + can_manage?"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/staff_private_meeting_slots#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + can_manage?"
+  policy: "authorize_school_request! (required) + school staff + school_private_meeting_slots + can_manage?"
   routes:
     - "DELETE /api/v1/staff/private_meeting_slots/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "destroy: PrivateMeetingSlot.includes(:private_meeting_config).find(params[:id])"
-      guard: "require_staff! + can_manage?"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/staff_private_meetings#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + instructor ownership for non-admin"
+  policy: "authorize_school_request! (required) + school staff + school_private_meeting_configs/slots/bookings + SchoolRecipients"
   routes:
     - "GET /api/v1/staff/private_meetings(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: PrivateMeetingBooking.where(cohort_id: cohort_ids)"
-      guard: "Uses configs gated by require_staff!, instructor ownership and StaffCohortScope#visible_cohorts. Admins see all configs."
-    - lookup: "index: PrivateMeetingBooking.where(cohort_id: cohort_ids, status: :confirmed)"
-      guard: "Uses configs gated by require_staff!, instructor ownership and StaffCohortScope#visible_cohorts. Admins see all configs."
-    - lookup: "index: PrivateMeetingSlot.active.where(private_meeting_config_id: configs.map(&:id))"
-      guard: "Uses configs gated by require_staff!, instructor ownership and StaffCohortScope#visible_cohorts. Admins see all configs."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/staff_private_meetings#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + instructor ownership for non-admin"
+  policy: "authorize_school_request! (required) + school staff + school_private_meeting_bookings + PrivateMeetingScheduler"
   routes:
     - "PATCH /api/v1/staff/private_meetings/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "update: PrivateMeetingBooking.includes(cohort: :private_meeting_config).find(params[:id])"
-      guard: "require_staff! + instructor ownership for non-admin"
-    - lookup: "update: PrivateMeetingSlot.find(params[:slot_id])"
-      guard: "require_staff! + instructor ownership for non-admin"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/student_communications#show:
   scope: cohort_gated
   school_path: enrollment
@@ -4148,52 +3965,43 @@ api/v1/student_recordings#index:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
 api/v1/submission_audits#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + SubmissionAudit.candidate? on update"
+  policy: "authorize_school_request! (required) + school admin + SubmissionAudit.rows(context:)"
   routes:
     - "GET /api/v1/submission_audits(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_audits#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + SubmissionAudit.candidate? on update"
+  policy: "authorize_school_request! (required) + school admin + school_content_blocks + SubmissionAudit.candidate?"
   routes:
     - "PATCH /api/v1/submission_audits/:id(.:format)"
     - "PUT /api/v1/submission_audits/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "update: ContentBlock.find(params[:id])"
-      guard: "require_admin! + SubmissionAudit.candidate? on update"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_batches#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + StaffCohortScope / SubmissionBatchGrade"
+  policy: "authorize_school_request! (required) + school staff + SubmissionBatchGrade preflight_school_batch! + SubmissionGradeWriter"
   routes:
     - "POST /api/v1/submissions/batch_grade(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_batches#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + StaffCohortScope / SubmissionBatchGrade"
+  policy: "authorize_school_request! (required) + school staff + school_staff_scope.visible_cohorts + SubmissionBatchReview"
   routes:
     - "GET /api/v1/submissions/batch_review(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "show: StaffCohortScope.new(current_user).visible_cohorts.find_by(id: params[:cohort_id])"
-      guard: "StaffCohortScope#visible_cohorts scopes the lookup to the caller's visible cohorts."
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_github_checks#create:
   scope: cohort_gated
   school_path: enrollment
@@ -4227,25 +4035,27 @@ api/v1/submission_github_checks#show:
     - lookup: "set_submission: Submission.find(params[:submission_id])"
       guard: "authorize_read! + require_feature!"
 api/v1/submissions#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! / submission owner + enrollment/lesson checks"
-  reason: "Submission creation can notify all admins through the staff recipient scope."
+  policy: "authorize_school_request! (required) + school student + school_content_blocks + scoped_authorize_content_block_write!"
   routes:
     - "POST /api/v1/submissions(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
     - lookup: "authorize_submission_window_open!: ContentBlock.where(id: content_block.id)"
       guard: "authorize_submission_window_open! uses the current learner's active enrollment and reloads the same content block's lesson for the window check."
     - lookup: "authorize_submission_window_open!: Lesson.includes(:curriculum_module).find(ContentBlock.where(id: content_block.id).pick(:lesson_id))"
       guard: "authorize_submission_window_open! uses the current learner's active enrollment and reloads the same content block's lesson for the window check."
-    - lookup: "create: ContentBlock.find(moved_content_id(\"ContentBlock\", params[:content_block_id]))"
-      guard: "require_student! / submission owner + enrollment/lesson checks"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
     - lookup: "raise_if_content_moved!: ContentRedirect.where(cohort_id: cohorts, record_type: record_type, old_id: id)"
-      guard: "Redirect check is limited to current_user.enrollments.active and the requested cohort if supplied."
+      guard: "Legacy flag-off redirect check limited to current_user.enrollments.active and the requested cohort if supplied."
     - lookup: "recheck_content_block_write!: ContentBlock.where(id: content_block.id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: Lesson.includes(:curriculum_module).find(lesson_id)"
@@ -4254,123 +4064,92 @@ api/v1/submissions#create:
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: ModuleAssignment.find_by(enrollment_id: enrollment.id, module_id: lesson.module_id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+    - lookup: "scoped_active_enrollment_for_lesson: scope.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments (already scoped to current_school_context and current_user) by optional cohort_id."
+    - lookup: "scoped_raise_if_content_moved!: cohorts.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments cohort IDs before checking ContentRedirect in the selected school."
+    - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
+      guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
+    - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
+      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
 api/v1/submissions#evaluate_grade_suggestion:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + StaffCohortScope#visible?"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + slice 8 integration seam"
   routes:
     - "POST /api/v1/submissions/:id/evaluate_grade_suggestion(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_submission: Submission.includes(*includes).find(params[:id])"
-      guard: "require_staff! + StaffCohortScope#visible?"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submissions#github_issue:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + authorize_submission_cohort!"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + authorize_submission_cohort! + slice 8 integration seam"
   routes:
     - "GET /api/v1/submissions/:id/github_issue(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_submission: Submission.includes(*includes).find(params[:id])"
-      guard: "require_staff! + authorize_submission_cohort!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submissions#grade:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + authorize_submission_cohort!"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + authorize_submission_cohort! + SubmissionGradeWriter"
   routes:
     - "PATCH /api/v1/submissions/:id/grade(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_submission: Submission.includes(*includes).find(params[:id])"
-      guard: "require_staff! + authorize_submission_cohort!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submissions#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: enrollment
-  policy: "User#accessible_cohorts + require_cohort_access!"
+  policy: "authorize_school_request! (required) + school_submissions + StaffCohortScope (staff) / own user_id (student)"
   routes:
     - "GET /api/v1/submissions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Cohort.find(params[:cohort_id])"
-      guard: "User#accessible_cohorts + require_cohort_access!"
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submissions#retry_github_issue:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + StaffCohortScope#visible?"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + slice 8 integration seam"
   routes:
     - "POST /api/v1/submissions/:id/retry_github_issue(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_submission: Submission.includes(*includes).find(params[:id])"
-      guard: "require_staff! + StaffCohortScope#visible?"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submissions#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "authorize_submission_read!"
+  policy: "authorize_school_request! (required) + school_submissions + authorize_submission_read!"
   routes:
     - "GET /api/v1/submissions/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_submission: Submission.includes(*includes).find(params[:id])"
-      guard: "authorize_submission_read!"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/submissions#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_student! / submission owner + enrollment/lesson checks"
+  policy: "authorize_school_request! (required) + submission owner + school_submissions + scoped_authorize_content_block_write!"
   routes:
     - "PATCH /api/v1/submissions/:id(.:format)"
     - "PUT /api/v1/submissions/:id(.:format)"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
     - lookup: "authorize_submission_window_open!: ContentBlock.where(id: content_block.id)"
       guard: "authorize_submission_window_open! uses the current learner's active enrollment and reloads the same content block's lesson for the window check."
     - lookup: "authorize_submission_window_open!: Lesson.includes(:curriculum_module).find(ContentBlock.where(id: content_block.id).pick(:lesson_id))"
       guard: "authorize_submission_window_open! uses the current learner's active enrollment and reloads the same content block's lesson for the window check."
-    - *clerk_verified_email
-    - *clerk_verified_external_id
     - lookup: "raise_if_content_moved!: ContentRedirect.where(cohort_id: cohorts, record_type: record_type, old_id: id)"
-      guard: "Redirect check is limited to current_user.enrollments.active and the requested cohort if supplied."
+      guard: "Legacy flag-off redirect check limited to current_user.enrollments.active and the requested cohort if supplied."
     - lookup: "recheck_content_block_write!: ContentBlock.where(id: content_block.id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: Lesson.includes(:curriculum_module).find(lesson_id)"
@@ -4379,27 +4158,24 @@ api/v1/submissions#update:
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
     - lookup: "recheck_content_block_write!: ModuleAssignment.find_by(enrollment_id: enrollment.id, module_id: lesson.module_id)"
       guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_submission: Submission.includes(*includes).find(params[:id])"
-      guard: "require_student! / submission owner + enrollment/lesson checks"
+    - lookup: "scoped_active_enrollment_for_lesson: scope.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments (already scoped to current_school_context and current_user) by optional cohort_id."
+    - lookup: "scoped_raise_if_content_moved!: cohorts.where(cohort_id: params[:cohort_id])"
+      guard: "Filters the learner's active school_enrollments cohort IDs before checking ContentRedirect in the selected school."
+    - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
+      guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
+    - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
+      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
 api/v1/support_queue#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "User#staff? + require_cohort_access! + SupportQueueProjection"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + SupportQueueProjection(context:)"
   routes:
     - "GET /api/v1/support_queue(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "show: Cohort.find_by(id: params[:cohort_id])"
-      guard: "User#staff? + require_cohort_access! + SupportQueueProjection"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+    - test/integration/school_grading_and_support_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/team_members#show:
   scope: school_scoped
   school_path: membership
@@ -4767,21 +4543,14 @@ api/v1/web_handoffs#create:
     - "POST /api/v1/web_handoffs(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/weekly_plans#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "User#can_access_cohort? + WeeklyPlanProjection"
+  policy: "authorize_school_request! (required) + own learner + school_enrollments + WeeklyPlanProjection"
   routes:
     - "GET /api/v1/weekly_plan(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "show: Cohort.find_by(id: params[:cohort_id])"
-      guard: "User#can_access_cohort? + WeeklyPlanProjection"
+  tests:
+    - test/integration/school_grading_and_support_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/workspace_memberships#create:
   scope: legacy_unscoped
   school_path: workspace

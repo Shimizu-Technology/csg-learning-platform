@@ -4,6 +4,9 @@ require Rails.root.join("db/migrate/20261126140000_add_grading_scale_to_curricul
 require Rails.root.join("db/migrate/20261129231000_add_curriculum_authoring_ownership_columns").to_s
 require Rails.root.join("db/migrate/20261129231100_index_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
+require Rails.root.join("db/migrate/20261130021000_add_grading_learner_work_and_support_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261130021100_index_grading_learner_work_and_support_ownership").to_s
+require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 
 class CreateExerciseCheckPoliciesAndGradeSuggestionsTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
@@ -210,7 +213,10 @@ class CreateExerciseCheckPoliciesAndGradeSuggestionsTest < ActiveSupport::TestCa
       [
         AddCurriculumAuthoringOwnershipColumns,
         IndexCurriculumAuthoringOwnership,
-        ConstrainCurriculumAuthoringOwnership
+        ConstrainCurriculumAuthoringOwnership,
+        AddGradingLearnerWorkAndSupportOwnershipColumns,
+        IndexGradingLearnerWorkAndSupportOwnership,
+        ConstrainGradingLearnerWorkAndSupportOwnership
       ].each { |klass| klass.new.tap { |m| m.verbose = false }.migrate(:up) }
     ensure
       ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }

@@ -1,4 +1,7 @@
 class PrivateMeetingConfig < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :cohort
+
   # Existing rows retain their saved zone when the school default changes.
   attribute :timezone, :string, default: -> { Rails.application.config.x.school.time_zone }
 
@@ -22,6 +25,9 @@ class PrivateMeetingConfig < ApplicationRecord
   private
 
   def instructor_is_staff
-    errors.add(:instructor, "must be an instructor or admin") if instructor && !instructor.staff?
+    return unless instructor
+
+    allowed = SchoolContext.enabled? ? SupportStaffAccess.staff_in_school?(instructor, school_id: school_id || cohort&.school_id) : instructor.staff?
+    errors.add(:instructor, "must be an instructor or admin") unless allowed
   end
 end

@@ -2,11 +2,13 @@ require "test_helper"
 require Rails.root.join("db/migrate/20261129130000_create_schools_and_school_memberships").to_s
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
+require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
+    ConstrainGradingLearnerWorkAndSupportOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
     ConstrainCurriculumAuthoringOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
     ConstrainTeachingSpineOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
   end

@@ -138,6 +138,21 @@ class CurriculumCopyForCohort
     fk_cohort_module_submission_windows_cohort_school
     fk_module_assignments_enrollment_school
     fk_lesson_assignments_enrollment_school
+    fk_progresses_block_school
+    fk_progresses_enrollment_school
+    fk_submissions_block_school
+    fk_submissions_enrollment_school
+    fk_submissions_rubric_school
+    fk_criterion_results_submission_school
+    fk_criterion_results_criterion_school
+    fk_submission_grade_suggestions_enrollment_school
+    fk_submission_grade_suggestions_content_block_school
+    fk_submission_grade_suggestions_exercise_check_policy_school
+    fk_kc_attempts_check_school
+    fk_kc_attempts_enrollment_school
+    fk_learner_extensions_enrollment_school
+    fk_learner_extensions_lesson_school
+    fk_learner_extensions_module_school
   ].freeze
 
   # Every table with a foreign key or polymorphic/JSON reference to curriculum
@@ -475,24 +490,32 @@ class CurriculumCopyForCohort
     @counts["module_assignments"] = remap_column(ModuleAssignment.where(enrollment_id: @enrollment_ids), :module_id, @module_map, curriculum_id: @copy.id)
     @counts["lesson_assignments"] = remap_column(LessonAssignment.where(enrollment_id: @enrollment_ids), :lesson_id, @lesson_map, curriculum_id: @copy.id)
     progresses = learner_rows(Progress)
-    @counts["progresses"] = remap_column(progresses, :content_block_id, @block_map)
+    @counts["progresses"] = remap_column(progresses, :content_block_id, @block_map, curriculum_id: @copy.id)
     submission_ids = learner_rows(Submission).where(content_block_id: @block_map.keys).pluck(:id)
-    @counts["submissions"] = remap_column(Submission.where(id: submission_ids), :content_block_id, @block_map)
+    @counts["submissions"] = remap_column(Submission.where(id: submission_ids), :content_block_id, @block_map, curriculum_id: @copy.id, rubric_map: @rubric_map)
     @counts["github_issue_deliveries"] = remap_column(GithubIssueDelivery.where(enrollment_id: @enrollment_ids), :content_block_id, @block_map)
     suggestions_scope = SubmissionGradeSuggestion.where(enrollment_id: @enrollment_ids)
-    @counts["submission_grade_suggestions"] = remap_column(suggestions_scope, :content_block_id, @block_map)
+    @counts["submission_grade_suggestions"] = remap_column(suggestions_scope, :content_block_id, @block_map, curriculum_id: @copy.id)
     remap_column(suggestions_scope, :exercise_check_policy_id, @policy_map)
-    @counts["submission_criterion_results"] = remap_column(SubmissionCriterionResult.where(submission_id: submission_ids), :rubric_criterion_id, @criterion_map)
-    @counts["knowledge_check_attempts"] = remap_column(learner_rows(KnowledgeCheckAttempt), :knowledge_check_id, @check_map)
+    criterion_results_scope = SubmissionCriterionResult.where(submission_id: submission_ids)
+    @counts["submission_criterion_results"] = remap_column(criterion_results_scope, :rubric_criterion_id, @criterion_map, rubric_map: @rubric_map)
+    @counts["knowledge_check_attempts"] = remap_column(learner_rows(KnowledgeCheckAttempt), :knowledge_check_id, @check_map, curriculum_id: @copy.id)
     @counts["learner_extensions"] = 0
     LearnerExtension.where(enrollment_id: @enrollment_ids).find_each do |extension|
-      next unless @lesson_map.key?(extension.lesson_id) || @module_map.key?(extension.module_id)
+      target_moved = @lesson_map.key?(extension.lesson_id) || @module_map.key?(extension.module_id)
+      next unless target_moved || (extension.school_id.present? && extension.curriculum_id != @copy.id)
 
-      @counts["learner_extensions"] += 1
+      @counts["learner_extensions"] += 1 if target_moved
       remap = lambda do |snapshot|
         snapshot.merge("lesson_id" => @lesson_map.fetch(snapshot["lesson_id"], snapshot["lesson_id"]), "module_id" => @module_map.fetch(snapshot["module_id"], snapshot["module_id"]))
       end
-      extension.update_columns(lesson_id: @lesson_map.fetch(extension.lesson_id, extension.lesson_id), module_id: @module_map.fetch(extension.module_id, extension.module_id), revisions: extension.revisions.map { |snapshot| remap.call(snapshot) })
+      updates = {
+        lesson_id: @lesson_map.fetch(extension.lesson_id, extension.lesson_id),
+        module_id: @module_map.fetch(extension.module_id, extension.module_id),
+        revisions: target_moved ? extension.revisions.map { |snapshot| remap.call(snapshot) } : extension.revisions
+      }
+      updates[:curriculum_id] = @copy.id if extension.school_id.present?
+      extension.update_columns(updates)
     end
     remap_learning_plans!
   end
@@ -979,7 +1002,7 @@ class CurriculumCopyForCohort
 
   # One UPDATE for the whole scope, joined to the id map; returns the number
   # of rows moved.
-  def remap_column(scope, column, map, curriculum_id: nil)
+  def remap_column(scope, column, map, curriculum_id: nil, rubric_map: nil)
     return 0 if map.empty?
 
     model = scope.klass
@@ -988,6 +1011,10 @@ class CurriculumCopyForCohort
     set_clause = "#{quoted} = remap.new_id"
     if curriculum_id && model.column_names.include?("curriculum_id") && model.column_names.include?("school_id")
       set_clause = "#{set_clause}, curriculum_id = CASE WHEN #{table}.school_id IS NOT NULL THEN #{model.connection.quote(curriculum_id)} ELSE #{table}.curriculum_id END"
+    end
+    if rubric_map.present? && model.column_names.include?("rubric_id")
+      cases = rubric_map.map { |old_id, new_id| "WHEN #{Integer(old_id)} THEN #{Integer(new_id)}" }.join(" ")
+      set_clause = "#{set_clause}, rubric_id = CASE #{table}.rubric_id #{cases} ELSE #{table}.rubric_id END"
     end
     sql = model.sanitize_sql_array([
       "UPDATE #{table} SET #{set_clause} FROM unnest(ARRAY[?]::bigint[], ARRAY[?]::bigint[]) AS remap(old_id, new_id) " \

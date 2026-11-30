@@ -4,6 +4,7 @@ require "test_helper"
 # under test/migrations so the pooler suite runs them on a direct connection.
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
+require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -60,8 +61,9 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
 
   private
 
-  # The incomplete bootstrap schema predates teaching-spine and authoring references.
+  # The incomplete bootstrap schema predates teaching-spine, authoring, and learner-work references.
   def remove_teaching_spine_constraints
+    ConstrainGradingLearnerWorkAndSupportOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
     ConstrainCurriculumAuthoringOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
     ConstrainTeachingSpineOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
   end

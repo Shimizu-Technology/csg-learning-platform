@@ -1,4 +1,6 @@
 class FeedbackSnippet < ApplicationRecord
+  attr_readonly :school_id
+
   belongs_to :created_by, class_name: "User", inverse_of: :feedback_snippets
 
   validates :title, presence: true, length: { maximum: 100 }

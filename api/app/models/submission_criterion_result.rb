@@ -1,4 +1,7 @@
 class SubmissionCriterionResult < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :submission, rubric: true
+
   enum :rating, { exceeds: 0, meets: 1, developing: 2, redo: 3 }, validate: true
 
   belongs_to :submission
@@ -11,7 +14,13 @@ class SubmissionCriterionResult < ApplicationRecord
   private
 
   def criterion_matches_submission_rubric
-    return if submission&.content_block&.rubric_id == rubric_criterion&.rubric_id
+    expected_rubric_id = submission&.rubric_id || submission&.content_block&.rubric_id
+    same_rubric = expected_rubric_id.present? && expected_rubric_id == rubric_criterion&.rubric_id
+    if SchoolContext.enabled? && submission&.school_id.present?
+      same_rubric &&= rubric_criterion&.school_id == submission.school_id &&
+        rubric_criterion&.curriculum_id == submission.curriculum_id
+    end
+    return if same_rubric
 
     errors.add(:rubric_criterion, "must belong to the submission rubric")
   end

@@ -1,12 +1,15 @@
 module Api
   module V1
     class EnrollmentRestartsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
 
       def create
-        enrollment = Enrollment.includes(:user, :cohort).find(params[:enrollment_id])
+        enrollment = school_enrollments.includes(:user, :cohort).find(params[:enrollment_id])
         confirmation = params[:confirmation].to_s.strip.downcase
 
         unless ActiveSupport::SecurityUtils.secure_compare(confirmation, enrollment.user.email.downcase)
@@ -23,7 +26,8 @@ module Api
           enrollment: enrollment,
           performed_by: current_user,
           expected_restart_version: params[:restart_version],
-          reason: params[:reason]
+          reason: params[:reason],
+          context: current_school_context
         ).call
 
         render json: {

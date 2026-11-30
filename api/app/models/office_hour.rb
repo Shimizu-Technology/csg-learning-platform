@@ -1,6 +1,9 @@
 require "uri"
 
 class OfficeHour < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :cohort
+
   DEFAULT_TIMEZONE = Rails.application.config.x.school.time_zone
   attribute :timezone, :string, default: -> { Rails.application.config.x.school.time_zone }
 

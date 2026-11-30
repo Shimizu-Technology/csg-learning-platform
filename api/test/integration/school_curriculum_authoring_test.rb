@@ -865,6 +865,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     untagged_progress = Progress.create!(user: untagged_learner, enrollment: untagged_enrollment, content_block: @video_block, status: :completed, video_total_watched: 45)
 
     # Simulate a legacy untagged enrollment inside an otherwise tagged cohort
+    Progress.where(id: untagged_progress.id).update_all(school_id: nil, curriculum_id: nil)
     ModuleAssignment.where(id: untagged_assignment.id).update_all(school_id: nil, curriculum_id: nil)
     Enrollment.where(id: untagged_enrollment.id).update_all(school_id: nil, curriculum_id: nil)
 

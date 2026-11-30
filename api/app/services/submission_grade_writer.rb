@@ -9,16 +9,19 @@
 # notification jobs and legacy GitHub issue calls never run under the locks.
 class SubmissionGradeWriter
   class InvalidSuggestionDecision < StandardError; end
+  class BoundaryViolation < StandardError; end
 
   attr_reader :submission
 
-  def initialize(submission:, grader:, school_features: FeatureSwitches.school(read_only: true))
+  def initialize(submission:, grader:, school_features: nil, context: SchoolContext.current)
     @submission = submission
     @grader = grader
-    @school_features = school_features
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(grader)
+    @school_features = school_features || (@scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true))
     enrollment = submission.enrollment
-    @use_v2_issue_delivery = GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort)
-    @suggestions_enabled = GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: school_features)
+    @use_v2_issue_delivery = GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort, school: @school_features)
+    @suggestions_enabled = GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: @school_features)
   end
 
   # A Redo posts to GitHub only by the same rule that warned the grader (UX-1).
@@ -33,12 +36,28 @@ class SubmissionGradeWriter
   def record!(grade:, feedback:, grading_scale:, criterion_results: nil, suggestion_decision: nil,
     override_reason_provided: false, override_reason: nil, evaluate_completion: true)
     enrollment = submission.enrollment
+    verify_scoped_ownership!(enrollment) if @scoped
     redo_grade = grade == "R"
-    submission.update!(grade: grade, feedback: feedback, graded_by_id: @grader.id, graded_at: Time.current)
+
+    rubric_snapshot_id = nil
+    unless criterion_results.nil?
+      rubric_snapshot_id = verified_rubric_snapshot_id(criterion_results) if @scoped
+      submission.submission_criterion_results.destroy_all
+    end
+
+    attrs = { grade: grade, feedback: feedback, graded_by_id: @grader.id, graded_at: Time.current }
+    attrs[:rubric_id] = rubric_snapshot_id if @scoped && !criterion_results.nil?
+    submission.update!(attrs)
 
     unless criterion_results.nil?
-      submission.submission_criterion_results.destroy_all
-      criterion_results.each { |result| submission.submission_criterion_results.create!(result) }
+      criterion_results.each do |result|
+        row = submission.submission_criterion_results.new(result)
+        if @scoped
+          row.school_id = submission.school_id
+          row.rubric_id = submission.rubric_id
+        end
+        row.save!
+      end
     end
 
     progress = Progress.find_or_initialize_by(enrollment: enrollment, user_id: submission.user_id, content_block_id: submission.content_block_id)
@@ -65,28 +84,63 @@ class SubmissionGradeWriter
   def deliver!
     submission.association(:submission_grade_suggestion).reset if @suggestions_enabled
     redo_grade = submission.grade == "R"
-    if redo_grade
-      NotificationEmailService.send_redo_notification(user: submission.user, submission: submission, feedback: submission.feedback)
-    end
-
-    SubmissionNotificationJob.perform_later("graded", submission.id, submission.graded_at.iso8601(6))
+    SchoolRecipients.notify_submission_graded(submission, redo_email: redo_grade, context: @context)
 
     if @use_v2_issue_delivery
       submission.association(:github_issue_deliveries).reset
     else
-      token = ENV["GITHUB_ORGANIZATION_ADMIN_TOKEN"]
-      if token.present? && (!redo_grade || @redo_issue_route == :legacy)
-        GithubIssueService.handle_grade(submission: submission, grade: submission.grade, feedback: submission.feedback, token: token)
-        submission.reload
-      end
+      deliver_legacy_github_issue!(redo_grade: redo_grade)
     end
     submission
   end
 
   private
 
+  # TODO(hafa-w2-pr8): delegate school-scoped GitHub issue posting to slice 8's provider service.
+  def deliver_legacy_github_issue!(redo_grade:)
+    return if @scoped
+
+    token = ENV["GITHUB_ORGANIZATION_ADMIN_TOKEN"]
+    if token.present? && (!redo_grade || @redo_issue_route == :legacy)
+      GithubIssueService.handle_grade(submission: submission, grade: submission.grade, feedback: submission.feedback, token: token)
+      submission.reload
+    end
+  end
+
+  def verify_scoped_ownership!(enrollment)
+    raise SchoolContext::Denied unless @context&.staff?
+
+    block = submission.content_block
+    unless @context.owns?(submission) && @context.owns?(enrollment) && @context.owns?(block)
+      raise BoundaryViolation, "Submission does not belong to the selected school"
+    end
+    unless submission.user_id == enrollment.user_id
+      raise BoundaryViolation, "Submission learner does not match the enrollment"
+    end
+    unless submission.curriculum_id == enrollment.curriculum_id && block.curriculum_id == enrollment.curriculum_id
+      raise BoundaryViolation, "Submission curriculum does not match the enrollment"
+    end
+  end
+
+  def verified_rubric_snapshot_id(criterion_results)
+    return nil if criterion_results.empty?
+
+    rubric_id = submission.content_block.rubric_id
+    rubric = rubric_id && @context.scope(Rubric).find_by(id: rubric_id, curriculum_id: submission.curriculum_id)
+    raise ActiveRecord::RecordInvalid.new(submission) unless rubric
+
+    criterion_ids = criterion_results.map { |entry| entry[:rubric_criterion_id].to_i }.uniq
+    matched = @context.scope(RubricCriterion)
+      .where(id: criterion_ids, rubric_id: rubric.id, curriculum_id: submission.curriculum_id)
+      .count
+    raise ActiveRecord::RecordInvalid.new(submission) unless matched == criterion_ids.size
+
+    rubric.id
+  end
+
   def record_suggestion_decision!(grading_scale:, grade:, requested_decision:, override_reason_provided:, override_reason:)
-    suggestion = SubmissionGradeSuggestion.lock.find_by(submission_id: submission.id)
+    suggestion_scope = @scoped ? @context.scope(SubmissionGradeSuggestion) : SubmissionGradeSuggestion
+    suggestion = suggestion_scope.lock.find_by(submission_id: submission.id)
     if suggestion.nil?
       if requested_decision.present? && requested_decision != "dismissed"
         raise InvalidSuggestionDecision, "Suggestion decision does not match the saved grade and suggestion state."
@@ -94,7 +148,8 @@ class SubmissionGradeWriter
       return
     end
 
-    active_policy = ExerciseCheckPolicy.active.find_by(content_block_id: submission.content_block_id)
+    policy_scope = @scoped ? @context.scope(ExerciseCheckPolicy).where(curriculum_id: submission.curriculum_id) : ExerciseCheckPolicy
+    active_policy = policy_scope.active.find_by(content_block_id: submission.content_block_id)
     stale = suggestion.stale_for?(
       active_policy: active_policy,
       latest_submission_id: submission.id,
