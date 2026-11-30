@@ -22,7 +22,7 @@ import { useSession } from '@/providers/session-provider';
 export default function MeetingsScreen() {
   const styles = useMeetingStyles();
   const { colors: c } = useTheme();
-  const { api, user } = useSession();
+  const { api, user, school } = useSession();
   const { demo } = useCsgAuth();
   const router = useRouter();
   const params = useLocalSearchParams<{ cohort_id?: string; booking_id?: string; week?: string }>();
@@ -157,7 +157,7 @@ export default function MeetingsScreen() {
               </View>
             );
           }
-          return scopedCohorts.map((cohort) => <MeetingCohort key={`${cohort.id}:${bookingId ?? ''}:${week ?? ''}`} cohort={cohort} targetBookingId={bookingId} targetWeek={week} onTargetLayout={(node) => focusScrollTarget(node, scrollRef, innerRef)} now={now} disabled={disabled} joinDisabled={!connected} onSelect={(next) => { if (!lock.current) { setNotice(null); setWriteError(null); setAction(next); } }} onMessage={() => void messageInstructor(cohort)} onJoin={(url) => void Linking.openURL(url).catch(() => setWriteError('Could not open Zoom. Try again or message your instructor.'))} />);
+          return scopedCohorts.map((cohort) => <MeetingCohort schoolSlug={school?.slug} key={`${cohort.id}:${bookingId ?? ''}:${week ?? ''}`} cohort={cohort} targetBookingId={bookingId} targetWeek={week} onTargetLayout={(node) => focusScrollTarget(node, scrollRef, innerRef)} now={now} disabled={disabled} joinDisabled={!connected} onSelect={(next) => { if (!lock.current) { setNotice(null); setWriteError(null); setAction(next); } }} onMessage={() => void messageInstructor(cohort)} onJoin={(url) => void Linking.openURL(url).catch(() => setWriteError('Could not open Zoom. Try again or message your instructor.'))} />);
         })()}
       </>}
     </ScrollView>
