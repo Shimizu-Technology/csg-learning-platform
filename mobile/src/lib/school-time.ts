@@ -1,4 +1,4 @@
-export interface SchoolTimeConfig { name?: string; product_name?: string; support_email?: string; site_url?: string; time_zone: string; time_zone_label: string }
+export interface SchoolTimeConfig { name?: string; product_name?: string; support_email?: string; site_url?: string | null; time_zone: string; time_zone_label: string }
 
 const LEGACY_SCHOOL_TIME_ZONE = 'Pacific/Guam'
 

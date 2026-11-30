@@ -10489,7 +10489,7 @@ export interface components {
             name: string;
             product_name: string;
             support_email: string;
-            site_url: string;
+            site_url: string | null;
             time_zone: string;
             time_zone_label: string;
             features: {
@@ -14644,7 +14644,7 @@ export interface components {
             email_sender: string | null;
             time_zone: string;
             time_zone_label: string;
-            site_url: string;
+            site_url: string | null;
             app_url: string;
             frontend_origin: string | null;
             sender_display_name: string;

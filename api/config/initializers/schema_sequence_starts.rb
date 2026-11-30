@@ -1,23 +1,21 @@
-# db/schema.rb does not record a sequence's START value. School ID 1 is
-# reserved for CSG (assigned explicitly), so the schools sequence starts at 2.
-# Write that into every schema dump so `db:schema:load` (test, CI and fresh
-# databases) reproduces it instead of letting a generated school take ID 1.
+# db/schema.rb does not record a sequence's START value. The school and
+# school settings tables reserve ID 1 for CSG and assign it explicitly.
 module SchemaSequenceStarts
-  SCHOOLS_SEQUENCE = <<~SQL.freeze
-    SELECT start_value FROM pg_sequences
-    WHERE schemaname = ANY (current_schemas(false)) AND sequencename = 'schools_id_seq'
-  SQL
-
   private
 
   def tables(stream)
     super
-    start = @connection.select_value(SCHOOLS_SEQUENCE)
-    return if start.nil? || start.to_i == 1
+    %w[school_settings_id_seq schools_id_seq].each do |sequence|
+      start = @connection.select_value(<<~SQL)
+        SELECT start_value FROM pg_sequences
+        WHERE schemaname = ANY (current_schemas(false)) AND sequencename = '#{sequence}'
+      SQL
+      next if start.nil? || start.to_i == 1
 
-    stream.puts
-    stream.puts "  # Schools ID 1 is reserved for CSG and assigned explicitly (schools_csg_is_id_1)."
-    stream.puts "  execute \"ALTER SEQUENCE schools_id_seq START WITH #{start.to_i} RESTART WITH #{start.to_i}\""
+      stream.puts
+      stream.puts "  # ID 1 is reserved for CSG and assigned explicitly."
+      stream.puts "  execute \"ALTER SEQUENCE #{sequence} START WITH #{start.to_i} RESTART WITH #{start.to_i}\""
+    end
   end
 end
 

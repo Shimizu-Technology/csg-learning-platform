@@ -57,7 +57,7 @@ module Api
 
         unless enrollment
           render json: { dashboard: { enrolled: false, user: user_summary,
-            catalog_enabled: SchoolSetting.current.public_catalog_mode != "hidden" &&
+            catalog_enabled: SchoolSetting.catalog_mode_for(current_school_context&.school_id) != "hidden" &&
               CourseCheckout.enabled? &&
               Cohort.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
             pending_purchases: current_user.course_purchases.where(status: "pending").includes(:cohort).map { |purchase|
