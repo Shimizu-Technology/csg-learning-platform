@@ -30,7 +30,8 @@ class FeatureSwitches
     # W9.3 learner reminders: the school switch and an explicit cohort opt-in.
     "learner_nudges" => false,
     "certificates" => false,
-    "grade_progress_csv" => false
+    "grade_progress_csv" => false,
+    "voice_dictation" => false
   }.freeze
   # Switches a cohort only gets by opting in itself, with the school switch on:
   # a cohort that inherits gets Off even when the school default is On.
@@ -40,7 +41,7 @@ class FeatureSwitches
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
   def self.for(cohort: nil, school: nil)
     defaults = school || self.school
-    overrides = (cohort&.settings&.dig("features") || {}).slice(*KEYS).compact
+    overrides = (cohort&.settings&.dig("features") || {}).slice(*KEYS).except("voice_dictation").compact
     resolved = defaults.merge(overrides)
     # Opt-in switches require both school activation and an explicit cohort opt-in.
     COHORT_OPT_IN.each { |key| resolved[key] = defaults[key] == true && overrides[key] == true } if cohort
@@ -60,9 +61,10 @@ class FeatureSwitches
   # client payloads. The management endpoint still includes explicit defaults and overrides.
   IMPLICIT_OFF_FOR_CLIENT = %w[certificates].freeze
 
-  def self.for_client(features)
+  def self.for_client(features, scoped_session: false)
     hidden = SERVER_ONLY + IMPLICIT_OFF_FOR_CLIENT.reject { |key| features[key] == true }
-    hidden.empty? ? features : features.except(*hidden)
+    hidden += [ "voice_dictation" ] unless scoped_session
+    features.except(*hidden)
   end
 
   # Preview/audit callers must not lazily create a settings row.
@@ -84,8 +86,15 @@ class FeatureSwitches
     for_setting(setting)
   end
 
-  def self.for_setting(setting)
-    DEFAULTS.merge((setting&.features || {}).slice(*KEYS))
+  def self.for_setting(setting, context: SchoolContext.current)
+    overrides = (setting&.features || {}).slice(*KEYS)
+    return DEFAULTS.merge(overrides.except("voice_dictation")) unless SchoolContext.enabled?
+
+    # Main still ships singleton school settings. Allow a deployment to opt in
+    # named schools until scoped settings are available, then honor overrides.
+    enabled_slugs = ENV.fetch("VOICE_DICTATION_SCHOOL_SLUGS", "").split(",").map(&:strip)
+    voice_default = context.present? && (context.csg? || enabled_slugs.include?(context.school_slug))
+    DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)
   end
 
   def self.for_school_id(school_id)

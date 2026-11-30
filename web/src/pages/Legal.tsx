@@ -50,6 +50,8 @@ function LegalShell({ eyebrow, title, intro, children }: { eyebrow: string; titl
 }
 
 export function PrivacyPolicyPage() {
+  const { schoolSlug, schoolFeatures } = useAuthContext()
+  const discloseOpenAI = schoolSlug && schoolSlug !== 'csg' && schoolFeatures?.voice_dictation
   return (
     <LegalShell eyebrow="Privacy" title="Privacy policy" intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
       <h2>Who operates {brand.productName}</h2>
@@ -69,6 +71,8 @@ export function PrivacyPolicyPage() {
 
       <h2>Service providers and sharing</h2>
       <p>We do not sell personal information. Information is shared only as needed with service providers that help operate the platform, including Clerk for authentication; Netlify, Render, Neon, and Amazon Web Services for hosting and storage; Expo, Google Firebase, and Apple for mobile delivery and notifications; PostHog for configured product analytics and diagnostics; Resend for email; GitHub for connected coursework; and an approved transcription provider when voice transcription is enabled. Information may also be disclosed when legally required or necessary to protect students, staff, or the service.</p>
+
+      {discloseOpenAI && <p>When you use voice dictation, OpenAI processes your audio to create an editable draft.</p>}
 
       <h2>Security, retention, and deletion</h2>
       <p>Data is transmitted over encrypted connections and access is restricted by role. We retain active account and learning records for the educational program and retain limited records afterward when reasonably necessary for academic records, security, dispute resolution, legal obligations, or community safety. Retention may differ by record type.</p>
