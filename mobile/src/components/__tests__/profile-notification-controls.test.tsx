@@ -7,6 +7,8 @@ import { attemptPushRegistration, getPushPermissionStatus, requestPushPermission
 const mockRouter = { push: jest.fn() };
 const mockQueryClient = { invalidateQueries: jest.fn().mockResolvedValue(undefined), setQueryData: jest.fn() };
 const mockUser = { id: 7, full_name: 'Maya Santos', email: 'maya@example.com', role: 'student', is_staff: false, github_username: null, community_policy: null };
+let mockSessionUser: typeof mockUser | null;
+let mockSchoolScope: string | undefined;
 let mockApi: Record<string, jest.Mock>;
 let mockFocusEffectCallback: (() => void | (() => void)) | null = null;
 let mockFocusEffectCleanup: (() => void) | null = null;
@@ -65,7 +67,7 @@ const mockOpenWebPage = jest.fn();
 jest.mock('../../lib/external-links', () => ({ openWebTask: (...args: unknown[]) => mockOpenWebPage(...args), openAuthenticatedWebPage: (...args: unknown[]) => mockOpenWebPage(...args) }));
 jest.mock('../../providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('../../providers/session-provider', () => ({
-  useSession: () => ({ api: mockApi, user: mockUser, enrollments: [{ id: 2, cohort: { id: 1 } }], refresh: jest.fn().mockResolvedValue(undefined), signOut: jest.fn() }),
+  useSession: () => ({ api: mockApi, user: mockSessionUser, schoolScope: mockSchoolScope, enrollments: [{ id: 2, cohort: { id: 1 } }], refresh: jest.fn().mockResolvedValue(undefined), signOut: jest.fn() }),
 }));
 
 function continueThroughPrimer() {
@@ -80,6 +82,8 @@ beforeEach(() => {
   mockFocusEffectCallback = null;
   mockFocusEffectCleanup = null;
   mockProfile = undefined;
+  mockSessionUser = mockUser;
+  mockSchoolScope = undefined;
   mockGithubApp = false;
   mockBindingState = 'success';
   mockReminder = { data: undefined, isError: false, refetch: jest.fn() };
@@ -429,7 +433,7 @@ it('requests learner work and opens the signed ZIP when it is ready', async () =
 });
 
 
-it('ignores a signed archive URL that arrives after Profile unmounts', async () => {
+it.each(['school switch', 'sign-out', 'unmount'])('ignores a signed archive URL that arrives after %s', async (reason) => {
   mockProfile = { user: mockUser, enrollments: [{ id: 1, cohort_id: 1, cohort_name: 'Python', status: 'completed' }] };
   let resolve!: (value: { download_url: string; pending: boolean }) => void;
   mockApi.getLearnerWorkExport.mockImplementation(() => new Promise(result => { resolve = result; }));
@@ -439,7 +443,13 @@ it('ignores a signed archive URL that arrives after Profile unmounts', async () 
     fireEvent.press(screen.getByRole('button', { name: 'Download my work' }));
     await waitFor(() => expect(mockApi.getLearnerWorkExport).toHaveBeenCalledTimes(1));
     const signal = mockApi.getLearnerWorkExport.mock.calls[0][0] as AbortSignal;
-    screen.unmount();
+    if (reason === 'unmount') {
+      screen.unmount();
+    } else {
+      if (reason === 'school switch') mockSchoolScope = 'actualize';
+      else mockSessionUser = null;
+      screen.rerender(<ProfileScreen />);
+    }
     expect(signal.aborted).toBe(true);
     await act(async () => resolve({ download_url: 'https://storage.example.test/my-work.zip', pending: false }));
     expect(open).not.toHaveBeenCalled();

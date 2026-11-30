@@ -256,6 +256,23 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a slow recovered export hits the deadline and pruning still runs" do
+    with_storage do
+      post PATH, headers: auth
+      travel 16.minutes do
+        pruned = false
+        LearnerWorkExportJob.stub(:perform_now, ->(*) { Queue.new.pop }) do
+          LearnerWorkExport.stub(:prune!, ->(now:) { pruned = true }) do
+            assert_raises(LearnerWorkExport::RecoveryTimeout) do
+              LearnerWorkExport.maintain!(now: Time.current, max_duration: 0.05)
+            end
+          end
+        end
+        assert pruned
+      end
+    end
+  end
+
   test "pruning still runs when recovery raises" do
     now = Time.current
     prune_called = false

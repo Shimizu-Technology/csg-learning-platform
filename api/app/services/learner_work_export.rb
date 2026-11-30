@@ -1,5 +1,6 @@
 require "zip"
 require "csv"
+require "timeout"
 
 class LearnerWorkExport
   PROFILE_PATH = "/profile#download-my-work".freeze
@@ -8,6 +9,7 @@ class LearnerWorkExport
   PREFIX = "learner-work-exports/".freeze
   RETENTION = 24.hours
   PROCESSING_LEASE = 15.minutes
+  RECOVERY_MAX_DURATION = 30.seconds
   PENDING_PREFIX = "/internal/learner-work-export/".freeze
   CANCELLED_PATH = "#{PENDING_PREFIX}cancelled".freeze
   LINK_TTL = 5.minutes
@@ -17,6 +19,7 @@ class LearnerWorkExport
   REFERENCE = /\A\d{10}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/
 
   class Unavailable < StandardError; end
+  class RecoveryTimeout < StandardError; end
 
   attr_reader :school_id, :enrollments
 
@@ -128,13 +131,13 @@ class LearnerWorkExport
     end
   end
 
-  def self.maintain!(now:)
-    recover!(now: now)
+  def self.maintain!(now:, max_duration: RECOVERY_MAX_DURATION)
+    recover!(now: now, max_duration: max_duration)
   ensure
     prune!(now: now)
   end
 
-  def self.recover!(now:)
+  def self.recover!(now:, max_duration: RECOVERY_MAX_DURATION)
     return unless S3Service.configured?
 
     scoped = SchoolContext.enabled?
@@ -150,7 +153,9 @@ class LearnerWorkExport
 
     # The standalone hourly cron has an inline job adapter and cannot rely on
     # an in-process async queue surviving exit. Recover at most one ZIP per tick.
-    LearnerWorkExportJob.perform_now(row.user_id, row.school_id, scoped, reference)
+    Timeout.timeout(max_duration, RecoveryTimeout) do
+      LearnerWorkExportJob.perform_now(row.user_id, row.school_id, scoped, reference)
+    end
   end
 
   def self.prune!(now:)
