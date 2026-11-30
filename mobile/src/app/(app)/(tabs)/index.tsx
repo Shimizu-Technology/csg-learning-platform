@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { ClosedWorkRecovery, closedRequiredWork } from '@/components/closed-work-recovery';
 import { StudentTodayV2 } from '@/components/student-today-v2';
 import { SearchHeaderButton } from '@/components/search-header-button';
@@ -41,7 +42,7 @@ export default function TodayScreen() {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.5;
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, school } = useSession();
   const { selectedCohortId, selectedCohort, refresh: refreshCohorts } = useCohort();
   const [openingWebPath, setOpeningWebPath] = useState<string | null>(null);
   const query = useQuery({
@@ -236,7 +237,7 @@ export default function TodayScreen() {
         })()}
 
         {!dashboard.student_today && !paused && !library && !courseNotOpen && dashboard.continue_lesson && <ClosedWorkRecovery dashboard={dashboard} />}
-        {showWeeklyPlan && weeklyPlan && <WeeklyPlanCard plan={weeklyPlan} />}
+        {showWeeklyPlan && weeklyPlan && <WeeklyPlanCard plan={weeklyPlan} schoolSlug={school?.slug} />}
 
         {showRedoFallback && !!dashboard.action_items?.length && <View style={styles.section}><SectionHeading eyebrow="Needs attention" title="Feedback to act on" /><View style={styles.stack}>{dashboard.action_items.map((item) => <LearningCard key={item.submission_id} onPress={() => router.push(`/lesson/${item.lesson_id}${item.cohort_id || dashboard.cohort?.id ? `?cohort_id=${item.cohort_id || dashboard.cohort!.id}` : ''}${item.content_block_id ? `${item.cohort_id || dashboard.cohort?.id ? '&' : '?'}block_id=${item.content_block_id}` : ''}`)} label={`Open redo for ${item.lesson_title}`}><View style={styles.row}><View style={styles.redoIcon}><RotateCcw color={c.text.body} size={18} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{item.lesson_title}</Text><Text style={styles.cardMeta}>{item.content_block_title}</Text>{item.feedback && <Text numberOfLines={3} style={styles.feedback}>{markdownExcerpt(item.feedback)}</Text>}</View><ArrowRight color={c.text.body} size={18} /></View></LearningCard>)}</View></View>}
 
@@ -247,7 +248,7 @@ export default function TodayScreen() {
 
         {!courseNotOpen && <View style={styles.section}><SectionHeading title="Stay connected" /><View style={[styles.quickGrid, largeText && styles.singleColumn]}><QuickAction icon={MessageSquare} label="Messages" large={largeText} onPress={() => router.push('/messages')} /><QuickAction icon={Megaphone} label={dashboard.cohort?.unread_notifications_count ? `${dashboard.cohort.unread_notifications_count} ${dashboard.cohort.unread_notifications_count === 1 ? 'update' : 'updates'}` : 'Updates'} large={largeText} onPress={() => router.push('/updates')} /></View></View>}
 
-        {dashboard.capabilities?.features?.office_hours !== false && showWeeklyFallback && !!dashboard.office_hours?.length && <View style={styles.section}><SectionHeading eyebrow="Coming up" title="Live schedule" /><LearningCard onPress={dashboard.office_hours[0].meeting_url ? () => void openExternalPage(dashboard.office_hours![0].meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message)) : undefined} label={dashboard.office_hours[0].meeting_url ? `Join ${dashboard.office_hours[0].title || 'session'}` : undefined}><View style={styles.row}><CalendarClock color={c.text.body} size={21} /><View style={styles.flex}><Text style={styles.cardTitle}>{dashboard.office_hours[0].title || 'Live class'}</Text><Text style={styles.cardMeta}>{formatOfficeHours(dashboard.office_hours[0])}</Text></View>{dashboard.office_hours[0].meeting_url && <ArrowRight color={c.text.muted} size={18} />}</View></LearningCard></View>}
+        {dashboard.capabilities?.features?.office_hours !== false && showWeeklyFallback && !!dashboard.office_hours?.length && <View style={styles.section}><SectionHeading eyebrow="Coming up" title="Live schedule" /><LearningCard onPress={dashboard.office_hours[0].meeting_url ? () => void openExternalPage(dashboard.office_hours![0].meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message)) : undefined} label={dashboard.office_hours[0].meeting_url ? `Join ${dashboard.office_hours[0].title || 'session'}` : undefined}><View style={styles.row}><CalendarClock color={c.text.body} size={21} /><View style={styles.flex}><Text style={styles.cardTitle}>{dashboard.office_hours[0].title || 'Live class'}</Text><Text style={styles.cardMeta}>{formatOfficeHours(dashboard.office_hours[0])}</Text></View>{dashboard.office_hours[0].meeting_url && <ArrowRight color={c.text.muted} size={18} />}</View></LearningCard><LiveClassCalendar session={dashboard.office_hours[0]} schoolSlug={school?.slug} path={dashboard.cohort?.id ? `/dashboard?cohort_id=${dashboard.cohort.id}` : '/dashboard'} /></View>}
       </ScrollView>
     </SafeAreaView>
   );

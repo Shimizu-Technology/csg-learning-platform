@@ -1,3 +1,4 @@
+import { AddToCalendar } from '@/components/add-to-calendar';
 import { timeZoneDescriptionWithLabel } from '@/lib/school-time'
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
@@ -15,7 +16,7 @@ export function MeetingButton({ children, onPress, disabled = false, danger = fa
   return <Button onPress={onPress} disabled={disabled} variant={danger ? 'danger' : primary ? 'primary' : 'secondary'} accessibilityLabel={label} testID={testID} accessibilityState={{ ...(expanded === undefined ? {} : { expanded }) }}>{children}</Button>;
 }
 
-export function MeetingCohort({ cohort, targetBookingId, targetWeek, onTargetLayout, now, disabled, joinDisabled = false, onSelect, onMessage, onJoin }: { cohort: PrivateMeetingCohort; targetBookingId?: number | null; targetWeek?: number | null; onTargetLayout?: (node: { measureLayout: View['measureLayout'] }) => void; now: number; disabled: boolean; joinDisabled?: boolean; onSelect: (action: MeetingAction) => void; onMessage: () => void; onJoin: (url: string) => void }) {
+export function MeetingCohort({ schoolSlug, cohort, targetBookingId, targetWeek, onTargetLayout, now, disabled, joinDisabled = false, onSelect, onMessage, onJoin }: { schoolSlug?: string | null; cohort: PrivateMeetingCohort; targetBookingId?: number | null; targetWeek?: number | null; onTargetLayout?: (node: { measureLayout: View['measureLayout'] }) => void; now: number; disabled: boolean; joinDisabled?: boolean; onSelect: (action: MeetingAction) => void; onMessage: () => void; onJoin: (url: string) => void }) {
   const { colors: c } = useTheme();
   const styles = useStyles();
   const targetRef = useRef<View>(null);
@@ -60,6 +61,10 @@ export function MeetingCohort({ cohort, targetBookingId, targetWeek, onTargetLay
       {booking && <View style={styles.stack}>
         <View style={styles.timeRow}><CalendarCheck size={20} color={c.text.body} /><Text style={styles.time}>{formatCourseTimeRange(booking.starts_at, booking.ends_at, 'TBD', cohort.timezone)}</Text></View>
         <Text style={styles.copy}>{meetingDurationMinutes(booking)} minutes with {booking.instructor_name}</Text>
+        {!completed && <AddToCalendar schoolSlug={schoolSlug} event={{
+          kind: 'meeting', id: booking.id, title: `1:1 meeting with ${booking.instructor_name}`,
+          startsAt: booking.starts_at, endsAt: booking.ends_at, path: `/meetings?cohort_id=${cohort.id}&booking_id=${booking.id}`,
+        }} />}
         {join ? <MeetingButton primary disabled={joinDisabled} onPress={() => onJoin(join)} label={`Join Week ${week} meeting`}>Join meeting</MeetingButton> : !completed && <Text style={styles.info}>{booking.zoom_url ? 'Join opens 15 minutes before your meeting.' : 'Your meeting link is being prepared. It will appear here before your meeting.'}</Text>}
         {!completed && <>
           {canReschedule(cohort, booking, now) ? <MeetingButton disabled={disabled} onPress={() => setChanging(isChanging ? null : booking.id)} label={`${isChanging ? 'Keep current time' : 'Reschedule'} Week ${week} meeting`} testID={`reschedule-week-${week}`}>{isChanging ? 'Keep current time' : 'Reschedule'}</MeetingButton> : <Text style={styles.copy}>{!bookingEnabled ? (beforeChangeCutoff(cohort, booking, now) ? 'New bookings and rescheduling are currently turned off for this course.' : 'Changes for this meeting have closed.') : beforeChangeCutoff(cohort, booking, now) ? 'You have used your schedule change this week.' : 'Changes for this meeting have closed.'} {canMessage ? 'Message your instructor if you need help.' : `${helpGuidance} if you need help.`}</Text>}

@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
@@ -413,20 +414,22 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               Join session
               <ExternalLink className="h-4 w-4" aria-hidden="true" />
             </AnchorButton>
+            <LiveClassCalendar session={data.office_hours[0]} path={`/dashboard${cohortQuery}`} />
           </div>
           {data.office_hours.length > 1 && (
             <div className="grid gap-2 sm:grid-cols-2">
               {data.office_hours.slice(1, 3).map((session) => (
-                <a
-                  key={`${session.office_hour_id}-${session.starts_at}`}
-                  href={sanitizeUrl(session.meeting_url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="pressable rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
-                >
-                  <p className="text-sm font-medium text-ink">{session.title}</p>
-                  <p className="mt-0.5 text-xs tabular-nums text-ink-muted"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone) : formatShortDateTime(session.starts_at, 'TBD', session.timezone)} /></p>
-                </a>
+                <LiveClassCalendar session={session} path={`/dashboard${cohortQuery}`} key={`${session.office_hour_id}-${session.starts_at}`}>
+                  <a
+                    href={sanitizeUrl(session.meeting_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pressable block rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
+                  >
+                    <p className="text-sm font-medium text-ink">{session.title}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-ink-muted"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone) : formatShortDateTime(session.starts_at, 'TBD', session.timezone)} /></p>
+                  </a>
+                </LiveClassCalendar>
               ))}
             </div>
           )}
