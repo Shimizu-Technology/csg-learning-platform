@@ -30,6 +30,8 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
         t.bigint :submission_id, null: false
         t.bigint :recipient_id, null: false
         t.bigint :notification_id
+        t.integer :push_attempts, default: 0, null: false
+        t.string :push_error
         t.datetime :push_available_at
         t.datetime :web_push_attempted_at
         t.datetime :expo_push_attempted_at

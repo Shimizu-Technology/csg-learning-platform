@@ -162,7 +162,7 @@ class NotificationEmailService
         body: payload.to_json, timeout: 5, follow_redirects: false
       )
       code = response.code
-      return :rejected if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
+      return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
       return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
       return :sent if (200..299).cover?(code) && provider_message_id(response.parsed_response).present?
 

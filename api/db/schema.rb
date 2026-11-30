@@ -1955,6 +1955,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
     t.bigint "submission_id", null: false
     t.bigint "recipient_id", null: false
     t.bigint "notification_id"
+    t.integer "push_attempts", default: 0, null: false
+    t.string "push_error"
     t.datetime "push_available_at"
     t.datetime "web_push_attempted_at"
     t.datetime "expo_push_attempted_at"
@@ -1977,7 +1979,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
   end
 
   add_check_constraint "submission_grade_notification_intents", "attempts >= 0", name: "chk_grade_notification_intents_attempts_nonnegative", validate: false
-  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'superseded'::character varying, 'ineligible'::character varying]::text[])", name: "chk_grade_notification_intents_status", validate: false
+  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'superseded'::character varying, 'ineligible'::character varying, 'abandoned'::character varying]::text[])", name: "chk_grade_notification_intents_status", validate: false
 
   create_table "submission_grade_suggestions", force: :cascade do |t|
     t.bigint "submission_id", null: false

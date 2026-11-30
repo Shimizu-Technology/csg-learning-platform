@@ -40,7 +40,7 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
     member_edge :submission_grade_notification_intents, :recipient,
       name: "fk_grade_notification_intents_recipient_membership"
     check_constraint :submission_grade_notification_intents,
-      "status IN ('pending', 'sent', 'superseded', 'ineligible')",
+      "status IN ('pending', 'sent', 'superseded', 'ineligible', 'abandoned')",
       name: "chk_grade_notification_intents_status"
     check_constraint :submission_grade_notification_intents,
       "attempts >= 0",

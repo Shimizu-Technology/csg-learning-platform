@@ -371,10 +371,27 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       refute status.success?
       assert_includes err, "ActiveRecord::IrreversibleMigration"
       assert_includes err, "3 grade notification intent(s) still have pending delivery"
-      db.exec(<<~SQL)
-        UPDATE submission_grade_notification_intents SET status = 'superseded', email_status = 'skipped', push_available_at = NULL
-        WHERE submission_id IN (1, 2, 3)
+      reconciled = db.exec(<<~SQL).to_a
+        UPDATE submission_grade_notification_intents
+        SET status = CASE WHEN status = 'pending' THEN 'abandoned' ELSE status END,
+            last_error = CASE WHEN status = 'pending' THEN 'rollback_abandoned' ELSE last_error END,
+            push_error = CASE WHEN push_available_at IS NOT NULL THEN 'rollback_abandoned' ELSE push_error END,
+            push_available_at = NULL,
+            email_error = CASE WHEN email_status = 'pending' THEN 'rollback_abandoned' ELSE email_error END,
+            email_status = CASE WHEN email_status = 'pending' THEN 'failed' ELSE email_status END,
+            email_available_at = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE status = 'pending'
+           OR (status = 'sent' AND (email_status = 'pending' OR push_available_at IS NOT NULL))
+        RETURNING id, school_id, status, last_error, push_error, email_status, email_error;
       SQL
+      assert_equal 3, reconciled.size
+      assert_equal [
+        [ "abandoned", "rollback_abandoned", nil, "not_required", nil ],
+        [ "sent", nil, nil, "failed", "rollback_abandoned" ],
+        [ "sent", nil, "rollback_abandoned", "not_required", nil ]
+      ], reconciled.sort_by { |row| row.fetch("id").to_i }
+        .map { |row| row.values_at("status", "last_error", "push_error", "email_status", "email_error") }
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130021000")
       assert_nil db.exec("SELECT to_regclass('submission_grade_notification_intents')").getvalue(0, 0)
     end

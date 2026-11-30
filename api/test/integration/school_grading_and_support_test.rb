@@ -571,6 +571,47 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     ExpoPushNotificationService.define_singleton_method(:submission_changed, expo) if expo
   end
 
+  test "push recovery stops after six requests without repeating an already attempted provider" do
+    start = Time.current
+    intent = record_redo("Please revise")
+    web = WebPushNotificationService.method(:submission_changed)
+    expo = ExpoPushNotificationService.method(:submission_changed)
+    web_calls = []
+    expo_calls = []
+    WebPushNotificationService.define_singleton_method(:submission_changed) do |_, notices|
+      web_calls << notices.sole.id
+      raise PushDeliveryNotStarted.new(provider: "web_push", notification_ids: [ notices.sole.id ])
+    end
+    ExpoPushNotificationService.define_singleton_method(:submission_changed) { |_, notices| expo_calls << notices.sole.id }
+
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    perform_enqueued_jobs only: PushNotificationJob
+    (1..5).each do |hour|
+      drain_grade_notifications(now: start + hour.hours)
+      perform_enqueued_jobs only: PushNotificationJob
+    end
+
+    assert_no_enqueued_jobs(only: PushNotificationJob) { drain_grade_notifications(now: start + 6.hours) }
+    assert_equal [ "sent", 6, "retry_limit", nil ], intent.reload.values_at(:status, :push_attempts, :push_error, :push_available_at)
+    assert_equal [ intent.notification_id ] * 6, web_calls
+    assert_equal [ intent.notification_id ], expo_calls
+    assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
+  ensure
+    WebPushNotificationService.define_singleton_method(:submission_changed, web) if web
+    ExpoPushNotificationService.define_singleton_method(:submission_changed, expo) if expo
+  end
+
+  test "expired push recovery never issues another request" do
+    intent = record_redo("Please revise")
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    cutoff = intent.reload.dispatched_at + 24.hours
+
+    assert_no_enqueued_jobs(only: PushNotificationJob) { drain_grade_notifications(now: cutoff) }
+    assert_equal [ "sent", 1, "retry_window_expired", nil ],
+      intent.reload.values_at(:status, :push_attempts, :push_error, :push_available_at)
+    assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
+  end
+
   test "Resend invalid idempotent conflicts are final" do
     with_redo_transport do |requests, responses|
       responses << [ 409, { "retry-after" => "15" }, { "name" => "invalid_idempotent_request" } ]
@@ -579,7 +620,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
         perform_enqueued_jobs only: SubmissionNotificationJob
         drain_grade_notifications(now: 1.hour.from_now)
       end
-      assert_equal [ "failed", 1, "rejected" ], intent.reload.values_at(:email_status, :email_attempts, :email_error)
+      assert_equal [ "failed", 1, "invalid_idempotent_request" ], intent.reload.values_at(:email_status, :email_attempts, :email_error)
       assert_equal 1, requests.size
       assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
     end
@@ -635,6 +676,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       intent = record_redo("Please revise")
       assert_one_redo_push do
         SubmissionGradeNotificationIntent.deliver!(intent.id, now: now)
+        perform_enqueued_jobs only: PushNotificationJob
         assert_equal [ "sent", "pending", 1 ], intent.reload.values_at(:status, :email_status, :email_attempts)
         assert_in_delta (now + 1.hour).to_f, intent.email_available_at.to_f, 1
         SubmissionGradeNotificationIntent.deliver!(intent.id, now: now + 45.minutes)

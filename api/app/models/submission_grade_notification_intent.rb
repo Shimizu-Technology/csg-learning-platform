@@ -8,6 +8,8 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
   EMAIL_DEADLINE_SECONDS = 45
   NOTICE_BUDGET_SECONDS = 15
   PUSH_REQUEST_GRACE = 5.minutes
+  PUSH_REPLAY_WINDOW = 24.hours
+  MAX_PUSH_ATTEMPTS = 6
   EMAIL_REPLAY_WINDOW = 23.hours
   EMAIL_BACKOFF = [ 5.minutes, 30.minutes, 2.hours ].freeze
   MAX_EMAIL_ATTEMPTS = EMAIL_BACKOFF.size + 1
@@ -124,12 +126,26 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
   end
 
   def request_push!(now)
-    return unless active_school?
+    notice_id = with_lock do
+      next unless status == "sent" && push_available_at && push_available_at <= now && active_school?
 
-    claimed = self.class.push_due(now).where(id: id).update_all(push_available_at: now + PUSH_REQUEST_GRACE)
-    return unless claimed == 1
+      expires_at = dispatched_at + PUSH_REPLAY_WINDOW
+      failure = if now >= expires_at
+        "retry_window_expired"
+      elsif push_attempts >= MAX_PUSH_ATTEMPTS
+        "retry_limit"
+      end
+      if failure
+        update!(push_available_at: nil, push_error: failure)
+        next
+      end
 
-    PushNotificationJob.perform_later("Submission", submission_id, [ notification_id ], grade_intent_id: id)
+      update!(push_attempts: push_attempts + 1, push_available_at: [ now + PUSH_REQUEST_GRACE, expires_at ].min)
+      notification_id
+    end
+    return unless notice_id
+
+    PushNotificationJob.perform_later("Submission", submission_id, [ notice_id ], grade_intent_id: id)
   rescue StandardError, NotImplementedError => error
     Rails.error.report(error, handled: true, context: { intent_id: id })
   end
@@ -203,6 +219,11 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
     claim = with_submission_lock do |current|
       next unless push_available_at && active_school? && !self[attempted_at]
 
+      if claimed_at >= dispatched_at + PUSH_REPLAY_WINDOW
+        update!(push_available_at: nil, push_error: "retry_window_expired")
+        next
+      end
+
       notice = Notification.find_by(id: notification_id, notifiable: current, school_id: school_id, user_id: recipient_id)
       if !notice || delivery_denial(current)
         update!(push_available_at: nil)
@@ -220,10 +241,11 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
     service.submission_changed(current, [ notice ])
   rescue PushDeliveryNotStarted
     with_submission_lock do |current|
-      next unless self[attempted_at] == claimed_at && !delivery_denial(current)
+      next unless self[attempted_at] == claimed_at && push_error.nil? && !delivery_denial(current)
 
       # A duplicate job may have settled both claims while this call ran.
-      update!(attempted_at => nil, push_available_at: push_available_at || Time.current + PUSH_REQUEST_GRACE)
+      next_retry = [ Time.current + PUSH_REQUEST_GRACE, dispatched_at + PUSH_REPLAY_WINDOW ].min
+      update!(attempted_at => nil, push_available_at: push_available_at || next_retry)
     end
   rescue StandardError => error
     Rails.error.report(error, handled: true, context: { intent_id: id, provider: service.name })
