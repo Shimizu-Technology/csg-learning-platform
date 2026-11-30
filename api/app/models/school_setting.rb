@@ -18,10 +18,10 @@ class SchoolSetting < ApplicationRecord
     return unless context && column_names.include?("school_id")
 
     cache = RequestCache.scoped_settings
-    return find_by(school_id: context.school_id) unless cache
+    return load_for_school(context.school_id) unless cache
 
     key = [ context.school_id, context.user_id, context.membership_id ]
-    cache.fetch(key) { cache[key] = find_by(school_id: context.school_id) }
+    cache.fetch(key) { cache[key] = load_for_school(context.school_id) }
   end
 
   def self.for_school_id(school_id)
@@ -31,10 +31,31 @@ class SchoolSetting < ApplicationRecord
     return unless column_names.include?("school_id")
 
     cache = RequestCache.scoped_settings
-    return find_by(school_id: school_id) unless cache
+    return load_for_school(school_id) unless cache
 
     key = [ :school_id, school_id ]
-    cache.fetch(key) { cache[key] = find_by(school_id: school_id) }
+    cache.fetch(key) { cache[key] = load_for_school(school_id) }
+  end
+
+  def self.load_for_school(school_id)
+    # A fresh or rolled-back app can create the legacy row before CSG is
+    # bootstrapped or without ownership. Only CSG can read that reserved row.
+    if school_id == School::CSG_ID
+      find_by(id: 1, school_id: [ school_id, nil ])
+    else
+      find_by(school_id: school_id)
+    end
+  end
+  private_class_method :load_for_school
+
+  def self.find_or_create_for_context!(context)
+    return current unless context
+
+    if context.csg?
+      find_or_create_by!(id: 1) { |setting| setting.school_id = context.school_id }
+    else
+      find_or_create_by!(school_id: context.school_id)
+    end
   end
 
   def self.load_current

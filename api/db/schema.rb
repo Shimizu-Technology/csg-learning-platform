@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -779,8 +779,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
     t.jsonb "after", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
     t.index ["actor_id"], name: "index_feature_switch_changes_on_actor_id"
     t.index ["cohort_id"], name: "index_feature_switch_changes_on_cohort_id"
+    t.index ["school_id", "created_at", "id"], name: "idx_feature_switch_changes_school_history", where: "(school_id IS NOT NULL)"
   end
 
   create_table "feedback_snippets", force: :cascade do |t|
@@ -1773,7 +1775,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
     t.datetime "updated_at", null: false
     t.string "review_response_time", default: "usually reviewed within 2 days", null: false
     t.date "review_sla_holidays", default: [], null: false, array: true
-    t.check_constraint "id = 1", name: "school_settings_singleton"
+    t.bigint "school_id"
+    t.index ["school_id"], name: "index_school_settings_on_school_id", unique: true, where: "(school_id IS NOT NULL)"
+    t.check_constraint "id = 1 AND (school_id IS NULL OR school_id = 1) OR id <> 1 AND school_id IS NOT NULL AND school_id <> 1", name: "school_settings_csg_singleton"
   end
 
   create_table "schools", force: :cascade do |t|
@@ -2317,6 +2321,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
   add_foreign_key "exercise_check_policies", "users", column: "created_by_id", on_delete: :nullify
   add_foreign_key "expo_push_receipts", "mobile_push_tokens", on_delete: :cascade
   add_foreign_key "feature_switch_changes", "cohorts"
+  add_foreign_key "feature_switch_changes", "schools", validate: false
   add_foreign_key "feature_switch_changes", "users", column: "actor_id"
   add_foreign_key "feedback_snippets", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_feedback_snippets_created_by_membership", validate: false
   add_foreign_key "feedback_snippets", "schools", name: "fk_feedback_snippets_school", validate: false
@@ -2491,6 +2496,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"
+  add_foreign_key "school_settings", "schools", validate: false
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_failed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
@@ -2538,6 +2544,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
   add_foreign_key "workspaces", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_workspaces_cohort_school", validate: false
   add_foreign_key "workspaces", "schools", name: "fk_workspaces_school", validate: false
 
-  # Schools ID 1 is reserved for CSG and assigned explicitly (schools_csg_is_id_1).
+  # ID 1 is reserved for CSG and assigned explicitly.
+  execute "ALTER SEQUENCE school_settings_id_seq START WITH 2 RESTART WITH 2"
+
+  # ID 1 is reserved for CSG and assigned explicitly.
   execute "ALTER SEQUENCE schools_id_seq START WITH 2 RESTART WITH 2"
 end

@@ -71,14 +71,16 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     assert_includes err, "ACTIVE_SCHOOL_SLUGS requires scoped Drive notifications"
   end
 
+  CLAIM_LEASE_VERSION = "20261130060000"
+  SCHOOL_SETTINGS_VERSION = "20261130120000"
+
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
     20261129230000 20261129230100 20261129230200
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-    20261130060000
-  ].freeze
+  ].concat([ CLAIM_LEASE_VERSION, SCHOOL_SETTINGS_VERSION ]).freeze
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
     assert_migration_succeeds("db:schema:load")
@@ -107,6 +109,64 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       with_probe_database do |db|
         assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
       end
+    end
+  end
+
+  test "school settings stamp CSG, enforce school isolation and roll back newest-first" do
+    assert_migration_succeeds("db:schema:load")
+    rollback_wave2_from(SCHOOL_SETTINGS_VERSION)
+
+    with_probe_database do |db|
+      db.exec(<<~SQL)
+        INSERT INTO schools (id, slug, name, time_zone, created_at, updated_at)
+        VALUES (1, 'csg', 'CSG', 'Pacific/Guam', NOW(), NOW());
+        INSERT INTO school_settings (id, features, public_catalog_mode, review_response_time, created_at, updated_at)
+        VALUES (1, '{"self_paced_peer_space":true,"future_key":false}', 'always', 'within 3 days', NOW(), NOW());
+      SQL
+      legacy_values = db.exec("SELECT features, public_catalog_mode, review_response_time FROM school_settings").first
+      db.transaction do |locked|
+        locked.exec("LOCK TABLE school_settings IN ACCESS SHARE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ SCHOOL_SETTINGS_VERSION ]).ntuples
+      end
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+      csg = db.exec("SELECT id FROM schools WHERE slug = 'csg'").first.fetch("id")
+      assert_equal [ legacy_values.merge("school_id" => csg) ],
+        db.exec("SELECT features, public_catalog_mode, review_response_time, school_id FROM school_settings").to_a
+
+      assert_equal 2, db.exec(<<~SQL).ntuples
+        SELECT 1 FROM pg_constraint
+        WHERE confrelid = 'schools'::regclass AND NOT convalidated
+          AND conrelid IN ('school_settings'::regclass, 'feature_switch_changes'::regclass)
+      SQL
+      assert_raises(PG::ForeignKeyViolation) { db.exec("INSERT INTO school_settings (school_id, created_at, updated_at) VALUES (99999, NOW(), NOW())") }
+      other = db.exec(<<~SQL).first.fetch("id")
+        INSERT INTO schools (slug, name, time_zone, created_at, updated_at)
+        VALUES ('other', 'Other', 'Pacific/Guam', NOW(), NOW()) RETURNING id
+      SQL
+      db.exec_params("INSERT INTO school_settings (school_id, created_at, updated_at) VALUES ($1, NOW(), NOW())", [ other ])
+      assert_raises(PG::UniqueViolation) { db.exec_params("INSERT INTO school_settings (school_id, created_at, updated_at) VALUES ($1, NOW(), NOW())", [ other ]) }
+
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+      refute status.success?
+      assert_includes err, "Non-CSG settings or audit rows exist"
+      db.exec_params("DELETE FROM school_settings WHERE school_id = $1", [ other ])
+      db.exec_params(<<~SQL, [ other ])
+        INSERT INTO feature_switch_changes (school_id, "before", "after", created_at, updated_at)
+        VALUES ($1, '{}', '{}', NOW(), NOW())
+      SQL
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+      refute status.success?
+      assert_includes err, "Non-CSG settings or audit rows exist"
+      db.exec_params("DELETE FROM feature_switch_changes WHERE school_id = $1", [ other ])
+
+      rollback_wave2_from(CLAIM_LEASE_VERSION)
+      assert_equal [ legacy_values ], db.exec("SELECT features, public_catalog_mode, review_response_time FROM school_settings").to_a
+      assert_raises(PG::UndefinedColumn) { db.exec("SELECT school_id FROM school_settings") }
+      assert_raises(PG::UndefinedColumn) { db.exec("SELECT school_id FROM feature_switch_changes") }
+      assert_raises(PG::CheckViolation) { db.exec("INSERT INTO school_settings (id, created_at, updated_at) VALUES (2, NOW(), NOW())") }
     end
   end
 
@@ -207,14 +267,13 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
       end
 
-      WAVE2_VERSIONS[4...-1].each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
-      claim_lease_version = WAVE2_VERSIONS.last
+      WAVE2_VERSIONS.drop(4).take_while { |version| version < CLAIM_LEASE_VERSION }.each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
       lock.transaction do |locked|
         locked.exec("LOCK TABLE s3_object_grants IN ACCESS SHARE MODE")
-        _out, err, status = run_rails("db:migrate:up", "VERSION=#{claim_lease_version}")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{CLAIM_LEASE_VERSION}")
         refute status.success?
         assert_includes err, "lock timeout"
-        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ claim_lease_version ]).ntuples
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ CLAIM_LEASE_VERSION ]).ntuples
       end
 
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
@@ -231,7 +290,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback names dependent foreign keys before dropping indexes" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    rollback_wave2_from(CLAIM_LEASE_VERSION)
 
     with_probe_database do |db|
       _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
@@ -252,7 +311,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback reports duplicate retry keys across schools" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    rollback_wave2_from(CLAIM_LEASE_VERSION)
     assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
     with_probe_database do |db|
       db.exec(<<~SQL)
