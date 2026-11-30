@@ -34,6 +34,7 @@ vi.mock('../lib/api', () => ({
   api: { createSession },
   clearApiCache: vi.fn(),
   setApiCacheScope: vi.fn(),
+  setApiSchoolSlug: vi.fn(),
   setAuthTokenGetter: vi.fn(),
 }))
 
@@ -611,4 +612,54 @@ describe('AuthProvider grading drafts', () => {
     expect(readPlaybackRate(41)).toBe(1)
     expect(readPlaybackRate(77)).toBe(1)
   })
+})
+
+it('opens a required school, preserves it on rejection, and forgets a stale selection', async () => {
+  const schools = [{ id: 1, slug: 'csg' }, { id: 2, slug: 'example-school' }]
+  const selectionRequired = { data: null, status: 403, errorCode: 'school_selection_required', schools }
+  const sessionFor = (slug: string) => ({
+    data: { user: { id: 41, role: 'student' }, enrollments: [], schools, school: { slug } },
+  })
+  const probe = { current: null as ReturnType<typeof useAuthContext> | null }
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { probe.current = auth }, [auth])
+    return null
+  }
+
+  const legacyCache = 'csg-api-cache:clerk:clerk-user:/api/v1/dashboard'
+  const rememberKey = 'csg-learn:school-selection:clerk-user'
+  localStorage.setItem(legacyCache, 'legacy CSG cache')
+  createSession.mockResolvedValueOnce(selectionRequired)
+  root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => { root?.render(<AuthProvider><Probe /></AuthProvider>) })
+    expect(probe.current).toMatchObject({ schoolSelectionRequired: true, schools, accessDenied: false })
+    createSession.mockResolvedValueOnce(sessionFor('csg'))
+    await act(async () => { await expect(probe.current?.selectSchool?.('csg')).resolves.toBe(true) })
+    expect(probe.current?.schoolSlug).toBe('csg')
+    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: 'csg' })
+    expect(localStorage.getItem(rememberKey)).toBe('csg')
+
+    createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'school_access_required', error: 'Membership removed' })
+    await act(async () => { await expect(probe.current?.selectSchool?.('example-school')).rejects.toThrow('Membership removed') })
+    expect(probe.current?.schoolSlug).toBe('csg')
+    expect(probe.current?.user?.id).toBe(41)
+    expect(localStorage.getItem(rememberKey)).toBe('csg')
+
+    createSession.mockResolvedValueOnce(sessionFor('example-school'))
+    await act(async () => { await expect(probe.current?.selectSchool?.('example-school')).resolves.toBe(true) })
+    expect(probe.current?.schoolSlug).toBe('example-school')
+    expect(localStorage.getItem(rememberKey)).toBe('example-school')
+    expect(localStorage.getItem(legacyCache)).toBe('legacy CSG cache')
+
+    createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'school_access_required' }).mockResolvedValueOnce(selectionRequired)
+    await act(async () => { await probe.current?.syncSession() })
+    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: null })
+    expect(probe.current).toMatchObject({ schoolSelectionRequired: true, schools, accessDenied: false })
+    expect(localStorage.getItem(rememberKey)).toBeNull()
+  } finally {
+    localStorage.removeItem(legacyCache)
+    localStorage.removeItem(rememberKey)
+  }
 })

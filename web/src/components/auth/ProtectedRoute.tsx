@@ -10,6 +10,7 @@ import { MessagesLoadingShell } from '../shared/MessagesLoadingShell'
 import { EmptyState } from '../shared/EmptyState'
 import { AnchorButton, Button } from '../ui/Button'
 import { CommunityStandardsGate } from './CommunityStandardsGate'
+import { SchoolSelectionPage } from './SchoolPicker'
 
 interface ProtectedRouteProps {
   requiredRole?: 'admin' | 'instructor' | 'staff'
@@ -18,7 +19,7 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, requiredRole, noAccessElement }: ProtectedRouteProps) {
-  const { isSignedIn, isLoading, user, sessionError, accessDenied, syncSession, signOut } = useAuthContext()
+  const { isSignedIn, isLoading, user, sessionError, accessDenied, syncSession, signOut, schools, schoolSelectionRequired, schoolSlug } = useAuthContext()
   const location = useLocation()
   const [retrying, setRetrying] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -58,6 +59,8 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
     return <Navigate to={`/sign-in?${new URLSearchParams({ redirect_url: location.pathname + location.search + location.hash })}`} replace />
   }
 
+  if (schoolSelectionRequired && schools?.length) return <SchoolSelectionPage />
+
   if (!user) {
     return (
       <main className="flex min-h-svh items-center justify-center bg-surface-page px-4">
@@ -93,6 +96,7 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
   if (user.community_policy && !user.community_policy.accepted) {
     return (
       <CommunityStandardsGate
+        key={schoolSlug}
         version={user.community_policy.version}
         accountEmail={user.email}
         onSignOut={handleSignOut}
@@ -113,5 +117,6 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
   }
 
   // Keyed by viewer: switching accounts in place remounts every viewer-scoped editor and draft.
-  return children ? <Fragment key={user.id}>{children}</Fragment> : <Outlet key={user.id} />
+  const sessionKey = schoolSlug ? `${user.id}:${schoolSlug}` : user.id
+  return children ? <Fragment key={sessionKey}>{children}</Fragment> : <Outlet key={sessionKey} />
 }

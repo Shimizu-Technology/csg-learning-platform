@@ -282,7 +282,7 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     expect(profileTree.toJSON()).toMatchSnapshot('csg-profile-screen');
   });
 
-  it('shows the Profile school switcher only when a user has more than one active school, and returns to Today on switch', () => {
+  it('shows the Profile school switcher only for multiple schools and waits for a successful switch', async () => {
     const selectSchool = jest.fn().mockResolvedValue(undefined);
     const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'student' };
     const actualizeOption = {
@@ -337,9 +337,27 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     expect(selectSchool).not.toHaveBeenCalled();
     expect(mockRouterReplace).not.toHaveBeenCalled();
 
-    // Selecting another school switches and returns to Today.
+    // A failed selection leaves the same school and lets the learner retry.
+    selectSchool.mockRejectedValueOnce(new Error('School access changed.'));
     fireEvent.press(multiTree.getByTestId('profile-school-switcher'));
-    fireEvent.press(multiTree.getByTestId('school-option-actualize'));
+    await act(async () => { fireEvent.press(multiTree.getByTestId('school-option-actualize')); });
+    expect(multiTree.getByText('School access changed.')).toBeTruthy();
+    expect(multiTree.getByText('School: Code School of Guam')).toBeTruthy();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    selectSchool.mockClear();
+
+    let finishSwitch!: () => void;
+    selectSchool.mockReturnValueOnce(new Promise<void>((resolve) => { finishSwitch = resolve; }));
+    const option = multiTree.getByTestId('school-option-actualize');
+    act(() => {
+      fireEvent.press(option);
+      fireEvent.press(option);
+    });
+    expect(selectSchool).toHaveBeenCalledTimes(1);
+    expect(multiTree.getByTestId('school-picker')).toBeTruthy();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    await act(async () => { finishSwitch(); });
+    expect(multiTree.queryByTestId('school-picker')).toBeNull();
     expect(mockRouterReplace).toHaveBeenCalledWith('/');
     expect(selectSchool).toHaveBeenCalledWith('actualize', { id: 2, name: 'Actualize', shortName: 'AC' });
     multiTree.unmount();

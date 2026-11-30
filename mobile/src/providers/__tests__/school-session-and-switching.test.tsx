@@ -327,7 +327,7 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
 
     mockSession
       .mockResolvedValueOnce(csgSessionResponse)
-      .mockResolvedValueOnce(actualizeSessionResponse);
+      .mockResolvedValue(actualizeSessionResponse);
     mockDashboard
       .mockResolvedValueOnce({ dashboard: { course: 'CSG Foundations' } })
       .mockReturnValueOnce(pendingActualizeDashboard);
@@ -346,6 +346,15 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     // CSG-only session sends no X-School-Slug header.
     expect(mockCurrentSchoolSlug).toBeNull();
     expect(brand.source).toBe('deployment');
+
+    const denied = new ApiError('School access required', 403, 'school_access_required');
+    mockSession.mockRejectedValueOnce(denied);
+    await act(async () => {
+      await expect(observedSession!.selectSchool('actualize')).rejects.toBe(denied);
+    });
+    expect(mockSession).toHaveBeenLastCalledWith('actualize');
+    expect(mockCurrentSchoolSlug).toBeNull();
+    expect(screen.getByTestId('course-name').props.children).toBe('CSG Foundations');
 
     // Switch to Actualize; while Actualize's dashboard is still loading, CSG data must NEVER appear.
     await act(async () => {

@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useClerk, useUser } from '@clerk/clerk-react'
-import { Check, ChevronUp, LogOut, Settings, UserRound } from 'lucide-react'
+import { Building2, Check, ChevronUp, LogOut, Settings, UserRound } from 'lucide-react'
 import { Avatar } from '../ui/Avatar'
 import { useTheme } from '../../lib/theme'
 import { THEME_OPTIONS } from './ThemeChoice'
 import { signOutViewer } from '../../lib/signOutViewer'
 import { useToast } from '../../contexts/ToastContext'
+import { useAuthContext } from '../../contexts/AuthContext'
+import { SchoolSwitchDialog } from '../auth/SchoolPicker'
 
 interface AccountMenuProps {
   name: string
@@ -24,6 +26,9 @@ interface AccountMenuProps {
  * phones the More sheet holds this menu too.
  */
 export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate }: AccountMenuProps) {
+  const { schools } = useAuthContext()
+  const canSwitchSchools = Boolean(schools && schools.length > 1)
+  const [switchingSchool, setSwitchingSchool] = useState(false)
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -117,6 +122,16 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             <Settings className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign-in and security
           </button>
+          {canSwitchSchools && (
+            <button role="menuitem" type="button" aria-haspopup="dialog" onClick={() => {
+              buttonRef.current?.focus()
+              setOpen(false)
+              setSwitchingSchool(true)
+            }} className={itemClass}>
+              <Building2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+              Switch school
+            </button>
+          )}
           <div className="my-1 border-t border-line" role="separator" />
           {/* Choosing a theme keeps the menu open, so the change is visible right away. */}
           <div role="group" aria-label="Theme">
@@ -136,6 +151,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
           </button>
         </div>
       )}
+      {canSwitchSchools && switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import type { components } from '../types/api.generated';
+import { SCHOOL_SELECTOR_HEADER } from './schoolContext';
 import type { GradingScale } from './gradingScale';
 import type {
   VideoProgressInput,
@@ -15,6 +16,7 @@ import type {
   ThreadWindowOptions,
   ActivityEventsResponse,
   SessionResponse,
+  SelectableSchool,
   DashboardResponse,
   WeeklyPlanResponse,
   RecordingsResponse,
@@ -132,12 +134,19 @@ type AuthTokenGetter = (forceRefresh?: boolean) => Promise<string | null>;
 
 let getAuthToken: AuthTokenGetter | null = null;
 let apiCacheScope: string | null = null;
+let apiCacheGeneration = 0;
+let apiSchoolSlug: string | null = null;
+
+export function setApiSchoolSlug(slug: string | null) {
+  apiSchoolSlug = slug;
+}
 
 export function setAuthTokenGetter(getter: AuthTokenGetter) {
   getAuthToken = getter;
 }
 
 export function setApiCacheScope(scope: string | null) {
+  if (apiCacheScope !== scope) apiCacheGeneration += 1;
   apiCacheScope = scope;
 }
 
@@ -163,6 +172,7 @@ export interface ApiResponse<T> {
   status?: number;
   errorKind?: ApiErrorKind;
   errorCode?: string;
+  schools?: SelectableSchool[];
   /** Blocks an error is about, e.g. the videos a save would reset watch progress on (confirm_watch_reset). */
   errorBlockIds?: number[];
   errorCompletionImpact?: components['schemas']['LessonCompletionImpact'];
@@ -179,7 +189,7 @@ export interface ApiResponse<T> {
 // scoped by account and signal version so a post-mutation read stays fresh.
 const unreadListRequests = new Map<string, Promise<ApiResponse<unknown>>>();
 function fetchUnreadList<T>(endpoint: string): Promise<ApiResponse<T>> {
-  const key = JSON.stringify([apiCacheScope, unreadRefreshVersion(), endpoint]);
+  const key = JSON.stringify([apiCacheGeneration, unreadRefreshVersion(), endpoint]);
   const pending = unreadListRequests.get(key);
   if (pending) return pending as Promise<ApiResponse<T>>;
   const request = fetchApi<T>(endpoint).finally(() => { unreadListRequests.delete(key); });
@@ -192,12 +202,15 @@ async function fetchApi<T>(
   options: RequestInit = {},
   requireAuth: boolean = true,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
-  forceTokenRefresh = false
+  forceTokenRefresh = false,
+  schoolSlug = apiSchoolSlug
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
   const canRetry = method === 'GET' || method === 'HEAD';
   const cacheScope = apiCacheScope;
-  const canUseCache = requireAuth && method === 'GET' && options.cache !== 'no-store' && Boolean(cacheScope);
+  const cacheGeneration = apiCacheGeneration;
+  const canUseCache = () => requireAuth && method === 'GET' && options.cache !== 'no-store'
+    && Boolean(cacheScope) && cacheGeneration === apiCacheGeneration;
   const maxAttempts = canRetry ? 3 : 2;
   let shouldForceTokenRefresh = forceTokenRefresh;
   let didRetryUnauthorized = false;
@@ -207,6 +220,8 @@ async function fetchApi<T>(
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string>),
     };
+
+    if (requireAuth && schoolSlug) headers[SCHOOL_SELECTOR_HEADER] = schoolSlug;
 
     if (requireAuth && getAuthToken) {
       const token = await getAuthToken(shouldForceTokenRefresh);
@@ -247,7 +262,7 @@ async function fetchApi<T>(
           continue;
         }
 
-        if (canUseCache && CACHE_FALLBACK_STATUSES.has(response.status)) {
+        if (canUseCache() && CACHE_FALLBACK_STATUSES.has(response.status)) {
           const cached = readCachedResponse<T>(cacheScope, endpoint);
           if (cached) {
             return { ...cached, error, errorCode, status: response.status, errorKind: errorKindForStatus(response.status) };
@@ -258,6 +273,7 @@ async function fetchApi<T>(
           data: null,
           error,
           errorCode,
+          ...(errorCode === 'school_selection_required' && Array.isArray(errorBody.schools) ? { schools: errorBody.schools } : {}),
           latestSubmissionId: typeof errorBody.latest_submission_id === 'number' ? errorBody.latest_submission_id : undefined,
           errorSkipped: Array.isArray(errorBody.skipped) ? errorBody.skipped : undefined,
           errorBlockIds: Array.isArray(errorBody.block_ids) ? errorBody.block_ids.filter((id: unknown): id is number => typeof id === 'number') : undefined,
@@ -287,7 +303,7 @@ async function fetchApi<T>(
         invalidateUnreadCache(cacheScope);
         notifyUnreadChanged();
       }
-      if (canUseCache && shouldCacheResponse(endpoint, data)) writeCachedResponse(cacheScope, endpoint, data);
+      if (canUseCache() && shouldCacheResponse(endpoint, data)) writeCachedResponse(cacheScope, endpoint, data);
       return { data, error: null, status: response.status };
     } catch (err) {
       // The caller canceled (a peek card's pointer left): don't retry or fall back to a cached copy.
@@ -300,7 +316,7 @@ async function fetchApi<T>(
         continue;
       }
 
-      if (canUseCache) {
+      if (canUseCache()) {
         const cached = readCachedResponse<T>(cacheScope, endpoint);
         if (cached) {
           return { ...cached, error: message, errorKind: kind };
@@ -331,8 +347,9 @@ export type VoiceTranscriptionResponse = components['schemas']['VoiceTranscripti
  * API's JSON message, like fetchApi.
  */
 async function fetchBlob(endpoint: string, fallbackFilename: string): Promise<ApiResponse<{ blob: Blob; filename: string }>> {
+  const schoolSlug = apiSchoolSlug;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug } : {};
     const token = getAuthToken ? await getAuthToken(attempt > 1) : null;
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const controller = new AbortController();
@@ -590,8 +607,9 @@ export const api = {
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number) =>
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
-  createSession: ({ forceTokenRefresh = false } = {}) =>
-    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh),
+  createSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug }: { forceTokenRefresh?: boolean; schoolSlug?: string | null } = {}) =>
+    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, schoolSlug),
+  getMySchools: () => fetchApi<components['schemas']['MySchoolsResponse']>('/api/v1/my_schools', { cache: 'no-store' }, true, REQUEST_TIMEOUT_MS, false, null),
   updatePresence: () =>
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),
 
@@ -1621,6 +1639,7 @@ export const api = {
     durationSeconds: number,
     signal?: AbortSignal,
   ): Promise<ApiResponse<VoiceTranscriptionResponse>> => {
+    const schoolSlug = apiSchoolSlug;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       if (signal?.aborted) {
         return { data: null, error: 'Request canceled', errorKind: 'unknown' };
@@ -1636,7 +1655,7 @@ export const api = {
       }, VOICE_TRANSCRIPTION_TIMEOUT_MS);
 
       try {
-        const headers: Record<string, string> = {};
+        const headers: Record<string, string> = schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug } : {};
         if (getAuthToken) {
           const token = await new Promise<string | null>((resolve, reject) => {
             if (controller.signal.aborted) {

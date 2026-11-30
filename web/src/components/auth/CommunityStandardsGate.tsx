@@ -7,6 +7,8 @@ import { PublicHeader } from '../brand/PublicChrome'
 import { Button } from '../ui/Button'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { SchoolMark } from '../brand/SchoolMark'
+import { useAuthContext } from '../../contexts/AuthContext'
+import { SchoolSwitchDialog } from './SchoolPicker'
 
 interface CommunityStandardsGateProps {
   version: string
@@ -31,6 +33,9 @@ function GateHeader() {
 
 export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSignOut }: CommunityStandardsGateProps) {
   const brand = useSchoolBrand()
+  const { schools } = useAuthContext()
+  const canSwitchSchools = Boolean(schools && schools.length > 1)
+  const [switchingSchool, setSwitchingSchool] = useState(false)
   const [agree, setAgree] = useState(false)
   const [saving, setSaving] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
@@ -73,7 +78,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
             <div className="border-b border-brand-line bg-brand-cream px-5 py-6 sm:px-8 sm:py-8">
               <span className="hidden h-11 w-11 items-center justify-center rounded-md border border-brand-line bg-surface-raised text-primary-ink sm:flex"><ShieldCheck className="h-5 w-5" aria-hidden="true" /></span>
               <p className="brand-eyebrow sm:mt-5">Welcome to {brand.productName}</p>
-              <h1 id="community-gate-title" className="mt-3 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
+              <h1 id="community-gate-title" tabIndex={canSwitchSchools ? -1 : undefined} className="mt-3 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
               <p className="mt-3 text-base leading-6 text-ink-secondary sm:leading-7">These apply when you send messages, upload work, ask for help, or share files. You only need to agree once.</p>
             </div>
             <div className="space-y-5 px-5 py-6 sm:px-8 sm:py-7">
@@ -95,6 +100,12 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
               </label>
               {error && <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">{error}</p>}
               <Button size="lg" shape="brand" fullWidth disabled={!agree || saving || signingOut} onClick={() => void accept()}>{saving ? 'Saving…' : 'Agree and continue'}</Button>
+              {canSwitchSchools && (
+                <Button size="lg" shape="brand" variant="secondary" fullWidth disabled={saving || signingOut} onClick={(event) => { event.currentTarget.focus(); setSwitchingSchool(true) }}>
+                  Switch school
+                </Button>
+              )}
+              {switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
               {onSignOut && (
                 <Button size="lg" shape="brand" variant="secondary" fullWidth disabled={saving || signingOut} onClick={() => void handleSignOut()}>
                   {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}

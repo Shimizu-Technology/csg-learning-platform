@@ -1,7 +1,7 @@
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { OtaRestartRow } from '@/components/ota-update-notice';
 import { CsgMark } from '@/components/csg-mark';
-import { SchoolPicker } from '@/components/school-picker';
+import { SchoolPicker, type SchoolPickerProps } from '@/components/school-picker';
 import { brand } from '../../../lib/brand';
 import { useSchoolBrand } from '@/lib/school-brand';
 import { resolveSchoolScope } from '@/lib/school-context';
@@ -39,6 +39,32 @@ export default function ProfileScreen() {
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const currentSchoolName = school?.name || schoolBrand.schoolName;
   const [showSchoolPicker, setShowSchoolPicker] = useState(false);
+  const [switchingSchool, setSwitchingSchool] = useState(false);
+  const [schoolError, setSchoolError] = useState<string | null>(null);
+  const schoolSwitchPending = useRef(false);
+  const closeSchoolPicker = () => {
+    if (!schoolSwitchPending.current) setShowSchoolPicker(false);
+  };
+  const switchSchool: SchoolPickerProps['onSelect'] = async (choice) => {
+    if (schoolSwitchPending.current) return;
+    if (choice.slug === (school?.slug ?? schoolScope)) {
+      closeSchoolPicker();
+      return;
+    }
+    schoolSwitchPending.current = true;
+    setSwitchingSchool(true);
+    setSchoolError(null);
+    try {
+      await selectSchool(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName });
+      setShowSchoolPicker(false);
+      router.replace('/' as Href);
+    } catch (error) {
+      setSchoolError(error instanceof Error ? error.message : 'Could not switch schools. Try again.');
+    } finally {
+      schoolSwitchPending.current = false;
+      setSwitchingSchool(false);
+    }
+  };
   const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0, schoolScope), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
   const { selectedCohortId, selectedCohort } = useCohort();
   // Same cached dashboard as Today: it says whether this course uses GitHub and offers private meetings.
@@ -282,7 +308,7 @@ export default function ProfileScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Switch school, currently ${currentSchoolName}`}
-            onPress={() => setShowSchoolPicker(true)}
+            onPress={() => { setSchoolError(null); setShowSchoolPicker(true); }}
             style={styles.manage}
             testID="profile-school-switcher"
           >
@@ -420,18 +446,14 @@ export default function ProfileScreen() {
         <Text style={styles.byline}>{schoolBrand.platformByline}</Text>
       ) : null}
       {availableSchools.length > 1 ? (
-        <Modal visible={showSchoolPicker} animationType="slide" onRequestClose={() => setShowSchoolPicker(false)}>
+        <Modal visible={showSchoolPicker} animationType="slide" onRequestClose={closeSchoolPicker}>
           <SchoolPicker
             schools={availableSchools}
             activeSlug={school?.slug ?? schoolScope}
-            onSelect={(choice) => {
-              setShowSchoolPicker(false);
-              if (choice.slug !== (school?.slug ?? schoolScope)) {
-                router.replace('/' as Href);
-                void selectSchool?.(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName });
-              }
-            }}
-            onCancel={() => setShowSchoolPicker(false)}
+            loading={switchingSchool}
+            error={schoolError}
+            onSelect={switchSchool}
+            onCancel={closeSchoolPicker}
           />
         </Modal>
       ) : null}
