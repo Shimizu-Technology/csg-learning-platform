@@ -16,6 +16,7 @@ const ACCESS_DENIED_CODES = new Set([
   'account_archived',
   'identity_unverified',
   'identity_conflict',
+  'school_invite_invalid',
 ]);
 const SESSION_CACHE_VERSION = 4;
 

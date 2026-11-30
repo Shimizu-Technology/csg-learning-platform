@@ -13,7 +13,8 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { AuthWidgetStatus } from '../components/auth/AuthWidgetStatus'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib/courseIntent'
-import { hasInvitationTicket, PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
+import { invitationDestination, hasInvitationTicket, PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
+import { clearSchoolInvitation, readSchoolInvitation } from '../lib/schoolInvitation'
 import { signOutViewer } from '../lib/signOutViewer'
 
 const SUPPORT_EMAIL = `${brand.supportEmail}`
@@ -88,7 +89,10 @@ function AccessDeniedCard() {
   const [checking, setChecking] = useState(false)
   const email = user?.primaryEmailAddress?.emailAddress
 
-  const heading = sessionErrorCode === 'identity_unverified'
+  const invalidInvite = sessionErrorCode === 'school_invite_invalid'
+  const heading = invalidInvite
+    ? 'This invitation can’t be accepted'
+    : sessionErrorCode === 'identity_unverified'
     ? 'We couldn’t verify your email'
     : sessionErrorCode === 'identity_conflict'
       ? 'We couldn’t match this sign-in to your account'
@@ -96,7 +100,9 @@ function AccessDeniedCard() {
         ? 'This account is inactive'
         : 'This account isn’t on the class list'
 
-  const guidance = sessionErrorCode === 'identity_unverified'
+  const guidance = invalidInvite
+    ? 'If you already accepted this invitation, continue to your account.'
+    : sessionErrorCode === 'identity_unverified'
     ? 'Verify your email address or try signing in with Google, or contact support for help.'
     : sessionErrorCode === 'identity_conflict'
       ? `Sign out to try another account, or email ${SCHOOL_NAME} support so we can link your account safely.`
@@ -117,6 +123,10 @@ function AccessDeniedCard() {
   const handleCheckAccess = async () => {
     setChecking(true)
     try {
+      if (invalidInvite) {
+        const invitation = readSchoolInvitation()
+        if (invitation) clearSchoolInvitation(invitation)
+      }
       await syncSession()
     } finally {
       setChecking(false)
@@ -144,7 +154,7 @@ function AccessDeniedCard() {
         <p className="text-sm leading-6 text-ink-secondary">{guidance}</p>
         <Button size="lg" shape="brand" fullWidth onClick={() => void handleCheckAccess()} disabled={checking || signingOut}>
           {checking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-          {checking ? 'Checking access…' : sessionErrorCode === 'account_not_authorized' || !sessionErrorCode ? 'I’ve been invited — check again' : 'Check again'}
+          {checking ? 'Checking access…' : sessionErrorCode === 'account_not_authorized' || !sessionErrorCode ? 'I’ve been invited — check again' : invalidInvite ? 'Continue to my account' : 'Check again'}
         </Button>
         <Button size="lg" shape="brand" variant="secondary" fullWidth onClick={() => void handleSignOut()} disabled={checking || signingOut}>
           {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
@@ -219,12 +229,17 @@ export function SignInPage() {
     )
   }
 
+  const schoolInvitation = readSchoolInvitation()
+  const destination = schoolInvitation && invitationDestination(search)
+  if (destination && destination.startsWith('/sign-up?')) return <Navigate to={destination} replace />
+
   return (
     <RedirectIfSignedIn>
       <AuthShell
         eyebrow="Welcome back"
         title="Sign in and pick up where you left off."
-        description={courseIntent ? 'Sign in to continue with your selected course.' : `Use the email address for your ${SCHOOL_NAME} account.`}
+        description={schoolInvitation ? 'Use the email address your school invited.'
+          : courseIntent ? 'Sign in to continue with your selected course.' : `Use the email address for your ${SCHOOL_NAME} account.`}
         switchLink={<LinkButton to={courseAuthPath('/sign-up', search)} variant="quiet" shape="brand" className="px-3 text-ink">{courseIntent ? 'Create an account' : 'I have an invitation'}</LinkButton>}
       >
         <AuthWidgetStatus />

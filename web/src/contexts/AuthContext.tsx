@@ -19,6 +19,7 @@ import { forgetAllGradingDrafts, setGradingDraftViewer } from '../lib/gradingDra
 import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import { readSchoolSelection, rememberSchoolSelection } from '../lib/schoolContext'
+import { clearSchoolInvitation, readSchoolInvitation } from '../lib/schoolInvitation'
 import type { SelectableSchool, SessionEnrollment, User } from '../types/api'
 
 type UserData = User
@@ -125,10 +126,15 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   const runSessionSync = useCallback(async (clerkUserId: string, forceTokenRefresh: boolean, signal: AbortSignal, requestedSlug?: string) => {
     try {
-      const schoolSlug = requestedSlug ?? selectorRef.current
-      let res = await api.createSession({ forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}) })
+      const invitation = requestedSlug ? null : readSchoolInvitation()
+      const schoolSlug = requestedSlug ?? invitation?.slug ?? selectorRef.current
+      let res = await api.createSession({
+        forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}),
+        ...(invitation ? { schoolInvite: invitation.token } : {}),
+      })
+      if (res.data?.user && invitation) clearSchoolInvitation(invitation)
       if (signal.aborted) return false
-      if (!requestedSlug && schoolSlug && res.status === 403 && res.errorCode === 'school_access_required') {
+      if (!invitation && !requestedSlug && schoolSlug && res.status === 403 && res.errorCode === 'school_access_required') {
         // A remembered membership may have been disabled or revoked.
         selectorRef.current = null
         rememberSchoolSelection(clerkUserId, null)

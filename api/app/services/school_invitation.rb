@@ -12,28 +12,33 @@ module SchoolInvitation
   end
 
   def self.redeem!(user:, selector:, token:, active_slugs:)
-    raise SchoolContext::Denied unless selector && active_slugs.include?(selector)
+    reject! unless selector && active_slugs.include?(selector)
 
     grant = verifier.verified(token, purpose: PURPOSE)
-    raise SchoolContext::Denied unless grant
+    reject! unless grant
 
     membership_id, revision = grant
     membership = user.school_memberships.joins(:school).find_by(id: membership_id, schools: { slug: selector })
-    raise SchoolContext::Denied unless membership
+    reject! unless membership
 
     membership.with_lock do
-      return if membership.active?
-
       unless membership.pending? && membership.updated_at.utc.iso8601(6) == revision
-        raise SchoolContext::Denied
+        reject!
       end
 
       membership.active!
     end
   end
 
+  def self.reject!
+    raise SchoolContext::Denied.new(
+      "This invitation is invalid, has expired, or has already been used. Sign in with the invited email or ask your school for a new link.",
+      code: "school_invite_invalid"
+    )
+  end
+
   def self.verifier
     Rails.application.message_verifier(PURPOSE)
   end
-  private_class_method :verifier
+  private_class_method :reject!, :verifier
 end

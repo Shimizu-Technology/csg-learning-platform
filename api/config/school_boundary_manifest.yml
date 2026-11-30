@@ -3580,7 +3580,7 @@ api/v1/search#index:
 api/v1/sessions#create:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext resolves verified identity, optional bound invite, school and role before selected-school enrollment query"
+  policy: "SchoolContext resolves verified identity, redeems an optional single-use account- and school-bound invite, then resolves the selected-school role and enrollments"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
@@ -4107,7 +4107,7 @@ api/v1/user_blocks#index:
 api/v1/users#create:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin creates a pending selected-school membership with the same acknowledgment and local profile visibility regardless of platform account state"
+  policy: "SchoolContext admin creates and dispatches a pending selected-school invitation with a uniform acknowledgment and school-local profile visibility"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/users(.:format)"
@@ -4134,18 +4134,16 @@ api/v1/users#destroy:
 api/v1/users#index:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext staff; roster begins at selected-school memberships with existing instructor cohort/peer gates"
+  policy: "SchoolContext staff; roster and invite delivery status come from selected-school memberships with existing instructor cohort/peer gates"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/users(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/users#resend_invite:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; selected-school membership lookup and deny until school-bound delivery is ready"
+  policy: "SchoolContext admin can retry delivery only for a pending selected-school membership. Recent delivery of the current revision is deduplicated."
   tests: ["test/integration/school_membership_authorization_test.rb"]
-  activation_denied: true
-  reason: "Wave 2 slice 6 owns school-bound invite dispatch. Legacy CSG delivery runs only with activation off."
   routes:
     - "POST /api/v1/users/:id/resend_invite(.:format)"
   reviewed_lookups:
@@ -4163,7 +4161,7 @@ api/v1/users#resend_invite:
 api/v1/users#show:
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext staff; selected-school membership lookup with instructor cohort/peer gates"
+  policy: "SchoolContext staff; selected-school membership and invite delivery status with instructor cohort/peer gates"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/users/:id(.:format)"

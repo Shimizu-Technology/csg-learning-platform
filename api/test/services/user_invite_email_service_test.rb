@@ -66,4 +66,14 @@ class UserInviteEmailServiceTest < ActiveSupport::TestCase
 
     refute_includes @requests.sole[:html], "<script>"
   end
+
+  test "school wording supports observers without adding the membership role" do
+    ENV["RESEND_FROM_EMAIL"] = "CSG Learn <noreply@shimizu-technology.com>"
+    school = School.create!(slug: "observer-school", name: "Observer School", time_zone: "Pacific/Guam")
+    invitee = User.new(email: "invitee@example.test", role: :admin)
+
+    assert UserInviteEmailService.send_invite(user: invitee, invited_by: nil, school: school, membership_role: "observer")
+    assert_includes @requests.sole[:html], "added you as a read-only observer for Observer School"
+    refute_includes SchoolMembership::ROLES, "observer"
+  end
 end

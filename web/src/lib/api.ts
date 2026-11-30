@@ -828,8 +828,8 @@ export const api = {
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number) =>
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
-  createSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug, signal }: { forceTokenRefresh?: boolean; schoolSlug?: string | null; signal?: AbortSignal } = {}) =>
-    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST', signal }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, schoolSlug, true),
+  createSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug, schoolInvite, signal }: { forceTokenRefresh?: boolean; schoolSlug?: string | null; schoolInvite?: string; signal?: AbortSignal } = {}) =>
+    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST', signal, headers: schoolInvite ? { 'X-School-Invite': schoolInvite } : undefined }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, schoolSlug, true),
   getMySchools: () => fetchApi<components['schemas']['MySchoolsResponse']>('/api/v1/my_schools', { cache: 'no-store' }, true, REQUEST_TIMEOUT_MS, false, null),
   updatePresence: () =>
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),

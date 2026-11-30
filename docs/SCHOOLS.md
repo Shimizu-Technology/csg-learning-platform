@@ -320,3 +320,22 @@ A logo shows on a light tile in both
 themes, because client marks are drawn for light backgrounds. `QA_DB_TAG` puts the owner's tag
 in the harness database name. The harness strips `VITE_*`, which no longer
 matters: the demo brand comes from the database.
+
+## School invitations (W2-INV)
+
+With `ACTIVE_SCHOOL_SLUGS` set, a school admin can invite an email from the
+selected school's Team page. Invite delivery uses that school's brand and
+membership role. Clerk invitations land on the web for first-time accounts.
+Existing accounts also receive a direct school link for the app. A resend within ten
+minutes reuses a successful delivery for the current membership revision.
+After ten minutes, a resend issues a fresh link. Links expire after 30 days.
+Redeeming one link activates the pending membership and rejects further
+redemptions. Changing the pending role or revoking the membership invalidates
+earlier links. With activation off, CSG keeps its existing invitation flow.
+
+Existing accounts can open `/school-invitation` on the associated iOS domain
+or through the existing `csglearn` and `csgconnect` schemes after the app
+receives the JavaScript update. The app keeps the grant in the device's secure
+storage through sign-in, including an app restart. First-time account setup
+continues in the browser. Native
+Clerk ticket sign-up and verified Android HTTPS app links are W3-APP work.

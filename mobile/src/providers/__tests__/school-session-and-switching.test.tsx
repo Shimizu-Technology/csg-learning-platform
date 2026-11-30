@@ -90,6 +90,8 @@ import { SchoolPicker } from '@/components/school-picker';
 // eslint-disable-next-line import/first
 import { ApiError } from '@/lib/api';
 // eslint-disable-next-line import/first
+import { holdSchoolInvitation, loadSchoolInvitation } from '@/lib/school-invitation';
+// eslint-disable-next-line import/first
 import { brand } from '@/lib/brand';
 // eslint-disable-next-line import/first
 import {
@@ -225,6 +227,12 @@ const actualizeSessionResponse = {
 
 let observedSession: ReturnType<typeof useSession> | null = null;
 
+function SessionInviteProbe() {
+  const session = useSession();
+  useEffect(() => { observedSession = session; }, [session]);
+  return <Text>{session.error ?? session.school?.slug}</Text>;
+}
+
 function DashboardProbe() {
   const session = useSession();
   const theme = useTheme();
@@ -288,6 +296,59 @@ beforeEach(async () => {
 });
 
 describe('multi-school session lifecycle, picker retry, and cache isolation', () => {
+  it('redeems the held link through sign-in and replaces the remembered school', async () => {
+    mockAuthState.current = { ...mockAuthState.current, signedIn: false, subject: null };
+    await AsyncStorage.setItem(activeSchoolStorageKey('account-multi'), JSON.stringify({ id: 1, slug: 'csg', explicit: true }));
+    mockSession.mockResolvedValue(actualizeSessionResponse);
+    const tree = () => <SessionProvider><SessionInviteProbe /></SessionProvider>;
+    const screen = render(tree());
+    act(() => { holdSchoolInvitation('csglearn://school-invitation?school=actualize&invite=synthetic'); });
+    expect(mockSession).not.toHaveBeenCalled();
+
+    mockAuthState.current = { ...mockAuthState.current, signedIn: true, subject: 'account-multi' };
+    screen.rerender(tree());
+    await waitFor(() => expect(screen.getByText('actualize')).toBeTruthy());
+    expect(mockSession).toHaveBeenCalledWith('actualize', 'synthetic');
+    expect(await loadSchoolInvitation()).toBeNull();
+    expect(mockCurrentSchoolSlug).toBe('actualize');
+  });
+
+  it('uses one redemption when a warm link and a session refresh overlap', async () => {
+    let completeRedemption!: (value: typeof actualizeSessionResponse) => void;
+    const redemption = new Promise<typeof actualizeSessionResponse>((resolve) => { completeRedemption = resolve; });
+    mockSession.mockResolvedValueOnce(csgSessionResponse).mockReturnValueOnce(redemption);
+    const screen = render(<SessionProvider><SessionInviteProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByText('csg')).toBeTruthy());
+
+    let refresh!: Promise<void>;
+    act(() => {
+      holdSchoolInvitation('/school-invitation?school=actualize&invite=warm');
+      refresh = observedSession!.refresh();
+    });
+    expect(mockSession).toHaveBeenCalledTimes(2);
+    expect(mockSession).toHaveBeenLastCalledWith('actualize', 'warm');
+    await act(async () => {
+      completeRedemption(actualizeSessionResponse);
+      await refresh;
+    });
+    expect(screen.getByText('actualize')).toBeTruthy();
+    expect(await loadSchoolInvitation()).toBeNull();
+  });
+
+  it('shows an expired invitation error and checks normal access on retry', async () => {
+    mockSession.mockRejectedValueOnce(new ApiError('This invitation has expired.', 403, 'school_invite_invalid'));
+    mockSession.mockResolvedValueOnce(csgSessionResponse);
+    holdSchoolInvitation('/school-invitation?school=actualize&invite=expired');
+    const screen = render(<SessionProvider><SessionInviteProbe /></SessionProvider>);
+    await waitFor(() => expect(screen.getByText('This invitation has expired.')).toBeTruthy());
+    expect(observedSession?.accessDenied).toBe(true);
+    expect(await loadSchoolInvitation()).toBeNull();
+
+    await act(async () => { await observedSession?.refresh(); });
+    expect(mockSession).toHaveBeenLastCalledWith();
+    expect(screen.getByText('csg')).toBeTruthy();
+  });
+
   it('handles school_selection_required by showing the school picker, setting X-School-Slug, and retrying', async () => {
     mockSession
       .mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE, [

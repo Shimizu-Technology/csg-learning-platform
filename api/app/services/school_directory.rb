@@ -18,7 +18,9 @@ class SchoolDirectory
     memberships = @context.memberships.where(role: roles, state: states).merge(self.class.visible_memberships)
     User.joins(:school_memberships).merge(memberships)
       .select("users.*", "school_memberships.role AS school_role", "school_memberships.state AS school_state",
-        "school_memberships.updated_at AS school_membership_updated_at")
+        "school_memberships.updated_at AS school_membership_updated_at",
+        "CASE WHEN school_memberships.state = 'pending' AND school_memberships.invitation_sent_at >= school_memberships.updated_at
+          THEN school_memberships.invitation_sent_at END AS school_invitation_sent_at")
   end
 
   def invite(email:, role:)

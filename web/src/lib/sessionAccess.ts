@@ -5,6 +5,7 @@ const ACCESS_DENIED_CODES = new Set([
   'account_archived',
   'identity_unverified',
   'identity_conflict',
+  'school_invite_invalid',
 ])
 
 export function isAccessDeniedResponse(response: Pick<ApiResponse<unknown>, 'status' | 'errorCode'>) {

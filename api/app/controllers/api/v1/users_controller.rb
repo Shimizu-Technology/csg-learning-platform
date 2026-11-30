@@ -140,8 +140,12 @@ module Api
         if current_school_context
           return render json: { error: "User has no pending school invitation" }, status: :unprocessable_entity unless @membership.pending?
 
-          return render json: { error: "School invitation delivery is unavailable", code: "school_invite_delivery_unavailable" },
-            status: :service_unavailable
+          unless dispatch_school_invitation(@membership)
+            return render json: { error: "The school invitation could not be sent. Try again.", code: "school_invite_delivery_failed" },
+              status: :service_unavailable
+          end
+
+          return render json: { message: "School invitation sent", invitation: school_invitation_json(@membership) }
         end
 
         if @user.archived?
@@ -334,13 +338,26 @@ module Api
       def create_school_member(email)
         role = params[:role].to_s.strip.downcase.presence || "student"
         membership = directory.invite(email: email, role: role)
-        return acknowledge_school_invitation if membership.nil? || membership.pending?
+        if membership.nil? || membership.pending?
+          dispatch_school_invitation(membership) if membership
+          return acknowledge_school_invitation
+        end
 
         render json: { user: user_json(membership.user, membership: membership) }, status: :created
       rescue SchoolDirectory::RoleConflict => error
         render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
+      def dispatch_school_invitation(membership)
+        SchoolInvitationDispatch.new(membership: membership, invited_by: current_user).call
+      end
+
+      def school_invitation_json(membership)
+        sent_at = membership.current_invitation_sent_at
+        status = sent_at ? "sent" : "not_sent"
+        { status: status, state: status, sent_at: sent_at, expires_at: sent_at && sent_at + User::INVITE_LINK_LIFETIME, error: nil }
       end
 
       def acknowledge_school_invitation
@@ -441,14 +458,17 @@ module Api
 
         state = membership ? membership.state : user.school_state
         changed_at = membership ? membership.updated_at : user.school_membership_updated_at
+        sent_at = membership ? membership.current_invitation_sent_at : user.school_invitation_sent_at
+        delivery_status = state == "active" ? "accepted" : (sent_at ? "sent" : "not_sent")
+        expires_at = sent_at && sent_at + User::INVITE_LINK_LIFETIME
         payload.merge(
           role: membership ? membership.role : user.school_role,
           archived_at: state == "revoked" ? changed_at : nil,
           membership_state: state,
           invite_pending: state == "pending",
-          invite_state: state == "active" ? "accepted" : "not_sent",
-          invite_delivery_status: state == "active" ? "accepted" : "not_sent",
-          invite_sent_at: nil, invite_expires_at: nil, invite_last_error: nil,
+          invite_state: expires_at && expires_at <= Time.current ? "expired" : delivery_status,
+          invite_delivery_status: delivery_status,
+          invite_sent_at: sent_at, invite_expires_at: expires_at, invite_last_error: nil,
           last_seen_at: nil, last_sign_in_at: nil
         ).tap do |data|
           unless state == "active"
