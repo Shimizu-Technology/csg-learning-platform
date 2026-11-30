@@ -35,6 +35,7 @@ module CohortSchoolBoundary
 
     with_school_membership_lock(context.role) do
       with_learning_write_guard(enrollment) do
+        raise ActiveRecord::RecordNotFound unless enrollment_scope.exists?(enrollment.id)
         raise SchoolContext::Denied unless current_user.can_teach_cohort?(enrollment.cohort, context: context)
 
         yield

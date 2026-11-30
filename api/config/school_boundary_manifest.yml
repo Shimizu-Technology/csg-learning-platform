@@ -1973,7 +1973,7 @@ api/v1/enrollments#create:
 api/v1/enrollments#destroy:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school admin + Enrollment.roster_for_school"
+  policy: "authorize_school_request! (required) + school admin + Enrollment.for_school"
   routes:
     - "DELETE /api/v1/enrollments/:id(.:format)"
   tests:
@@ -1992,7 +1992,7 @@ api/v1/enrollments#index:
 api/v1/enrollments#show:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school admin + Enrollment.roster_for_school"
+  policy: "authorize_school_request! (required) + school admin + Enrollment.for_school"
   routes:
     - "GET /api/v1/enrollments/:id(.:format)"
   tests:
@@ -2002,7 +2002,7 @@ api/v1/enrollments#show:
 api/v1/enrollments#update:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school admin + Enrollment.roster_for_school"
+  policy: "authorize_school_request! (required) + school admin + Enrollment.for_school"
   routes:
     - "PATCH /api/v1/enrollments/:id(.:format)"
     - "PUT /api/v1/enrollments/:id(.:format)"

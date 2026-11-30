@@ -62,6 +62,35 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     end
   end
 
+  test "teaching spine index rollback names dependent foreign keys before dropping indexes" do
+    version = "20261129220100"
+    assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=20261129220200")
+
+    PG.connect(@url) do |db|
+      db.exec(<<~SQL)
+        CREATE TABLE teaching_spine_rollback_probe (
+          school_id bigint, curriculum_id bigint, lesson_id bigint,
+          CONSTRAINT fk_teaching_spine_rollback_probe_lesson
+            FOREIGN KEY (school_id, curriculum_id, lesson_id)
+            REFERENCES lessons (school_id, curriculum_id, id)
+        )
+      SQL
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "fk_teaching_spine_rollback_probe_lesson"
+      assert_includes err, "newest-first"
+      assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
+      assert_equal "idx_rubric_criteria_school_id_rubric_id_id",
+        db.exec("SELECT to_regclass('idx_rubric_criteria_school_id_rubric_id_id')").getvalue(0, 0)
+
+      db.exec("DROP TABLE teaching_spine_rollback_probe")
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_nil db.exec("SELECT to_regclass('idx_rubric_criteria_school_id_rubric_id_id')").getvalue(0, 0)
+    end
+  end
+
   test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
     versions = %w[20261129220000 20261129220100 20261129220200]
     assert_migration_succeeds("db:schema:load")
