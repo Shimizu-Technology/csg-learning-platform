@@ -6,6 +6,7 @@ class LearnerWorkExport
   PROFILE_PATH = "/profile#download-my-work".freeze
   READY_TITLE = "Your work archive is ready".freeze
   FAILED_TITLE = "Your work archive could not be prepared".freeze
+  FAILED_BODY = "Open Profile to try again. Contact support if the problem continues.".freeze
   PREFIX = "learner-work-exports/".freeze
   RETENTION = 24.hours
   PROCESSING_LEASE = 15.minutes
@@ -122,7 +123,7 @@ class LearnerWorkExport
     brand = SchoolBranding.for_school(@context && School.find(school_id))
     title = SchoolBranding.notification_title(success ? READY_TITLE : FAILED_TITLE, brand, @user)
     body = success ? "Open Profile to download your ZIP within 24 hours or before your export access ends." :
-      "Open Profile to try again. Contact support if the problem continues."
+      FAILED_BODY
     @user.with_lock do
       row = notice
       return unless row&.path == pending_path(reference, processing: true)
@@ -133,6 +134,8 @@ class LearnerWorkExport
 
   def self.maintain!(now:, max_duration: RECOVERY_MAX_DURATION)
     recover!(now: now, max_duration: max_duration)
+  rescue RecoveryTimeout
+    nil
   ensure
     prune!(now: now)
   end
@@ -156,6 +159,17 @@ class LearnerWorkExport
     Timeout.timeout(max_duration, RecoveryTimeout) do
       LearnerWorkExportJob.perform_now(row.user_id, row.school_id, scoped, reference)
     end
+  rescue RecoveryTimeout
+    brand = SchoolBranding.for_school(scoped ? row.school : nil)
+    title = SchoolBranding.notification_title(FAILED_TITLE, brand, row.user)
+    pending_path = "#{PENDING_PREFIX}#{reference}"
+    row.with_lock do
+      if row.path.in?([ pending_path, "#{pending_path}/processing" ])
+        row.update!(title: title, body: FAILED_BODY, path: PROFILE_PATH, read_at: nil, created_at: Time.current)
+      end
+    end
+    Rails.logger.warn("[LearnerWorkExport] recovery timeout export_id=#{reference}")
+    raise
   end
 
   def self.prune!(now:)
