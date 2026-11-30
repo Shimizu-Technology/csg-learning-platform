@@ -15,12 +15,17 @@ class SchoolSettingTest < ModelCoverageTestCase
     csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG,
       name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
     other = School.create!(slug: "settings-race", name: "Settings race", time_zone: "UTC")
+    # A legacy singleton from another test can have no school ownership.
+    SchoolSetting.where(id: 1).delete_all
+
     [ csg, other ].each do |school|
       context = SchoolContext.new(user_id: 42, school_id: school.id, school_slug: school.slug,
         membership_id: 42, state: "active", role: "admin")
-      winner = SchoolSetting.find_or_create_for_context!(context)
-      # With the winner already inserted, this exercises the same unique
-      # violation and savepoint recovery as the losing first request.
+      winner_attributes = { school_id: school.id }
+      winner_attributes[:id] = 1 if school.csg?
+      winner = SchoolSetting.create!(winner_attributes)
+      # Insert the winner independently of the path under test. Its unique key
+      # forces the next INSERT to take the losing request's savepoint path.
       queries = []
       subscriber = ->(_name, _start, _finish, _id, event) { queries << event[:sql] }
       SchoolSetting.transaction(requires_new: true) do
