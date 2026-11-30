@@ -53,7 +53,7 @@ import { useVoiceDraft } from '../../hooks/useVoiceDraft'
 import { SubmissionText } from './SubmissionText'
 import { RunnerChecksCard } from './RunnerChecksCard'
 import { useSubmissionReview } from './useSubmissionReview'
-import { REDO_NEEDS_FEEDBACK, isBlankFeedback, submissionWhereLabel } from '../../lib/submissionQueue'
+import { REDO_NEEDS_FEEDBACK, isBlankFeedback, submissionBlockLabel } from '../../lib/submissionQueue'
 import {
   canSelectSuggestedGrade,
   extractSuggestionChecks,
@@ -106,8 +106,9 @@ interface Props {
   /**
    * Where the pinned grade bar stops: `shell` sits above the phone tab bar (pages in the app
    * shell); `none` sits at the bottom of its own scroll box (a dialog).
+   * `inline` keeps the composer in the document flow and provides a jump to feedback.
    */
-  footerOffset?: 'shell' | 'none'
+  footerOffset?: 'shell' | 'none' | 'inline'
   /** Show the exercise instructions open (the Grading workbench's Task). */
   taskOpen?: boolean
 }
@@ -210,9 +211,11 @@ export function SubmissionReviewPanel({
     criterion?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' })
     criterion?.querySelector('button')?.focus({ preventScroll: true })
   }
-  // The grade bar is pinned in view; in a short host it may still sit below, so a failed grade shows it.
+  // Bring validation errors into view even when the composer is below the submission.
   useEffect(() => {
-    if (error) gradeControls.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    if (!error) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    gradeControls.current?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' })
   }, [error])
   async function gradeWith(value: GradeChoice) {
     const overriding = gradeDiffersFromSuggestion(submission?.grade_suggestion, value, submission?.grading_scale)
@@ -460,6 +463,7 @@ export function SubmissionReviewPanel({
     }
     void gradeWith(selectedGrade)
   }
+  const blockLabel = submissionBlockLabel(submission.lesson_title, submission.content_block_title)
   const artifactLinks = [
     ['Repository', submission.repo_url],
     ['Pull request', submission.pr_url],
@@ -611,7 +615,7 @@ export function SubmissionReviewPanel({
           void go(id)
         } else if (gradeKey) {
           event.preventDefault()
-          if (!locked) selectGradeChoice(gradeKey)
+          if (!locked) selectGradeChoice(gradeKey, footerOffset === 'inline')
         }
       }}
     >
@@ -661,7 +665,7 @@ export function SubmissionReviewPanel({
           </h2>
           <p className="break-words text-sm text-ink-secondary">
             <RecordLink record={{ type: 'lesson', id: submission.lesson_id, cohortId: resolvedContext.cohortId }} variant="plain" touchTarget className="text-ink-secondary" onClick={guardLeave}>{submission.lesson_title}</RecordLink>
-            {submissionWhereLabel(submission.lesson_title, submission.content_block_title) !== submission.lesson_title && <> · {submission.content_block_title}</>}
+            {blockLabel && <> · {blockLabel}</>}
           </p>
           <p className="text-xs text-ink-muted">
             Attempt {submission.num_submissions} · {formatShortDateTime(submission.created_at)}
@@ -791,6 +795,14 @@ export function SubmissionReviewPanel({
             ))}
           </dl>
         </details>
+      )}
+      {footerOffset === 'inline' && !locked && (
+        <Button variant="quiet" size="sm" onClick={() => {
+          gradeControls.current?.scrollIntoView?.({ block: 'nearest' })
+          feedbackEditor.current?.focus()
+        }}>
+          Jump to feedback
+        </Button>
       )}
       {submission.exercise_body && (
         <details open={taskOpen || undefined}>
@@ -967,18 +979,15 @@ export function SubmissionReviewPanel({
           )}
         </fieldset>
       </AttemptReview>
-      {/* The grade bar: a direct child of the panel so it stays pinned to the bottom of the screen
-          while the review scrolls (U-4.1). Feedback, A/B/C/Redo and errors are always in view. */}
       <div
         ref={gradeControls}
         data-grade-bar=""
-        className={`sticky z-20 -mx-2 space-y-1.5 rounded-2xl border border-line bg-surface-raised px-2 py-1.5 shadow-overlay sm:-mx-1 sm:space-y-3 sm:p-3 ${
+        className={`-mx-2 space-y-1.5 rounded-2xl border border-line bg-surface-raised px-2 py-1.5 shadow-overlay sm:-mx-1 sm:space-y-3 sm:p-3 ${
           footerOffset === 'shell'
-            ? 'bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))] lg:bottom-3 [html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]'
-            : 'bottom-0'
+            ? 'sticky bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))] z-20 lg:bottom-3 [html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]'
+            : footerOffset === 'none' ? 'sticky bottom-0 z-20' : 'scroll-mt-20 scroll-mb-24 lg:scroll-mb-4'
         }`}
       >
-        {/* Feedback is always in view, phones included: no grade is saved without passing it. */}
         <fieldset disabled={locked} className="min-w-0 space-y-1.5 border-0 p-0 sm:space-y-2">
           <div className="flex flex-col gap-1.5 sm:gap-2">
             {isSmUp ? [feedbackToolsRow, feedbackEditorRow] : [feedbackEditorRow, feedbackToolsRow]}
