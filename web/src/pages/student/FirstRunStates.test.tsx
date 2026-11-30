@@ -3,7 +3,8 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-const state = vi.hoisted(() => ({ v2: true, receipt: vi.fn(), profile: vi.fn(), auth: { isLoading: false, isSignedIn: true, user: { id: 1, role: 'student', is_staff: false } as { id: number; role: string; is_staff: boolean } | null, enrollments: [] } }))
+import { applySchoolBrand, resetSchoolBrand, type SessionSchoolBrand } from '../../lib/schoolBrand'
+const state = vi.hoisted(() => ({ v2: true, receipt: vi.fn(), profile: vi.fn(), auth: { isLoading: false, isSignedIn: true, user: { id: 1, role: 'student', is_staff: false } as { id: number; role: string; is_staff: boolean; community_policy?: { privacy_url: string; terms_url: string } } | null, schoolSlug: null as string | null, enrollments: [] } }))
 vi.mock('../../lib/studentExperience', () => ({ useStudentExperience: () => ({ ready: true, v2: state.v2 }) }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => state.auth }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }))
@@ -22,11 +23,12 @@ beforeEach(() => {
   state.v2 = true
   state.auth.isLoading = false
   state.auth.isSignedIn = true
+  state.auth.schoolSlug = null
   state.auth.user = { id: 1, role: 'student', is_staff: false }
   state.profile.mockResolvedValue({ data: { user: { id: 1, full_name: 'Eli Santos', email: 'eli@example.invalid', role: 'student' }, enrollments: [{ id: 1, cohort_id: 2, cohort_name: 'Python', curriculum_name: 'Python', can_open: true, enrolled_at: '2026-11-18', status: 'active', purchase_id: 3, access_expires_at: '2027-05-18' }] } })
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
 })
-afterEach(() => { act(() => root.unmount()); container.remove(); vi.clearAllMocks() })
+afterEach(() => { act(() => root.unmount()); container.remove(); resetSchoolBrand(); vi.clearAllMocks() })
 async function render(node: ReactNode) { await act(async () => root.render(<MemoryRouter>{node}</MemoryRouter>)) }
 it('public legal pages have a way back and deletion stays visible at phone widths', async () => {
   await render(<PrivacyPolicyPage />)
@@ -133,4 +135,25 @@ it.each([false, true])('legal recovery waits for auth to settle (signed in: %s)'
   state.auth.isLoading = false
   await render(<PrivacyPolicyPage />)
   expect(container.querySelector(`main a[href="${signedIn ? '/dashboard' : '/'}"]`)?.textContent).toBe(signedIn ? 'Back to Today' : 'Back to home')
+})
+
+it.each([null, 'csg', 'demo'])('uses the expected Profile support, policy and deletion rows for school %s', async (slug) => {
+  const demo = slug === 'demo'
+  state.auth.schoolSlug = slug
+  const privacy = demo ? 'https://demo.example.test/privacy' : 'https://learn.codeschoolofguam.com/privacy'
+  const terms = demo ? 'https://demo.example.test/terms' : 'https://learn.codeschoolofguam.com/terms'
+  state.auth.user!.community_policy = { privacy_url: privacy, terms_url: terms }
+  if (demo) applySchoolBrand({
+    source: 'school', name: 'Demo School', product_name: 'Demo School',
+    short_name: 'Demo', abbreviation: 'DS', support_email: 'demo@example.test',
+  } as SessionSchoolBrand)
+  await render(<Profile />)
+  const links = [...container.querySelectorAll('a')]
+  const href = (label: string) => links.find((link) => link.textContent?.startsWith(label))?.getAttribute('href')
+  expect(href('Privacy policy')).toBe(demo ? privacy : '/privacy')
+  expect(href('Terms and community guidelines')).toBe(demo ? terms : '/terms')
+  expect(container.querySelector('[aria-labelledby="profile-support-title"]')?.textContent).toContain('Ask for help on a lesson')
+  expect(href(demo ? 'demo@example.test' : 'codeschoolofguam@gmail.com'))
+    .toBe(demo ? 'mailto:demo@example.test?subject=Demo%20School%20support' : 'mailto:codeschoolofguam@gmail.com?subject=CSG%20Learn%20support')
+  expect(container.textContent).toContain(demo ? 'Ask Hafa Class support (Shimizu Technology) to delete' : 'Ask the Code School team to delete')
 })
