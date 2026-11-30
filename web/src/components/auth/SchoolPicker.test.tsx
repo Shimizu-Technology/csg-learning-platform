@@ -60,7 +60,7 @@ it('renders the ProtectedRoute picker and keeps it visible with an inline error 
   expect(choice.getAttribute('aria-disabled')).toBe('false')
 })
 
-it('waits for leave confirmation and committed navigation before requesting a new school', async () => {
+it.each(['/editor', '/dashboard'])('waits for the leave guard at %s before requesting a new school', async (origin) => {
   let answer!: (leave: boolean) => void
   const confirm = vi.fn(() => new Promise<boolean>(resolve => { answer = resolve }))
   const discard = vi.fn()
@@ -70,7 +70,7 @@ it('waits for leave confirmation and committed navigation before requesting a ne
     return <SchoolSwitchDialog onClose={close} />
   }
 
-  const { container, router } = await mount(<EditorSwitch />, '/editor')
+  const { container, router } = await mount(<EditorSwitch />, origin)
   const dialog = container.querySelector('dialog')!
   const choice = button(dialog, 'Pacific Demo School')
   auth.selectSchool.mockImplementation(async () => {
@@ -84,7 +84,7 @@ it('waits for leave confirmation and committed navigation before requesting a ne
   expect(auth.selectSchool).not.toHaveBeenCalled()
   await act(async () => answer(false))
   expect(dialog.open).toBe(true)
-  expect(router.state.location.pathname).toBe('/editor')
+  expect(router.state.location.pathname).toBe(origin)
   expect(discard).not.toHaveBeenCalled()
   expect(auth.selectSchool).not.toHaveBeenCalled()
 

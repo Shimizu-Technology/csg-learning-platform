@@ -73,19 +73,22 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
 
   const navigateAfterLeave = useCallback(async (pathname: string) => {
     if (navigation.current) return false
-    if (location.pathname === pathname && !location.search && !location.hash) return true
     return new Promise<boolean>((settle) => {
       navigation.current = { pathname, settle }
       // A blocked router navigate can resolve before the confirmation. Only
       // the committed location (or a rejected confirmation) settles this move.
       void Promise.resolve(navigate(pathname, { replace: true })).catch(() => finishNavigation(false))
     })
-  }, [finishNavigation, location, navigate])
+  }, [finishNavigation, navigate])
 
   const guards = useRef(new Set<GuardRecord>())
   const pending = useRef<GuardRecord[]>([])
   const shouldBlock = useCallback<BlockerFunction>((args) => {
-    pending.current = Array.from(guards.current).filter((guard) => guard.current.dirty && !guard.current.released && guard.current.blocks(args))
+    // A school transition remounts the protected tree even at the same URL.
+    const remountsCurrentPage = navigation.current?.pathname === args.nextLocation.pathname
+    pending.current = Array.from(guards.current).filter((guard) =>
+      guard.current.dirty && !guard.current.released && (remountsCurrentPage || guard.current.blocks(args))
+    )
     return pending.current.length > 0
   }, [])
   const blocker = useBlocker(shouldBlock)
