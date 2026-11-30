@@ -357,6 +357,24 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         db.exec("SELECT to_regclass('submission_grade_notification_intents')").getvalue(0, 0)
 
       db.exec("ALTER TABLE submissions DROP CONSTRAINT fk_grading_rollback_probe_school")
+      # The known delivery stages each block removal; fully settled rows do not.
+      db.exec(<<~SQL)
+        INSERT INTO submission_grade_notification_intents
+          (school_id, submission_id, recipient_id, grade_version, status, email_status, push_available_at, created_at, updated_at)
+        VALUES
+          (1, 1, 1, 'v1', 'pending', 'not_required', NULL, NOW(), NOW()),
+          (1, 2, 1, 'v1', 'sent', 'pending', NULL, NOW(), NOW()),
+          (1, 3, 1, 'v1', 'sent', 'not_required', NOW(), NOW(), NOW()),
+          (1, 4, 1, 'v1', 'sent', 'sent', NULL, NOW(), NOW());
+      SQL
+      _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021000")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "3 grade notification intent(s) still have pending delivery"
+      db.exec(<<~SQL)
+        UPDATE submission_grade_notification_intents SET status = 'superseded', email_status = 'skipped', push_available_at = NULL
+        WHERE submission_id IN (1, 2, 3)
+      SQL
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130021000")
       assert_nil db.exec("SELECT to_regclass('submission_grade_notification_intents')").getvalue(0, 0)
     end

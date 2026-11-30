@@ -22,7 +22,7 @@ class SubmissionGradeWriter
     enrollment = submission.enrollment
     # TODO(hafa-w2-pr8): route school-scoped GitHub issue delivery through slice 8's provider service.
     @use_v2_issue_delivery = !@scoped && GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort, school: @school_features)
-    @suggestions_enabled = !@scoped && GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: @school_features)
+    @suggestions_enabled = GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: @school_features)
   end
 
   # A Redo posts to GitHub only by the same rule that warned the grader (UX-1).
@@ -41,11 +41,8 @@ class SubmissionGradeWriter
     verify_scoped_ownership!(enrollment) if @scoped
     redo_grade = grade == "R"
 
-    rubric_snapshot_id = nil
-    unless criterion_results.nil?
-      rubric_snapshot_id = verified_rubric_snapshot_id(criterion_results) if @scoped
-      submission.submission_criterion_results.destroy_all
-    end
+    rubric_snapshot_id = verified_rubric_snapshot_id(criterion_results) if @scoped
+    submission.submission_criterion_results.destroy_all unless criterion_results.nil?
 
     graded_at = Time.current
     if @scoped
@@ -56,7 +53,11 @@ class SubmissionGradeWriter
     end
     attrs = { grade: grade, feedback: feedback, graded_by_id: @grader.id, graded_at: graded_at }
     attrs[:updated_at] = graded_at if @scoped
-    attrs[:rubric_id] = rubric_snapshot_id if @scoped && !criterion_results.nil?
+    if @scoped
+      attrs[:rubric_id] = rubric_snapshot_id
+    elsif !criterion_results.nil? && submission.has_attribute?(:rubric_id) && submission.school_id.present?
+      attrs[:rubric_id] = submission.content_block.rubric_id
+    end
     submission.update!(attrs)
 
     unless criterion_results.nil?
@@ -148,13 +149,13 @@ class SubmissionGradeWriter
   end
 
   def verified_rubric_snapshot_id(criterion_results)
-    return nil if criterion_results.empty?
+    rubric_id = submission.rubric_id || submission.content_block.rubric_id
+    return nil if rubric_id.nil? && criterion_results.blank?
 
-    rubric_id = submission.content_block.rubric_id
     rubric = rubric_id && @context.scope(Rubric).find_by(id: rubric_id, curriculum_id: submission.curriculum_id)
     raise ActiveRecord::RecordInvalid.new(submission) unless rubric
 
-    criterion_ids = criterion_results.map { |entry| entry[:rubric_criterion_id].to_i }.uniq
+    criterion_ids = Array(criterion_results).map { |entry| entry[:rubric_criterion_id].to_i }.uniq
     matched = @context.scope(RubricCriterion)
       .where(id: criterion_ids, rubric_id: rubric.id, curriculum_id: submission.curriculum_id)
       .count

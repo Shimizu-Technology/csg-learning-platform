@@ -210,6 +210,11 @@ module GradingSupportSchoolBoundary
     return recheck_content_block_write!(content_block, enrollment, block_locked: block_locked) unless current_school_context
     return true if current_school_staff? || enrollment.nil?
 
+    unless enrollment.active?
+      render_forbidden("Not enrolled in this curriculum")
+      return false
+    end
+
     denial = ActiveRecord::Base.uncached do
       ContentBlock.lock_for_learner_write!(content_block.id) unless block_locked
       lesson_id = block_locked ? content_block.lesson_id : school_content_blocks.where(id: content_block.id).pick(:lesson_id)

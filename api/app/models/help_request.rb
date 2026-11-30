@@ -31,7 +31,7 @@ class HelpRequest < ApplicationRecord
   validates :staff_response, :resolved_at, presence: true, if: :status_resolved?
   validates :canceled_at, presence: true, if: :status_canceled?
   validate :student_role
-  validate :owner_role
+  validate :owner_role, if: -> { !SchoolContext.enabled? || will_save_change_to_owner_id? }
   validate :student_belongs_to_cohort
   validate :legacy_only_for_recordings
 

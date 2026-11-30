@@ -36,7 +36,12 @@ class SupportQueueProjection
     recovery_scope = recovery_scope.joins(:enrollment).where(enrollments: { user_id: @student_id }) if @student_id
     active_recovery_plans = recovery_scope.includes(enrollment: [ :user, :cohort ], owner: [], created_by: []).to_a
     # Each plan reports whether its owner can still teach the cohort (owner_valid).
-    User.preload_assigned_cohort_ids(active_interventions.map(&:owner) + active_recovery_plans.map(&:owner)) unless @scoped
+    owned_records = active_interventions + active_recovery_plans
+    if @scoped
+      owner_eligibility = SupportStaffAccess.preload_cohort_owner_eligibility(owned_records)
+    else
+      User.preload_assigned_cohort_ids(owned_records.map(&:owner))
+    end
 
     {
       generated_at: @now,
@@ -54,8 +59,8 @@ class SupportQueueProjection
       help_requests: active_requests.map { |request| HelpRequestSerializer.as_json(request, include_student: true, blocks: blocks) },
       recently_resolved: resolved.map { |request| HelpRequestSerializer.as_json(request, include_student: true, blocks: blocks) },
       students: students,
-      interventions: active_interventions.map { |intervention| InterventionSerializer.as_json(intervention) },
-      recovery_plans: active_recovery_plans.map { |plan| RecoveryPlanSerializer.as_json(plan) }
+      interventions: active_interventions.map { |intervention| InterventionSerializer.as_json(intervention, owner_valid: @scoped ? owner_eligibility.fetch(intervention, false) : intervention.owner_valid?) },
+      recovery_plans: active_recovery_plans.map { |plan| RecoveryPlanSerializer.as_json(plan, owner_valid: @scoped ? owner_eligibility.fetch(plan, false) : plan.owner_valid?) }
     }
   end
 

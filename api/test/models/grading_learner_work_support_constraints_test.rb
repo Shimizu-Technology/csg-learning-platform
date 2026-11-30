@@ -5,18 +5,18 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
     @csg = School.csg || School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: School::CSG_TIME_ZONE)
     @other_school = School.create!(name: "Other School", slug: "other-constraints-#{SecureRandom.hex(4)}", time_zone: "America/Chicago")
 
-    @admin = User.create!(clerk_id: "clerk_c_admin_#{SecureRandom.hex(4)}", email: "c-admin-#{SecureRandom.hex(4)}@example.com", role: :admin, first_name: "Csg", last_name: "Admin")
-    @student = User.create!(clerk_id: "clerk_c_student_#{SecureRandom.hex(4)}", email: "c-student-#{SecureRandom.hex(4)}@example.com", role: :student, first_name: "Csg", last_name: "Student")
-    @other_student = User.create!(clerk_id: "clerk_c_ostudent_#{SecureRandom.hex(4)}", email: "c-ostudent-#{SecureRandom.hex(4)}@example.com", role: :student, first_name: "Other", last_name: "Student")
-    @other_admin = User.create!(clerk_id: "clerk_c_oadmin_#{SecureRandom.hex(4)}", email: "c-oadmin-#{SecureRandom.hex(4)}@example.com", role: :admin, first_name: "Other", last_name: "Admin")
-    @unaffiliated_admin = User.create!(clerk_id: "clerk_c_unaff_#{SecureRandom.hex(4)}", email: "c-unaff-#{SecureRandom.hex(4)}@example.com", role: :admin, first_name: "Global", last_name: "Admin")
-
-    SchoolMembership.create!(school: @csg, user: @admin, role: "admin", state: "active")
-    SchoolMembership.create!(school: @csg, user: @student, role: "student", state: "active")
-    SchoolMembership.create!(school: @other_school, user: @other_admin, role: "admin", state: "active")
-    SchoolMembership.create!(school: @other_school, user: @other_student, role: "student", state: "active")
-
     with_active_schools("csg,#{@other_school.slug}") do
+      @admin = User.create!(clerk_id: "clerk_c_admin_#{SecureRandom.hex(4)}", email: "c-admin-#{SecureRandom.hex(4)}@example.com", role: :admin, first_name: "Csg", last_name: "Admin")
+      @student = User.create!(clerk_id: "clerk_c_student_#{SecureRandom.hex(4)}", email: "c-student-#{SecureRandom.hex(4)}@example.com", role: :student, first_name: "Csg", last_name: "Student")
+      @other_student = User.create!(clerk_id: "clerk_c_ostudent_#{SecureRandom.hex(4)}", email: "c-ostudent-#{SecureRandom.hex(4)}@example.com", role: :student, first_name: "Other", last_name: "Student")
+      @other_admin = User.create!(clerk_id: "clerk_c_oadmin_#{SecureRandom.hex(4)}", email: "c-oadmin-#{SecureRandom.hex(4)}@example.com", role: :admin, first_name: "Other", last_name: "Admin")
+      @unaffiliated_admin = User.create!(clerk_id: "clerk_c_unaff_#{SecureRandom.hex(4)}", email: "c-unaff-#{SecureRandom.hex(4)}@example.com", role: :admin, first_name: "Global", last_name: "Admin")
+
+      SchoolMembership.create!(school: @csg, user: @admin, role: "admin", state: "active")
+      SchoolMembership.create!(school: @csg, user: @student, role: "student", state: "active")
+      SchoolMembership.create!(school: @other_school, user: @other_admin, role: "admin", state: "active")
+      SchoolMembership.create!(school: @other_school, user: @other_student, role: "student", state: "active")
+
       @curriculum = Curriculum.create!(name: "CSG Cur", school_id: @csg.id)
       @other_curriculum = Curriculum.create!(name: "Other Cur", school_id: @other_school.id)
       @second_csg_curriculum = Curriculum.create!(name: "CSG Cur 2", school_id: @csg.id)
@@ -214,6 +214,16 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
         rubric_criterion_id: @second_csg_criterion.id, rating: 1, created_at: now, updated_at: now
       })
     end
+
+    error = assert_raises(ActiveRecord::InvalidForeignKey) do
+      ApplicationRecord.transaction(requires_new: true) do
+        SubmissionCriterionResult.insert!({
+          school_id: @csg.id, rubric_id: @second_csg_rubric.id, submission_id: sub_id,
+          rubric_criterion_id: @second_csg_criterion.id, rating: 1, created_at: now, updated_at: now
+        })
+      end
+    end
+    assert_equal "fk_criterion_results_submission_school", error.cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
 
     # Progress & KnowledgeCheckAttempt: cross-school block/check rejected
     assert_db_constraint_violation do

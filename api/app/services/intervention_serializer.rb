@@ -1,5 +1,5 @@
 class InterventionSerializer
-  def self.as_json(intervention, include_notes: false)
+  def self.as_json(intervention, include_notes: false, owner_valid: intervention.owner_valid?)
     enrollment = intervention.enrollment
     payload = {
       id: intervention.id,
@@ -28,7 +28,7 @@ class InterventionSerializer
           name: enrollment.cohort.name
         }
       },
-      owner_valid: intervention.owner_valid?,
+      owner_valid: owner_valid,
       owner: person(intervention.owner),
       created_by: person(intervention.created_by),
       help_request_id: intervention.help_request_id,

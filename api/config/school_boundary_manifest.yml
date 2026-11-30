@@ -1739,7 +1739,7 @@ api/v1/feedback_snippets#create:
 api/v1/feedback_snippets#destroy:
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets + owner-or-admin"
   routes:
     - "DELETE /api/v1/feedback_snippets/:id(.:format)"
   tests:
@@ -1748,7 +1748,7 @@ api/v1/feedback_snippets#destroy:
 api/v1/feedback_snippets#index:
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets.active"
   routes:
     - "GET /api/v1/feedback_snippets(.:format)"
   tests:
@@ -1757,7 +1757,7 @@ api/v1/feedback_snippets#index:
 api/v1/feedback_snippets#update:
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets + owner-or-admin"
   routes:
     - "PATCH /api/v1/feedback_snippets/:id(.:format)"
     - "PUT /api/v1/feedback_snippets/:id(.:format)"
@@ -1767,7 +1767,7 @@ api/v1/feedback_snippets#update:
 api/v1/feedback_snippets#use:
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets"
+  policy: "authorize_school_request! (required) + school staff + school_feedback_snippets.active"
   routes:
     - "POST /api/v1/feedback_snippets/:id/use(.:format)"
   tests:
@@ -2006,7 +2006,7 @@ api/v1/knowledge_check_attempts#create:
     - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
-      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
+      guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
 api/v1/learner_extensions#create:
   scope: school_scoped
   school_path: enrollment
@@ -2959,7 +2959,7 @@ api/v1/private_meetings#create:
 api/v1/private_meetings#destroy:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school student + school_private_meeting_bookings + PrivateMeetingScheduler.cancel!"
+  policy: "authorize_school_request! (required) + school student + school_private_meeting_bookings filtered by current student + PrivateMeetingScheduler.cancel!"
   routes:
     - "DELETE /api/v1/private_meetings/:id(.:format)"
   tests:
@@ -2977,7 +2977,7 @@ api/v1/private_meetings#index:
 api/v1/private_meetings#update:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school student + school_private_meeting_bookings + PrivateMeetingScheduler.reschedule!"
+  policy: "authorize_school_request! (required) + school student + school_private_meeting_bookings filtered by current student + PrivateMeetingScheduler.reschedule!"
   routes:
     - "PATCH /api/v1/private_meetings/:id(.:format)"
     - "PUT /api/v1/private_meetings/:id(.:format)"
@@ -3012,7 +3012,7 @@ api/v1/progress#index:
 api/v1/progress#student:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_member_user + school_progresses"
+  policy: "authorize_school_request! (required) + school staff + school_member_user + teaching access to a learner cohort + school_progresses"
   routes:
     - "GET /api/v1/progress/student/:user_id(.:format)"
   tests:
@@ -3066,7 +3066,7 @@ api/v1/progress#update:
     - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
-      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
+      guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
 api/v1/push_subscriptions#config:
   scope: platform_global
   school_path: user
@@ -3484,7 +3484,7 @@ api/v1/staff_private_meetings#index:
 api/v1/staff_private_meetings#update:
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_private_meeting_bookings + PrivateMeetingScheduler"
+  policy: "authorize_school_request! (required) + school staff + school_private_meeting_bookings + host-or-admin + PrivateMeetingScheduler"
   routes:
     - "PATCH /api/v1/staff/private_meetings/:id(.:format)"
   tests:
@@ -3617,7 +3617,7 @@ api/v1/submissions#create:
     - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
-      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
+      guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
 api/v1/submissions#evaluate_grade_suggestion:
   scope: school_scoped
   school_path: enrollment
@@ -3711,7 +3711,7 @@ api/v1/submissions#update:
     - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
-      guard: "Checks ContentRedirect strictly within current_school_context under the write lock for the authorized enrollment."
+      guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
 api/v1/support_queue#show:
   scope: school_scoped
   school_path: cohort

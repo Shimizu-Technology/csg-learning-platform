@@ -82,7 +82,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     @enrollment.module_assignments.create!(curriculum_module: @module, unlocked: true)
     @other_csg_enrollment = @cohort.enrollments.create!(user: @other_csg_student, status: :active)
     @other_csg_enrollment.module_assignments.create!(curriculum_module: @module, unlocked: true)
-    @paused_enrollment = @cohort.enrollments.create!(user: @paused_student, status: :paused, paused_at: Time.current)
+    @paused_enrollment = @cohort.enrollments.create!(user: @paused_student, status: :active)
     @paused_enrollment.module_assignments.create!(curriculum_module: @module, unlocked: true)
     @dual_enrollment = @cohort.enrollments.create!(user: @dual_role, status: :active)
     @dual_enrollment.module_assignments.create!(curriculum_module: @module, unlocked: true)
@@ -113,6 +113,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     @submission = Submission.create!(user: @student, enrollment: @enrollment, content_block: @exercise_block, text: "puts 'fizzbuzz'")
     @second_csg_submission = Submission.create!(user: @other_csg_student, enrollment: @other_csg_enrollment, content_block: @exercise_block, text: "puts 'other csg'")
     @paused_submission = Submission.create!(user: @paused_student, enrollment: @paused_enrollment, content_block: @exercise_block, text: "puts 'paused'")
+    @paused_enrollment.update!(status: :paused)
     @foreign_submission = Submission.create!(user: @foreign_student, enrollment: @foreign_enrollment, content_block: @foreign_block, text: "puts 'foreign'")
   end
 
@@ -315,6 +316,49 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal "school_integration_unavailable", response.parsed_body["code"]
   end
 
+  test "a scoped grade without ratings saves the rubric snapshot used by subsequent grading" do
+    record_redo("Please revise")
+    assert_equal @rubric.id, @submission.reload.rubric_id
+    assert_empty @submission.submission_criterion_results
+
+    replacement = @curriculum.rubrics.create!(title: "Replacement",
+      rubric_criteria_attributes: [ { title: "New criterion", description: "New description", position: 0 } ])
+    @exercise_block.update_columns(rubric_id: replacement.id)
+
+    get "/api/v1/submissions/#{@submission.id}", headers: auth(@instructor, "csg")
+    assert_response :ok
+    assert_equal @rubric.id, response.parsed_body.dig("submission", "rubric", "id")
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "A", base_submission_updated_at: @submission.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "exceeds" } ] },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    assert_equal @criterion.id, @submission.submission_criterion_results.sole.rubric_criterion_id
+  end
+
+  test "a scoped grade saves a school-owned suggestion decision" do
+    features = { "github_app" => true, "github_grade_suggestions" => true }
+    school_settings = SchoolSetting.method(:for_context)
+    setting = SchoolSetting.new(features: features)
+    school_id = @csg.id
+    SchoolSetting.define_singleton_method(:for_context) { |context| context&.school_id == school_id ? setting : school_settings.call(context) }
+    @cohort.update!(settings: { "features" => features })
+    suggestion = SubmissionGradeSuggestion.create!(
+      submission: @submission, enrollment: @enrollment, content_block: @exercise_block,
+      outcome: "suggest_b", suggested_grade: "B", reason_code: "all_required_checks_passed",
+      reason_summary: "Checks passed", evaluated_at: Time.current
+    )
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "B", base_submission_updated_at: @submission.updated_at.iso8601(6), suggestion_decision: "accepted" },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    assert_equal [ @csg.id, "accepted", @instructor.id ], suggestion.reload.values_at(:school_id, :decision, :decided_by_id)
+  ensure
+    SchoolSetting.define_singleton_method(:for_context, school_settings)
+  end
+
   test "submission batches reject mixed-school batches before any grade or send, and retry preserves one grade/send" do
     # Batch review scopes to school
     get "/api/v1/submissions/batch_review",
@@ -331,6 +375,9 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_empty response.parsed_body.fetch("submissions")
     refute_includes response.parsed_body.fetch("exercises").map { |e| e["content_block_id"] }, @foreign_block.id
 
+    old_details = Rails.application.env_config["action_dispatch.show_detailed_exceptions"]
+    Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = false
+
     # Mixed-school batch grade: one CSG submission + one foreign submission -> 404 BEFORE any grade or send!
     clear_enqueued_jobs
     post "/api/v1/submissions/batch_grade",
@@ -344,6 +391,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       },
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
+    foreign_body = response.body
     assert_nil @submission.reload.grade
     assert_nil @foreign_submission.reload.grade
     assert_equal 0, SubmissionGradeNotificationIntent.count
@@ -361,6 +409,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       },
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
+    assert_equal foreign_body, response.body
     assert_nil @submission.reload.grade
     assert_equal 0, SubmissionGradeNotificationIntent.count
 
@@ -392,6 +441,9 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal %w[sent sent], intents.pluck(:status)
     assert_equal [ 1, 1 ], intents.pluck(:attempts)
 
+    grade_versions = Submission.where(id: ids).order(:id).pluck(:graded_at, :updated_at)
+    saved_intents = intents.order(:id).pluck(:id, :grade_version, :status, :updated_at)
+
     # Retrying the same request sends zero additional notifications
     clear_enqueued_jobs
     post "/api/v1/submissions/batch_grade",
@@ -402,7 +454,11 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       },
       headers: auth(@admin, "csg"), as: :json
     assert_response :unprocessable_entity
+    assert_equal grade_versions, Submission.where(id: ids).order(:id).pluck(:graded_at, :updated_at)
+    assert_equal saved_intents, intents.order(:id).pluck(:id, :grade_version, :status, :updated_at)
     assert_equal 0, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+  ensure
+    Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = old_details
   end
 
   test "grade notification intent recovers after failed dispatch without tripping stale-grade check and rechecks recipients at dequeue" do
@@ -463,6 +519,99 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal 0, Notification.where(notifiable: sub2, user: @other_csg_student).count
   end
 
+  test "the grade tick recovers an unavailable push enqueue and deduplicates replay by notification" do
+    intent = record_redo("Please revise")
+    enqueue_failure = PushNotificationJob.method(:perform_later)
+    PushNotificationJob.define_singleton_method(:perform_later) { |*, **| raise "push queue unavailable" }
+    begin
+      perform_enqueued_jobs only: SubmissionNotificationJob
+    ensure
+      PushNotificationJob.define_singleton_method(:perform_later, enqueue_failure)
+    end
+    notice = Notification.find_by!(notifiable: @submission, user: @student)
+    assert_equal [ "sent", notice.id ], intent.reload.values_at(:status, :notification_id)
+    assert intent.push_available_at
+    assert_no_enqueued_jobs only: PushNotificationJob
+
+    assert_one_redo_push do
+      drain_grade_notifications(now: 1.hour.from_now)
+      drain_grade_notifications(now: 2.hours.from_now)
+      assert_enqueued_jobs 2, only: PushNotificationJob
+    end
+    assert_nil intent.reload.push_available_at
+    assert intent.web_push_attempted_at
+    assert intent.expo_push_attempted_at
+    assert_equal [ notice.id ], Notification.where(notifiable: @submission).ids
+  end
+
+  test "an unstarted provider request stays recoverable when a duplicate push job settles first" do
+    intent = record_redo("Please revise")
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    notice_id = intent.reload.notification_id
+    replay = -> { PushNotificationJob.perform_now("Submission", intent.submission_id, [ notice_id ], grade_intent_id: intent.id) }
+    web = WebPushNotificationService.method(:submission_changed)
+    expo = ExpoPushNotificationService.method(:submission_changed)
+    sent = []
+    WebPushNotificationService.define_singleton_method(:submission_changed) do |_, _|
+      replay.call
+      raise PushDeliveryNotStarted.new(provider: "web_push", notification_ids: [ notice_id ])
+    end
+    ExpoPushNotificationService.define_singleton_method(:submission_changed) { |_, notices| sent << [ :expo, notices.sole.id ] }
+
+    replay.call
+    assert_nil intent.reload.web_push_attempted_at
+    assert intent.push_available_at
+    WebPushNotificationService.define_singleton_method(:submission_changed) { |_, notices| sent << [ :web, notices.sole.id ] }
+    drain_grade_notifications(now: 1.hour.from_now)
+    perform_enqueued_jobs only: PushNotificationJob
+    assert_nil intent.reload.push_available_at
+    assert_equal [ [ :expo, notice_id ], [ :web, notice_id ] ], sent
+  ensure
+    WebPushNotificationService.define_singleton_method(:submission_changed, web) if web
+    ExpoPushNotificationService.define_singleton_method(:submission_changed, expo) if expo
+  end
+
+  test "Resend invalid idempotent conflicts are final" do
+    with_redo_transport do |requests, responses|
+      responses << [ 409, { "retry-after" => "15" }, { "name" => "invalid_idempotent_request" } ]
+      intent = record_redo("Please revise")
+      assert_one_redo_push do
+        perform_enqueued_jobs only: SubmissionNotificationJob
+        drain_grade_notifications(now: 1.hour.from_now)
+      end
+      assert_equal [ "failed", 1, "rejected" ], intent.reload.values_at(:email_status, :email_attempts, :email_error)
+      assert_equal 1, requests.size
+      assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+    end
+  end
+
+  test "Redo replay stops 23 hours after the first ambiguous attempt" do
+    with_redo_transport do |requests, responses|
+      responses << Net::ReadTimeout.new
+      intent = record_redo("Please revise")
+      assert_one_redo_push do
+        perform_enqueued_jobs only: SubmissionNotificationJob
+        assert_equal "pending", intent.reload.email_status
+        drain_grade_notifications(now: intent.email_first_attempted_at + 23.hours)
+      end
+      assert_equal [ "failed", 1, "idempotency_window_expired" ],
+        intent.reload.values_at(:email_status, :email_attempts, :email_error)
+      assert_equal 1, requests.size
+      assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+    end
+  end
+
+  test "Redo retry hints beyond the replay window end automatic delivery" do
+    with_redo_transport do |requests, responses|
+      responses << [ 429, { "retry-after" => 24.hours.to_i.to_s } ]
+      intent = record_redo("Please revise")
+      perform_enqueued_jobs only: SubmissionNotificationJob
+      assert_equal [ "failed", 1, "idempotency_window_expired", nil ],
+        intent.reload.values_at(:email_status, :email_attempts, :email_error, :email_available_at)
+      assert_equal 1, requests.size
+    end
+  end
+
   test "permanent redo email rejection settles email and delivers one notification and push" do
     with_redo_transport do |requests, responses|
       responses << 422
@@ -509,22 +658,32 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
   test "the grade drain carries ordered email work over after the shared deadline" do
     with_redo_transport do |requests, responses|
-      responses.concat([ 201, 201 ])
+      responses.concat([ 201, 201, 201 ])
       first = record_redo("First")
       second = record_redo("Second", submission: @second_csg_submission)
-      clock = -> { requests.empty? ? 0 : 60 }
+      third_submission = Submission.create!(user: @student, enrollment: @enrollment, content_block: @batch_block, text: "puts 3")
+      third = record_redo("Third", submission: third_submission)
+      clock = lambda do
+        next 60 if requests.any?
+        next 10 if first.reload.status == "sent" && second.reload.status == "pending"
+        next 35 if second.status == "sent"
+
+        0
+      end
       metrics = { claimed: 0, sent: 0, failed: 0 }
 
       SubmissionGradeNotificationIntent.drain_pending!(now: Time.current, metrics: metrics, monotonic: clock)
 
       assert_equal 2, metrics[:sent]
+      assert_equal "pending", third.reload.status
       assert_equal "sent", first.reload.email_status
       assert_equal [ "sent", "pending", 0 ], second.reload.values_at(:status, :email_status, :email_attempts)
       assert_equal [ @student.email ], requests.map { |request| JSON.parse(request.fetch(:body)).fetch("to") }
 
       drain_grade_notifications(now: 1.hour.from_now)
       assert_equal "sent", second.reload.email_status
-      assert_equal [ @student.email, @other_csg_student.email ], requests.map { |request| JSON.parse(request.fetch(:body)).fetch("to") }
+      assert_equal "sent", third.reload.email_status
+      assert_equal [ @student.email, @other_csg_student.email, @student.email ], requests.map { |request| JSON.parse(request.fetch(:body)).fetch("to") }
     end
   end
 
@@ -723,6 +882,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_response :ok
     get "/api/v1/my_work", headers: auth(@student, "csg")
     assert_response :ok
+    assert_equal [ @submission.id ], my_work_submission_ids
 
     get "/api/v1/progress", headers: auth(@paused_student, "csg")
     assert_response :ok
@@ -730,6 +890,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_response :ok
     get "/api/v1/my_work", headers: auth(@paused_student, "csg")
     assert_response :ok
+    assert_equal [ @paused_submission.id ], my_work_submission_ids
 
     patch "/api/v1/progress",
       params: { content_block_id: @reading_block.id, status: "in_progress" },
@@ -744,14 +905,41 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     get "/api/v1/enrollments/#{@foreign_enrollment.id}/pace", headers: auth(@admin, "csg")
     assert_response :not_found
 
+    @cohort.update!(course_delivery: "guided", learner_pace_weeks: [ 12 ], settings: { "features" => { "learning_plans" => true } })
     patch "/api/v1/enrollments/#{@enrollment.id}/pace",
       params: { weeks: 12 },
       headers: auth(@student, "csg"), as: :json
-    assert_includes [ 200, 422 ], response.status # 422 only if feature flag off; still school-authorized
+    assert_response :ok
+    assert_equal 12, response.parsed_body.dig("personal_pace", "weeks")
     patch "/api/v1/enrollments/#{@foreign_enrollment.id}/pace",
       params: { weeks: 12 },
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
+  end
+
+  test "progress is refused if the enrollment expires while the write waits for its lock" do
+    started = Time.current.change(usec: 0)
+    @enrollment.update_columns(access_expires_at: started + 1.minute)
+    expired_at_lock = false
+    expire_on_enrollment_lock = lambda do |_, _, _, _, query|
+      next if expired_at_lock || !query.fetch(:sql).match?(/FROM "enrollments".*FOR UPDATE/m)
+
+      travel_to(started + 2.minutes)
+      expired_at_lock = true
+    end
+
+    travel_to(started)
+    ActiveSupport::Notifications.subscribed(expire_on_enrollment_lock, "sql.active_record") do
+      assert_no_difference -> { Progress.where(user: @student, content_block: @reading_block).count } do
+        patch "/api/v1/progress",
+          params: { content_block_id: @reading_block.id, status: "in_progress" },
+          headers: auth(@student, "csg"), as: :json
+      end
+    end
+    assert expired_at_lock
+    assert_response :forbidden
+  ensure
+    travel_back
   end
 
   test "enrollment_restarts, learner_extensions, and learning_plans scope by school" do
@@ -1056,8 +1244,42 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     get "/api/v1/support_queue", headers: auth(@admin, "csg")
     assert_response :ok
     assert_includes response.headers["Cache-Control"].to_s, "no-store"
-    queue_hr_ids = response.parsed_body.fetch("help_requests", []).map { |r| r["id"] }
+    queue = response.parsed_body.fetch("support_queue")
+    queue_hr_ids = queue.fetch("help_requests").pluck("id")
+    assert_includes queue_hr_ids, hr.id
     refute_includes queue_hr_ids, foreign_hr.id
+    assert_equal true, queue.fetch("interventions").find { |item| item["id"] == intervention.id }.fetch("owner_valid")
+    assert_equal true, queue.fetch("recovery_plans").find { |item| item["id"] == rp.id }.fetch("owner_valid")
+
+    @cohort.cohort_instructor_assignments.find_by!(user: @instructor).destroy!
+    get "/api/v1/support_queue", headers: auth(@admin, "csg")
+    assert_response :ok
+    queue = response.parsed_body.fetch("support_queue")
+    assert_equal false, queue.fetch("interventions").find { |item| item["id"] == intervention.id }.fetch("owner_valid")
+    assert_equal false, queue.fetch("recovery_plans").find { |item| item["id"] == rp.id }.fetch("owner_valid")
+  end
+
+  test "support adopts existing untagged notices and closes requests after the owner loses membership" do
+    help_request = HelpRequest.create!(student: @student, cohort: @cohort, owner: @instructor, context_type: :lesson,
+      context_id: @lesson.id, context_label: @lesson.title, context_path: "/lessons/#{@lesson.id}",
+      category: :concept, urgency: :normal, message: "Help with this exercise")
+    intervention = Intervention.create!(enrollment: @enrollment, owner: @instructor, created_by: @admin,
+      trigger_type: :manual, next_follow_up_at: 1.day.from_now)
+    request_notice = Notification.create!(notifiable: help_request, user: @student, notification_type: :help_request, title: "Legacy help", path: "/help")
+    intervention_notice = Notification.create!(notifiable: intervention, user: @instructor, notification_type: :intervention, title: "Legacy follow-up", path: "/admin/interventions")
+
+    assert_equal [ request_notice.id ], NotificationDeliveryService.help_request_changed(help_request, push: false).map(&:id)
+    assert_equal [ intervention_notice.id ], NotificationDeliveryService.intervention_follow_up_due(intervention, push: false).map(&:id)
+    assert_equal @csg.id, request_notice.reload.school_id
+    assert_equal @csg.id, intervention_notice.reload.school_id
+
+    @csg.school_memberships.find_by!(user: @instructor).update!(state: :revoked)
+    patch "/api/v1/help_requests/#{help_request.id}",
+      params: { help_request: { status: "canceled" } },
+      headers: auth(@student, "csg"), as: :json
+    assert_response :ok
+    assert help_request.reload.status_canceled?
+    assert_equal @instructor.id, help_request.owner_id
   end
 
   # =========================================================================
@@ -1264,6 +1486,11 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
   private
 
+  def my_work_submission_ids
+    work = response.parsed_body.fetch("my_work")
+    work.values_at("needs_you", "waiting", "graded").flatten.pluck("submission_id")
+  end
+
   def record_redo(feedback, submission: @submission)
     patch "/api/v1/submissions/#{submission.id}/grade",
       params: { grade: "R", feedback: feedback, base_submission_updated_at: submission.reload.updated_at.iso8601(6) },
@@ -1279,7 +1506,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       pushes << [ submission.id, notifications.pluck(:user_id) ]
     end
 
-    assert_enqueued_jobs(1, only: PushNotificationJob) { yield }
+    yield
     perform_enqueued_jobs only: PushNotificationJob
     assert_equal [ [ @submission.id, [ @student.id ] ] ], pushes
   ensure
@@ -1302,8 +1529,8 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       result = responses.shift
       raise result if result.is_a?(Exception)
 
-      code, headers = Array(result)
-      Struct.new(:code, :parsed_response, :headers).new(code, { "id" => "email-receipt" }, headers || {})
+      code, headers, body = Array(result)
+      Struct.new(:code, :parsed_response, :headers).new(code, body || { "id" => "email-receipt" }, headers || {})
     end
     yield requests, responses
   ensure

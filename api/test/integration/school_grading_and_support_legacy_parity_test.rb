@@ -423,6 +423,7 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal "A", tagged_sub.reload.grade
     assert_equal unaffiliated_admin.id, tagged_sub.graded_by_id
+    assert_equal rubric_b.id, tagged_sub.rubric_id
     assert_equal [ criterion_b.id ], tagged_sub.submission_criterion_results.pluck(:rubric_criterion_id)
 
     # 2. Updating all other pre-tagged rows via HTTP succeeds for unaffiliated global admin

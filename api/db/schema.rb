@@ -1954,11 +1954,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
     t.bigint "school_id", null: false
     t.bigint "submission_id", null: false
     t.bigint "recipient_id", null: false
+    t.bigint "notification_id"
+    t.datetime "push_available_at"
+    t.datetime "web_push_attempted_at"
+    t.datetime "expo_push_attempted_at"
     t.string "grade_version", null: false
     t.string "status", default: "pending", null: false
     t.integer "attempts", default: 0, null: false
     t.string "email_status", default: "not_required", null: false
     t.integer "email_attempts", default: 0, null: false
+    t.datetime "email_first_attempted_at"
     t.datetime "email_available_at"
     t.string "email_error"
     t.datetime "dispatched_at"
@@ -1966,6 +1971,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["email_available_at", "id"], name: "idx_grade_notification_intents_email_due", where: "(((status)::text = 'sent'::text) AND ((email_status)::text = 'pending'::text))"
+    t.index ["push_available_at", "id"], name: "idx_grade_notification_intents_push_due", where: "(((status)::text = 'sent'::text) AND (push_available_at IS NOT NULL))"
     t.index ["school_id", "submission_id", "grade_version"], name: "idx_grade_notification_intents_unique_version", unique: true
     t.index ["updated_at", "id"], name: "idx_grade_notification_intents_pending", where: "((status)::text = 'pending'::text)"
   end

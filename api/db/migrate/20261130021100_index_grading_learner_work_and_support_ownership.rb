@@ -6,6 +6,7 @@ class IndexGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8.1]
     { table: :submissions, columns: %i[school_id created_at id], name: "idx_submissions_school_created_id", unique: false, where: "school_id IS NOT NULL" },
     { table: :submission_grade_notification_intents, columns: %i[school_id submission_id grade_version], name: "idx_grade_notification_intents_unique_version", unique: true },
     { table: :submission_grade_notification_intents, columns: %i[updated_at id], name: "idx_grade_notification_intents_pending", unique: false, where: "status = 'pending'" },
+    { table: :submission_grade_notification_intents, columns: %i[push_available_at id], name: "idx_grade_notification_intents_push_due", unique: false, where: "status = 'sent' AND push_available_at IS NOT NULL" },
     { table: :submission_grade_notification_intents, columns: %i[email_available_at id], name: "idx_grade_notification_intents_email_due", unique: false, where: "status = 'sent' AND email_status = 'pending'" },
     { table: :feedback_snippets, columns: %i[school_id active usage_count], name: "idx_feedback_snippets_school_active_usage", unique: false, where: "school_id IS NOT NULL" },
     { table: :progresses, columns: %i[school_id user_id], name: "idx_progresses_school_user", unique: false, where: "school_id IS NOT NULL" },

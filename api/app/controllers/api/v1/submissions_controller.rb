@@ -197,7 +197,7 @@ module Api
         return if performed?
 
         curriculum_id = @submission.content_block.lesson.curriculum_module.curriculum_id
-        rubric = scoped_rubric_for(@submission.content_block, curriculum_id: curriculum_id)
+        rubric = scoped_rubric_for(@submission)
         requested_results = criterion_results_params
         expected_criterion_ids = if rubric
           current_school_context ? school_rubric_criteria.where(rubric_id: rubric.id, curriculum_id: curriculum_id).pluck(:id) : rubric.rubric_criteria.pluck(:id)
@@ -407,12 +407,11 @@ module Api
         scoped_school_features
       end
 
-      def scoped_rubric_for(content_block, curriculum_id:)
-        return content_block.rubric unless current_school_context
+      def scoped_rubric_for(submission)
+        return submission.content_block.rubric unless current_school_context
 
-        return nil unless content_block.rubric_id
-
-        school_rubrics.where(curriculum_id: curriculum_id).find_by(id: content_block.rubric_id)
+        rubric_id = submission.rubric_id || submission.content_block.rubric_id
+        school_rubrics.includes(rubric_criteria: :learning_objective).find_by(id: rubric_id, curriculum_id: submission.curriculum_id) if rubric_id
       end
 
       def school_grade_suggestions_enabled?
@@ -603,7 +602,7 @@ module Api
 
           if enrollment&.cohort && GithubGradeSuggestionEvaluator.enabled_for?(enrollment.cohort, school: school_features)
             suggestion = submission.submission_grade_suggestion
-            if suggestion
+            if suggestion && (!current_school_context || current_school_context.owns?(suggestion))
               json[:grade_suggestion] = suggestion.to_staff_json(
                 active_policy: submission.content_block.active_exercise_check_policy,
                 latest_submission_id: resolved_latest_id,
@@ -648,12 +647,7 @@ module Api
       end
 
       def rubric_json(submission)
-        rubric = if current_school_context
-          rubric_id = submission.rubric_id || submission.content_block.rubric_id
-          rubric_id && school_rubrics.includes(rubric_criteria: :learning_objective).find_by(id: rubric_id, curriculum_id: submission.curriculum_id)
-        else
-          submission.content_block.rubric
-        end
+        rubric = scoped_rubric_for(submission)
         return nil unless rubric
 
         results = submission.submission_criterion_results.index_by(&:rubric_criterion_id)

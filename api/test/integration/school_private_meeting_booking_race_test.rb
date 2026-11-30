@@ -110,7 +110,7 @@ class SchoolPrivateMeetingBookingRaceTest < ActionDispatch::IntegrationTest
     end
     refute @slot.booked?
 
-    booking = PrivateMeetingScheduler.book!(student: @student_a, slot: @slot.reload, context: context)
+    booking = PrivateMeetingScheduler.book!(student: @student_a, slot: PrivateMeetingSlot.find(@slot.id), context: context)
     next_slot = @config.private_meeting_slots.create!(
       instructor: @instructor, starts_at: @slot.starts_at + 2.hours, ends_at: @slot.ends_at + 2.hours
     )
@@ -127,7 +127,9 @@ class SchoolPrivateMeetingBookingRaceTest < ActionDispatch::IntegrationTest
   private
 
   def revoke_at_instructor_lock(slot, &revoke)
-    host = slot.private_meeting_config.instructor
+    config = slot.private_meeting_config
+    host = User.find(config.instructor_id)
+    config.association(:instructor).target = host
     original = host.method(:with_lock)
     host.define_singleton_method(:with_lock) do |&operation|
       original.call do

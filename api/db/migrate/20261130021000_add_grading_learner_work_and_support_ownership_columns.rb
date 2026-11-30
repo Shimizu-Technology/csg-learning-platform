@@ -29,11 +29,16 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
         t.bigint :school_id, null: false
         t.bigint :submission_id, null: false
         t.bigint :recipient_id, null: false
+        t.bigint :notification_id
+        t.datetime :push_available_at
+        t.datetime :web_push_attempted_at
+        t.datetime :expo_push_attempted_at
         t.string :grade_version, null: false
         t.string :status, default: "pending", null: false
         t.integer :attempts, default: 0, null: false
         t.string :email_status, default: "not_required", null: false
         t.integer :email_attempts, default: 0, null: false
+        t.datetime :email_first_attempted_at
         t.datetime :email_available_at
         t.string :email_error
         t.datetime :dispatched_at
@@ -47,6 +52,7 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
     set_timeouts
     assert_later_migrations_rolled_back!
     assert_no_dependent_foreign_keys!
+    assert_no_pending_notification_intents!
     drop_table :submission_grade_notification_intents, if_exists: true
     remove_column :private_meeting_slots, :cohort_id if column_exists?(:private_meeting_slots, :cohort_id)
     RUBRIC_KEY_TABLES.reverse_each { |table| remove_column table, :rubric_id if column_exists?(table, :rubric_id) }
@@ -93,6 +99,22 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
     raise ActiveRecord::IrreversibleMigration,
       "Cannot roll back #{self.class.name}: foreign keys still depend on these columns (#{dependents.join(', ')}). " \
       "Roll back newer Wave 2 migrations newest-first."
+  end
+
+  def assert_no_pending_notification_intents!
+    return unless table_exists?(:submission_grade_notification_intents)
+
+    execute "LOCK TABLE submission_grade_notification_intents IN SHARE ROW EXCLUSIVE MODE"
+    pending = connection.select_value(<<~SQL.squish).to_i
+      SELECT count(*) FROM submission_grade_notification_intents
+      WHERE status = 'pending'
+        OR (status = 'sent' AND (email_status = 'pending' OR push_available_at IS NOT NULL))
+    SQL
+    return if pending.zero?
+
+    raise ActiveRecord::IrreversibleMigration,
+      "Cannot roll back VERSION=20261130021000: #{pending} grade notification intent(s) still have pending delivery. " \
+      "Drain or reconcile them before dropping the intent table."
   end
 
   def set_timeouts

@@ -238,7 +238,7 @@ class NotificationDeliveryService
     sid = SchoolContext.enabled? ? help_request.school_id : nil
     return [] if SchoolContext.enabled? && sid.nil?
 
-    notifications = staff_for_cohort(help_request.cohort, school: sid).find_each.map do |staff|
+    notifications = staff_for_cohort(help_request.cohort, school: sid).find_each.filter_map do |staff|
       help_request_notification_for(
         staff,
         help_request,
@@ -277,6 +277,7 @@ class NotificationDeliveryService
       path: LearningDestination.help_request(help_request),
       school_id: sid
     )
+    return [] unless notification
     PushNotificationJob.perform_later("HelpRequest", help_request.id, [ notification.id ]) if push
     [ notification ]
   end
@@ -296,7 +297,7 @@ class NotificationDeliveryService
     end
     owner = nil unless owner_ok
     recipients = (owner ? [ owner ] : staff_for_cohort(help_request.cohort, school: sid).to_a).reject { |user| user.id == help_request.student_id }
-    notifications = recipients.map do |staff|
+    notifications = recipients.filter_map do |staff|
       help_request_notification_for(
         staff,
         help_request,
@@ -334,6 +335,7 @@ class NotificationDeliveryService
       actor: intervention.created_by,
       school_id: sid
     )
+    return [] unless notification
     PushNotificationJob.perform_later("Intervention", intervention.id, [ notification.id ]) if push
     [ notification ]
   end
@@ -353,6 +355,7 @@ class NotificationDeliveryService
       actor: nil,
       school_id: sid
     )
+    return [] unless notification
     PushNotificationJob.perform_later("Intervention", intervention.id, [ notification.id ]) if push
     [ notification ]
   end
@@ -487,22 +490,8 @@ class NotificationDeliveryService
   end
 
   def intervention_notification_for(intervention, title:, body:, actor:, school_id: nil)
-    notification = Notification.find_or_initialize_by(notifiable: intervention, user: intervention.owner)
-    notification.school_id = school_id if notification.new_record? && SchoolContext.enabled? && school_id.present?
-    notification.assign_attributes(
-      actor: actor,
-      notification_type: :intervention,
-      title: title,
-      body: body,
-      path: "/admin/interventions/#{intervention.id}",
-      read_at: nil
-    )
-    notification.save!
-    notification
-  rescue ActiveRecord::RecordNotUnique
-    existing = Notification.find_by!(notifiable: intervention, user: intervention.owner)
-    existing.update!(actor: actor, notification_type: :intervention, title: title, body: body, path: "/admin/interventions/#{intervention.id}", read_at: nil)
-    existing
+    support_notification_for(intervention, intervention.owner, school_id: school_id, actor: actor,
+      notification_type: :intervention, title: title, body: body, path: "/admin/interventions/#{intervention.id}", read_at: nil)
   end
 
   def close_staff_help_notifications(help_request, school_id: nil)
@@ -534,22 +523,37 @@ class NotificationDeliveryService
   end
 
   def help_request_notification_for(user, help_request, actor:, title:, body:, path:, school_id: nil)
-    notification = Notification.find_or_initialize_by(notifiable: help_request, user: user)
-    notification.school_id = school_id if notification.new_record? && SchoolContext.enabled? && school_id.present?
-    notification.assign_attributes(
-      actor: actor,
-      notification_type: :help_request,
-      title: title,
-      body: body,
-      path: path,
-      read_at: nil
-    )
-    notification.save!
-    notification
+    support_notification_for(help_request, user, school_id: school_id, actor: actor,
+      notification_type: :help_request, title: title, body: body, path: path, read_at: nil)
+  end
+
+  def support_notification_for(record, user, school_id:, **attributes)
+    return if school_id && record.school_id != school_id
+
+    notices = Notification.where(notifiable: record, user: user)
+    Notification.transaction(requires_new: true) do
+      notification = notices.lock.first
+      if notification
+        update_support_notification(notification, attributes, school_id: school_id)
+      else
+        new_attributes = school_id ? attributes.merge(school_id: school_id) : attributes
+        notices.create!(new_attributes)
+      end
+    end
   rescue ActiveRecord::RecordNotUnique
-    existing = Notification.find_by!(notifiable: help_request, user: user)
-    existing.update!(actor: actor, notification_type: :help_request, title: title, body: body, path: path, read_at: nil)
-    existing
+    notification = notices.first!
+    notification.with_lock { update_support_notification(notification, attributes, school_id: school_id) }
+  end
+
+  def update_support_notification(notification, attributes, school_id:)
+    return if school_id && notification.school_id.present? && notification.school_id != school_id
+
+    if school_id && notification.school_id.nil?
+      Notification.where(id: notification.id, school_id: nil).update_all(school_id: school_id)
+      notification.reload
+    end
+    notification.update!(attributes)
+    notification
   end
 
   def submission_notification_for(user, submission, actor:, title:, body:, path:, event_at:, school_id: nil, force: false)

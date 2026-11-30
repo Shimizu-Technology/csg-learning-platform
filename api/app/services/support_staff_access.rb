@@ -55,6 +55,25 @@ module SupportStaffAccess
     can_teach_cohort?(user, cohort)
   end
 
+  def preload_cohort_owner_eligibility(records)
+    candidates = records.select do |record|
+      record.owner&.persisted? && !record.owner.archived? && record.enrollment.cohort.school_id.present?
+    end
+    school_ids = candidates.map { |record| record.enrollment.cohort.school_id }.uniq
+    cohort_ids = candidates.map { |record| record.enrollment.cohort_id }.uniq
+    user_ids = candidates.map(&:owner_id).uniq
+    roles = SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)
+      .pluck(:school_id, :user_id, :role).to_h { |school_id, user_id, role| [ [ school_id, user_id ], role ] }
+    assignments = CohortInstructorAssignment.where(school_id: school_ids, cohort_id: cohort_ids, user_id: user_ids)
+      .pluck(:school_id, :cohort_id, :user_id).to_set
+
+    candidates.to_h do |record|
+      cohort = record.enrollment.cohort
+      role = roles[[ cohort.school_id, record.owner_id ]]
+      [ record, role == "admin" || (role == "instructor" && assignments.include?([ cohort.school_id, cohort.id, record.owner_id ])) ]
+    end
+  end
+
   def school_id_for_record(record)
     return nil unless record
 
