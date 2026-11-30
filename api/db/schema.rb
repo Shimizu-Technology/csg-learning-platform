@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1787,6 +1787,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_060000) do
     t.string "accent_color"
     t.string "support_email"
     t.string "email_sender_name"
+    t.string "site_url"
     t.index ["slug"], name: "index_schools_on_slug", unique: true
     t.check_constraint "(id = 1) = (slug::text = 'csg'::text)", name: "schools_csg_is_id_1"
     t.check_constraint "accent_color IS NULL OR accent_color::text ~ '^#[0-9a-f]{6}$'::text", name: "schools_accent_color_format"

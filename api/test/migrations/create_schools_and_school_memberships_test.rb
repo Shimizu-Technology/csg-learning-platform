@@ -14,12 +14,17 @@ require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_
 require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130060000_add_completion_claimed_at_to_s3_object_grants").to_s
+require Rails.root.join("db/migrate/20261130110000_add_site_url_to_schools").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
+    # Warm the current schema and the bootstrap SELECT before changing its shape.
+    assert_includes School.column_names, "site_url"
+    School.find_by(id: School::CSG_ID)
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      AddSiteUrlToSchools,
       AddCompletionClaimedAtToS3ObjectGrants,
       ConstrainCommunicationsOwnership,
       IndexCommunicationsOwnership,
@@ -37,6 +42,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     ].each do |klass|
       klass.new.tap { |migration| migration.verbose = false }.migrate(:down)
     end
+    reset_cache
   end
 
   teardown { reset_cache }
@@ -45,13 +51,11 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     user = User.create!(clerk_id: "migration_schools", email: "migration-schools@example.com", role: :instructor)
     before = User.where(id: user.id).pick(:role, :updated_at)
 
-    migration.migrate(:down)
-    reset_cache
+    migrate_school_schema(:down)
     assert_not connection.table_exists?(:schools)
     assert_not connection.table_exists?(:school_memberships)
 
-    migration.migrate(:up)
-    reset_cache
+    migrate_school_schema(:up)
     assert_equal 0, School.count, "the migration writes no school rows"
     assert_equal 0, SchoolMembership.count
     assert connection.index_exists?(:schools, :slug, unique: true)
@@ -90,16 +94,20 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     assert_includes error.message, "schools other than CSG exist"
     demo.destroy!
 
-    migration.migrate(:down)
-    reset_cache
+    migrate_school_schema(:down)
     assert_not connection.table_exists?(:schools)
 
-    migration.migrate(:up)
-    reset_cache
+    migrate_school_schema(:up)
     assert_equal "created", CsgSchoolBootstrap.new(apply: true).run[:status]
   end
 
   private
+
+  def migrate_school_schema(direction)
+    migration.migrate(direction)
+  ensure
+    reset_cache
+  end
 
   def migration
     CreateSchoolsAndSchoolMemberships.new.tap { |migration| migration.verbose = false }
@@ -110,6 +118,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   end
 
   def reset_cache
+    # Discard prepared SELECT plans before models read a different column shape.
     ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     [ School, SchoolMembership, User ].each(&:reset_column_information)
     User.instance_variable_set(:@user_foreign_key_references, nil)

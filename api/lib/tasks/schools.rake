@@ -32,4 +32,22 @@ namespace :schools do
     puts JSON.generate(status: "refused", reason: error.reason, detail: error.message)
     abort "Demo school seed refused; nothing written"
   end
+
+  desc "Provision an inactive school (dry run unless APPLY=1 CONFIRM=provision-<slug>; DRY_RUN=1 wins)"
+  task provision: :environment do
+    puts JSON.pretty_generate(SchoolProvisioning.new(ENV).run)
+  rescue SchoolProvisioning::Conflict => error
+    puts JSON.generate(status: "refused", conflicts: [ error.message ])
+    abort "School provisioning refused; nothing written"
+  rescue SchoolProvisioning::Refused, ActiveRecord::RecordInvalid => error
+    puts JSON.generate(status: "refused", detail: error.message)
+    abort "School provisioning refused; nothing written"
+  end
+
+  desc "Report school activation readiness without making changes"
+  task :readiness, [ :slug ] => :environment do |_, args|
+    puts JSON.pretty_generate(slug: args[:slug], readiness: SchoolProvisioning.readiness(args[:slug]))
+  rescue ActiveRecord::RecordNotFound
+    abort "School not found"
+  end
 end

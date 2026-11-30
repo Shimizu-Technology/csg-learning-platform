@@ -180,7 +180,7 @@ module SchoolBranding
       source: "school", school_id: school.id, slug: school.slug,
       name: school.name, product_name: school.name, abbreviation: short, short_name: short,
       support_email: school.support_email || SchoolBrand.current.platform_support_email,
-      site_url: SchoolBrand.current.site_url, logo_url: school.logo_url, accent_color: school.accent_color,
+      site_url: (school.site_url if school.has_attribute?(:site_url)), logo_url: school.logo_url, accent_color: school.accent_color,
       action_color: School.action_color(school.accent_color),
       sender_name: sender_name_for(school, short, platform),
       time_zone: zone.identifier, time_zone_label: SchoolTime.label(zone), platform_name: platform,

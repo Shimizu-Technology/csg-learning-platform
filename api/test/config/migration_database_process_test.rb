@@ -71,14 +71,15 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     assert_includes err, "ACTIVE_SCHOOL_SLUGS requires scoped Drive notifications"
   end
 
+  CLAIM_LEASE_VERSION = "20261130060000"
+  SITE_URL_VERSION = "20261130110000"
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
     20261129230000 20261129230100 20261129230200
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-    20261130060000
-  ].freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION ]).freeze
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
     assert_migration_succeeds("db:schema:load")
@@ -207,17 +208,29 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
       end
 
-      WAVE2_VERSIONS[4...-1].each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
-      claim_lease_version = WAVE2_VERSIONS.last
+      WAVE2_VERSIONS[4...-2].each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
       lock.transaction do |locked|
         locked.exec("LOCK TABLE s3_object_grants IN ACCESS SHARE MODE")
-        _out, err, status = run_rails("db:migrate:up", "VERSION=#{claim_lease_version}")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{CLAIM_LEASE_VERSION}")
         refute status.success?
         assert_includes err, "lock timeout"
-        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ claim_lease_version ]).ntuples
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ CLAIM_LEASE_VERSION ]).ntuples
+      end
+
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE schools IN ACCESS SHARE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{SITE_URL_VERSION}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ SITE_URL_VERSION ]).ntuples
       end
 
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      site_column = lock.exec(<<~SQL).first
+        SELECT is_nullable, column_default FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'schools' AND column_name = 'site_url'
+      SQL
+      assert_equal({ "is_nullable" => "YES", "column_default" => nil }, site_column)
       claim_column = lock.exec(<<~SQL).first
         SELECT is_nullable, column_default FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 's3_object_grants' AND column_name = 'completion_claimed_at'
@@ -231,7 +244,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback names dependent foreign keys before dropping indexes" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    WAVE2_VERSIONS.last(2).reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
     with_probe_database do |db|
       _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
@@ -252,7 +265,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback reports duplicate retry keys across schools" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    WAVE2_VERSIONS.last(2).reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
     assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
     with_probe_database do |db|
       db.exec(<<~SQL)
