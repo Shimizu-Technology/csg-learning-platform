@@ -270,6 +270,8 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
   end
 
   test "a learner in another cohort on the shared curriculum doesn't wait for the copy" do
+    # Keep first-use settings creation outside the transactions under test.
+    SchoolSetting.current
     release = Queue.new
     started = Queue.new
     @threads << Thread.new do
