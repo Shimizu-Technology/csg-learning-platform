@@ -520,6 +520,8 @@ class Enrollment < ApplicationRecord
   end
 
   def copy_auto_copy_files
-    CohortFileCopy.auto_copy_for_enrollment(self) unless SchoolContext.enabled? && self[:school_id]
+    return if SchoolContext.enabled? && self[:school_id] != School::CSG_ID
+
+    CohortFileCopy.auto_copy_for_enrollment(self)
   end
 end

@@ -8,7 +8,9 @@ module Api
       include AuthenticatedRateLimits
       before_action :require_admin!
       before_action :set_cohort, only: [ :index, :create, :bulk ]
-      before_action :set_enrollment, only: [ :show, :update, :destroy ]
+      before_action :set_enrollment, only: :show
+
+      ENROLL_BEFORE_DISPATCH = "Enroll this learner before sending an invitation".freeze
 
       # GET /api/v1/cohorts/:cohort_id/enrollments
       def index
@@ -108,7 +110,7 @@ module Api
                 enrollment = nil
                 User.transaction(requires_new: true) do
                   user = users[email]
-                  raise ArgumentError, "Enroll this learner before sending an invitation" if dispatch_only && !user
+                  raise ArgumentError, ENROLL_BEFORE_DISPATCH if dispatch_only && !user
 
                   existing_account = user.present?
                   user ||= User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
@@ -116,10 +118,10 @@ module Api
                   users[email] = user
                   user.with_lock do
                     if existing_account && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
-                      raise ArgumentError, "Learner not found"
+                      raise ArgumentError, dispatch_only ? ENROLL_BEFORE_DISPATCH : "Learner not found"
                     end
                     raise ArgumentError, "This email belongs to a staff or archived account" if !user.student? || user.archived?
-                    raise ArgumentError, "Enroll this learner before sending an invitation" if dispatch_only && !enrollments[user.id]
+                    raise ArgumentError, ENROLL_BEFORE_DISPATCH if dispatch_only && !enrollments[user.id]
 
                     @cohort.with_lock do
                       enrollment = enrollments[user.id]
@@ -170,7 +172,7 @@ module Api
       # PATCH /api/v1/enrollments/:id
       def update
         updated = with_school_admin_write do
-          @enrollment = enrollment_scope.find(@enrollment.id) if current_school_context
+          set_enrollment
           @enrollment.user.with_lock do
             @enrollment.with_learning_write_guard(request_started_at: @learning_request_started_at) do
               @enrollment.association(:cohort).reset
@@ -188,7 +190,7 @@ module Api
       # DELETE /api/v1/enrollments/:id
       def destroy
         destroyed = with_school_admin_write do
-          @enrollment = enrollment_scope.find(@enrollment.id) if current_school_context
+          set_enrollment
           @enrollment.destroy
         end
         if destroyed
@@ -205,7 +207,8 @@ module Api
       end
 
       def set_enrollment
-        @enrollment = enrollment_scope.find(params[:id])
+        enrollments = current_school_context ? Enrollment.for_school(context: current_school_context) : Enrollment.all
+        @enrollment = enrollments.find(params[:id])
       end
 
       def enrollment_params
