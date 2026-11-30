@@ -71,8 +71,11 @@ async function allUserSessionCacheKeys(subject: string): Promise<string[]> {
   const prefix = `csg.session.user.${subject}.school.`;
   const keys = new Set<string>([legacyKey, activeSchoolStorageKey(subject)]);
   const storedKeys = await AsyncStorage.getAllKeys().catch(() => [] as string[]);
+  // Settled-fallback markers are intentionally kept across sign-out: they are
+  // keyed per user, hold only key names, and keep preserved legacy items (like
+  // recent searches) from resurfacing after sign-out and sign-in.
   for (const key of storedKeys) {
-    if (key.startsWith(prefix) || (key.startsWith('csg.school.') && key.endsWith('.legacy-fallback-settled'))) {
+    if (key.startsWith(prefix)) {
       keys.add(key);
     }
   }

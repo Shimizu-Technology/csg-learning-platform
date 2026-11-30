@@ -62,7 +62,7 @@ export function queueContentVideoCleanup(userId: number, s3Key: string, school?:
   if (!s3Key.startsWith('content_videos/')) return Promise.reject(new Error('Only managed lesson videos can be queued for cleanup.'));
   const scope = resolveSchoolScope(school);
   return enqueue(userId, scope, async (storageKey, legacyKey) => {
-    const keys = validKeys(await readWithLegacyFallback(storageKey, legacyKey, scope));
+    const keys = validKeys(await readWithLegacyFallback(storageKey, legacyKey, userId, scope));
     if (!keys.includes(s3Key)) keys.push(s3Key);
     markScopedKeyWritten(storageKey);
     await AsyncStorage.setItem(storageKey, JSON.stringify(keys));
@@ -72,7 +72,7 @@ export function queueContentVideoCleanup(userId: number, s3Key: string, school?:
 export function retryContentVideoCleanups(userId: number, abandon: (s3Key: string) => Promise<void>, school?: SchoolScope | null) {
   const scope = resolveSchoolScope(school);
   return enqueue(userId, scope, async (storageKey, legacyKey) => {
-    const keys = validKeys(await readWithLegacyFallback(storageKey, legacyKey, scope));
+    const keys = validKeys(await readWithLegacyFallback(storageKey, legacyKey, userId, scope));
     const referenced = await locallyReferencedVideoKeys(userId, scope);
     const remaining: string[] = [];
     for (const key of keys) {
@@ -84,7 +84,7 @@ export function retryContentVideoCleanups(userId: number, abandon: (s3Key: strin
     if (remaining.length) await AsyncStorage.setItem(storageKey, JSON.stringify(remaining));
     else {
       await AsyncStorage.removeItem(storageKey);
-      await markScopedKeyCleared(storageKey, legacyKey, scope);
+      await markScopedKeyCleared(storageKey, legacyKey, userId, scope);
     }
   });
 }
