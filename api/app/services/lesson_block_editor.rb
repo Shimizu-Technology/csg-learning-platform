@@ -178,7 +178,7 @@ class LessonBlockEditor
     end
     new_version_keys = block_payloads.flat_map do |payload|
       existing_versions = if payload[:id].present?
-        existing_blocks[payload[:id].to_i]&.video_versions&.filter_map { |item| item["s3_video_key"].presence }.to_set || Set.new
+        Array(existing_blocks[payload[:id].to_i]&.video_versions).filter_map { |item| item["s3_video_key"].presence }.to_set
       else
         Set.new
       end
