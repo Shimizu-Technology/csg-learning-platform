@@ -1,4 +1,6 @@
 class Curriculum < ApplicationRecord
+  attr_readonly :school_id
+
   self.table_name = "curricula"
 
   enum :status, { draft: 0, active: 1, archived: 2 }, validate: true

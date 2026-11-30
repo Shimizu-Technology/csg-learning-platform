@@ -1,4 +1,7 @@
 class CohortModuleSchedule < ApplicationRecord
+  include TeachingSpineOwnership
+  teaching_spine_parent :cohort
+
   before_save :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries

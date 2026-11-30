@@ -70,13 +70,21 @@ class Lesson < ApplicationRecord
     update!(archived_at: nil)
   end
 
+  def teaching_content_blocks
+    return content_blocks unless SchoolContext.enabled? && school_id
+
+    content_blocks.select { |block| block.school_id == school_id && block.curriculum_id == curriculum_id }
+  end
+
   def primary_assignment_block
-    content_blocks.find(&:exercise_like?) || content_blocks.find(&:submission_checkpoint?)
+    blocks = teaching_content_blocks
+    blocks.find(&:exercise_like?) || blocks.find(&:submission_checkpoint?)
   end
 
   def completion_blocks
-    actionable_blocks = content_blocks.select { |block| block.exercise_like? || block.checkpoint? }
-    actionable_blocks.presence || content_blocks.to_a
+    blocks = teaching_content_blocks
+    actionable_blocks = blocks.select { |block| block.exercise_like? || block.checkpoint? }
+    actionable_blocks.presence || blocks.to_a
   end
 
   def completion_block_ids

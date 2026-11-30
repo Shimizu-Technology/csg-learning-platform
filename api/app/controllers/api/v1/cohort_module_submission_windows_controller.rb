@@ -3,6 +3,10 @@ module Api
     class CohortModuleSubmissionWindowsController < ApplicationController
       class InvalidSubmissionWindow < StandardError; end
 
+      include CohortSchoolBoundary
+      self.school_access = :required
+      rescue_from ActiveRecord::InvalidForeignKey, with: :render_teaching_membership_violation
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
@@ -17,7 +21,7 @@ module Api
           return
         end
 
-        ActiveRecord::Base.transaction do
+        with_school_admin_write(legacy_transaction: true) do
           lock_cohort_for_module_write!(@cohort, @curriculum_module)
           raw_windows.each do |raw_window|
             item = window_param_to_hash(raw_window)
@@ -34,6 +38,7 @@ module Api
               week_number: week_number
             )
 
+            require_owned_teaching_record!(window)
             if close_at.blank?
               window&.destroy!
             else
@@ -66,11 +71,11 @@ module Api
       private
 
       def set_cohort
-        @cohort = Cohort.includes(:cohort_module_schedules, :cohort_module_submission_windows).find(params[:cohort_id])
+        @cohort = cohort_scope.includes(:cohort_module_schedules, :cohort_module_submission_windows).find(params[:cohort_id])
       end
 
       def set_module
-        @curriculum_module = @cohort.curriculum.modules.includes(:lessons).find(params[:module_id])
+        @curriculum_module = @cohort.teaching_modules(context: current_school_context).includes(:lessons).find(params[:module_id])
       end
 
       def window_param_to_hash(raw_window)
@@ -104,7 +109,8 @@ module Api
             cohort: cohort,
             curriculum_module: curriculum_module,
             week_number: week_number,
-            module_start_date: module_start_date
+            module_start_date: module_start_date,
+            school_context: current_school_context
           )
         end
       end

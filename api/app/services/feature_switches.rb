@@ -67,6 +67,9 @@ class FeatureSwitches
 
   # Preview/audit callers must not lazily create a settings row.
   def self.school(read_only: false)
+    context = SchoolContext.current
+    return for_setting(SchoolSetting.for_context(context)) if context
+
     setting = if read_only
       if SchoolSetting::RequestCache.enabled
         SchoolSetting::RequestCache.school_setting || SchoolSetting.find_by(id: 1).tap do |found|

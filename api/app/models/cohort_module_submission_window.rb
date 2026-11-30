@@ -1,4 +1,7 @@
 class CohortModuleSubmissionWindow < ApplicationRecord
+  include TeachingSpineOwnership
+  teaching_spine_parent :cohort
+
   belongs_to :cohort
   belongs_to :curriculum_module, foreign_key: :module_id
   belongs_to :created_by, class_name: "User", optional: true

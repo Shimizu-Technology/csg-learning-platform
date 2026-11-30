@@ -12,7 +12,7 @@ class SubmissionWindowStatus
     build_status(week_number: week_number, close_at: close_at, extended: extended, at: at)
   end
 
-  def self.for_week(cohort:, curriculum_module:, week_number:, module_start_date: nil, at: Time.current)
+  def self.for_week(cohort:, curriculum_module:, week_number:, module_start_date: nil, school_context: nil, at: Time.current)
     week_number = week_number.to_i
     window = cohort.submission_window_for(module_id: curriculum_module.id, week_number: week_number)
     status = build_status(week_number: week_number, window: window, at: at)
@@ -21,7 +21,7 @@ class SubmissionWindowStatus
     status.merge(
       starts_on: starts_on,
       ends_on: starts_on.present? ? starts_on + 6.days : nil,
-      lessons_count: lessons_count_for_week(curriculum_module, week_number)
+      lessons_count: lessons_count_for_week(cohort.published_teaching_lessons(curriculum_module, context: school_context), week_number)
     )
   end
 
@@ -54,14 +54,14 @@ class SubmissionWindowStatus
   end
   private_class_method :build_status
 
-  def self.lessons_count_for_week(curriculum_module, week_number)
+  def self.lessons_count_for_week(lessons, week_number)
     lower_bound = (week_number - 1) * 7
     upper_bound = lower_bound + 6
 
-    if curriculum_module.lessons.loaded?
-      curriculum_module.lessons.count { |lesson| lesson.release_day.between?(lower_bound, upper_bound) }
+    if lessons.is_a?(Array) || lessons.loaded?
+      lessons.count { |lesson| lesson.release_day.between?(lower_bound, upper_bound) }
     else
-      curriculum_module.lessons.where(release_day: lower_bound..upper_bound).count
+      lessons.where(release_day: lower_bound..upper_bound).count
     end
   end
   private_class_method :lessons_count_for_week

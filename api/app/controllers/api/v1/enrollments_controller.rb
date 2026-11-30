@@ -1,15 +1,20 @@
 module Api
   module V1
     class EnrollmentsController < ApplicationController
+      include CohortSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
       before_action :set_cohort, only: [ :index, :create, :bulk ]
-      before_action :set_enrollment, only: [ :show, :update, :destroy ]
+      before_action :set_enrollment, only: :show
+
+      ENROLL_BEFORE_DISPATCH = "Enroll this learner before sending an invitation".freeze
 
       # GET /api/v1/cohorts/:cohort_id/enrollments
       def index
-        enrollments = @cohort.enrollments.joins(:user).includes(:user).merge(User.not_archived)
+        enrollments = @cohort.roster(context: current_school_context).includes(:user)
         render json: {
           enrollments: enrollments.map { |e| enrollment_json(e) }
         }
@@ -22,19 +27,26 @@ module Api
 
       # POST /api/v1/cohorts/:cohort_id/enrollments
       def create
-        user = User.find(params[:user_id])
-        enrollment = nil
+        require_school_provider_binding! if send_invite?
+        user, enrollment = with_school_admin_write do
+          users = current_school_context ? school_users(:student) : LegacyCsgMembership.csg_people(User.all)
+          user = users.find(params[:user_id])
+          enrollment = nil
 
-        user.with_lock do
-          @cohort.with_lock do
-            enrollment = @cohort.enrollments.new(user: user)
-            enrollment.assign_cohort_content_defaults! if enrollment.save && !@cohort.alumni?
+          user.with_lock do
+            raise ActiveRecord::RecordNotFound if current_school_context && user.archived?
+
+            @cohort.with_lock do
+              enrollment = @cohort.enrollments.new(user: user)
+              enrollment.assign_cohort_content_defaults! if enrollment.save && !@cohort.alumni?
+            end
           end
+          [ user, enrollment ]
         end
 
         if enrollment.persisted?
           invitation = dispatch_invitation(user)
-          unless user.invite_pending?
+          unless current_school_context || user.invite_pending?
             notification = Notification.create!(
               user: user,
               actor: current_user,
@@ -73,6 +85,11 @@ module Api
         count = ApiRateLimits::STORE.read(key).to_i
         return render_rate_limit(10.minutes) if count + rows.size > 1000
         ApiRateLimits::STORE.increment(key, rows.size, expires_in: 10.minutes, initial: 0)
+        if current_school_context
+          require_school_provider_binding! if inviting || dispatch_only
+          return render json: { results: scoped_bulk_enrollment(rows) }
+        end
+
         users = User.where("LOWER(email) IN (?)", rows.filter_map { |row| row[:email].to_s.strip.downcase if row.is_a?(ActionController::Parameters) }).index_by { |user| user.email.downcase }
         enrollments = @cohort.enrollments.index_by(&:user_id)
 
@@ -93,12 +110,19 @@ module Api
                 enrollment = nil
                 User.transaction(requires_new: true) do
                   user = users[email]
-                  raise ArgumentError, "This email belongs to a staff or archived account" if user && (!user.student? || user.archived?)
-                  raise ArgumentError, "Enroll this learner before sending an invitation" if dispatch_only && (!user || !enrollments[user.id])
+                  raise ArgumentError, ENROLL_BEFORE_DISPATCH if dispatch_only && !user
+
+                  existing_account = user.present?
                   user ||= User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
                     first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip)
                   users[email] = user
                   user.with_lock do
+                    if existing_account && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
+                      raise ArgumentError, dispatch_only ? ENROLL_BEFORE_DISPATCH : "Learner not found"
+                    end
+                    raise ArgumentError, "This email belongs to a staff or archived account" if !user.student? || user.archived?
+                    raise ArgumentError, ENROLL_BEFORE_DISPATCH if dispatch_only && !enrollments[user.id]
+
                     @cohort.with_lock do
                       enrollment = enrollments[user.id]
                       unless enrollment
@@ -126,6 +150,7 @@ module Api
                 result.merge(status: "previously_dropped", user_id: user.id, enrollment_id: enrollment.id)
               else
                 invitation = dispatch_invitation(user)
+
                 if created && !user.invite_pending?
                   notification = Notification.create!(user: user, actor: current_user, notifiable: enrollment, notification_type: :system,
                     title: "You've been added to #{@cohort.name}",
@@ -140,14 +165,19 @@ module Api
           end
         end
         render json: { results: results }
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       # PATCH /api/v1/enrollments/:id
       def update
-        updated = @enrollment.user.with_lock do
-          @enrollment.with_learning_write_guard(request_started_at: @learning_request_started_at) do
-            @enrollment.association(:cohort).reset
-            @enrollment.update(enrollment_params)
+        updated = with_school_admin_write do
+          set_enrollment
+          @enrollment.user.with_lock do
+            @enrollment.with_learning_write_guard(request_started_at: @learning_request_started_at) do
+              @enrollment.association(:cohort).reset
+              @enrollment.update(enrollment_params)
+            end
           end
         end
         if updated
@@ -159,7 +189,11 @@ module Api
 
       # DELETE /api/v1/enrollments/:id
       def destroy
-        if @enrollment.destroy
+        destroyed = with_school_admin_write do
+          set_enrollment
+          @enrollment.destroy
+        end
+        if destroyed
           head :no_content
         else
           render json: { errors: @enrollment.errors.full_messages }, status: :conflict
@@ -169,19 +203,24 @@ module Api
       private
 
       def set_cohort
-        @cohort = Cohort.find(params[:cohort_id])
+        @cohort = cohort_scope.find(params[:cohort_id])
       end
 
       def set_enrollment
-        @enrollment = Enrollment.find(params[:id])
+        enrollments = current_school_context ? Enrollment.for_school(context: current_school_context) : Enrollment.all
+        @enrollment = enrollments.find(params[:id])
       end
 
       def enrollment_params
         params.permit(:status)
       end
 
+      def send_invite?
+        ActiveModel::Type::Boolean.new.cast(params[:send_invite])
+      end
+
       def dispatch_invitation(user)
-        return unless ActiveModel::Type::Boolean.new.cast(params[:send_invite])
+        return unless send_invite?
         return UserInvitationDispatchService::Result.new(status: "not_needed", error: nil) unless user.invite_pending?
 
         UserInvitationDispatchService.new(user: user, invited_by: current_user).call
@@ -189,16 +228,62 @@ module Api
         UserInvitationDispatchService::Result.new(status: "failed", error: "Invitation failed. Retry from the cohort roster.")
       end
 
+      # Resolve every submitted identifier before writing. A missing, foreign,
+      # archived or inactive learner aborts the whole scoped batch.
+      def scoped_bulk_enrollment(rows)
+        with_school_admin_write do
+          requested = rows.map do |row|
+            raise ActiveRecord::RecordNotFound unless row.is_a?(ActionController::Parameters)
+
+            [ row[:email].to_s.strip.downcase, row[:user_id] ]
+          end
+          emails = requested.map(&:first)
+          users = school_users(:student).where("LOWER(email) IN (?)", emails).order(:id).lock.index_by { |user| user.email.downcase }
+          targets = requested.map do |email, requested_id|
+            user = users[email]
+            raise ActiveRecord::RecordNotFound unless user && (requested_id.nil? || user.id.to_s == requested_id.to_s)
+
+            user
+          end
+
+          @cohort.with_lock do
+            seen = Set.new
+            targets.map.with_index do |user, index|
+              result = { row: index + 1, email: emails[index] }
+              next result.merge(status: "duplicate") unless seen.add?(user.id)
+
+              enrollment = @cohort.enrollments.find_or_initialize_by(user: user)
+              created = enrollment.new_record?
+              if !created && !current_school_context.owns?(enrollment)
+                raise ActiveRecord::RecordNotFound
+              end
+
+              if created
+                enrollment.save!
+                @cohort.initialize_content_defaults!
+                assign_bulk_content_defaults(enrollment) unless @cohort.alumni?
+              end
+              status = if enrollment.dropped?
+                "previously_dropped"
+              else
+                created ? "enrolled" : "already_enrolled"
+              end
+              result.merge(status: status, user_id: user.id, enrollment_id: enrollment.id)
+            end
+          end
+        end
+      end
+
       # Call under the cohort lock. Modules are read once per curriculum, from
       # the cohort's current one, never the one it had when the request began.
       def assign_bulk_content_defaults(enrollment)
         @bulk_modules ||= {}
-        modules = @bulk_modules[@cohort.curriculum_id] ||= @cohort.curriculum.modules.to_a
+        modules = @bulk_modules[@cohort.curriculum_id] ||= @cohort.teaching_modules(context: current_school_context).to_a
         rows = modules.filter_map do |mod|
           defaults = @cohort.content_defaults[mod.id.to_s]
           next unless defaults && defaults["assigned"]
 
-          { enrollment_id: enrollment.id, module_id: mod.id, unlocked: defaults["unlocked"], unlock_date_override: defaults["unlock_date_override"], availability_changed_at: Time.current }
+          { enrollment_id: enrollment.id, module_id: mod.id, unlocked: defaults["unlocked"], unlock_date_override: defaults["unlock_date_override"], availability_changed_at: Time.current, **enrollment.teaching_assignment_keys }
         end
         ModuleAssignment.insert_all(rows) if rows.any?
       end
@@ -217,7 +302,7 @@ module Api
           completed_at: enrollment.completed_at,
           access_expires_at: enrollment.access_expires_at,
           support_expires_at: enrollment.support_expires_at,
-          module_assignments: enrollment.module_assignments.includes(:curriculum_module).map { |assignment|
+          module_assignments: enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context).includes(:curriculum_module).map { |assignment|
             {
               id: assignment.id,
               module_id: assignment.module_id,

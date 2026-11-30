@@ -1,4 +1,7 @@
 class CohortInstructorAssignment < ApplicationRecord
+  include TeachingSpineOwnership
+  teaching_spine_parent :cohort
+
   belongs_to :cohort
   belongs_to :user
   # The admin who turned on lesson editing (LessonEditAccess). Kept for the
@@ -31,13 +34,23 @@ class CohortInstructorAssignment < ApplicationRecord
   private
 
   def user_is_instructor
-    errors.add(:user, "must be an instructor") unless user&.instructor?
+    instructor = if SchoolContext.enabled? && school_id
+      SchoolMembership.active.instructor.exists?(school_id: school_id, user_id: user_id) && !user&.archived?
+    else
+      user&.instructor?
+    end
+    errors.add(:user, "must be an instructor") unless instructor
   end
 
   def grant_is_complete
     return unless can_edit_lessons
 
-    errors.add(:edit_granted_by, "must be an admin") unless edit_granted_by&.admin?
+    if !SchoolContext.enabled? || !school_id
+      errors.add(:edit_granted_by, "must be an admin") unless edit_granted_by&.admin?
+    elsif will_save_change_to_can_edit_lessons? || will_save_change_to_edit_granted_by_id?
+      admin = SchoolMembership.active.admin.exists?(school_id: school_id, user_id: edit_granted_by_id) && !edit_granted_by&.archived?
+      errors.add(:edit_granted_by, "must be an admin") unless admin
+    end
     errors.add(:edit_granted_at, "can't be blank") if edit_granted_at.blank?
   end
 

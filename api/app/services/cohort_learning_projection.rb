@@ -1,14 +1,15 @@
 # Module-card counts use the same assigned lessons and credit as each learner.
 # Batch loading keeps query counts flat across learners and modules.
 class CohortLearningProjection
-  def initialize(cohort:)
+  def initialize(cohort:, context: nil)
     @cohort = cohort
+    @context = context
   end
 
   def call
-    enrollments = @cohort.enrollments.active.joins(:user).merge(User.not_archived).to_a
+    enrollments = @cohort.roster(context: @context).active.to_a
     learners = LearnerProgress.for_all(enrollments)
-    @cohort.curriculum.modules.to_h do |mod|
+    @cohort.teaching_modules(context: @context).to_h do |mod|
       assigned = enrollments.select { |enrollment| learners.fetch(enrollment.id).content.modules.any? { |item| item.id == mod.id } }
       lessons = assigned.map { |enrollment| learners.fetch(enrollment.id).module_lesson_counts(mod) }
       completed = lessons.sum { |counts| counts[:completed_lessons] }
