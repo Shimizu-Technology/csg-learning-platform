@@ -40,12 +40,34 @@ class IndexFileAndRecordingOwnership < ActiveRecord::Migration[8.1]
 
   def down
     set_timeouts
-    each_index do |table, _, _, name|
+    entries = []
+    each_index { |table, _, _, name| entries << [ table, name ] }
+    assert_no_dependent_foreign_keys!(entries.map(&:last))
+    entries.reverse_each do |table, name|
       remove_index table, name: name, if_exists: true
     end
   end
 
   private
+
+  def assert_no_dependent_foreign_keys!(index_names)
+    return if index_names.empty?
+
+    quoted = index_names.map { |name| connection.quote(name) }.join(", ")
+    dependents = connection.select_values(<<~SQL.squish)
+      SELECT DISTINCT con.conname
+      FROM pg_constraint con
+      JOIN pg_depend dep ON dep.objid = con.oid AND dep.classid = 'pg_constraint'::regclass
+      JOIN pg_class idx ON idx.oid = dep.refobjid AND dep.refclassid = 'pg_class'::regclass
+      WHERE con.contype = 'f' AND idx.relname IN (#{quoted})
+      ORDER BY con.conname
+    SQL
+    return if dependents.empty?
+
+    raise ActiveRecord::IrreversibleMigration,
+      "Cannot roll back #{self.class.name}: foreign keys still depend on these indexes (#{dependents.join(', ')}). " \
+      "Roll back dependent Wave 2 constraint migrations newest-first (e.g. VERSION=20261129230200) before rolling back #{self.class.name}."
+  end
 
   def each_index
     INDEXES.each do |table, entries|

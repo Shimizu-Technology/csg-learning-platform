@@ -48,12 +48,23 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     prepare_and_check(locks: false)
   end
 
-  test "production upgrades an existing teaching spine through the pooler-style URL" do
-    versions = %w[20261129220000 20261129220100 20261129220200 20261129230000 20261129230100 20261129230200]
-    assert_migration_succeeds("db:schema:load")
-    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+  WAVE2_VERSIONS = %w[
+    20261129220000 20261129220100 20261129220200
+    20261129230000 20261129230100 20261129230200
+  ].freeze
 
-    versions.each do |version|
+  test "production upgrades an existing teaching spine through the pooler-style URL" do
+    assert_migration_succeeds("db:schema:load")
+    # Out-of-order rollback of #405's index migration while #411's FKs are still applied
+    # must fail fast with a clear message before dropping any index.
+    _out, err, status = run_rails("db:migrate:down", "VERSION=20261129220100")
+    refute status.success?
+    assert_includes err, "fk_lesson_recordings_lesson_school"
+    assert_includes err, "newest-first"
+
+    WAVE2_VERSIONS.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    WAVE2_VERSIONS.each do |version|
       err = assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
       assert_includes err, "ADVISORY LOCKS DISABLED"
       PG.connect(@url) do |db|
@@ -63,9 +74,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
-    versions = %w[20261129220000 20261129220100 20261129220200]
     assert_migration_succeeds("db:schema:load")
-    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+    WAVE2_VERSIONS.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
     script = <<~RUBY
       ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -77,19 +87,34 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       abort unless enrollment.persisted? && !cohort.has_attribute?(:school_id) && !enrollment.has_attribute?(:school_id)
     RUBY
     assert_migration_succeeds("runner", script)
-    assert_migration_succeeds("db:migrate:up", "VERSION=#{versions.first}")
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[0]}")
 
     PG.connect(@url) do |lock|
       lock.transaction do |locked|
         locked.exec("LOCK TABLE content_blocks IN ROW EXCLUSIVE MODE")
-        _out, err, status = run_rails("db:migrate:up", "VERSION=#{versions[1]}")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[1]}")
         refute status.success?
         assert_includes err, "lock timeout"
-        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ versions[1] ]).ntuples
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ WAVE2_VERSIONS[1] ]).ntuples
         assert_nil locked.exec("SELECT to_regclass('idx_curricula_school_id_id')").getvalue(0, 0)
       end
+
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[1]}")
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[2]}")
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[3]}")
+
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE cohort_files IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[4]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ WAVE2_VERSIONS[4] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
+      end
+
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
-      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN ($1, $2, $3)", versions).ntuples
+      placeholders = (1..WAVE2_VERSIONS.size).map { |i| "$#{i}" }.join(", ")
+      assert_equal WAVE2_VERSIONS.size, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN (#{placeholders})", WAVE2_VERSIONS).ntuples
     end
   end
 
