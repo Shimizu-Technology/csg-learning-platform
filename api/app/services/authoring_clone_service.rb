@@ -149,9 +149,11 @@ class AuthoringCloneService
 
   def video_keys(curriculum_id)
     blocks = @scoped ? @context.scope(ContentBlock) : ContentBlock.all
-    blocks.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id })
+    keys = blocks.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id })
       .merge(module_scope)
       .where.not(s3_video_key: [ nil, "" ]).distinct.order(:s3_video_key).pluck(:s3_video_key)
+    # The scoped tree checks these references under its row locks before copying.
+    @scoped ? keys.reject { |key| S3ObjectCleanup.managed_key?(key) } : keys
   end
 
   def clone_cohort(source)
@@ -161,6 +163,14 @@ class AuthoringCloneService
 
     if !@attributes["clone_curriculum"] && source.curriculum.archived?
       raise Invalid, "This curriculum is archived. Choose Clone the curriculum too to create a draft."
+    end
+    if @scoped
+      incomplete_cohort =
+        CohortModuleSchedule.where(cohort_id: source.id)
+          .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", source.school_id, source.curriculum_id).exists? ||
+        CohortModuleSubmissionWindow.where(cohort_id: source.id)
+          .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", source.school_id, source.curriculum_id).exists?
+      raise Invalid, "Source cohort ownership is incomplete and cannot be cloned until backfill finishes" if incomplete_cohort
     end
     # Preserve the source's week structure, including breaks, independently
     # of the kickoff weekday. All dated events keep their weekday/wall time.

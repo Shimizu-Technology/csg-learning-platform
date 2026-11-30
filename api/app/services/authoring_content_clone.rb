@@ -11,16 +11,49 @@ class AuthoringContentClone
     @maps = {}
   end
 
+  def self.incomplete_tree_ownership?(source:, module_ids:, lesson_ids:, block_ids:)
+    school_id = source.school_id
+    curriculum_id = source.id
+    mismatch = "school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?"
+    CurriculumModule.where(id: module_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      Lesson.where(id: lesson_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      ContentBlock.where(id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      KnowledgeCheck.where(content_block_id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      ExerciseCheckPolicy.where(content_block_id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      ObjectiveAlignment.where(lesson_id: lesson_ids).where(mismatch, school_id, curriculum_id).exists?
+  end
+
+  def self.deny_managed_video_references!(blocks)
+    blocks.each do |block|
+      S3ObjectCleanup.deny_school_video_attachment!(block.s3_video_key, *block.video_version_keys)
+    end
+  end
+
   def call
     if @scoped
       raise SchoolContext::Denied unless @context&.owns?(@source) && (@destination.nil? || @context.owns?(@destination))
-    end
 
-    mods = scope_for(@source.modules)
-    mods = mods.where(id: @module_id) if @module_id
-    module_ids = mods.order(:id).lock("FOR SHARE").pluck(:id)
-    lesson_ids = scope_for(Lesson).where(module_id: module_ids).order(:id).lock("FOR SHARE").pluck(:id)
-    block_ids = scope_for(ContentBlock).where(lesson_id: lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
+      raw_mods = @module_id ? @source.modules.where(id: @module_id) : @source.modules
+      raw_module_ids = raw_mods.order(:id).lock("FOR SHARE").pluck(:id)
+      raw_lesson_ids = Lesson.where(module_id: raw_module_ids).order(:id).lock("FOR SHARE").pluck(:id)
+      raw_block_ids = ContentBlock.where(lesson_id: raw_lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
+      verify_complete_source_ownership!(
+        module_ids: raw_module_ids,
+        lesson_ids: raw_lesson_ids,
+        block_ids: raw_block_ids,
+        cross_curriculum: @destination.nil? || @destination.id != @source.id
+      )
+      self.class.deny_managed_video_references!(ContentBlock.where(id: raw_block_ids).select(:s3_video_key, :metadata))
+      module_ids = raw_module_ids
+      lesson_ids = raw_lesson_ids
+      block_ids = raw_block_ids
+    else
+      mods = @source.modules
+      mods = mods.where(id: @module_id) if @module_id
+      module_ids = mods.order(:id).lock("FOR SHARE").pluck(:id)
+      lesson_ids = Lesson.where(module_id: module_ids).order(:id).lock("FOR SHARE").pluck(:id)
+      block_ids = ContentBlock.where(lesson_id: lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
+    end
     destination = @destination || Curriculum.create!(@source.attributes.except("id", "created_at", "updated_at", "course_package_key").merge("name" => @name, "status" => "draft"))
     school_id = destination.school_id
     curriculum_key = school_id ? destination.id : nil
@@ -124,6 +157,37 @@ class AuthoringContentClone
     return relation unless @scoped
 
     @context ? @context.scope(relation) : relation.none
+  end
+
+  def verify_complete_source_ownership!(module_ids:, lesson_ids:, block_ids:, cross_curriculum:)
+    school_id = @source.school_id
+    curriculum_id = @source.id
+    incomplete = self.class.incomplete_tree_ownership?(source: @source, module_ids: module_ids, lesson_ids: lesson_ids, block_ids: block_ids)
+
+    if !incomplete && cross_curriculum
+      if @module_id
+        rubric_ids = ContentBlock.where(id: block_ids).where.not(rubric_id: nil).distinct.pluck(:rubric_id)
+        objective_ids = (
+          RubricCriterion.where(rubric_id: rubric_ids).where.not(learning_objective_id: nil).pluck(:learning_objective_id) +
+          KnowledgeCheck.where(content_block_id: block_ids).where.not(learning_objective_id: nil).pluck(:learning_objective_id) +
+          ObjectiveAlignment.where(lesson_id: lesson_ids).pluck(:learning_objective_id)
+        ).uniq
+        incomplete =
+          Rubric.where(id: rubric_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists? ||
+          RubricCriterion.where(rubric_id: rubric_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists? ||
+          LearningObjective.where(id: objective_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists?
+      else
+        rubric_ids = Rubric.where(curriculum_id: curriculum_id).pluck(:id)
+        incomplete =
+          LearningObjective.where(curriculum_id: curriculum_id).where("school_id IS DISTINCT FROM ?", school_id).exists? ||
+          Rubric.where(curriculum_id: curriculum_id).where("school_id IS DISTINCT FROM ?", school_id).exists? ||
+          RubricCriterion.where(rubric_id: rubric_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists?
+      end
+    end
+
+    return unless incomplete
+
+    raise AuthoringCloneService::Invalid, "Source curriculum ownership is incomplete and cannot be cloned until backfill finishes"
   end
 
   def reused_definitions(destination, objective_ids, rubric_ids)

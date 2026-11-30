@@ -61,6 +61,8 @@ module CurriculumSchoolBoundary
   end
 
   def no_store_response!
+    return unless SchoolContext.enabled? && response.successful? && response.status != 204
+
     response.headers["Cache-Control"] = "no-store"
   end
 

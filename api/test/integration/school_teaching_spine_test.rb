@@ -368,25 +368,137 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     assert_equal false, response.parsed_body.dig("cohort", "offering_readiness", "published_content")
   end
 
-  test "legacy bulk gives a foreign-only account and a new invitation the same neutral result" do
+  test "legacy bulk preserves valid results and refuses foreign-only learners" do
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     admin = User.create!(email: "legacy-admin@example.test", clerk_id: "legacy-admin", role: :admin)
     emails = [ @other_student.email, "new-legacy-learner@example.test" ]
     url = "#{path(@cohort)}/enrollments/bulk"
-    payload = { rows: emails.map { |email| { email: email } } }
 
-    post url, params: payload, headers: auth(admin), as: :json
-    assert_response :ok
-    assert_equal [ { "status" => "accepted" } ] * 2, response.parsed_body.fetch("results").map { |row| row.except("email", "row") }
+    assert_no_difference "Notification.count" do
+      post url, params: { rows: emails.map { |email| { email: email } } }, headers: auth(admin), as: :json
+      assert_response :ok
+    end
+    refused, enrolled = response.parsed_body.fetch("results")
+    assert_equal({ "row" => 1, "email" => emails.first, "status" => "error", "error" => "Learner not found" }, refused)
+    assert_equal "enrolled", enrolled.fetch("status")
+    assert_equal enrolled.fetch("user_id"), @cohort.enrollments.find(enrolled.fetch("enrollment_id")).user_id
     assert_not @cohort.enrollments.exists?(user: @other_student)
-    assert @cohort.enrollments.joins(:user).exists?(users: { email: emails.last })
+  end
 
-    post url, params: payload.merge(dispatch_only: true), headers: auth(admin), as: :json
-    assert_response :ok
-    assert_equal [ { "status" => "accepted" } ] * 2, response.parsed_body.fetch("results").map { |row| row.except("email", "row") }
+  test "tagged legacy writes without required staff memberships return a clear 422" do
+    admin = User.create!(email: "rollback-admin@example.test", clerk_id: "rollback-admin", role: :admin)
+    support = User.create!(email: "rollback-support@example.test", clerk_id: "rollback-support", role: :instructor)
+    @teacher.update!(role: :instructor)
+    window = @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 1,
+      submissions_close_at: Time.iso8601("2026-12-03T15:00:00Z"), created_by: @admin, updated_by: @admin)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    @cohort.cohort_instructor_assignments.create!(user: support)
+    base = path(@cohort)
+    [
+      [ "#{base}/modules/#{@mod.id}/submission_windows", { windows: [ { week_number: 1, submissions_close_at: "2026-12-04T15:00:00Z" } ] } ],
+      [ "#{base}/instructor_assignments/#{@teacher.id}/lesson_editing", { can_edit_lessons: true } ],
+      [ base, { support_instructor_id: support.id } ]
+    ].each do |url, payload|
+      patch url, params: payload, headers: auth(admin), as: :json
+      assert_response :unprocessable_entity
+      assert_equal [ "This change requires school membership for the staff involved." ], response.parsed_body["errors"]
+    end
+    assert_equal @admin.id, window.reload.updated_by_id
+    refute @cohort.cohort_instructor_assignments.find_by!(user: @teacher).can_edit_lessons?
+    assert_nil @cohort.reload.support_instructor_id
+  end
+
+  test "assignment writes recheck stale instructor membership under school lock" do
+    context = SchoolContext.resolve(user: @teacher, selector: "csg")
+    original = SchoolContext.method(:resolve)
+    SchoolContext.define_singleton_method(:resolve) do |user:, **options|
+      user.id == context.user_id ? context : original.call(user: user, **options)
+    end
+    @csg.school_memberships.find_by!(user: @teacher).update!(state: :revoked)
+    %w[module lesson].each do |kind|
+      id = kind == "module" ? @mod.id : @lesson.id
+      post "/api/v1/enrollments/#{@enrollment.id}/#{kind}_assignments",
+        params: { "#{kind}_id" => id, unlocked: false }, headers: auth(@teacher), as: :json
+      assert_response :forbidden
+    end
+    assert @enrollment.module_assignments.sole.unlocked?
+    assert_empty @enrollment.lesson_assignments
+  ensure
+    SchoolContext.define_singleton_method(:resolve, original) if original
+  end
+
+  test "lesson assignment writes refuse a learner who left the roster before the school lock" do
+    membership = @csg.school_memberships.find_by!(user: @student)
+    before_school_lock(Api::V1::LessonAssignmentsController, -> { membership.update!(state: :revoked) }) do
+      post "/api/v1/enrollments/#{@enrollment.id}/lesson_assignments",
+        params: { lesson_id: @lesson.id, unlocked: true }, headers: auth(@teacher), as: :json
+      assert_response :not_found
+    end
+    assert_empty @enrollment.lesson_assignments
+  end
+
+  test "module assignment update re-fetches the row after taking the school lock" do
+    assignment = @enrollment.module_assignments.sole
+    before_school_lock(Api::V1::ModuleAssignmentsController, -> { assignment.delete }) do
+      patch "/api/v1/module_assignments/#{assignment.id}", params: { unlocked: false }, headers: auth(@teacher), as: :json
+      assert_response :not_found
+    end
+    assert_not ModuleAssignment.exists?(assignment.id)
+  end
+
+  test "module assignment delete refuses a cohort that became alumni before the school lock" do
+    assignment = @enrollment.module_assignments.sole
+    before_school_lock(Api::V1::ModuleAssignmentsController, -> { @cohort.update_columns(cohort_type: :alumni) }) do
+      delete "/api/v1/module_assignments/#{assignment.id}", headers: auth(@teacher), as: :json
+      assert_response :unprocessable_entity
+    end
+    assert_equal assignment.id, @enrollment.module_assignments.sole.id
+  end
+
+  test "admins manage same-school enrollment history for paused and revoked learners" do
+    %i[paused revoked].each do |state|
+      learner = member(@csg, :student, state: state)
+      enrollment = @cohort.enrollments.create!(user: learner)
+      url = "/api/v1/enrollments/#{enrollment.id}"
+
+      get url, headers: auth(@admin)
+      assert_response :ok
+      assert_equal enrollment.id, response.parsed_body.dig("enrollment", "id")
+      patch url, params: { status: "dropped" }, headers: auth(@admin), as: :json
+      assert_response :ok
+      assert enrollment.reload.dropped?
+      delete url, headers: auth(@admin)
+      assert_response :no_content
+      assert_not Enrollment.exists?(enrollment.id)
+
+      post "#{path(@cohort)}/enrollments", params: { user_id: learner.id }, headers: auth(@admin), as: :json
+      assert_response :not_found
+      assert_not @cohort.enrollments.exists?(user: learner)
+    end
+  end
+
+  test "activated CSG enrollments keep legacy auto-copy without enabling it for other schools" do
+    [ [ @cohort, @csg ], [ @foreign, @other ] ].each do |cohort, school|
+      source = cohort.cohort_files.create!(kind: :doc, title: "Plan", doc_content: "Class plan", auto_copy_to_students: true, ready: true)
+      learner = member(school, :student)
+      cohort.enrollments.create!(user: learner)
+      copies = cohort.cohort_files.where(student_id: learner.id).pluck(:source_file_id)
+      assert_equal school == @csg ? [ source.id ] : [], copies
+    end
   end
 
   private
+
+  def before_school_lock(controller, change)
+    controller.define_method(:with_school_membership_lock) do |role, &block|
+      change.call
+      super(role, &block)
+    end
+    controller.class_eval { private :with_school_membership_lock }
+    yield
+  ensure
+    controller.remove_method(:with_school_membership_lock)
+  end
 
   def member(school, role, state: :active, platform_role: :student)
     key = SecureRandom.hex(6)

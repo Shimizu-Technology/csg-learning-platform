@@ -3,6 +3,7 @@ module Api
     class CohortsController < ApplicationController
       include CohortSchoolBoundary
       self.school_access = :required
+      rescue_from ActiveRecord::InvalidForeignKey, with: :render_teaching_membership_violation
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits

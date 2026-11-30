@@ -36,10 +36,14 @@ namespace :course_packages do
     school_slug = ENV["SCHOOL_SLUG"].to_s.strip
     abort "Usage: SCHOOL_SLUG=<slug> bin/rails 'course_packages:import[PACKAGE_JSON]'" if package_path.empty? || school_slug.empty?
 
-    school = School.find_by!(slug: school_slug)
+    if !SchoolContext.enabled? && school_slug != "csg"
+      abort "Error: Non-CSG course package imports require multi-school activation (ACTIVE_SCHOOL_SLUGS). With the flag off, only SCHOOL_SLUG=csg is allowed."
+    end
+
+    school = SchoolContext.enabled? ? School.find_by!(slug: school_slug) : nil
     package = JSON.parse(File.read(package_path))
     result = CoursePackageImporter.new(package, school: school).call
-    puts JSON.generate(result.merge(school_slug: school.slug))
+    puts JSON.generate(result.merge(school_slug: school&.slug || school_slug))
   rescue ActiveRecord::RecordNotFound, Errno::ENOENT, JSON::ParserError, CoursePackageImporter::InvalidPackage => error
     abort "Error: #{error.message}"
   end

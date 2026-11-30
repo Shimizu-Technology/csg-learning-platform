@@ -6,7 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :no_store_staff_lesson_response!
+      after_action :no_store_staff_lesson_response!
       include LessonSerialization
       include LessonEditAuthorization
       # Lesson structure (create, settings, archive, restore, delete) stays
@@ -66,7 +66,8 @@ module Api
           progress_map: progress_map,
           submission_map: submission_map,
           knowledge_check_attempt_map: knowledge_check_attempt_map,
-          student_preview: student_preview_request?
+          student_preview: student_preview_request?,
+          preview_cohort: @preview_cohort
         )
         if @lesson_enrollment&.active? && json.dig(:capabilities, :features, "github_app") == true
           github_blocks = json[:content_blocks].select do |block|
@@ -94,6 +95,11 @@ module Api
 
       # POST /api/v1/modules/:module_id/exercises
       def create_exercise
+        if SchoolContext.enabled? && params[:s3_video_key].present? && S3ObjectCleanup.managed_key?(params[:s3_video_key])
+          # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
         # Keep the exercise-creation path aligned with the rest of the S3 video
         # entry points: if staff attach an S3-backed intro/demo video while
         # creating the exercise, validate the stored MIME metadata before it
@@ -259,7 +265,11 @@ module Api
         }, status: :conflict
       rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotDestroyed => error
         render json: { errors: error.record.errors.full_messages.presence || [ error.message ] }, status: :unprocessable_entity
-      rescue ActiveRecord::RecordNotFound, KeyError, ArgumentError => error
+      rescue ActiveRecord::RecordNotFound => error
+        raise if current_school_context
+
+        render json: { errors: [ error.message ] }, status: :unprocessable_entity
+      rescue KeyError, ArgumentError => error
         render json: { errors: [ error.message ] }, status: :unprocessable_entity
       end
 
@@ -409,7 +419,7 @@ module Api
         return [ nil, nil, false ] if payload.blank?
 
         block = if payload[:id].present?
-          @lesson.content_blocks.where(block_type: %i[video recording]).find(payload[:id])
+          scoped_lesson_blocks(@lesson).where(block_type: %i[video recording]).find(payload[:id])
         else
           if payload[:video_url].blank? && payload[:s3_video_key].blank?
             raise ArgumentError, "Add a video before saving recording sections" if payload[:video_segments].present?
@@ -423,6 +433,7 @@ module Api
         old_s3_key = block.s3_video_key
         attributes = payload.slice(:title, :video_url)
         if payload.key?(:s3_video_key) && payload[:s3_video_key] != old_s3_key
+          S3ObjectCleanup.deny_school_video_attachment!(payload[:s3_video_key])
           attributes[:s3_video_key] = payload[:s3_video_key]
           attributes[:s3_video_content_type] = payload[:s3_video_key].present? ? @editor_video_content_type : nil
           attributes[:s3_video_size] = payload[:s3_video_key].present? ? @editor_video_size : nil
@@ -516,6 +527,11 @@ module Api
         payload = editor_params[:video]
         return nil unless payload.present? && payload[:s3_video_key].present? && editor_video_key_changes?(payload)
 
+        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(payload[:s3_video_key])
+          # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
         problem = S3ObjectCleanup.verify_attachment(payload[:s3_video_key])
         raise ArgumentError, "S3 video key #{problem}" if problem
 
@@ -526,7 +542,9 @@ module Api
         return false unless payload.key?(:s3_video_key)
         return payload[:s3_video_key].present? if payload[:id].blank?
 
-        block = @lesson.content_blocks.where(block_type: %i[video recording]).find_by(id: payload[:id])
+        block = scoped_lesson_blocks(@lesson).where(block_type: %i[video recording]).find_by(id: payload[:id])
+        raise ActiveRecord::RecordNotFound if current_school_context && block.nil?
+
         block.nil? || block.s3_video_key != payload[:s3_video_key]
       end
 
@@ -535,13 +553,20 @@ module Api
         return false if payload.blank?
 
         block = if payload[:id].present?
-          @lesson.content_blocks.where(block_type: %i[exercise code_challenge]).find(payload[:id])
+          scoped_lesson_blocks(@lesson).where(block_type: %i[exercise code_challenge]).find(payload[:id])
         else
           return false if payload[:body].blank? && payload[:filename].blank?
 
           @lesson.content_blocks.new(block_type: :exercise, position: next_editor_block_position)
         end
-        block.update!(payload.except(:id))
+        attributes = payload.except(:id)
+        if current_school_context && attributes.key?(:rubric_id)
+          rubric_id = attributes[:rubric_id].presence
+          attributes = attributes.merge(
+            rubric_id: rubric_id ? rubric_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(rubric_id).id : nil
+          )
+        end
+        block.update!(attributes)
         block.previously_new_record? || block.saved_changes.except("updated_at").any?
       end
 
@@ -550,9 +575,9 @@ module Api
         return [ nil, false ] if payload.blank?
 
         block = if payload[:content_block_id].present?
-          @lesson.content_blocks.where(block_type: :checkpoint).find(payload[:content_block_id])
+          scoped_lesson_blocks(@lesson).where(block_type: :checkpoint).find(payload[:content_block_id])
         else
-          @lesson.content_blocks.find { |candidate| candidate.checkpoint? && candidate.knowledge_check.present? }
+          scoped_lesson_blocks(@lesson).find { |candidate| candidate.checkpoint? && candidate.knowledge_check.present? }
         end
 
         unless ActiveModel::Type::Boolean.new.cast(payload[:enabled])
@@ -568,6 +593,10 @@ module Api
           title: payload[:title].presence || "Quick check"
         )
         block.update!(title: payload[:title].presence || "Quick check")
+        objective_id = payload[:learning_objective_id].presence
+        if current_school_context && objective_id
+          objective_id = learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(objective_id).id
+        end
         check = block.knowledge_check || block.build_knowledge_check
         check_created = check.new_record?
         check.update!(
@@ -575,7 +604,7 @@ module Api
           options: Array(payload[:options]).map(&:strip),
           correct_option: payload[:correct_option],
           explanation: payload[:explanation],
-          learning_objective_id: payload[:learning_objective_id].presence
+          learning_objective_id: objective_id
         )
         changed = created || block.saved_changes.except("updated_at").any? ||
           check_created || check.saved_changes.except("updated_at").any?
@@ -591,7 +620,11 @@ module Api
 
         @lesson.objective_alignments.destroy_all
         requested.each_with_index do |alignment, position|
-          objective = learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+          objective = if current_school_context
+            learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(alignment[:learning_objective_id])
+          else
+            learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+          end
           content_block_id = alignment[:content_block_id].presence
           content_block = content_block_id && content_block_id.to_i != removed_check_block_id ? scoped_lesson_blocks(@lesson).find(content_block_id) : nil
           @lesson.objective_alignments.create!(
@@ -622,7 +655,10 @@ module Api
       end
 
       def authorize_lesson_read!
-        return if current_school_staff?
+        if current_school_staff?
+          authorize_student_preview_cohort! if student_preview_request?
+          return
+        end
 
         access = LessonReadAccess.check(current_user, @lesson, cohort_id: params[:cohort_id], context: current_school_context)
         unless access.allowed?
@@ -632,6 +668,16 @@ module Api
 
         @lesson_enrollment = access.enrollment
         @lesson_enrollment.record_first_course_open!
+      end
+
+      def authorize_student_preview_cohort!
+        cohort = school_cohorts.where(curriculum_id: @lesson.curriculum_id).find(params[:cohort_id])
+        unless cohort_scope.visible?(cohort.id)
+          render_forbidden("Cannot access this cohort")
+          return
+        end
+
+        @preview_cohort = cohort
       end
 
       def normalized_submission_type_for_create
@@ -648,11 +694,13 @@ module Api
       end
 
       def student_preview_request?
-        current_school_staff? && params[:view].to_s == "student"
+        SchoolContext.enabled? && current_school_staff? && params[:view].to_s == "student"
       end
 
       def no_store_staff_lesson_response!
-        no_store_response! if current_school_staff?
+        return if action_name == "show" && student_preview_request?
+
+        no_store_staff_response!
       end
     end
   end

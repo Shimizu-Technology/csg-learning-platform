@@ -37,6 +37,7 @@ export default function ProfileScreen() {
   const auth = useCsgAuth();
   const { api, user, enrollments, school, schoolScope: sessionSchoolScope, availableSchools = [], refresh, selectSchool, signOut: endSession } = useSession();
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
+  const currentSchoolName = school?.name || schoolBrand.schoolName;
   const [showSchoolPicker, setShowSchoolPicker] = useState(false);
   const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0, schoolScope), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
   const { selectedCohortId, selectedCohort } = useCohort();
@@ -280,14 +281,14 @@ export default function ProfileScreen() {
         availableSchools.length > 1 ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Switch school, currently ${schoolBrand.schoolName}`}
+            accessibilityLabel={`Switch school, currently ${currentSchoolName}`}
             onPress={() => setShowSchoolPicker(true)}
             style={styles.manage}
             testID="profile-school-switcher"
           >
             <View style={styles.schoolMarkSlot}><CsgMark width={28} height={28} /></View>
             <View style={styles.flex}>
-              <Text style={styles.settingTitle}>{schoolBrand.schoolName}</Text>
+              <Text style={styles.settingTitle}>School: {currentSchoolName}</Text>
               <Text style={styles.settingCopy}>Switch school</Text>
             </View>
             <ChevronRight color={c.text.muted} size={18} />
@@ -426,6 +427,7 @@ export default function ProfileScreen() {
             onSelect={(choice) => {
               setShowSchoolPicker(false);
               if (choice.slug !== (school?.slug ?? schoolScope)) {
+                router.replace('/' as Href);
                 void selectSchool?.(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName });
               }
             }}

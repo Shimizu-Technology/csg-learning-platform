@@ -22,6 +22,19 @@ afterEach(() => {
 })
 
 describe('lesson response cache compatibility', () => {
+  it('sends the student preview selector only for a school-scoped session', async () => {
+    setAuthTokenGetter(async () => 'token')
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{}' })
+    vi.stubGlobal('fetch', fetchMock)
+    setApiCacheScope('clerk:csg-staff', 'admin', false)
+    await api.getLesson(42, 7, { view: 'student' })
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/lessons\/42\?cohort_id=7$/), expect.not.objectContaining({ cache: 'no-store' }))
+
+    setApiCacheScope('clerk:csg-staff', 'admin', true)
+    await api.getLesson(42, 7, { view: 'student' })
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/lessons\/42\?cohort_id=7&view=student$/), expect.objectContaining({ cache: 'no-store' }))
+  })
+
   it('ignores legacy cached lessons that cannot support guarded editing', async () => {
     vi.useFakeTimers()
     setApiCacheScope('staff:9')
@@ -88,7 +101,7 @@ describe('staff answer-key and demotion cache isolation', () => {
   it('never caches staff lesson solutions/answer keys or serves them on 503 after demotion to student', async () => {
     vi.useFakeTimers()
     setAuthTokenGetter(async () => 'token')
-    setApiCacheScope('clerk:user-demoted:school:csg:role:admin')
+    setApiCacheScope('clerk:user-demoted:school:actualize:role:admin')
 
     const staffLesson = {
       lesson: {
@@ -139,22 +152,9 @@ describe('staff answer-key and demotion cache isolation', () => {
     await api.getLesson(42)
     expect(Object.keys(localStorage).filter((k) => k.startsWith('csg-api-cache:'))).toEqual([])
 
-    // Also simulate a stale/poisoned entry under the old admin or legacy unscoped key
-    localStorage.setItem(
-      'csg-api-cache:clerk:user-demoted:/api/v1/lessons/42',
-      JSON.stringify({ data: staffLesson, savedAt: Date.now() }),
-    )
-    localStorage.setItem(
-      'csg-api-cache:clerk:user-demoted:school:csg:role:admin:/api/v1/lessons/42',
-      JSON.stringify({ data: staffLesson, savedAt: Date.now() }),
-    )
-
-    // Demote to student in the same school: older keys for this account are purged
-    setApiCacheScope('clerk:user-demoted:school:csg:role:student')
-    expect(Object.keys(localStorage).filter((k) => k.startsWith('csg-api-cache:'))).toEqual([])
-
-    // Even if a staff-shaped payload somehow landed under the student key, 503 fallback rejects & deletes it
-    const studentKey = 'csg-api-cache:clerk:user-demoted:school:csg:role:student:/api/v1/lessons/42'
+    // A staff-shaped payload under a non-CSG student key is rejected on fallback.
+    setApiCacheScope('clerk:user-demoted:school:actualize:role:student')
+    const studentKey = 'csg-api-cache:clerk:user-demoted:school:actualize:role:student:/api/v1/lessons/42'
     localStorage.setItem(studentKey, JSON.stringify({ data: staffLesson, savedAt: Date.now() }))
 
     const refetchedPromise = api.getLesson(42)
@@ -168,10 +168,39 @@ describe('staff answer-key and demotion cache isolation', () => {
     expect(JSON.stringify(refetched)).not.toContain('SECRET_EXPLANATION')
   })
 
+  it('writes the legacy CSG staff payload unchanged and discards a late cache write after demotion', async () => {
+    vi.useFakeTimers()
+    setAuthTokenGetter(async () => 'token')
+    const scope = 'clerk:csg-staff'
+    const key = `csg-api-cache:${scope}:/api/v1/lessons/42`
+    const staffLesson = { lesson: { id: 42, updated_at: '2026-11-29T10:00:00Z', content_blocks: [{ solution: 'staff answer' }] } }
+    const success = { ok: true, status: 200, headers: new Headers(), text: async () => JSON.stringify(staffLesson) }
+    const fetchMock = vi.fn().mockResolvedValueOnce(success)
+    vi.stubGlobal('fetch', fetchMock)
+    setApiCacheScope(scope, 'instructor')
+
+    await api.getLesson(42)
+    expect(localStorage.getItem(key)).toBe(JSON.stringify({ data: staffLesson, savedAt: Date.now() }))
+
+    let completeRequest!: (response: typeof success) => void
+    fetchMock.mockReturnValueOnce(new Promise<typeof success>((resolve) => { completeRequest = resolve }))
+    const lateStaffRequest = api.getLesson(42)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const foreignKey = `csg-api-cache:${scope}:school:actualize:role:student:/api/v1/lessons/42`
+    localStorage.setItem(foreignKey, 'separate partition')
+    setApiCacheScope(scope, 'student')
+    completeRequest(success)
+    await lateStaffRequest
+
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(localStorage.getItem(foreignKey)).toBe('separate partition')
+  })
+
   it('preserves learner lesson offline cache including post-attempt feedback while keeping staff keys excluded', async () => {
     vi.useFakeTimers()
     setAuthTokenGetter(async () => 'token')
-    setApiCacheScope('clerk:learner-1:school:csg:role:student')
+    setApiCacheScope('clerk:learner-1')
 
     const learnerLesson = {
       lesson: {

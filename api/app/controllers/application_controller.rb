@@ -31,7 +31,7 @@ class ApplicationController < ActionController::API
   VIDEO_MIME_PATTERN = /\Avideo\/[a-z0-9][a-z0-9.\-+]*\z/i
 
   rescue_from SchoolContext::Denied do |error|
-    render_forbidden(error.message, code: error.code)
+    render_forbidden(error.message, code: error.code, schools: error.schools)
   end
 
   private
@@ -44,6 +44,14 @@ class ApplicationController < ActionController::API
 
     SchoolContext::Request.context = SchoolContext.resolve(user: current_user,
       selector: school_selector, optional: school_access == :optional, invitation: school_invitation_token)
+  rescue SchoolContext::Denied
+    if current_user && is_a?(AuthenticatedRateLimits)
+      retry_after = ApiRateLimits.exceeded_authenticated_window(
+        user_id: current_user.id, controller: controller_path, action: action_name
+      )
+      return render_rate_limit(retry_after) if retry_after
+    end
+    raise
   end
 
   def account_only_action? = false

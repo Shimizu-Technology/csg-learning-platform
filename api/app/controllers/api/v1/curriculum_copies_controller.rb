@@ -9,7 +9,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :no_store_response!
+      after_action :no_store_staff_response!
       before_action :require_staff!
       before_action :set_cohort
 

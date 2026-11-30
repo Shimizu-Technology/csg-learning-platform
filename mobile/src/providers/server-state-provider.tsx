@@ -5,8 +5,8 @@ import type { PropsWithChildren } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { createLearningPersister } from '@/lib/learning-cache';
-import { resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
-import { createServerStateClient, SERVER_CACHE_MAX_AGE, shouldPersistServerQuery } from '@/lib/server-state';
+import { isImplicitCsgScope, resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
+import { createServerStateClient, SERVER_CACHE_MAX_AGE, shouldPersistScopedServerQuery, shouldPersistServerQuery } from '@/lib/server-state';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -73,7 +73,9 @@ function UserServerState({
         persister,
         buster: CACHE_BUSTER,
         maxAge: SERVER_CACHE_MAX_AGE,
-        dehydrateOptions: { shouldDehydrateQuery: shouldPersistServerQuery },
+        dehydrateOptions: {
+          shouldDehydrateQuery: isImplicitCsgScope(schoolScope) ? shouldPersistServerQuery : shouldPersistScopedServerQuery,
+        },
       }}
     >
       {children}

@@ -66,6 +66,69 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     end
   end
 
+  test "teaching spine index rollback names dependent foreign keys before dropping indexes" do
+    version = "20261129220100"
+    assert_migration_succeeds("db:schema:load")
+    %w[20261129231200 20261129231100 20261129231000 20261129220200].each do |later_version|
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{later_version}")
+    end
+
+    PG.connect(@url) do |db|
+      db.exec(<<~SQL)
+        CREATE TABLE teaching_spine_rollback_probe (
+          school_id bigint, curriculum_id bigint, lesson_id bigint,
+          CONSTRAINT fk_teaching_spine_rollback_probe_lesson
+            FOREIGN KEY (school_id, curriculum_id, lesson_id)
+            REFERENCES lessons (school_id, curriculum_id, id)
+        )
+      SQL
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "fk_teaching_spine_rollback_probe_lesson"
+      assert_includes err, "newest-first"
+      assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
+      assert_equal "idx_rubric_criteria_school_id_rubric_id_id",
+        db.exec("SELECT to_regclass('idx_rubric_criteria_school_id_rubric_id_id')").getvalue(0, 0)
+
+      db.exec("DROP TABLE teaching_spine_rollback_probe")
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_nil db.exec("SELECT to_regclass('idx_rubric_criteria_school_id_rubric_id_id')").getvalue(0, 0)
+    end
+  end
+
+  test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
+    versions = %w[20261129220000 20261129220100 20261129220200 20261129231000 20261129231100 20261129231200]
+    assert_migration_succeeds("db:schema:load")
+    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    script = <<~RUBY
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      curriculum = Curriculum.create!(name: "Old schema")
+      cohort = Cohort.create!(name: "Cron cohort", curriculum: curriculum, start_date: Date.current)
+      user = User.create!(email: "cron@example.test", clerk_id: "cron_user", role: :student)
+      enrollment = cohort.enrollments.create!(user: user)
+      enrollment.send(:copy_auto_copy_files)
+      abort unless enrollment.persisted? && !cohort.has_attribute?(:school_id) && !enrollment.has_attribute?(:school_id)
+    RUBY
+    assert_migration_succeeds("runner", script)
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{versions.first}")
+
+    PG.connect(@url) do |lock|
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE content_blocks IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{versions[1]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ versions[1] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_curricula_school_id_id')").getvalue(0, 0)
+      end
+      assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      placeholders = versions.each_index.map { |index| "$#{index + 1}" }.join(", ")
+      assert_equal versions.length, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN (#{placeholders})", versions).ntuples
+    end
+  end
+
   private
 
   def run_rails(*args)

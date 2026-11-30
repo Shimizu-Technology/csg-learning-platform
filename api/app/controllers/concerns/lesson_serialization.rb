@@ -6,7 +6,7 @@ module LessonSerialization
 
   private
 
-  def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {}, student_preview: false)
+  def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {}, student_preview: false, preview_cohort: nil)
     requires_github = false
     context = current_school_context
     staff_viewer = current_school_staff? && !student_preview
@@ -45,13 +45,21 @@ module LessonSerialization
         json[:submission_window] = submission_window
         json[:show_personal_deadline] = !submission_window[:submissions_closed] if submission_window[:submissions_close_at].present?
       end
+    elsif student_preview && preview_cohort
+      json[:cohort_id] = preview_cohort.id
+      mod_gh = (preview_cohort.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
+      requires_github = mod_gh["requires_github"] || false
+      json[:requires_github] = requires_github
+      json[:repository_name] = mod_gh["repository_name"].presence || preview_cohort.repository_name
     end
 
-    json[:requires_submission] = lesson.effective_requires_submission(requires_github: requires_github, feature_cohort: @lesson_enrollment&.cohort)
-    json[:submission_type] = lesson.effective_submission_type(requires_github: requires_github, feature_cohort: @lesson_enrollment&.cohort)
+    feature_cohort = @lesson_enrollment&.cohort || (student_preview ? preview_cohort : nil)
+    feature_school = context ? FeatureSwitches.for_setting(current_school_setting) : nil
+    json[:requires_submission] = lesson.effective_requires_submission(requires_github: requires_github, feature_cohort: feature_cohort)
+    json[:submission_type] = lesson.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
 
     if include_content
-      if student_viewer && @lesson_enrollment && FeatureSwitches.for(cohort: @lesson_enrollment.cohort)["recordings"] == true
+      if student_viewer && @lesson_enrollment && FeatureSwitches.for(cohort: @lesson_enrollment.cohort, school: feature_school)["recordings"] == true
         recordings = attached_recordings_json(lesson, @lesson_enrollment)
         json[:attached_recordings] = recordings if recordings.any?
       end
@@ -59,8 +67,9 @@ module LessonSerialization
       @staff_attempt_enrollments = staff_viewer ? cohort_scope.enrollment_ids(curriculum_id)&.pluck(:id)&.to_set : nil
       completion_block_ids = lesson.completion_block_ids.to_set
       lesson_alignments = scoped_alignments_for_serialization(lesson, context)
+      knowledge_checks_enabled = staff_viewer || FeatureSwitches.for(cohort: feature_cohort, school: feature_school)["knowledge_checks"]
       json[:content_blocks] = lesson_blocks.map { |cb|
-        submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: @lesson_enrollment&.cohort)
+        submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
         check = cb.knowledge_check
         check = nil if context && check && !(context.owns?(check) && check.curriculum_id == curriculum_id)
         block = {
@@ -82,7 +91,7 @@ module LessonSerialization
           objective_ids: lesson_alignments.select { |alignment| alignment.content_block_id == cb.id }
             .map(&:learning_objective_id),
           rubric: rubric_json(cb.rubric, submission_map[cb.id]&.first, curriculum_id: curriculum_id, include_inactive: staff_viewer),
-          knowledge_check: staff_viewer || FeatureSwitches.for(cohort: @lesson_enrollment&.cohort)["knowledge_checks"] ? knowledge_check_json(check, knowledge_check_attempt_map, staff_viewer: staff_viewer) : nil
+          knowledge_check: knowledge_checks_enabled ? knowledge_check_json(check, knowledge_check_attempt_map, staff_viewer: staff_viewer) : nil
         }
 
         if staff_viewer
