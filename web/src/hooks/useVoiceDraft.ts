@@ -1,3 +1,4 @@
+import { useAuthContext } from '../contexts/AuthContext'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { trackUpload } from '../lib/uploadActivity'
 import { captureProductEvent, durationBucket, latencyBucket, type VoiceSurface } from '../lib/analytics'
@@ -73,7 +74,9 @@ export function useVoiceDraft({
   maxDraftLength,
   onDraftChange,
 }: UseVoiceDraftOptions) {
-  const supported = isVoiceRecordingSupported()
+  const { schoolSlug, schoolFeatures } = useAuthContext()
+  const dictationEnabled = schoolFeatures?.voice_dictation ?? (!schoolSlug || schoolSlug === 'csg')
+  const supported = dictationEnabled && isVoiceRecordingSupported()
   const [state, setState] = useState<VoiceDraftState>('idle')
   const [review, setReview] = useState<VoiceDraftReview | null>(null)
   const [error, setError] = useState<string | null>(null)

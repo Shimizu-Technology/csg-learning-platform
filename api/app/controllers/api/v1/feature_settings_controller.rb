@@ -27,6 +27,7 @@ module Api
 
       def update
         features = params.fetch(:features, ActionController::Parameters.new).to_unsafe_h.slice(*FeatureSwitches::KEYS)
+        features.delete("voice_dictation") if cohort || !SchoolContext.enabled?
         FeatureSwitches.validate!(features)
         record = cohort || current_school_setting
         record.with_lock do
