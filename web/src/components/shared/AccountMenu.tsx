@@ -8,7 +8,8 @@ import { THEME_OPTIONS } from './ThemeChoice'
 import { signOutViewer } from '../../lib/signOutViewer'
 import { useToast } from '../../contexts/ToastContext'
 import { useAuthContext } from '../../contexts/AuthContext'
-import { SchoolSwitchDialog } from '../auth/SchoolPicker'
+import { useUploadActivity } from '../../contexts/UploadContext'
+import { SchoolSwitchDialog, UPLOAD_SWITCH_MESSAGE } from '../auth/SchoolPicker'
 
 interface AccountMenuProps {
   name: string
@@ -26,13 +27,15 @@ interface AccountMenuProps {
  * phones the More sheet holds this menu too.
  */
 export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate }: AccountMenuProps) {
-  const { schools } = useAuthContext()
+  const { schools, signOut: signOutSession } = useAuthContext()
+  const { active: uploadActive, isActive } = useUploadActivity()
   const canSwitchSchools = Boolean(schools && schools.length > 1)
   const [switchingSchool, setSwitchingSchool] = useState(false)
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
+  const uploadMessageId = `${menuId}-upload`
   const { signOut, openUserProfile } = useClerk()
   const toast = useToast()
   const { user: clerkUser } = useUser()
@@ -123,14 +126,19 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             Sign-in and security
           </button>
           {canSwitchSchools && (
-            <button role="menuitem" type="button" aria-haspopup="dialog" onClick={() => {
-              buttonRef.current?.focus()
-              setOpen(false)
-              setSwitchingSchool(true)
-            }} className={itemClass}>
-              <Building2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-              Switch school
-            </button>
+            <>
+              <button role="menuitem" type="button" aria-haspopup="dialog" aria-disabled={uploadActive || undefined}
+                aria-describedby={uploadActive ? uploadMessageId : undefined} onClick={() => {
+                  if (isActive?.()) return
+                  buttonRef.current?.focus()
+                  setOpen(false)
+                  setSwitchingSchool(true)
+                }} className={itemClass}>
+                <Building2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                Switch school
+              </button>
+              {uploadActive && <p id={uploadMessageId} className="px-3 py-1 text-xs text-ink-muted">{UPLOAD_SWITCH_MESSAGE}</p>}
+            </>
           )}
           <div className="my-1 border-t border-line" role="separator" />
           {/* Choosing a theme keeps the menu open, so the change is visible right away. */}
@@ -145,13 +153,13 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             ))}
           </div>
           <div className="my-1 border-t border-line" role="separator" />
-          <button role="menuitem" type="button" onClick={() => { close(); signOutViewer(signOut).catch(() => toast.error('Could not sign out. Try again.')) }} className={itemClass}>
+          <button role="menuitem" type="button" onClick={() => { close(); (signOutSession ? signOutSession() : signOutViewer(signOut)).catch(() => toast.error('Could not sign out. Try again.')) }} className={itemClass}>
             <LogOut className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign out
           </button>
         </div>
       )}
-      {canSwitchSchools && switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
+      {switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
     </div>
   )
 }

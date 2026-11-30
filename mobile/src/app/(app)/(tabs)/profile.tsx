@@ -39,7 +39,7 @@ export default function ProfileScreen() {
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const currentSchoolName = school?.name || schoolBrand.schoolName;
   const [showSchoolPicker, setShowSchoolPicker] = useState(false);
-  const [switchingSchool, setSwitchingSchool] = useState(false);
+  const [pendingSchoolSlug, setPendingSchoolSlug] = useState<string | null>(null);
   const [schoolError, setSchoolError] = useState<string | null>(null);
   const schoolSwitchPending = useRef(false);
   const closeSchoolPicker = () => {
@@ -52,7 +52,7 @@ export default function ProfileScreen() {
       return;
     }
     schoolSwitchPending.current = true;
-    setSwitchingSchool(true);
+    setPendingSchoolSlug(choice.slug);
     setSchoolError(null);
     try {
       await selectSchool(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName });
@@ -62,7 +62,7 @@ export default function ProfileScreen() {
       setSchoolError(error instanceof Error ? error.message : 'Could not switch schools. Try again.');
     } finally {
       schoolSwitchPending.current = false;
-      setSwitchingSchool(false);
+      setPendingSchoolSlug(null);
     }
   };
   const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0, schoolScope), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
@@ -450,7 +450,8 @@ export default function ProfileScreen() {
           <SchoolPicker
             schools={availableSchools}
             activeSlug={school?.slug ?? schoolScope}
-            loading={switchingSchool}
+            loading={pendingSchoolSlug !== null}
+            pendingSlug={pendingSchoolSlug}
             error={schoolError}
             onSelect={switchSchool}
             onCancel={closeSchoolPicker}

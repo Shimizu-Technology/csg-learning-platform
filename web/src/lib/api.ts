@@ -152,6 +152,7 @@ export function setApiCacheScope(scope: string | null) {
 
 export function clearApiCache(scope = apiCacheScope) {
   if (!scope) return;
+  if (apiCacheScope === scope || apiCacheScope?.startsWith(`${scope}:`)) apiCacheGeneration += 1;
 
   try {
     const scopedPrefix = `${CACHE_PREFIX}${scope}:`;

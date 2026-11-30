@@ -17,7 +17,7 @@ const authState = vi.hoisted(() => ({
   authUserId: undefined as string | undefined,
   signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
-const createSession = vi.hoisted(() => vi.fn())
+const { createSession, getMySchools } = vi.hoisted(() => ({ createSession: vi.fn(), getMySchools: vi.fn() }))
 
 vi.mock('@clerk/clerk-react', () => ({
   useAuth: () => ({
@@ -30,9 +30,9 @@ vi.mock('@clerk/clerk-react', () => ({
   useUser: () => ({ user: authState.clerkUserId ? { id: authState.clerkUserId } : null }),
 }))
 
-vi.mock('../lib/api', () => ({
-  api: { createSession },
-  clearApiCache: vi.fn(),
+vi.mock('../lib/api', async (importOriginal) => ({
+  api: { createSession, getMySchools },
+  clearApiCache: (await importOriginal<typeof import('../lib/api')>()).clearApiCache,
   setApiCacheScope: vi.fn(),
   setApiSchoolSlug: vi.fn(),
   setAuthTokenGetter: vi.fn(),
@@ -76,8 +76,10 @@ afterEach(() => {
   authState.isSignedIn = true
   authState.clerkUserId = 'clerk-user'
   authState.authUserId = undefined
+  authState.signOut = undefined
   resetSchoolBrand()
   createSession.mockReset()
+  getMySchools.mockReset()
   setPostHogIdentity.mockReset()
   clearRecordSummaryCache.mockReset()
   clearRecordRelatedCache.mockReset()
@@ -641,16 +643,19 @@ it('opens a required school, preserves it on rejection, and forgets a stale sele
     expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: 'csg' })
     expect(localStorage.getItem(rememberKey)).toBe('csg')
 
+    getMySchools.mockResolvedValueOnce({ data: { schools: [{ id: 1, slug: 'csg' }, { id: 3, slug: 'another-school' }] } })
     createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'school_access_required', error: 'Membership removed' })
     await act(async () => { await expect(probe.current?.selectSchool?.('example-school')).rejects.toThrow('Membership removed') })
     expect(probe.current?.schoolSlug).toBe('csg')
     expect(probe.current?.user?.id).toBe(41)
     expect(localStorage.getItem(rememberKey)).toBe('csg')
 
-    createSession.mockResolvedValueOnce(sessionFor('example-school'))
-    await act(async () => { await expect(probe.current?.selectSchool?.('example-school')).resolves.toBe(true) })
-    expect(probe.current?.schoolSlug).toBe('example-school')
-    expect(localStorage.getItem(rememberKey)).toBe('example-school')
+    expect(getMySchools).toHaveBeenCalledOnce()
+    expect(probe.current?.schools?.map(({ slug }) => slug)).toEqual(['csg', 'another-school'])
+    createSession.mockResolvedValueOnce(sessionFor('another-school'))
+    await act(async () => { await expect(probe.current?.selectSchool?.('another-school')).resolves.toBe(true) })
+    expect(probe.current?.schoolSlug).toBe('another-school')
+    expect(localStorage.getItem(rememberKey)).toBe('another-school')
     expect(localStorage.getItem(legacyCache)).toBe('legacy CSG cache')
 
     createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'school_access_required' }).mockResolvedValueOnce(selectionRequired)
@@ -661,5 +666,49 @@ it('opens a required school, preserves it on rejection, and forgets a stale sele
   } finally {
     localStorage.removeItem(legacyCache)
     localStorage.removeItem(rememberKey)
+  }
+})
+
+it.each(['sign-out', 'access revocation'])('clears every response cache for the Clerk account on %s', async (event) => {
+  const keys = ['', ':school:csg', ':school:example'].map(scope => `csg-api-cache:clerk:clerk-user${scope}:/api/v1/dashboard`)
+  const other = 'csg-api-cache:clerk:another-user:school:csg:/api/v1/dashboard'
+  const rememberKey = 'csg-learn:school-selection:clerk-user'
+  const probe = { current: null as ReturnType<typeof useAuthContext> | null }
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { probe.current = auth }, [auth])
+    return null
+  }
+  const data = {
+    user: { id: 41, role: 'student' }, enrollments: [],
+    schools: [{ slug: 'csg' }, { slug: 'example' }], school: { slug: 'example' },
+  }
+  if (event === 'sign-out') {
+    authState.signOut = async () => {
+      for (const key of keys) expect(localStorage.getItem(key)).toBeNull()
+    }
+  }
+  createSession.mockResolvedValueOnce({ data })
+  localStorage.setItem(rememberKey, 'example')
+  for (const key of [...keys, other]) localStorage.setItem(key, 'cached')
+  root = createRoot(document.createElement('div'))
+  const app = () => <AuthProvider><Probe /></AuthProvider>
+  try {
+    await act(async () => root?.render(app()))
+    expect(probe.current?.schoolSlug).toBe('example')
+    for (const key of keys) expect(localStorage.getItem(key)).toBe('cached')
+    if (event === 'sign-out') {
+      await act(async () => { await probe.current?.signOut?.() })
+      authState.isSignedIn = false
+      await act(async () => root?.render(app()))
+    } else {
+      createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'account_archived' })
+      await act(async () => { await probe.current?.syncSession() })
+      expect(probe.current?.accessDenied).toBe(true)
+    }
+    for (const key of keys) expect(localStorage.getItem(key)).toBeNull()
+    expect(localStorage.getItem(other)).toBe('cached')
+  } finally {
+    for (const key of [...keys, other, rememberKey]) localStorage.removeItem(key)
   }
 })

@@ -1,3 +1,4 @@
+import { trackUpload } from '../lib/uploadActivity'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { captureProductEvent, durationBucket, latencyBucket, type VoiceSurface } from '../lib/analytics'
 import { api } from '../lib/api'
@@ -145,7 +146,7 @@ export function useVoiceDraft({
     const startedAt = Date.now()
 
     try {
-      const result = await api.transcribeVoice(
+      const result = await trackUpload(api.transcribeVoice)(
         recording.blob,
         recording.filename,
         surface,

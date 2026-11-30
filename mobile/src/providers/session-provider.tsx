@@ -312,6 +312,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       setSchoolScope(resolvedScope);
       setSchoolSelectionRequired(false);
       setSchoolActionUnavailable(false);
+      userIdRef.current = result.user.id;
       setUser(result.user);
       setEnrollments(result.enrollments || []);
       setSessionSubject(refreshSubject);
@@ -484,6 +485,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           setSchoolScope(expectedScope);
           setSchoolSelectionRequired(false);
           setSchoolActionUnavailable(false);
+          userIdRef.current = cachedUser.id;
           setUser(cachedUser);
           setEnrollments(cachedSession?.enrollments || []);
           setSessionSubject(refreshSubject);

@@ -1,3 +1,4 @@
+import { trackUpload } from '../../lib/uploadActivity'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useEffect, useState } from 'react'
 import { Upload } from 'lucide-react'
@@ -31,7 +32,7 @@ export function CourseResourcesPanel({ curriculumId, draft }: { curriculumId: nu
     return () => { ignore = true }
   }, [curriculumId])
 
-  const upload = async () => {
+  const upload = trackUpload(async () => {
     if (!file || busy) return
     setError(''); setMessage(''); setBusy(true); setProgress(0)
     let pendingId: number | undefined
@@ -56,7 +57,7 @@ export function CourseResourcesPanel({ curriculumId, draft }: { curriculumId: nu
         if (!cleanup || (cleanup.error && cleanup.status !== 422)) setError(previous => `${previous} Pending upload cleanup failed; ask staff to retry cleanup.`)
       }
     } finally { setBusy(false) }
-  }
+  })
 
   const fileAction = async (resource: ResourceEntry) => {
     if (!resource.download_id || fileActionId !== null || busy) return

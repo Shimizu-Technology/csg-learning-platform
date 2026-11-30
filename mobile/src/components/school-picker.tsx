@@ -18,6 +18,7 @@ export interface SchoolPickerProps {
   schools: SelectableSchool[];
   activeSlug?: string | null;
   loading?: boolean;
+  pendingSlug?: string | null;
   error?: string | null;
   onSelect: (school: { slug: string; id?: number | null; name?: string | null; shortName?: string | null }) => void;
   onSignOut?: () => void;
@@ -58,6 +59,7 @@ export function SchoolPicker({
   schools,
   activeSlug,
   loading = false,
+  pendingSlug,
   error,
   onSelect,
   onSignOut,
@@ -167,8 +169,8 @@ export function SchoolPicker({
                         <Text style={styles.schoolSub}>{school.short_name}</Text>
                       ) : null}
                     </View>
-                    {loading && selected ? (
-                      <ActivityIndicator color={c.text.body} size="small" />
+                    {loading && pendingSlug === school.slug ? (
+                      <ActivityIndicator color={c.text.body} size="small" testID={`school-option-loading-${school.slug}`} />
                     ) : selected ? (
                       <Check color={c.action.primary} size={18} />
                     ) : (

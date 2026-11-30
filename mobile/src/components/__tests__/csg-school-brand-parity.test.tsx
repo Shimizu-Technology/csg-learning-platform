@@ -356,6 +356,9 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     expect(selectSchool).toHaveBeenCalledTimes(1);
     expect(multiTree.getByTestId('school-picker')).toBeTruthy();
     expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(multiTree.getByTestId('school-option-loading-actualize')).toBeTruthy();
+    expect(multiTree.queryByTestId('school-option-loading-csg')).toBeNull();
+    expect(multiTree.getByTestId('school-option-csg').props.accessibilityState.selected).toBe(true);
     await act(async () => { finishSwitch(); });
     expect(multiTree.queryByTestId('school-picker')).toBeNull();
     expect(mockRouterReplace).toHaveBeenCalledWith('/');

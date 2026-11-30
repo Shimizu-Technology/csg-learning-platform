@@ -8,7 +8,8 @@ import { Button } from '../ui/Button'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { SchoolMark } from '../brand/SchoolMark'
 import { useAuthContext } from '../../contexts/AuthContext'
-import { SchoolSwitchDialog } from './SchoolPicker'
+import { useUploadActivity } from '../../contexts/UploadContext'
+import { SchoolSwitchDialog, UPLOAD_SWITCH_MESSAGE } from './SchoolPicker'
 
 interface CommunityStandardsGateProps {
   version: string
@@ -34,6 +35,7 @@ function GateHeader() {
 export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSignOut }: CommunityStandardsGateProps) {
   const brand = useSchoolBrand()
   const { schools } = useAuthContext()
+  const { active: uploadActive, isActive } = useUploadActivity()
   const canSwitchSchools = Boolean(schools && schools.length > 1)
   const [switchingSchool, setSwitchingSchool] = useState(false)
   const [agree, setAgree] = useState(false)
@@ -101,9 +103,17 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
               {error && <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">{error}</p>}
               <Button size="lg" shape="brand" fullWidth disabled={!agree || saving || signingOut} onClick={() => void accept()}>{saving ? 'Saving…' : 'Agree and continue'}</Button>
               {canSwitchSchools && (
-                <Button size="lg" shape="brand" variant="secondary" fullWidth disabled={saving || signingOut} onClick={(event) => { event.currentTarget.focus(); setSwitchingSchool(true) }}>
-                  Switch school
-                </Button>
+                <>
+                  <Button size="lg" shape="brand" variant="secondary" fullWidth disabled={saving || signingOut || uploadActive}
+                    aria-describedby={uploadActive ? 'community-upload-active' : undefined} onClick={(event) => {
+                      if (isActive?.()) return
+                      event.currentTarget.focus()
+                      setSwitchingSchool(true)
+                    }}>
+                    Switch school
+                  </Button>
+                  {uploadActive && <p id="community-upload-active" className="text-sm text-ink-secondary">{UPLOAD_SWITCH_MESSAGE}</p>}
+                </>
               )}
               {switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
               {onSignOut && (

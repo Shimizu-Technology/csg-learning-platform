@@ -1,7 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { Building2, Check, ChevronRight } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
+import { useToast } from '../../contexts/ToastContext'
+import { useUploadActivity } from '../../contexts/UploadContext'
+import { useNavigateAfterLeave } from '../../lib/useLeaveGuard'
 import { safeLogoUrl } from '../../lib/schoolBrand'
 import { schoolPalette } from '../../lib/schoolPalette'
 import { useTheme } from '../../lib/theme'
@@ -27,10 +29,13 @@ function SchoolBadge({ school }: { school: SelectableSchool }) {
   )
 }
 
-function SchoolPicker({ titleId, onCancel, onSelected }: {
+export const UPLOAD_SWITCH_MESSAGE = 'Finish or cancel your upload before switching schools'
+
+function SchoolPicker({ titleId, onCancel, onChoose, uploadActive = false }: {
   titleId: string
   onCancel?: () => void
-  onSelected?: () => void
+  onChoose?: (slug: string) => Promise<boolean | undefined>
+  uploadActive?: boolean
 }) {
   const { schools, schoolSlug, selectSchool, signOut } = useAuthContext()
   const [pending, setPending] = useState<string | null>(null)
@@ -38,13 +43,13 @@ function SchoolPicker({ titleId, onCancel, onSelected }: {
   const busy = useRef(false)
 
   const choose = async (slug: string) => {
-    if (busy.current || !selectSchool) return
+    const select = onChoose ?? selectSchool
+    if (busy.current || uploadActive || !select) return
     busy.current = true
     setPending(slug)
     setError('')
     try {
-      if (await selectSchool(slug)) onSelected?.()
-      else setError('The session changed. Choose a school again.')
+      if (await select(slug) === false) setError('The session changed. Choose a school again.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open this school. Try again.')
     } finally {
@@ -86,7 +91,7 @@ function SchoolPicker({ titleId, onCancel, onSelected }: {
         {schools?.map((school) => (
           <li key={school.slug}>
             <Button fullWidth variant="secondary" className="justify-start gap-3 px-3 text-left" aria-current={school.slug === schoolSlug ? 'true' : undefined}
-              aria-disabled={pending !== null || school.slug === schoolSlug} onClick={() => {
+              aria-disabled={uploadActive || pending !== null || school.slug === schoolSlug} onClick={() => {
                 if (school.slug !== schoolSlug) void choose(school.slug)
               }}
             >
@@ -100,6 +105,7 @@ function SchoolPicker({ titleId, onCancel, onSelected }: {
           </li>
         ))}
       </ul>
+      {uploadActive && <p className="text-sm text-ink-secondary">{UPLOAD_SWITCH_MESSAGE}</p>}
       {error && <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">{error}</p>}
       {pending && <p role="status" className="text-sm text-ink-secondary">{pending === 'sign-out' ? 'Signing out…' : 'Opening school…'}</p>}
       <Button variant="quiet" onClick={() => void leave()} aria-disabled={pending !== null}>{onCancel ? 'Cancel' : 'Sign out'}</Button>
@@ -121,10 +127,15 @@ export function SchoolSelectionPage() {
 export function SchoolSwitchDialog({ onClose }: { onClose: () => void }) {
   const titleId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
-  const navigate = useNavigate()
+  const openerRef = useRef<HTMLElement | null>(null)
+  const navigateAfterLeave = useNavigateAfterLeave()
+  const { selectSchool } = useAuthContext()
+  const { active, isActive } = useUploadActivity()
+  const toast = useToast()
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     dialog?.showModal()
     dialog?.querySelector<HTMLButtonElement>('button:not([aria-disabled="true"])')?.focus()
     return () => { dialog?.close() }
@@ -132,7 +143,38 @@ export function SchoolSwitchDialog({ onClose }: { onClose: () => void }) {
 
   const close = () => {
     dialogRef.current?.close()
+    openerRef.current?.focus()
     onClose()
+  }
+
+  const choose = async (slug: string) => {
+    if (!selectSchool || !navigateAfterLeave) return false
+    if (isActive?.()) throw new Error(UPLOAD_SWITCH_MESSAGE)
+    const dialog = dialogRef.current
+    // The leave confirmation must be able to take focus outside this native modal.
+    dialog?.close()
+    dialog?.removeAttribute('data-app-modal')
+    const arrived = await navigateAfterLeave('/dashboard')
+    if (dialog?.isConnected) {
+      dialog.setAttribute('data-app-modal', '')
+      dialog.showModal()
+    }
+    if (!arrived) return
+    try {
+      if (isActive?.()) throw new Error(UPLOAD_SWITCH_MESSAGE)
+      if (!await selectSchool(slug)) return false
+      close()
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('#main-content, #community-gate-title')?.focus()
+      })
+      return true
+    } catch (error) {
+      if (!dialog?.isConnected) {
+        toast.error(error instanceof Error ? error.message : 'Could not open this school. Try again.')
+        return
+      }
+      throw error
+    }
   }
 
   return (
@@ -147,14 +189,7 @@ export function SchoolSwitchDialog({ onClose }: { onClose: () => void }) {
       onKeyDown={(event) => event.stopPropagation()}
       className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border border-line bg-surface-overlay text-ink shadow-overlay backdrop:bg-scrim"
     >
-      <SchoolPicker titleId={titleId} onCancel={close} onSelected={() => {
-        close()
-        void navigate('/dashboard', { replace: true })
-        requestAnimationFrame(() => {
-          const destination = document.querySelector<HTMLElement>('#main-content, #community-gate-title')
-          destination?.focus()
-        })
-      }} />
+      <SchoolPicker titleId={titleId} onCancel={close} onChoose={choose} uploadActive={active} />
     </dialog>
   )
 }

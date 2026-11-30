@@ -58,7 +58,6 @@ const AuthContext = createContext<AuthContextType>({
   sessionErrorCode: null,
   accessDenied: false,
   syncSession: async () => false,
-  signOut: async () => {},
 })
 
 export function useAuthContext() {
@@ -80,6 +79,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [sessionErrorCode, setSessionErrorCode] = useState<string | null>(null)
   const [accessDenied, setAccessDenied] = useState(false)
   const clerkUserId = isSignedIn ? userId ?? clerkUser?.id : null
+  const clerkScopeRef = useRef<string | null>(null)
   const cacheScopeRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
   const sessionRequestGenerationRef = useRef(0)
@@ -98,9 +98,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
-    if (!scope && cacheScopeRef.current) {
-      clearApiCache(cacheScopeRef.current)
-    }
+    if (!scope && clerkScopeRef.current) clearApiCache(clerkScopeRef.current)
+    clerkScopeRef.current = scope
     if (scope !== cacheScopeRef.current) forgetViewerSummaries()
     cacheScopeRef.current = scope
     setApiCacheScope(scope)
@@ -118,7 +117,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   }, [clerkUserId, isSignedIn, sessionId])
 
   const syncSession = useCallback(async (forceTokenRefresh = false, requestedSlug?: string) => {
-    if (!isSignedIn || !clerkUserId || (switchingRef.current && !requestedSlug)) return false
+    if (!isSignedIn || !clerkUserId || clerkScopeRef.current !== `clerk:${clerkUserId}` || (switchingRef.current && !requestedSlug)) return false
     const requestGeneration = ++sessionRequestGenerationRef.current
 
     try {
@@ -132,7 +131,12 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         res = await api.createSession({ forceTokenRefresh, schoolSlug: null })
         if (requestGeneration !== sessionRequestGenerationRef.current) return false
       }
-      if (requestedSlug && (!res.data?.user || res.data.school?.slug !== requestedSlug)) {
+      if (requestedSlug && !isAccessDeniedResponse(res) && (!res.data?.user || res.data.school?.slug !== requestedSlug)) {
+        if (res.status === 403 && res.errorCode === 'school_access_required') {
+          const fresh = await api.getMySchools()
+          if (requestGeneration !== sessionRequestGenerationRef.current) return false
+          setSchools((current) => fresh.data?.schools ?? current.filter((school) => school.slug !== requestedSlug))
+        }
         throw new Error(res.error || 'This school is no longer available.')
       }
       if (res.data?.user) {
@@ -217,7 +221,11 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setUser(null)
       setEnrollments([])
       setAccessDenied((wasDenied) => !needsSchool && (denied || wasDenied))
-      if (denied && cacheScopeRef.current) clearApiCache(cacheScopeRef.current)
+      if (denied) {
+        setApiCacheScope(null)
+        cacheScopeRef.current = null
+        clearApiCache(`clerk:${clerkUserId}`)
+      }
       setSessionErrorCode((prevCode) => (denied ? (res.errorCode ?? null) : prevCode))
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
       return false
@@ -301,7 +309,9 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   }, [clerkUserId, isLoaded, syncSession])
 
   const signOut = useCallback(async () => {
-    if (clerkSignOut) await signOutViewer(clerkSignOut)
+    if (!clerkSignOut) return
+    if (clerkScopeRef.current) clearApiCache(clerkScopeRef.current)
+    await signOutViewer(clerkSignOut)
   }, [clerkSignOut])
 
   return (
