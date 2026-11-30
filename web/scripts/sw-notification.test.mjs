@@ -28,6 +28,7 @@ listeners.get('push')({
 })
 await pending
 assert.equal(shown.data.path, '/messages/dm/12?message_id=45')
+assert.equal(shown.tag, 'csg-learning-update')
 
 let navigatedTo
 let focused = false
@@ -93,5 +94,46 @@ listeners.get('notificationclick')({
 })
 await pending
 assert.equal(opened, 'https://learn.codeschoolofguam.com/lessons/42?cohort_id=2&school_slug=actualize#block-8')
+
+const click = async () => {
+  listeners.get('notificationclick')({
+    notification: { data: shown.data, close: () => {} },
+    waitUntil: (promise) => { pending = promise },
+  })
+  await pending
+}
+
+const scopedUrl = 'https://learn.codeschoolofguam.com/lessons/42?cohort_id=2&school_slug=actualize#block-8'
+opened = false
+focused = false
+context.self.clients.matchAll = async () => [
+  { url: 'https://another.example/lessons/42', navigate: async () => assert.fail('foreign tab') },
+  { url: 'https://learn.codeschoolofguam.com/dashboard', navigate: async (url) => {
+    navigatedTo = url
+    return { focus: async () => { focused = true } }
+  } },
+]
+await click()
+assert.equal(navigatedTo, scopedUrl)
+assert.equal(focused, true)
+assert.equal(opened, false)
+
+focused = false
+context.self.clients.matchAll = async () => [
+  { url: 'https://learn.codeschoolofguam.com/lessons/42', navigate: async () => assert.fail('exact tab should win') },
+  { url: scopedUrl, focus: async () => { focused = true } },
+]
+await click()
+assert.equal(focused, true)
+assert.equal(opened, false)
+
+for (const schoolSlug of [undefined, 'csg']) {
+  listeners.get('push')({
+    data: { json: () => ({ title: 'New lesson', tag: 'lesson-42', school_slug: schoolSlug }) },
+    waitUntil: (promise) => { pending = promise },
+  })
+  await pending
+  assert.equal(shown.tag, 'lesson-42')
+}
 
 console.log('Service worker notification and host branding checks passed.')
