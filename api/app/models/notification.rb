@@ -44,8 +44,10 @@ class Notification < ApplicationRecord
       scope = scope.where.not(notifiable_type: "Message")
         .or(scope.where(notifiable_type: "Message", notifiable_id: visible_message_ids))
       visible_announcement_ids = Announcement.visible_for(user, context: context).select(:id)
+      refused_draft_ids = context.scope(Announcement).draft.where(author_id: user.id).where.not(schedule_failure: [ nil, "" ]).select(:id)
       scope = scope.where.not(notifiable_type: "Announcement")
         .or(scope.where(notifiable_type: "Announcement", notifiable_id: visible_announcement_ids))
+        .or(scope.where(notifiable_type: "Announcement", notifiable_id: refused_draft_ids, notification_type: :system, user_id: user.id))
       blocked_actor_ids = user.blocked_relationship_user_ids
       scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
       owned_case_ids = if context.staff?

@@ -16,10 +16,9 @@ class AnnouncementFanoutJob < ApplicationJob
 
         ids = announcement.fanout_recipient_ids.drop_while { |user_id| user_id <= announcement.fanout_cursor }
           .first(NotificationDeliveryService::ANNOUNCEMENT_BATCH_SIZE)
-        # Intersect the publication snapshot with current legacy eligibility.
+        # Intersect the publication snapshot with the current audience.
         # Advance the cursor for skipped IDs so a retry cannot get stuck.
-        recipients = SchoolContext.enabled? ? User.not_archived : announcement.recipients
-        active_ids = recipients.where(id: ids).reorder(nil).pluck(:id)
+        active_ids = announcement.recipients.where(id: ids).reorder(nil).pluck(:id)
         NotificationDeliveryService.new.announcement_batch(announcement, active_ids)
         finished = ids.size < NotificationDeliveryService::ANNOUNCEMENT_BATCH_SIZE
         changes = { fanout_cursor: ids.last || announcement.fanout_cursor }

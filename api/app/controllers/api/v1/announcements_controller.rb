@@ -270,8 +270,10 @@ module Api
             nil
           end
           SchoolContext::Request.context = refreshed
-          assignments = refreshed ? refreshed.assignments_for(@current_user).includes(:cohort).to_a : []
-          @staff_scope = StaffCohortScope.new(@current_user, context: refreshed)
+          assignments = User.uncached do
+            refreshed ? refreshed.assignments_for(@current_user).includes(:cohort).to_a : []
+          end
+          @staff_scope = StaffCohortScope.new(@current_user, context: refreshed, taught_cohort_ids: assignments.map(&:cohort_id))
           if (assignment = assignments.find { |item| item.cohort_id == @announcement.cohort_id })
             @announcement.cohort = assignment.cohort
           end

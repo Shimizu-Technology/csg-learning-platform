@@ -921,6 +921,14 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     revoked_notif = Notification.create!(school_id: @csg.id, user: @dual_user, actor: @csg_admin, notifiable: ann, notification_type: :announcement, title: ann.title, body: ann.body, path: "/announcements/#{ann.id}")
     foreign_notif = Notification.create!(school_id: @other.id, user: @other_student, actor: @other_admin, notifiable: other_ann, notification_type: :announcement, title: other_ann.title, body: other_ann.body, path: "/announcements/#{other_ann.id}")
 
+    wrong_school_recipient = make_user("wrong-school-notice", :student)
+    @csg.school_memberships.create!(user: wrong_school_recipient, role: :student, state: :active)
+    @other.school_memberships.create!(user: wrong_school_recipient, role: :student, state: :active)
+    @csg_cohort.enrollments.create!(user: wrong_school_recipient, school_id: @csg.id, curriculum_id: @csg_curriculum.id, status: :active)
+    wrong_school_notice = Notification.create!(school_id: @other.id, user: wrong_school_recipient, notifiable: ann,
+      notification_type: :announcement, title: ann.title, path: "/announcements/#{ann.id}")
+    assert_includes ann.recipients, wrong_school_recipient
+
     @csg.school_memberships.find_by!(user: @dual_user).update!(state: :revoked)
 
     pushed_web = []
@@ -930,7 +938,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     WebPushNotificationService.define_singleton_method(:announcement_published) { |_a, notifs| pushed_web.concat(notifs.pluck(:id)); true }
     ExpoPushNotificationService.define_singleton_method(:announcement_published) { |_a, notifs| pushed_expo.concat(notifs.pluck(:id)); true }
     begin
-      PushNotificationJob.perform_now("Announcement", ann.id, [ valid_notif.id, revoked_notif.id, foreign_notif.id ])
+      PushNotificationJob.perform_now("Announcement", ann.id, [ valid_notif.id, revoked_notif.id, foreign_notif.id, wrong_school_notice.id ])
     ensure
       WebPushNotificationService.define_singleton_method(:announcement_published, orig_web)
       ExpoPushNotificationService.define_singleton_method(:announcement_published, orig_expo)
@@ -1001,6 +1009,83 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_empty draft.notifications
   ensure
     Announcement.define_method(:lock!, original_lock) if original_lock
+  end
+
+  test "publishing rechecks a cohort assignment removed during the announcement lock wait" do
+    announcement = Announcement.create!(school_id: @csg.id, author: @csg_teacher, cohort: @csg_cohort,
+      title: "Posted announcement", body: "Original", audience: :cohort, status: :published)
+    assignment = @csg_cohort.cohort_instructor_assignments.find_by!(user: @csg_teacher)
+    author = @csg_teacher
+    original_lock = Announcement.instance_method(:lock!)
+    Announcement.define_method(:lock!) do |*args|
+      result = original_lock.bind_call(self, *args)
+      if id == announcement.id
+        context = SchoolContext.resolve(user: author, selector: "csg")
+        context.assignments_for(author).includes(:cohort).to_a
+        # Simulate a concurrent commit without clearing the cached assignment query.
+        self.class.connection.raw_connection.exec_params("DELETE FROM cohort_instructor_assignments WHERE id = $1", [ assignment.id ])
+      end
+      result
+    end
+
+    patch "/api/v1/announcements/#{announcement.id}", params: { body: "Unauthorized edit" }, headers: auth(author, "csg"), as: :json
+
+    assert_response :forbidden
+    assert_equal "Original", announcement.reload.body
+  ensure
+    Announcement.define_method(:lock!, original_lock) if original_lock
+  end
+
+  test "an author's message key reused in another school returns a conflict without content" do
+    accept_policy!(@dual_user, @other)
+    original = @csg_channel.messages.create!(school_id: @csg.id, author: @dual_user,
+      body: "CSG-only content", client_message_id: "global-replay-key")
+
+    assert_no_difference "Message.count" do
+      post "/api/v1/channels/#{@other_channel.id}/messages",
+        params: { body: "Other school message", client_message_id: original.client_message_id },
+        headers: auth(@dual_user, "hafa-other"), as: :json
+      assert_response :conflict
+    end
+
+    assert_equal({ "errors" => [ "Client message ID has already been used for a different message" ] }, json)
+  end
+
+  test "activated fanout retries skip learners who left the cohort or lost school access" do
+    remaining = make_user("fanout-current", :student)
+    @csg.school_memberships.create!(user: remaining, role: :student, state: :active)
+    @csg_cohort.enrollments.create!(user: remaining, school_id: @csg.id, curriculum_id: @csg_curriculum.id, status: :active)
+    announcement = Announcement.create!(school_id: @csg.id, author: @csg_admin, cohort: @csg_cohort,
+      title: "CSG update", body: "CSG only", audience: :cohort, status: :published)
+    snapshot = announcement.recipients.order(:id).pluck(:id)
+    assert_equal [ @csg_student.id, @dual_user.id, remaining.id ].sort, snapshot
+    announcement.update_columns(fanout_requested_at: 10.minutes.ago, fanout_recipient_ids: snapshot)
+    @csg_enrollment.update!(status: :dropped)
+    @csg.school_memberships.find_by!(user: @dual_user).update!(state: :revoked)
+
+    2.times { AnnouncementFanoutJob.perform_now(announcement.id) }
+
+    assert_equal [ remaining.id ], announcement.notifications.pluck(:user_id)
+    assert_equal snapshot.last, announcement.reload.fanout_cursor
+    assert_empty announcement.fanout_recipient_ids
+    assert_not_nil announcement.fanout_settled_at
+  end
+
+  test "the refused draft's system notice is visible only to its author in that school" do
+    draft = Announcement.create!(school_id: @csg.id, author: @csg_teacher, cohort: @csg_cohort,
+      title: "Refused draft", body: "Words", audience: :cohort, status: :draft, schedule_failure: "No longer authorized")
+    notice = draft.notifications.create!(school_id: @csg.id, user: @csg_teacher, notification_type: :system,
+      title: draft.schedule_failure, path: "/announcements?scope=manage&status=draft")
+    wrong_recipient = draft.notifications.create!(school_id: @csg.id, user: @csg_admin, notification_type: :system,
+      title: draft.schedule_failure, path: notice.path)
+
+    get "/api/v1/notifications", headers: auth(@csg_teacher, "csg")
+    assert_response :ok
+    assert_includes json.fetch("notifications").pluck("id"), notice.id
+
+    get "/api/v1/notifications", headers: auth(@csg_admin, "csg")
+    assert_response :ok
+    refute_includes json.fetch("notifications").pluck("id"), wrong_recipient.id
   end
 
   test "active attachment replays fail closed while text-only replay still works" do

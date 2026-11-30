@@ -31,6 +31,8 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
   ].freeze
 
   setup do
+    @frontend_origin = ENV["PUBLIC_FRONTEND_URL"]
+    ENV["PUBLIC_FRONTEND_URL"] = "http://localhost:5173"
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     @old_details = Rails.application.env_config["action_dispatch.show_detailed_exceptions"]
     Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = false
@@ -42,6 +44,7 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
+    ENV["PUBLIC_FRONTEND_URL"] = @frontend_origin
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
     Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = @old_details
     ClerkAuth.define_singleton_method(:verify, @verify)
@@ -150,11 +153,16 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
           { workspace_id: workspace.id, user_ids: [ teacher.id ] }, {} ]
       ]
 
+      captured_broadcasts = []
       http_actual = requests.map do |name, method, path, actor, params, extra|
         actor.update_column(:last_seen_at, 1.hour.ago) if name == "presence_create"
         actor.update_columns(community_terms_version: nil, community_terms_accepted_at: nil) if name == "community_policy_accept"
 
-        entry = capture_request(name, method, path, actor, params, extra)
+        entry = if name == "presence_create"
+          with_captured_broadcasts(captured_broadcasts) { capture_request(name, method, path, actor, params, extra) }
+        else
+          capture_request(name, method, path, actor, params, extra)
+        end
         case name
         when "presence_create"
           assert_equal Time.current, actor.reload.last_seen_at
@@ -180,7 +188,7 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
         "writes" => {}
       }
 
-      cable_actual = capture_cable(cohort: cohort, channel: channel, dm: dm, student: student, msg: msg)
+      cable_actual = capture_cable(cohort: cohort, channel: channel, dm: dm, student: student, msg: msg, captured_broadcasts: captured_broadcasts)
 
       actual = { "http" => http_actual, "cable" => cable_actual }.as_json
 
@@ -284,20 +292,22 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
     TRACKED_WRITES.to_h { |model, columns| [ model.name, model.where(id: 900001..).order(:id).pluck(*columns) ] }
   end
 
-  def capture_cable(cohort:, channel:, dm:, student:, msg:)
-    captured_broadcasts = []
+  def with_captured_broadcasts(captured_broadcasts)
     orig_broadcast = ActionCable.server.method(:broadcast)
     ActionCable.server.define_singleton_method(:broadcast) do |stream, message, **kwargs|
       captured_broadcasts << { "stream" => stream, "message" => message.as_json }
       orig_broadcast.call(stream, message, **kwargs)
     end
 
-    begin
+    yield
+  ensure
+    ActionCable.server.define_singleton_method(:broadcast, orig_broadcast)
+  end
+
+  def capture_cable(cohort:, channel:, dm:, student:, msg:, captured_broadcasts:)
+    with_captured_broadcasts(captured_broadcasts) do
       MessageBroadcastService.created(msg)
       MessageTypingBroadcastService.call(user: student, target_type: "channel", target_id: channel.id, active: true)
-      PresenceBroadcastService.user_seen(student)
-    ensure
-      ActionCable.server.define_singleton_method(:broadcast, orig_broadcast)
     end
 
     {
