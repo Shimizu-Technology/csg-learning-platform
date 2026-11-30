@@ -4,6 +4,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { api } from '../../lib/api'
 import { formatShortDate, formatSubmissionDeadline } from '../../lib/format'
 import { reviewTiming } from '../../lib/reviewCopy'
+import { ViewerTimeText } from '../shared/ViewerTimeText'
 import { Button, LinkButton } from '../ui/Button'
 import type { DashboardData, StudentToday } from '../../types/api'
 
@@ -81,7 +82,7 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
       </Step>}
       <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? `Start with ${next.title}` : 'Explore Learn'}>
         Get to know lessons, submitting work, and getting help.
-        {nextDeadline && <> {nextDeadline}.</>}
+        {nextDeadline && <> <ViewerTimeText value={nextDeadline} />.</>}
       </Step>
     </ol>
     <div className="mt-4 flex flex-wrap gap-2">

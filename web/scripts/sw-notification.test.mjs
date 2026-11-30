@@ -75,4 +75,23 @@ for (const [host, name, icon, offline] of [
   assert.deepEqual(shown, { title: name, icon })
 }
 
+context.self.location.origin = 'https://learn.codeschoolofguam.com'
+context.self.registration.showNotification = async (title, options) => { shown = { title, ...options } }
+listeners.get('push')({
+  data: { json: () => ({ title: '[Actualize] New lesson', destination_path: '/lessons/42?cohort_id=2#block-8', school_slug: 'actualize', icon: '/logos/actualize.svg', tag: 'lesson-42' }) },
+  waitUntil: (promise) => { pending = promise },
+})
+await pending
+assert.equal(shown.icon, '/logos/actualize.svg')
+assert.equal(shown.tag, 'actualize:lesson-42')
+assert.equal(shown.data.school_slug, 'actualize')
+context.self.clients.matchAll = async () => []
+context.self.clients.openWindow = async (url) => { opened = url }
+listeners.get('notificationclick')({
+  notification: { data: shown.data, close: () => {} },
+  waitUntil: (promise) => { pending = promise },
+})
+await pending
+assert.equal(opened, 'https://learn.codeschoolofguam.com/lessons/42?cohort_id=2&school_slug=actualize#block-8')
+
 console.log('Service worker notification and host branding checks passed.')

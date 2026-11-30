@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 const relatedFixture = vi.hoisted(() => ({
   related: undefined as RecordRelated | undefined,
+  submissionWindow: undefined as { submissions_close_at: string; submissions_closed: boolean; week_number: number } | undefined,
 }))
 
 vi.mock('../../lib/api', () => ({
@@ -29,6 +30,7 @@ vi.mock('../../lib/api', () => ({
           objectives: [],
           capabilities: { read_only: false, can_submit: true, features: { student_experience_v2: false } },
           next_lesson: { id: 43, title: 'Functions' },
+          submission_window: relatedFixture.submissionWindow,
         },
       },
     }),
@@ -57,6 +59,7 @@ vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.f
 
 afterEach(() => {
   relatedFixture.related = undefined
+  relatedFixture.submissionWindow = undefined
 })
 
 // Snapshots recorded by temporarily running the unmodified files at 5fa85024.
@@ -81,6 +84,26 @@ it('keeps the running-program Off lesson markup byte-identical to main 5fa85024'
     await act(async () => root.unmount())
   }
 })
+it('keeps the Guam closed deadline banner and submission lock text byte-identical to main', async () => {
+  relatedFixture.submissionWindow = { submissions_close_at: '2026-11-19T07:00:00Z', submissions_closed: true, week_number: 1 }
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <StudentExperienceProvider v2={false}>
+        <MemoryRouter initialEntries={['/lessons/42?cohort_id=1']}>
+          <Routes><Route path="/lessons/:id" element={<LessonView />} /></Routes>
+        </MemoryRouter>
+      </StudentExperienceProvider>
+    ))
+    const paragraphs = [...host.querySelectorAll('p')].map(paragraph => paragraph.innerHTML)
+    expect(paragraphs).toContain('Submissions closed Nov 19, 2026, 5:00 PM ChST. You can still review videos, readings, and feedback, but new work cannot be submitted.')
+    expect(paragraphs).toContain('Closed Nov 19, 2026, 5:00 PM ChST. Existing submissions and feedback remain visible, but new submissions and redo resubmissions are disabled.')
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
 it('keeps Off submission and both manual controls byte-identical to main 5fa85024', () => {
   const base = {
     id: 8,

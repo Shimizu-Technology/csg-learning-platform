@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type SetStateAction } from 'react'
 import { CalendarClock, Lock, Megaphone, Save, Send } from 'lucide-react'
 import { LazyMarkdownEditor } from '../../components/shared/LazyMarkdownEditor'
@@ -338,7 +339,7 @@ export function UpdateComposer({ form, setForm, cohorts, contextCohort, defaultC
               <p className="text-sm text-ink-muted" data-testid="schedule-time-zone">Times are in {schoolTimeDescription()}, the school’s time zone, for every cohort.</p>
               <p className="text-sm text-ink-secondary" data-testid="schedule-sends-about">
                 {scheduledIso
-                  ? <><strong className="text-ink">{sendsAboutLabel(scheduledIso, zone)}.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it.</>
+                  ? <><strong className="text-ink"><ViewerTimeText value={sendsAboutLabel(scheduledIso, zone)} />.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it.</>
                   : 'Choose a day and time to send it.'}
               </p>
             </div>

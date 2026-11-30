@@ -12,6 +12,11 @@ module SchoolTime
     zone == "Pacific/Guam" ? "Guam" : zone.split("/").last.tr("_", " ")
   end
 
+  # Recipient preferences can override this once the account stores a time zone.
+  def self.viewer_zone_for(_recipient, school_zone:)
+    school_zone
+  end
+
   def self.label(zone, at: Time.current)
     return "ChST" if zone.identifier == "Pacific/Guam"
 

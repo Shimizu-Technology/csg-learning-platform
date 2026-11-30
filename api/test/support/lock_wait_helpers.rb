@@ -3,7 +3,7 @@
 # forever while our holder transaction stays open. Rails.uncached cannot refresh
 # that server-side snapshot. pg_locks and pg_blocking_pids read live lock state.
 module LockWaitHelpers
-  def wait_for_lock_waiters(holder_pid, workers:, timeout: 60)
+  def wait_for_lock_waiters(holder_pid, workers:, worker_pids: nil, timeout: 60)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
     connection = ActiveRecord::Base.connection
     loop do
@@ -22,15 +22,18 @@ module LockWaitHelpers
           SELECT pid FROM waiters
         SQL
       end
-      return if waiters.size >= workers.size
-
       completed = workers.reject(&:alive?)
       flunk "Worker completed before blocking on holder #{holder_pid}: #{completed.map(&:value).inspect}" if completed.any?
+      # Only use supplied PIDs if they were read in the transactions that
+      # issue the blocking statements. A pooler can reassign idle backends.
+      waiting_workers = worker_pids ? waiters & worker_pids : waiters
+      return if waiting_workers.size >= workers.size
+
       # A monotonic deadline does not asynchronously interrupt a database query
       # (Timeout.timeout can leave an interrupted connection unusable).
       if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
         locks = connection.select_all("SELECT pid, locktype, relation, transactionid, mode, granted FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) OR locktype = 'transactionid'").to_a
-        flunk "Timed out after #{timeout}s waiting for #{workers.size} workers to block on holder #{holder_pid}; waiters=#{waiters.inspect}; locks=#{locks.inspect}"
+        flunk "Timed out after #{timeout}s waiting for #{workers.size} workers to block on holder #{holder_pid}; expected_pids=#{worker_pids.inspect}; waiters=#{waiters.inspect}; locks=#{locks.inspect}"
       end
       sleep 0.01
     end

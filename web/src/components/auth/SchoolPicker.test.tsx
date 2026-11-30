@@ -14,7 +14,9 @@ const auth = vi.hoisted(() => ({
   schoolSlug: 'csg' as string | null, schoolSelectionRequired: false,
   schools: [{ slug: 'csg', name: 'Code School of Guam' }, { slug: 'pacific-demo', name: 'Pacific Demo School' }],
   selectSchool: vi.fn(),
+  getMySchools: vi.fn(async (): Promise<unknown> => ({})),
 }))
+vi.mock('../../lib/api', () => ({ api: { getMySchools: auth.getMySchools } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn() }) }))
 
@@ -129,4 +131,14 @@ it('offers an accessible school switch from the community guidelines gate', asyn
   } finally {
     act(finish)
   }
+})
+
+it('shows independent pending counts only beside the matching schools', async () => {
+  auth.getMySchools.mockResolvedValueOnce({ data: { schools: [
+    { slug: 'csg', unread_notification_count: 2, unread_dm_count: 0 },
+    { slug: 'pacific-demo', unread_notification_count: 3, unread_dm_count: 4 },
+  ] } })
+  const { container } = await mount(<SchoolSwitchDialog onClose={vi.fn()} />)
+  expect(button(container, 'Code School of Guam').querySelector('.sr-only')?.textContent).toBe('2 unread')
+  expect(button(container, 'Pacific Demo School').querySelector('.sr-only')?.textContent).toBe('7 unread')
 })
