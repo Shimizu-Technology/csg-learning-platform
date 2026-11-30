@@ -5,7 +5,8 @@ class InstructorToday
     @user, @cohorts, @attention, @now = user, cohorts, attention, now
     @scoped = scoped
     @blocked_ids = user.blocked_relationship_user_ids
-    @review_targets = cohorts.index_by(&:id).transform_values(&:review_sla_business_days)
+    @cohorts_by_id = cohorts.index_by(&:id)
+    @review_slas = {}
     school = FeatureSwitches.school
     @features = cohorts.to_h { |cohort| [ cohort.id, FeatureSwitches.for(cohort: cohort, school: school) ] }
   end
@@ -54,11 +55,12 @@ class InstructorToday
   private
 
   def overdue_review(submission, cohort_id)
-    business_days = @review_targets[cohort_id]
+    cohort = @cohorts_by_id[cohort_id]
+    business_days = cohort&.review_sla_business_days
     return {} unless business_days
 
-    @review_sla ||= ReviewSla.new(holidays: SchoolSetting.current.review_sla_holidays)
-    target = @review_sla.call(submitted_at: submission.created_at, business_days: business_days, now: @now)
+    sla = @review_slas[cohort.school_id] ||= ReviewSla.new(holidays: SchoolSetting.current.review_sla_holidays, school_id: cohort.school_id)
+    target = sla.call(submitted_at: submission.created_at, business_days: business_days, now: @now)
     target[:overdue] ? { overdue: true, expected_review_by: target[:expected_by] } : {}
   end
 
@@ -94,17 +96,22 @@ class InstructorToday
   end
 
   def upcoming
-    day = @now.in_time_zone(LearningCalendar::TIMEZONE).to_date
+    cohort_days = @cohorts.group_by(&:school_id).each_with_object({}) do |(school_id, cohorts), days|
+      day = @now.in_time_zone(LearningCalendar.time_zone(school_id: school_id)).all_day
+      cohorts.each { |cohort| days[cohort.id] = day }
+    end
     events = OfficeHour.active.where(cohort_id: feature_ids("office_hours")).includes(:cohort).flat_map do |event|
       event.upcoming_occurrences(limit: 1, from: @now).filter_map do |occurrence|
-        next unless occurrence[:starts_at].in_time_zone(LearningCalendar::TIMEZONE).to_date == day
+        next unless cohort_days.fetch(event.cohort_id).cover?(occurrence[:starts_at])
         { title: "#{event.title} · #{event.cohort.name}", starts_at: occurrence[:starts_at], web_path: "/admin/cohorts/#{event.cohort_id}?tab=schedule" }
       end
     end
     bookings = PrivateMeetingBooking.confirmed.where(cohort_id: @cohorts.map(&:id))
     bookings = bookings.where(instructor_id: @user.id) unless @user.admin?
-    bookings.where(starts_at: day.in_time_zone(LearningCalendar::TIMEZONE).all_day).where("ends_at >= ?", @now).includes(:student, :cohort).each do |booking|
-      events << { title: "Meeting · #{booking.student.full_name} · #{booking.cohort.name}", starts_at: booking.starts_at, web_path: "/admin/meetings?cohort_id=#{booking.cohort_id}" }
+    cohort_days.group_by { |_cohort_id, day| day }.each do |day, cohorts|
+      bookings.where(cohort_id: cohorts.map(&:first), starts_at: day).where("ends_at >= ?", @now).includes(:student, :cohort).each do |booking|
+        events << { title: "Meeting · #{booking.student.full_name} · #{booking.cohort.name}", starts_at: booking.starts_at, web_path: "/admin/meetings?cohort_id=#{booking.cohort_id}" }
+      end
     end
     events.sort_by { |event| [ event[:starts_at], event[:web_path] ] }
   end
