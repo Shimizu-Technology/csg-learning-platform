@@ -134,17 +134,14 @@ describe('session bootstrap through the API client', () => {
     vi.useRealTimers()
   })
 
-  it('shares the pending sync and recovers a failed fetch without exposing the error', async () => {
+  it('recovers a failed fetch without exposing the error', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(sessionResponse())
     await renderSession()
-    const pending = syncSession()
-    expect(syncSession()).toBe(pending)
     await act(async () => { await vi.advanceTimersByTimeAsync(999) })
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(onError.mock.calls).toEqual([[null]])
 
     await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    expect(await pending).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(onUser).toHaveBeenLastCalledWith(41)
     expect(onError.mock.calls).toEqual([[null]])
@@ -164,12 +161,51 @@ describe('session bootstrap through the API client', () => {
     expect(onError).toHaveBeenLastCalledWith(null)
   })
 
-  it.each([401, 500])('surfaces HTTP %i without retrying', async (status) => {
-    fetchMock.mockResolvedValueOnce(Response.json({ error: 'Request failed' }, { status }))
+  it('recovers from HTTP 401 with a fresh Clerk token', async () => {
+    getToken.mockResolvedValueOnce('stale-token').mockResolvedValueOnce('fresh-token')
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+      .mockResolvedValueOnce(sessionResponse())
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(getToken.mock.calls).toEqual([[{ skipCache: false }], [{ skipCache: true }]])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/sessions$/), expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer fresh-token' }),
+    }))
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+
+  it.each([[401, 'network'], ['network', 401]] as const)('shares the two-attempt budget for %s then %s', async (first, second) => {
+    for (const failure of [first, second]) {
+      if (failure === 'network') fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      else fetchMock.mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: failure }))
+    }
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenLastCalledWith(second === 'network' ? 'Failed to fetch' : 'Unauthorized')
+  })
+
+  it('surfaces HTTP 500 without retrying', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'Request failed' }, { status: 500 }))
     await renderSession()
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(onError).toHaveBeenLastCalledWith('Request failed')
+  })
+
+  it('starts a new sync during the retry delay and uses the new result', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(sessionResponse())
+    await renderSession()
+    expect(fetchMock).toHaveBeenCalledOnce()
+
+    await act(async () => { await expect(syncSession()).resolves.toBe(true) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onError.mock.calls).toEqual([[null]])
   })
 
   it('retries a Clerk transport failure before sending the session POST', async () => {

@@ -18,22 +18,25 @@ afterEach(() => {
 })
 
 describe('accessible cohorts bootstrap', () => {
-  it('retries a failed fetch once with the same school selector', async () => {
+  it.each([500, 401])('recovers from HTTP %i and keeps the school selector', async (status) => {
     vi.useFakeTimers()
-    const fetchMock = successfulFetch().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const fetchMock = successfulFetch().mockResolvedValueOnce(Response.json({ error: 'Request failed' }, { status }))
+    const getToken = vi.fn(async (forceRefresh?: boolean) => forceRefresh ? 'fresh' : 'cached')
+    setAuthTokenGetter(getToken)
     vi.stubGlobal('fetch', fetchMock)
     setApiSchoolSlug('example-school')
 
-    const request = api.getAccessibleCohorts({ bootstrapSignal: new AbortController().signal })
-    await vi.advanceTimersByTimeAsync(999)
+    const request = api.getAccessibleCohorts(new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(399)
     expect(fetchMock).toHaveBeenCalledOnce()
     setApiSchoolSlug('csg')
-    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(await request).toMatchObject({ status: 200, error: null })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     for (const [, options] of fetchMock.mock.calls) {
       expect(options.headers['X-School-Slug']).toBe('example-school')
     }
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(status === 401 ? 'Bearer fresh' : 'Bearer cached')
   })
 })
 

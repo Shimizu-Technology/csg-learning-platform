@@ -82,7 +82,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const clerkScopeRef = useRef<string | null>(null)
   const cacheScopeRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
-  const sessionRequestRef = useRef<{ controller: AbortController; promise: Promise<boolean> } | null>(null)
+  const sessionRequestRef = useRef<AbortController | null>(null)
   const selectorRef = useRef<string | null>(null)
   const switchingRef = useRef<symbol | null>(null)
 
@@ -118,7 +118,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setIsLoading(true)
     }
     return () => {
-      sessionRequestRef.current?.controller.abort()
+      sessionRequestRef.current?.abort()
       sessionRequestRef.current = null
     }
   }, [clerkUserId, isSignedIn, sessionId])
@@ -257,16 +257,12 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   const syncSession = useCallback((forceTokenRefresh = false, requestedSlug?: string) => {
     if (!isSignedIn || !clerkUserId || clerkScopeRef.current !== `clerk:${clerkUserId}` || (switchingRef.current && !requestedSlug)) return Promise.resolve(false)
-    if (sessionRequestRef.current && !requestedSlug) return sessionRequestRef.current.promise
-
-    // An explicit school selection supersedes a pending refresh for the old school.
-    sessionRequestRef.current?.controller.abort()
+    sessionRequestRef.current?.abort()
     const controller = new AbortController()
-    const promise = runSessionSync(clerkUserId, forceTokenRefresh, controller.signal, requestedSlug).finally(() => {
-      if (sessionRequestRef.current?.controller === controller) sessionRequestRef.current = null
+    sessionRequestRef.current = controller
+    return runSessionSync(clerkUserId, forceTokenRefresh, controller.signal, requestedSlug).finally(() => {
+      if (sessionRequestRef.current === controller) sessionRequestRef.current = null
     })
-    sessionRequestRef.current = { controller, promise }
-    return promise
   }, [clerkUserId, isSignedIn, runSessionSync])
 
   const selectSchool = useCallback(async (slug: string) => {

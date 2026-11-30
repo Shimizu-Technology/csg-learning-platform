@@ -290,7 +290,7 @@ async function fetchApi<T>(
   bootstrap = false
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
-  const canRetry = !bootstrap && (method === 'GET' || method === 'HEAD');
+  const canRetry = method === 'GET' || method === 'HEAD';
   const cacheScope = apiCacheScope;
   const cacheGeneration = apiCacheGeneration;
   const usesCache = requireAuth && method === 'GET' && options.cache !== 'no-store' && cacheScope !== null;
@@ -343,7 +343,7 @@ async function fetchApi<T>(
         const errorBody = await response.json().catch(() => ({}));
         const error = errorMessage(errorBody, response.status);
         const errorCode = apiErrorCode(errorBody);
-        const retryUnauthorized = !bootstrap && response.status === 401 && !didRetryUnauthorized;
+        const retryUnauthorized = response.status === 401 && !didRetryUnauthorized;
         const retryTransient = canRetry && RETRYABLE_STATUSES.has(response.status);
 
         if (retryUnauthorized && attempt < maxAttempts) {
@@ -1494,8 +1494,8 @@ export const api = {
   // Admin — Cohorts
   getCohorts: () =>
     fetchApi<CohortsListResponse>('/api/v1/cohorts'),
-  getAccessibleCohorts: ({ bootstrapSignal }: { bootstrapSignal?: AbortSignal } = {}) =>
-    fetchApi<AccessibleCohortsResponse>('/api/v1/cohorts/accessible', { signal: bootstrapSignal }, true, REQUEST_TIMEOUT_MS, false, apiSchoolSlug, Boolean(bootstrapSignal)),
+  getAccessibleCohorts: (signal?: AbortSignal) =>
+    fetchApi<AccessibleCohortsResponse>('/api/v1/cohorts/accessible', { signal }),
   getCohort: (id: number, signal?: AbortSignal) =>
     fetchApi<CohortResponse>(`/api/v1/cohorts/${id}`, signal ? { signal } : {}),
   getCohortHome: (id: number) =>

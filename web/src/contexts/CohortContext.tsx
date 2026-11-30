@@ -49,12 +49,12 @@ export function CohortProvider({ children }: { children: ReactNode }) {
   const schoolSuffix = schoolSlug && schoolSlug !== 'csg' ? `:school:${schoolSlug}` : ''
   const storageKey = userId ? `csg-selected-cohort:${userId}${schoolSuffix}` : null
 
-  const loadCohorts = useCallback(async (bootstrapSignal?: AbortSignal) => {
+  const loadCohorts = useCallback(async (signal?: AbortSignal) => {
     if (!userId) return
     const requestGeneration = ++requestGenerationRef.current
     setLoading(true)
-    const result = await api.getAccessibleCohorts({ bootstrapSignal })
-    if (bootstrapSignal?.aborted || requestGeneration !== requestGenerationRef.current) return
+    const result = await api.getAccessibleCohorts(signal)
+    if (signal?.aborted || requestGeneration !== requestGenerationRef.current) return
     if (result.data && !result.error && !result.fromCache) {
       setCohorts(result.data.cohorts)
       setCohortsOwnerId(userId)
