@@ -9,7 +9,7 @@ import {
   directMessagePath,
   submissionPath,
 } from '../../lib/routes'
-import { moduleReviewQueue, orderSubmissionQueue, withFreshSubmission, type SubmissionQueueFilter } from '../../lib/submissionQueue'
+import { distinctSubmissionMetadata, moduleReviewQueue, orderSubmissionQueue, withFreshSubmission, type SubmissionQueueFilter } from '../../lib/submissionQueue'
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
 import { useBackLink } from '../../lib/recordOrigin'
 import { gradingQueueSource, moduleQueueSource, queuePositionLabel, queueStep, retargetReturnPath, scrollToRecordTop } from '../../lib/recordQueue'
@@ -270,6 +270,9 @@ function SubmissionRecord({ submissionId }: { submissionId: number }) {
     targetId ? async () => { if (!panel.current || (await panel.current.confirmLeave())) goToQueueItem(targetId) } : undefined
   const cohortId = context?.cohortId ?? submission?.cohort_id ?? relatedCohort?.id
   const cohortName = context?.name ?? relatedCohort?.name
+  const [lessonLabel, studentLabel, cohortLabel, blockLabel] = distinctSubmissionMetadata(
+    submission?.lesson_title, submission?.user_name, cohortId ? cohortName : null, submission?.content_block_title,
+  )
   const rows = related.related
     ? relatedRows(related.related, {
         viewer,
@@ -282,24 +285,25 @@ function SubmissionRecord({ submissionId }: { submissionId: number }) {
       <RecordHeader
         back={back}
         onBack={guardedBack}
-        breadcrumb={submission ? staffBreadcrumb({
-          cohort: cohortName && cohortId ? { label: cohortName, to: cohortPath(cohortId) } : null,
-          student: { label: submission.user_name, to: cohortId ? cohortStudentPath(cohortId, submission.user_id) : null },
-          record: submission.lesson_title,
+        breadcrumb={submission && lessonLabel ? staffBreadcrumb({
+          cohort: cohortLabel && cohortId ? { label: cohortLabel, to: cohortPath(cohortId) } : null,
+          student: { label: studentLabel, to: cohortId ? cohortStudentPath(cohortId, submission.user_id) : null },
+          record: lessonLabel,
         }) : []}
         type={<span className="tabular-nums">Submission #{submissionId}{submission ? ` · attempt ${submission.num_submissions}` : ''}</span>}
         title={submission?.lesson_title || 'Submission'}
         status={submission ? <SubmissionStatus grade={submission.grade} /> : null}
         context={submission ? <>
-          <RecordLink record={{ type: 'student', id: submission.user_id, cohortId }} variant="plain" touchTarget onClick={(event, path) => void guardedNavigate(event, path)}>{submission.user_name}</RecordLink>
-          {/* Who, where and what (L-5.1): the cohort stays visible on phones, where the breadcrumb hides. */}
-          {cohortId && cohortName && <>
+          {studentLabel && <>
+            <RecordLink record={{ type: 'student', id: submission.user_id, cohortId }} variant="plain" touchTarget onClick={(event, path) => void guardedNavigate(event, path)}>{studentLabel}</RecordLink>
             <span aria-hidden="true">·</span>
-            <RecordLink record={{ type: 'cohort', id: cohortId }} variant="plain" touchTarget onClick={(event, path) => void guardedNavigate(event, path)}>{cohortName}</RecordLink>
           </>}
-          <span aria-hidden="true">·</span>
-          <span>{submission.content_block_title}</span>
-          <span aria-hidden="true">·</span>
+          {/* Who, where and what (L-5.1): the cohort stays visible on phones, where the breadcrumb hides. */}
+          {cohortId && cohortLabel && <>
+            <RecordLink record={{ type: 'cohort', id: cohortId }} variant="plain" touchTarget onClick={(event, path) => void guardedNavigate(event, path)}>{cohortLabel}</RecordLink>
+            <span aria-hidden="true">·</span>
+          </>}
+          {blockLabel && <><span>{blockLabel}</span><span aria-hidden="true">·</span></>}
           <span className="tabular-nums">submitted {formatShortDateTime(submission.created_at)}</span>
         </> : null}
         queue={step && positionLabel ? {
@@ -332,6 +336,7 @@ function SubmissionRecord({ submissionId }: { submissionId: number }) {
           <SubmissionReviewPanel
             showRecordLink={false}
             showHeader={false}
+            footerOffset="inline"
             ref={panel}
             submissionId={submissionId}
             navigationContext={navigationContext}

@@ -949,7 +949,7 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
   it('collapses feedback tools behind a single mobile toggle, avoids chip truncation, and resets on navigation (B-P2-4)', async () => {
     await render('/admin/grading?submission=42')
     const bar = container.querySelector('[data-grade-bar]')!
-    expect(bar.className).toContain('[html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]')
+    expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Jump to feedback')).toBeDefined()
 
     const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
     const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!

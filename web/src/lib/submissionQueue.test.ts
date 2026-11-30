@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { isBlankFeedback, orderSubmissionQueue, submissionWhereLabel } from './submissionQueue'
+import { distinctSubmissionMetadata, isBlankFeedback, orderSubmissionQueue, submissionWhereLabel } from './submissionQueue'
+
+describe('distinctSubmissionMetadata', () => {
+  it('keeps the first label and removes blank and duplicate segments before joining', () => {
+    const labels = distinctSubmissionMetadata(' QA Program ', 'qa program', 'Practice', ' ', null, undefined)
+    expect(labels).toEqual(['QA Program', '', 'Practice', '', '', ''])
+    expect(labels.filter(Boolean).join(' · ')).toBe('QA Program · Practice')
+  })
+})
 
 const submissions = [
   { id: 1, user_id: 4, content_block_id: 8, grade: 'R', created_at: '2026-01-01T00:00:00Z' },

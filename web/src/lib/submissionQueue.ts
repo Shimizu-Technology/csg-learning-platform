@@ -86,6 +86,18 @@ export function submissionWhereLabel(lessonTitle: string | null | undefined, blo
   return `${lesson} · ${block}`
 }
 
+/** Keep the first occurrence so the caller can keep its link and responsive treatment. */
+export function distinctSubmissionMetadata(...labels: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>()
+  return labels.map((label) => {
+    const text = label?.trim() ?? ''
+    const key = text.toLowerCase()
+    if (!text || seen.has(key)) return ''
+    seen.add(key)
+    return text
+  })
+}
+
 /** True when the feedback or rubric draft differs from what the submission has saved. */
 export function feedbackDraftDiffers(
   submission: { feedback: string | null; rubric?: { criteria: Array<{ id: number; rating?: string | null; feedback?: string | null }> } | null } | null,
