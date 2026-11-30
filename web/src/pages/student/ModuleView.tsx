@@ -8,7 +8,7 @@ import { CheckCircle2, ArrowLeft, Play, Code, FileText, BookOpen, Lock } from 'l
 import { api } from '../../lib/api'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { useAuthContext } from '../../contexts/AuthContext'
-import { formatShortDate, formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { ProgressBar } from '../../components/shared/ProgressBar'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { StatusBadge } from '../../components/shared/StatusBadge'
@@ -223,7 +223,7 @@ export function ModuleView() {
                                     )}
                                     {submissionWindow?.submissions_close_at && (
                                       <span className="text-xs font-medium tabular-nums text-ink-secondary">
-                                        · {submissionWindow.submissions_closed ? 'submissions closed' : 'submissions close'} {formatShortDateTime(submissionWindow.submissions_close_at)}
+                                        · {submissionWindow.submissions_closed ? 'submissions closed' : 'submissions close'} {formatViewerDateTime(submissionWindow.submissions_close_at)}
                                       </span>
                                     )}
                                   </div>

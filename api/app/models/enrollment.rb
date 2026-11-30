@@ -426,7 +426,7 @@ class Enrollment < ApplicationRecord
     sold = terms || {}
     return unless sold[:course_delivery] == "guided" || (sold.empty? && cohort.guided?)
 
-    today = at.in_time_zone(LearningCalendar::TIMEZONE).to_date
+    today = LearningCalendar.today(at: at, school_id: cohort.school_id)
     anchor = [ starts_on, cohort.start_date, today ].compact.max
 
     fixed_access_ends_at = sold[:guided_access_ends_at] || guided_date_boundary(sold.key?(:guided_access_ends_on) ? sold[:guided_access_ends_on] : cohort.guided_access_ends_on)
@@ -478,7 +478,7 @@ class Enrollment < ApplicationRecord
   def set_guided_access_terms
     return if skip_default_guided_access_terms || !cohort.guided?
 
-    anchor = personal_start_on || cohort.start_date || LearningCalendar.today
+    anchor = personal_start_on || cohort.start_date || LearningCalendar.today(school_id: cohort.school_id)
     access_end = cohort.guided_access_ends_on
     access_end ||= anchor + cohort.guided_access_months.months if cohort.guided_access_months
     self.access_expires_at ||= guided_date_boundary(access_end)
@@ -491,7 +491,7 @@ class Enrollment < ApplicationRecord
   end
 
   def guided_date_boundary(date)
-    (date + 1).in_time_zone(LearningCalendar::TIMEZONE) if date
+    (date + 1).in_time_zone(LearningCalendar.time_zone(school_id: cohort.school_id)) if date
   end
 
   def set_enrolled_at

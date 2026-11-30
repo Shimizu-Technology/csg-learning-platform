@@ -50,7 +50,7 @@ import {
   gradeSuggestionQueueBadge,
   type SuggestionOutcomeFilter,
 } from '../../lib/gradeSuggestion'
-import { formatShortDateTime } from '../../lib/format'
+import { formatShortDateTime, formatViewerDateTime } from '../../lib/format'
 import { gradeLabel } from '../../lib/glossary'
 import { listLinkState, useListScrollMemory } from '../../lib/navigationContext'
 import { originLabel, useBackLink } from '../../lib/recordOrigin'
@@ -621,7 +621,7 @@ export function Grading() {
                             <><span className="sr-only">Waiting </span>{waitingLabel(sub.created_at)}</>
                           ) : !latest ? 'Previous' : gradeLabel(sub.grade)}
                         </span>
-                        {sub.submission_window?.submissions_close_at && <span className="col-span-2 text-xs text-ink-muted">Deadline · {formatShortDateTime(sub.submission_window.submissions_close_at)}</span>}
+                        {sub.submission_window?.submissions_close_at && <span className="col-span-2 text-xs text-ink-muted">Deadline · {formatViewerDateTime(sub.submission_window.submissions_close_at)}</span>}
                         {sub.extensions?.map((extension) => <span key={extension.id} className="col-span-2 text-xs text-warning-ink [overflow-wrap:anywhere]">Extension · {extension.reason}</span>)}
                         <span className="col-span-2 truncate text-[13px] text-ink-secondary" title={where}>
                           {where}{sub.num_submissions > 1 ? ` · attempt ${sub.num_submissions}` : ''}

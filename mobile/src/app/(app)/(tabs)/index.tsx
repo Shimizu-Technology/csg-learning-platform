@@ -21,7 +21,7 @@ import { ErrorState, LoadingState } from '@/components/screen-states';
 import { WeeklyPlanCard } from '@/components/weekly-plan';
 import { CohortSwitcher } from '@/components/cohort-switcher';
 import { fontScaleLimits, fonts, tabularNums, typography } from '@/constants/csg-theme';
-import { formatCourseDateTime } from '@/lib/course-time';
+import { formatCourseDateTime, formatViewerDateTime } from '@/lib/course-time';
 import { markdownExcerpt } from '@/lib/plain-text';
 import { demoDashboard, demoWeeklyPlan } from '@/lib/demo-learning';
 import { demoStaffDashboardForCohort } from '@/lib/demo-staff';
@@ -261,7 +261,7 @@ function MetricCard({ icon: Icon, value, label, tone, large = false, onPress }: 
   const { colors: c, statusTones } = useTheme(); const color = tone === 'warning' ? c.status.warning.fg : tone === 'success' ? c.status.success.fg : statusTones.pending.text; const Container = onPress ? Pressable : View; return <Container accessibilityRole={onPress ? 'link' : undefined} {...(onPress ? { onPress } : {})} style={[styles.metricCard, large && styles.metricCardLarge]}><Icon color={color} size={18} /><Text style={styles.metricNumber}>{value}</Text><Text style={styles.metricCardLabel}>{label}</Text></Container>; }
 function firstName(value: string) { return value.trim().split(/\s+/)[0] || 'there'; }
 function dayPart() { const hour = new Date().getHours(); return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'; }
-function formatOfficeHours(value: { starts_at?: string; start_time?: string; location?: string | null }) { const raw = value.starts_at || value.start_time; if (!raw) return value.location || 'Schedule available in your cohort'; return `${formatCourseDateTime(raw, { weekday: true, fallback: raw })}${value.location ? ` · ${value.location}` : ''}`; }
+function formatOfficeHours(value: { starts_at?: string; start_time?: string; location?: string | null; event_kind?: string; timezone?: string }) { const raw = value.starts_at || value.start_time; if (!raw) return value.location || 'Schedule available in your cohort'; const legacy = () => formatCourseDateTime(raw, { weekday: true, fallback: raw }); return `${value.event_kind === 'live_class' ? formatViewerDateTime(raw, { timeZone: value.timezone, fallback: raw }, legacy) : legacy()}${value.location ? ` · ${value.location}` : ''}`; }
 
 const useStyles = makeStyles(({ colors: c, radius, shadow }) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.surface.page },

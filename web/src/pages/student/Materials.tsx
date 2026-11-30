@@ -14,7 +14,7 @@ import { useCohortContext } from '../../contexts/CohortContext'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { ProgressBar } from '../../components/shared/ProgressBar'
-import { formatShortDate, formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { markdownExcerpt } from '../../lib/plainText'
 import { LEARNER_STATUS, STATUS_TONE_CLASSES, learnerLessonStatus, lessonStatus as serverLessonStatus } from '../../lib/learningStatus'
 import { StatusBadge, StatusIcon } from '../../components/shared/StatusBadge'
@@ -490,8 +490,8 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
                           {status === 'locked' ? ` · unlocks ${formatDate(lesson.unlock_date)}` : ''}
                           {lesson.submission_window?.submissions_close_at && status !== 'locked'
                             ? lesson.submission_window.submissions_closed
-                              ? ` · submissions closed ${formatShortDateTime(lesson.submission_window.submissions_close_at)}`
-                              : ` · submissions close ${formatShortDateTime(lesson.submission_window.submissions_close_at)}`
+                              ? ` · submissions closed ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}`
+                              : ` · submissions close ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}`
                             : ''}
                         </p>
                       </div>

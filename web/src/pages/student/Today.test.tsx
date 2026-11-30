@@ -442,10 +442,10 @@ it.each([false, true])('first-run support date describes whether support ended (
 
 it.each([
   ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
-  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Due Sun 3:59 PM your time · Sat 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Due Mon 2:59 PM your time · Sun 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Due Sun 2:59 PM your time · Sat 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Due Mon 3:59 PM your time · Sun 11:59 PM class time (CT) (personal extension)'],
 ])('formats the Today deadline in %s (extended: %s)', async (time_zone, time_zone_label, submissions_close_at, extended, expected) => {
   configureSchoolTime({ time_zone, time_zone_label })
   try {

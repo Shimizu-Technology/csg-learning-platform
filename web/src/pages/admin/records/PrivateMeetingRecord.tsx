@@ -8,7 +8,7 @@ import { AnchorButton, LinkButton } from '../../../components/ui/Button'
 import { useBackLink } from '../../../lib/recordOrigin'
 import { useRecordDetail } from '../../../lib/recordDetail'
 import { cohortPath, cohortStudentPath } from '../../../lib/routes'
-import { formatDateTimeRange, formatShortDateTime } from '../../../lib/format'
+import { formatViewerDateTimeRange, formatShortDateTime } from '../../../lib/format'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { TERMS } from '../../../lib/glossary'
 import type { RelatedRow } from '../../../lib/recordRelated'
@@ -51,7 +51,7 @@ function MeetingPage({ detail }: { detail: PrivateMeetingDetail }) {
       titleText={title}
       status={canceled ? <Badge tone="danger">Canceled</Badge> : <Badge tone="success">Booked</Badge>}
       context={<>
-        <span className="tabular-nums">{formatDateTimeRange(detail.starts_at, detail.ends_at, '', detail.timezone)}</span>
+        <span className="tabular-nums">{formatViewerDateTimeRange(detail.starts_at, detail.ends_at, '', detail.timezone)}</span>
         <span aria-hidden="true">·</span>
         <span>with <RecordLink record={{ type: 'staff', id: host.id }} variant="plain">{host.name}</RecordLink></span>
       </>}
@@ -66,7 +66,7 @@ function MeetingPage({ detail }: { detail: PrivateMeetingDetail }) {
         <Facts items={[
           { label: 'Student', value: <RecordLink record={{ type: 'student', id: student.id, cohortId: cohort.id }} variant="plain">{student.name}</RecordLink> },
           { label: 'Host', value: <RecordLink record={{ type: 'staff', id: host.id }} variant="plain">{host.name}</RecordLink> },
-          { label: 'Time', value: <span className="tabular-nums">{formatDateTimeRange(detail.starts_at, detail.ends_at, '', detail.timezone)}</span> },
+          { label: 'Time', value: <span className="tabular-nums">{formatViewerDateTimeRange(detail.starts_at, detail.ends_at, '', detail.timezone)}</span> },
           { label: 'Status', value: canceled ? 'Canceled' : 'Booked' },
           { label: 'Meeting link', value: detail.zoom_url ? <a href={sanitizeUrl(detail.zoom_url)} target="_blank" rel="noopener noreferrer" className="app-link inline-flex min-h-11 items-center break-all sm:min-h-0">{detail.zoom_url}</a> : 'Not added yet' },
           { label: 'Student changes', value: detail.reschedule_count ? `Moved ${detail.reschedule_count} ${detail.reschedule_count === 1 ? 'time' : 'times'}` : 'Not moved' },

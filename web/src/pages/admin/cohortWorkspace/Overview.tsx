@@ -2,7 +2,7 @@ import { ArrowRight, Users } from 'lucide-react'
 import { Avatar } from '../../../components/ui/Avatar'
 import { LinkButton } from '../../../components/ui/Button'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
-import { formatDateTimeRange } from '../../../lib/format'
+import { formatDateTimeRange, formatViewerDateTimeRange } from '../../../lib/format'
 import { cohortPath, cohortStudentPath } from '../../../lib/routes'
 import type { CohortDetail } from '../../../types/api'
 
@@ -77,7 +77,7 @@ export function Overview({ cohort }: { cohort: CohortDetail }) {
                     {occurrence.title}
                   </p>
                   <p className="mt-1 text-xs tabular-nums text-ink-muted">
-                    {formatDateTimeRange(
+                    {(occurrence.event_kind === 'live_class' ? formatViewerDateTimeRange : formatDateTimeRange)(
                       occurrence.starts_at,
                       occurrence.ends_at,
                       'Not scheduled',

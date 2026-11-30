@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../../lib/api'
-import { formatTime, timeZoneLabel } from '../../lib/format'
+import { formatViewerDateTime, formatTime, timeZoneLabel } from '../../lib/format'
 import type { ReleaseCommunications, ReleaseCommunicationsDelivery } from '../../types/api'
 import { RecordLink } from '../shared/RecordLink'
 import { Badge, type BadgeTone } from '../ui/Badge'
@@ -357,7 +357,7 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-bold text-ink">{formatSchoolDate(release.release_date)}</p>
-                          <span className="text-xs text-ink-secondary">{formatTime(release.scheduled_send_at, 'Time unavailable', config.school_time_zone)}</span>
+                          <span className="text-xs text-ink-secondary">{formatViewerDateTime(release.scheduled_send_at, 'Time unavailable', config.school_time_zone, () => formatTime(release.scheduled_send_at, 'Time unavailable', config.school_time_zone))}</span>
                           {release.is_today && <Badge tone="info">Today</Badge>}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">

@@ -341,10 +341,10 @@ it('shows configured cohort submission deadlines without show_personal_deadline,
 })
 
 it.each([
-  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', 'Mar 13, 2027, 11:59 PM CST'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', 'Mar 14, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', 'Nov 6, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', 'Nov 7, 2027, 11:59 PM CST'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', 'Sun 3:59 PM your time · Sat 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', 'Mon 2:59 PM your time · Sun 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', 'Sun 2:59 PM your time · Sat 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', 'Mon 3:59 PM your time · Sun 11:59 PM class time (CT)'],
   ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', 'Jan 15, 2027, 11:59 PM ChST'],
 ])('formats official lesson deadlines in %s across DST (%s -> %s)', async (time_zone, time_zone_label, submissions_close_at, expected) => {
   configureSchoolTime({ time_zone, time_zone_label })
@@ -354,7 +354,7 @@ it.each([
       submission_window: { week_number: 1, submissions_close_at, submissions_closed: false, status: 'scheduled' as const },
     })
     try {
-      expect(page.host.textContent).toContain(`Submission deadline: ${expected}`)
+      expect(page.host.textContent).toContain(`${time_zone === 'America/Chicago' ? 'Due' : 'Submission deadline:'} ${expected}`)
     } finally {
       await page.close()
     }

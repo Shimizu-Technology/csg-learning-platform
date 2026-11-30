@@ -1,4 +1,4 @@
-import { resolveTimeZone, schoolTimeLabel } from './school-time';
+import { formatForViewer, preservesLegacyViewerTime, resolveTimeZone, resolveViewerZone, schoolTimeLabel } from './school-time';
 export { schoolTimeZone as COURSE_TIME_ZONE, schoolTimeZoneLabel as COURSE_TIME_ZONE_LABEL } from './school-time';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -29,15 +29,33 @@ export function formatCourseDateTime(value: string | Date | null | undefined, { 
   return `${formatted} ${schoolTimeLabel(date, zone)}`;
 }
 
+export function formatViewerDateTime(
+  value: string | Date | null | undefined,
+  options: Parameters<typeof formatCourseDateTime>[1] = {},
+  legacy = () => formatCourseDateTime(value, options),
+): string {
+  const date = toDate(value);
+  if (!date) return options.fallback ?? 'TBD';
+  const classZone = resolveTimeZone(options.timeZone);
+  const viewerZone = resolveViewerZone() ?? classZone;
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy();
+  return formatForViewer(date, { classZone, viewerZone });
+}
+
 /** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
 export function formatSubmissionDeadline(
   window: { submissions_close_at?: string | null; submissions_closed?: boolean; extended?: boolean } | null | undefined,
   timeZone?: string | null,
 ): string | null {
   if (!window?.submissions_close_at || window.submissions_closed) return null;
-  const formatted = formatCourseDateTime(window.submissions_close_at, { fallback: '', withYear: true, timeZone });
-  if (!formatted) return null;
-  return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`;
+  const date = toDate(window.submissions_close_at);
+  if (!date) return null;
+  const classZone = resolveTimeZone(timeZone);
+  const viewerZone = resolveViewerZone() ?? classZone;
+  const formatted = preservesLegacyViewerTime(classZone, viewerZone)
+    ? `Submission deadline: ${formatCourseDateTime(date, { withYear: true, timeZone: classZone })}`
+    : `Due ${formatForViewer(date, { classZone, viewerZone })}`;
+  return `${formatted}${window.extended ? ' (personal extension)' : ''}`;
 }
 
 /** "Wed 6:00 PM ChST" — a time this week. */

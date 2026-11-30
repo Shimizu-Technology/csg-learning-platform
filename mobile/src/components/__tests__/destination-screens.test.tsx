@@ -90,10 +90,10 @@ it('uses the source cohort before querying and highlights the notified exercise'
 });
 it.each([
   ['Pacific/Guam', 'ChST', '2027-01-15T13:59:59Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
-  ['America/Chicago', 'CST', '2027-03-14T05:59:59Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:59Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-07T04:59:59Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-08T05:59:59Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:59Z', false, 'Due Sun 3:59 PM your time · Sat 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:59Z', false, 'Due Mon 2:59 PM your time · Sun 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:59Z', false, 'Due Sun 2:59 PM your time · Sat 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:59Z', true, 'Due Mon 3:59 PM your time · Sun 11:59 PM class time (CT) (personal extension)'],
 ])('shows official and extended lesson deadlines in %s across DST', async (time_zone, time_zone_label, submissions_close_at, extended, label) => {
   configureSchoolTime({ time_zone, time_zone_label });
   try {

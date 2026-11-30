@@ -249,7 +249,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/cohorts/#{@other_cohort.id}/release_communications", headers: auth(@other_admin, "hafa-other")
     assert_response :ok
-    assert_equal LearningCalendar.time_zone, json.dig("release_communications", "configuration", "school_time_zone")
+    assert_equal @other.time_zone, json.dig("release_communications", "configuration", "school_time_zone")
     assert_equal "platform", json.dig("release_communications", "scheduler_health", "scope")
 
     get "/api/v1/progress/student/#{@csg_student.id}/communication", params: { cohort_id: @csg_cohort.id }, headers: auth(@csg_teacher, "csg")

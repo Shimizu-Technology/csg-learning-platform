@@ -1,5 +1,5 @@
 import { toDateTimeInputValueInTimeZone } from './dateTime'
-import { formatShortDateTime } from './format'
+import { formatViewerDateTime } from './format'
 import { schoolTimeZone, schoolWallTimeToIso } from './schoolTime'
 
 const HOUR = 3_600_000
@@ -17,7 +17,7 @@ export function sendsAbout(scheduledFor: string | Date): Date {
 
 /** "Sends about Nov 20, 2026, 9:00 AM ChST". */
 export function sendsAboutLabel(scheduledFor: string, timeZone?: string | null) {
-  return `Sends about ${formatShortDateTime(sendsAbout(scheduledFor), '', timeZone || schoolTimeZone)}`
+  return `Sends about ${formatViewerDateTime(sendsAbout(scheduledFor), '', timeZone || schoolTimeZone)}`
 }
 
 /** A send time as the composer's date and hour fields, in the school's zone. */

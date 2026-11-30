@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { brand } from '../../lib/brand'
 import { UnsavedChangesGuard, useUnsavedChangesGuard } from '../../components/shared/UnsavedChangesGuard'
@@ -73,7 +74,7 @@ function EditedMarker({ announcement }: { announcement: Announcement }) {
 /** When it went out, or for a draft when it was last saved. */
 function WhenLabel({ announcement }: { announcement: Announcement }) {
   if (announcement.status === 'draft' && announcement.schedule_failure) return <span className="text-danger-ink">{announcement.schedule_failure}</span>
-  if (isScheduled(announcement)) return <span className="tabular-nums">{sendsAboutLabel(announcement.scheduled_for!, announcement.schedule_time_zone)}</span>
+  if (isScheduled(announcement)) return <span className="tabular-nums"><ViewerTimeText value={sendsAboutLabel(announcement.scheduled_for!, announcement.schedule_time_zone)} /></span>
   if (announcement.status === 'draft') return <>Draft · saved <span className="tabular-nums">{formatShortDateTime(announcement.updated_at, 'just now')}</span></>
   return <span className="tabular-nums">{formatDate(announcement.published_at)}</span>
 }
@@ -532,7 +533,7 @@ function AnnouncementFeed() {
           {isScheduled(selected) ? (
             <div className="flex items-start gap-2 rounded-xl border border-info-line bg-info-soft px-3 py-2 text-sm text-info-ink" data-testid="scheduled-notice">
               <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <p><strong>{sendsAboutLabel(selected.scheduled_for!, selected.schedule_time_zone)}.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it, and nobody is notified.</p>
+              <p><strong><ViewerTimeText value={sendsAboutLabel(selected.scheduled_for!, selected.schedule_time_zone)} />.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it, and nobody is notified.</p>
             </div>
           ) : selected.status === 'draft' && <p className="text-sm text-ink-secondary">Only you and admins can see this draft. Nobody is notified until you post it.</p>}
           {selected.read_summary && (

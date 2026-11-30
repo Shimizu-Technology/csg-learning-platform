@@ -1,11 +1,13 @@
 export interface SchoolTimeConfig { features?: Record<string, boolean>; public_catalog_mode?: string; name?: string; product_name?: string; support_email?: string; site_url?: string; time_zone: string; time_zone_label: string }
 
-export let schoolTimeZone = 'Pacific/Guam'
+const LEGACY_SCHOOL_TIME_ZONE = 'Pacific/Guam'
+
+export let schoolTimeZone = LEGACY_SCHOOL_TIME_ZONE
 export let schoolTimeZoneLabel = 'ChST'
 
 /** Apply the authoritative session configuration before rendering signed-in pages. */
 export function configureSchoolTime(school?: SchoolTimeConfig) {
-  schoolTimeZone = school?.time_zone || 'Pacific/Guam'
+  schoolTimeZone = school?.time_zone || LEGACY_SCHOOL_TIME_ZONE
   schoolTimeZoneLabel = school?.time_zone_label || 'ChST'
 }
 
@@ -26,19 +28,19 @@ export function resolveTimeZone(zone?: string | null): string {
 
 export function schoolTimeGenericLabel(zone?: string | null) {
   const resolved = resolveTimeZone(zone)
-  if (resolved === 'Pacific/Guam') return 'ChST'
+  if (resolved === LEGACY_SCHOOL_TIME_ZONE) return 'ChST'
   return new Intl.DateTimeFormat('en-US', { timeZone: resolved, timeZoneName: 'shortGeneric' })
     .formatToParts(new Date()).find((part) => part.type === 'timeZoneName')?.value || schoolTimeLocation(resolved)
 }
 
 export function schoolTimeDescription(zone?: string | null) {
   const resolved = resolveTimeZone(zone)
-  return resolved === 'Pacific/Guam' ? 'Guam time' : `${schoolTimeGenericLabel(resolved)} time`
+  return resolved === LEGACY_SCHOOL_TIME_ZONE ? 'Guam time' : `${schoolTimeGenericLabel(resolved)} time`
 }
 
 export function timeZoneDescriptionWithLabel(zone?: string | null) {
   const resolved = resolveTimeZone(zone)
-  if (resolved === 'Pacific/Guam') return 'Guam time (ChST)'
+  if (resolved === LEGACY_SCHOOL_TIME_ZONE) return 'Guam time (ChST)'
   const shortGeneric = schoolTimeGenericLabel(resolved)
   const longGeneric = new Intl.DateTimeFormat('en-US', { timeZone: resolved, timeZoneName: 'longGeneric' })
     .formatToParts(new Date()).find((part) => part.type === 'timeZoneName')?.value
@@ -50,14 +52,14 @@ export function timeZoneDescriptionWithLabel(zone?: string | null) {
 
 export function schoolTimeLabel(at = new Date(), zone?: string | null) {
   const resolved = resolveTimeZone(zone)
-  if (resolved === 'Pacific/Guam') return 'ChST'
+  if (resolved === LEGACY_SCHOOL_TIME_ZONE) return 'ChST'
   return new Intl.DateTimeFormat('en-US', { timeZone: resolved, timeZoneName: 'short' })
     .formatToParts(at).find((part) => part.type === 'timeZoneName')?.value || (resolved === schoolTimeZone ? schoolTimeZoneLabel : resolved)
 }
 
 // Reuse the expensive Intl formatter on Hermes; Guam has no DST and needs none.
 const wallFormatters = new Map<string, Intl.DateTimeFormat>()
-const fixedOffsets: Record<string, number> = { 'Pacific/Guam': 10 * 3_600_000, UTC: 0, 'Etc/UTC': 0 }
+const fixedOffsets: Record<string, number> = { [LEGACY_SCHOOL_TIME_ZONE]: 10 * 3_600_000, UTC: 0, 'Etc/UTC': 0 }
 
 function wallFormatter(zone: string) {
   let formatter = wallFormatters.get(zone)
@@ -120,4 +122,40 @@ export function schoolWeekEndsAt(startDate: string, week: number, zone?: string 
   if (Number.isNaN(day.getTime())) return NaN
   const iso = schoolWallTimeToIso(`${day.toISOString().slice(0, 10)}T00:00:00`, zone, true)
   return iso ? Date.parse(iso) : NaN
+}
+
+/** Keep viewer preferences here so callers only need to pass the resolved zone. */
+export function resolveViewerZone(user?: unknown): string | undefined {
+  void user // Phase C reads the viewer preference here.
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+  return isValidTimeZone(zone) ? zone : undefined
+}
+
+function viewerIsInClassZone(classZone: string, viewerZone: string): boolean {
+  const canonical = (timeZone: string) => new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone
+  return classZone === viewerZone || canonical(classZone) === canonical(viewerZone)
+}
+
+export function formatForViewer(
+  instant: Date,
+  { classZone, viewerZone }: { classZone: string; viewerZone: string },
+): string {
+  const compact = (timeZone: string) =>
+    new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: 'numeric', minute: '2-digit' })
+      .format(instant).replace(', ', ' ')
+
+  const viewer = compact(viewerZone)
+  if (viewerIsInClassZone(classZone, viewerZone)) return viewer
+
+  const classTime = compact(classZone)
+  if (viewer === classTime) return viewer
+
+  const abbreviation = schoolTimeGenericLabel(classZone)
+  const label = /(?:GMT|UTC)[+-]/.test(abbreviation) ? schoolTimeLocation(classZone) : abbreviation
+  return `${viewer} your time · ${classTime} class time (${label})`
+}
+
+/** CSG's existing date strings are part of its flag-off output. */
+export function preservesLegacyViewerTime(classZone: string, viewerZone: string): boolean {
+  return classZone === LEGACY_SCHOOL_TIME_ZONE && viewerIsInClassZone(classZone, viewerZone)
 }

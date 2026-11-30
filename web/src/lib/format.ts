@@ -1,4 +1,4 @@
-import { schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
+import { formatForViewer, preservesLegacyViewerTime, resolveTimeZone, resolveViewerZone, schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
 export { schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
 
 const ZONE_LABELS: Record<string, string> = {
@@ -57,15 +57,34 @@ export function formatShortDateTime(
   return `${formatted} ${timeZoneLabel(zone, date)}`
 }
 
+export function formatViewerDateTime(
+  value: string | Date | null | undefined,
+  fallback = 'TBD',
+  timeZone?: string | null,
+  legacy = () => formatShortDateTime(value, fallback, timeZone),
+): string {
+  const date = toDate(value)
+  if (!date) return fallback
+  const classZone = resolveTimeZone(timeZone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy()
+  return formatForViewer(date, { classZone, viewerZone })
+}
+
 /** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
 export function formatSubmissionDeadline(
   window: { submissions_close_at?: string | null; submissions_closed?: boolean; extended?: boolean } | null | undefined,
   timeZone?: string | null,
 ): string | null {
   if (!window?.submissions_close_at || window.submissions_closed) return null
-  const formatted = formatShortDateTime(window.submissions_close_at, '', timeZone)
-  if (!formatted) return null
-  return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`
+  const date = toDate(window.submissions_close_at)
+  if (!date) return null
+  const classZone = resolveTimeZone(timeZone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  const formatted = preservesLegacyViewerTime(classZone, viewerZone)
+    ? `Submission deadline: ${formatShortDateTime(date, '', classZone)}`
+    : `Due ${formatForViewer(date, { classZone, viewerZone })}`
+  return `${formatted}${window.extended ? ' (personal extension)' : ''}`
 }
 
 /** "6:00 PM ChST" */
@@ -96,6 +115,25 @@ export function formatDateTimeRange(
   const datePart = startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: zone })
   const time = (date: Date) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })
   return `${datePart}, ${time(startDate)} – ${time(endDate)} ${startLabel}`
+}
+
+/** Show the meeting start in each relevant zone and retain the scheduled duration. */
+export function formatViewerDateTimeRange(
+  start: string | Date | null | undefined,
+  end: string | Date | null | undefined,
+  fallback: string,
+  timeZone?: string | null,
+): string {
+  const date = toDate(start)
+  if (!date) return fallback
+  const classZone = resolveTimeZone(timeZone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return formatDateTimeRange(start, end, fallback, classZone)
+
+  const formatted = formatForViewer(date, { classZone, viewerZone })
+  const endDate = toDate(end)
+  const minutes = endDate ? Math.round((endDate.getTime() - date.getTime()) / 60_000) : 0
+  return minutes > 0 ? `${formatted} · ${minutes} min` : formatted
 }
 
 /**

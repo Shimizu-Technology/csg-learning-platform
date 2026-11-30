@@ -21,9 +21,9 @@ class CohortReleaseCommunications
     @context = context if SchoolContext.enabled?
     @school = @context ? School.find_by(id: @context.school_id) : nil
     @brand = @school ? SchoolBranding.for_school(@school) : nil
-    @time_zone_name = LearningCalendar.time_zone
+    @time_zone_name = @school&.time_zone || LearningCalendar.time_zone
     @zone = ActiveSupport::TimeZone[@time_zone_name] || Time.find_zone!(@time_zone_name)
-    @today = LearningCalendar.today(at: @now)
+    @today = @now.in_time_zone(@zone).to_date
     @daily_unlock_hour = ScheduledTick.daily_unlock_hour
     @school_features = @context ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true)
   end
@@ -102,7 +102,7 @@ class CohortReleaseCommunications
     elsif effective_cohort_status == "upcoming"
       "Scheduled daily unlock emails will start on #{@cohort.start_date.iso8601} at #{formatted_unlock_hour} #{time_zone_label(scheduled_time_on(@cohort.start_date))}."
     else
-      "Active learners receive one daily email digest at #{formatted_unlock_hour} #{@time_zone_name == "Pacific/Guam" ? time_zone_label : "school time"} when lessons unlock (up to #{DailyUnlockNotifications::CATCH_UP_DAYS} school days of catch-up)."
+      "Active learners receive one daily email digest at #{formatted_unlock_hour} #{@time_zone_name == School::CSG_TIME_ZONE ? time_zone_label : "school time"} when lessons unlock (up to #{DailyUnlockNotifications::CATCH_UP_DAYS} school days of catch-up)."
     end
   end
 
@@ -258,7 +258,8 @@ class CohortReleaseCommunications
         eligible_enrollments,
         now: @now,
         school: @school_features,
-        projections: projections
+        projections: projections,
+        school_date: @today
       )
     else
       []
