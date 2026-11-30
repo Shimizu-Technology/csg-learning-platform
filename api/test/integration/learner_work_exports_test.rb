@@ -256,20 +256,34 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a slow recovered export hits the deadline and pruning still runs" do
-    with_storage do
-      post PATH, headers: auth
-      travel 16.minutes do
-        pruned = false
-        LearnerWorkExportJob.stub(:perform_now, ->(*) { Queue.new.pop }) do
-          LearnerWorkExport.stub(:prune!, ->(now:) { pruned = true }) do
-            assert_raises(LearnerWorkExport::RecoveryTimeout) do
-              LearnerWorkExport.maintain!(now: Time.current, max_duration: 0.05)
-            end
-          end
-        end
-        assert pruned
+  test "a real export interrupted by the recovery deadline remains claimable and pruning still runs" do
+    block_upload = true
+    reached_upload = false
+    on_io = ->(stage) do
+      if stage == :write && block_upload
+        reached_upload = true
+        Queue.new.pop
       end
+    end
+    with_storage(on_io: on_io) do
+      post PATH, headers: auth
+      travel 16.minutes
+      pruned = false
+      LearnerWorkExport.stub(:prune!, ->(now:) { pruned = true }) do
+        assert_raises(LearnerWorkExport::RecoveryTimeout) do
+          LearnerWorkExport.maintain!(now: Time.current, max_duration: 1)
+        end
+      end
+      assert reached_upload
+      assert pruned
+      assert_match(%r{/processing\z}, @learner.notifications.system.sole.path)
+      assert_empty @archives
+
+      block_upload = false
+      travel 1.hour
+      LearnerWorkExport.recover!(now: Time.current)
+      assert_equal 1, @archives.size
+      assert_includes @learner.notifications.system.sole.title, LearnerWorkExport::READY_TITLE
     end
   end
 

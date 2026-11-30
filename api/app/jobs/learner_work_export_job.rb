@@ -46,6 +46,10 @@ class LearnerWorkExportJob < ApplicationJob
   rescue SchoolContext::Denied
     cancel_pending(user_id, school_id, reference)
     Rails.logger.info("[LearnerWorkExport] denied school_id=#{school_id}")
+  rescue LearnerWorkExport::RecoveryTimeout
+    # Leave the processing lease for the next tick. Publishing a failure here
+    # would run after the recovery deadline.
+    raise
   rescue StandardError => error
     # Storage exception messages can contain paths or other request details.
     Rails.logger.warn("[LearnerWorkExport] failed school_id=#{school_id} error=#{error.class.name}")
