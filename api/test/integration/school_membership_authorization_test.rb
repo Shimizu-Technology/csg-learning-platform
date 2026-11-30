@@ -86,6 +86,44 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     refute body.key?("schools")
   end
 
+  test "a provisioned school signs in through the school invite with its own policy and website" do
+    slug = "provision-session"
+    email = "provision-session@example.test"
+    site = "https://provision-session.example.test"
+    membership_report = SchoolProvisioning.new(
+      "SLUG" => slug, "NAME" => "Synthetic School", "SHORT_NAME" => "Synthetic",
+      "TIME_ZONE" => "America/Chicago", "SUPPORT_EMAIL" => "support@example.test", "ACCENT_COLOR" => "#0f766e",
+      "SITE_URL" => site, "POLICY_VERSION" => "test-v1", "PRIVACY_URL" => "#{site}/privacy",
+      "TERMS_URL" => "#{site}/terms", "DELETION_URL" => "#{site}/deletion",
+      "ADMIN_EMAIL" => email, "APPLY" => "1", "CONFIRM" => "provision-#{slug}"
+    ).run
+    assert_equal "applied", membership_report.fetch(:status)
+
+    school = School.find_by!(slug: slug)
+    membership = school.school_memberships.sole
+    assert_predicate membership, :pending?
+    subject = "verified-provision-admin"
+    @new_identities[subject] = { email: email, email_verified: true }
+    headers = { "Authorization" => "Bearer #{subject}", SchoolContext::SELECTOR_HEADER => slug }
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,#{slug}"
+    post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => SchoolInvitation.issue(membership))
+    assert_response :ok
+    assert_predicate membership.reload, :active?
+    assert_equal "admin", body.dig("user", "role")
+    assert_equal "test-v1", body.dig("user", "community_policy", "version")
+    assert_equal site, body.dig("school", "site_url")
+
+    school.update!(site_url: nil)
+    post "/api/v1/sessions", headers: headers
+    assert_response :ok
+    assert_nil body.fetch("school").fetch("site_url")
+
+    @csg.update!(site_url: "https://unused.example.test")
+    post "/api/v1/sessions", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal SchoolBrand.current.site_url, body.dig("school", "site_url")
+  end
+
   test "school selection responses and my_schools return only the caller's active enabled memberships" do
     @actualize.update!(short_name: "AC", logo_url: "https://cdn.actualize.test/logo.png")
     foreign_only = School.create!(slug: "foreign-only", name: "Foreign Only Academy", time_zone: "America/New_York", accent_color: "#2563eb")

@@ -15480,7 +15480,10 @@
             "type": "string"
           },
           "site_url": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "time_zone": {
             "type": "string"
@@ -34227,7 +34230,10 @@
             "type": "string"
           },
           "site_url": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "app_url": {
             "type": "string"
