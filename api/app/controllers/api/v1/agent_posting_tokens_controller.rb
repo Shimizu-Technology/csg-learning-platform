@@ -3,6 +3,8 @@ module Api
     # Admins manage only their own assistant posting tokens. The plaintext is
     # returned once from create and never stored or shown again.
     class AgentPostingTokensController < ApplicationController
+      self.school_access = :required
+
       MAX_EXPIRY_DAYS = 365
 
       before_action :require_admin!
@@ -11,7 +13,8 @@ module Api
 
       # GET /api/v1/agent_posting_tokens
       def index
-        tokens = current_user.agent_posting_tokens.newest_first
+        scope = SchoolContext.enabled? ? current_school_context.scope(current_user.agent_posting_tokens) : current_user.agent_posting_tokens
+        tokens = scope.newest_first
         render json: { agent_posting_tokens: tokens.map { |token| token_json(token) } }
       end
 
@@ -20,7 +23,12 @@ module Api
         expires_at = requested_expiry
         return if performed?
 
-        record, plaintext = AgentPostingToken.issue!(user: current_user, name: params[:name], expires_at: expires_at)
+        record, plaintext = AgentPostingToken.issue!(
+          user: current_user,
+          name: params[:name],
+          expires_at: expires_at,
+          context: current_school_context
+        )
         render json: { agent_posting_token: token_json(record), token: plaintext }, status: :created
       rescue ActiveRecord::RecordInvalid => e
         render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
@@ -28,7 +36,8 @@ module Api
 
       # PATCH /api/v1/agent_posting_tokens/:id/revoke
       def revoke
-        token = current_user.agent_posting_tokens.find_by(id: params[:id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(current_user.agent_posting_tokens) : current_user.agent_posting_tokens
+        token = scope.find_by(id: params[:id])
         unless token
           render json: { error: "Token not found" }, status: :not_found
           return

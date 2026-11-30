@@ -1,236 +1,246 @@
-# Single recipient & notification dispatch seam for grading, learner work,
-# support, and private meeting alerts (Hafa Wave 2, slice 4 -> slice 6).
+# Canonical school recipient contract for Hafa Wave 2 (slices 4, 5, 6, 8, 9, 10).
 #
-# With ACTIVE_SCHOOL_SLUGS empty (flag off), every call delegates directly to
-# today's NotificationDeliveryService / SubmissionNotificationJob /
-# NotificationEmailService with zero extra queries and byte-identical behavior.
+# Given a school context (SchoolContext, School, Integer school_id, or any
+# school-owned record responding to #school_id) and an audience, returns an
+# ActiveRecord::Relation of non-archived Users who hold an active
+# SchoolMembership in that school.
 #
-# With ACTIVE_SCHOOL_SLUGS enabled (flag on), recipients are resolved strictly
-# within the owning school's active memberships and routed through slice 6's
-# school-scoped delivery hook when available (never fanning out to global
-# users.role = admin across schools).
-module SchoolRecipients
-  module_function
+# Under activation (`SchoolContext.enabled?`):
+# - Fails closed (User.none) when school_id is missing or when a passed cohort
+#   belongs to a different school.
+# - Every audience intersects with active SchoolMembership rows for school_id.
+#
+# With activation off (`ACTIVE_SCHOOL_SLUGS` empty):
+# - Preserves existing CSG recipient semantics via LegacyCsgMembership.
+class SchoolRecipients
+  AUDIENCES = %i[school_wide staff admins cohort cohort_staff internal user].freeze
+  STAFF_ROLES = %w[instructor admin].freeze
+  ALL_ROLES = SchoolMembership::ROLES
 
-  # School-scoped staff recipients for a cohort (active school admins + active
-  # school instructors assigned to the cohort in the same school).
-  # TODO(hafa-w2-pr6): replace with slice 6's canonical SchoolRecipients implementation.
-  def for(cohort:, role: :staff, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      return LegacyCsgMembership.cohort_staff_recipients(cohort) if role == :staff
-      return LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin) if role == :admin
+  class << self
+    def for(audience:, school: SchoolContext.current, cohort: nil, roles: nil, user: nil, users: nil,
+      exclude: nil, include_paused: false, all_members: false)
+      audience = audience.to_sym
+      raise ArgumentError, "Unknown school recipient audience: #{audience.inspect}" unless AUDIENCES.include?(audience)
 
-      return User.none
-    end
-
-    school_id = context&.school_id || cohort&.school_id
-    return User.none unless school_id
-
-    case role
-    when :admin
-      admin_ids = SchoolMembership.active.where(school_id: school_id, role: "admin").select(:user_id)
-      User.not_archived.where(id: admin_ids)
-    when :staff
-      return User.none unless cohort && cohort.school_id == school_id
-
-      admin_ids = SchoolMembership.active.where(school_id: school_id, role: "admin").select(:user_id)
-      assigned_instructor_ids = SchoolMembership.active
-        .where(school_id: school_id, role: "instructor")
-        .where(user_id: CohortInstructorAssignment.where(school_id: school_id, cohort_id: cohort.id).select(:user_id))
-        .select(:user_id)
-      User.not_archived.where(id: admin_ids).or(User.not_archived.where(id: assigned_instructor_ids))
-    else
-      User.none
-    end
-  end
-
-  def for_help_request_follow_up(help_request, context: SchoolContext.current)
-    cohort = help_request.cohort
-    unless SchoolContext.enabled?
-      owner = help_request.owner
-      owner = nil unless owner&.staff? && owner.archived_at.nil? && owner.can_teach_cohort?(cohort)
-      return (owner ? [ owner ] : LegacyCsgMembership.cohort_staff_recipients(cohort).to_a)
-        .reject { |user| user.id == help_request.student_id }
-    end
-
-    school_id = context&.school_id || help_request.school_id || cohort&.school_id
-    return [] unless school_id && help_request.school_id == school_id
-
-    owner = help_request.owner
-    if owner && SupportStaffAccess.can_teach_cohort?(owner, cohort)
-      owner.id == help_request.student_id ? [] : [ owner ]
-    else
-      self.for(cohort: cohort, role: :staff, context: context).where.not(id: help_request.student_id).to_a
-    end
-  end
-
-  def notify_submission_created(submission, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      SubmissionNotificationJob.perform_later("created", submission.id, submission.created_at.iso8601(6))
-      return
-    end
-
-    recipients = self.for(cohort: submission.enrollment&.cohort, role: :staff, context: context)
-    # TODO(hafa-w2-pr6): route through slice 6's school-bound SubmissionNotificationJob envelope.
-    if NotificationDeliveryService.respond_to?(:submission_created_for_school)
-      NotificationDeliveryService.submission_created_for_school(
-        school_id: submission.school_id,
-        submission: submission,
-        recipients: recipients,
-        event_at: submission.created_at
-      )
-    end
-  end
-
-  def notify_submission_graded(submission, redo_email: false, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      if redo_email
-        NotificationEmailService.send_redo_notification(user: submission.user, submission: submission, feedback: submission.feedback)
+      relation = if SchoolContext.enabled?
+        scoped_for(audience:, school_id: school_id_for(school), cohort:, roles:, user:, users:,
+          include_paused:, all_members:)
+      else
+        legacy_for(audience:, cohort:, roles:, user:, users:, include_paused:)
       end
-      SubmissionNotificationJob.perform_later("graded", submission.id, submission.graded_at.iso8601(6))
-      return
+
+      apply_exclusions(relation, exclude)
     end
 
-    school_id = context&.school_id || submission.school_id
-    return unless school_id && submission.school_id == school_id
-    return unless SupportStaffAccess.student_in_school?(submission.user, school_id: school_id)
-
-    # TODO(hafa-w2-pr6): route through slice 6's school-bound notification and redo email delivery contract.
-    if NotificationDeliveryService.respond_to?(:submission_graded_for_school)
-      NotificationDeliveryService.submission_graded_for_school(
-        school_id: school_id,
-        submission: submission,
-        recipient: submission.user,
-        redo_email: redo_email,
-        event_at: submission.graded_at
-      )
-    end
-  end
-
-  def notify_help_request_created(help_request, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      NotificationDeliveryService.help_request_created(help_request)
-      return
+    def school_wide(school: SchoolContext.current, **options)
+      self.for(audience: :school_wide, school: school, **options)
     end
 
-    recipients = self.for(cohort: help_request.cohort, role: :staff, context: context)
-    # TODO(hafa-w2-pr6): route through slice 6's school-scoped NotificationDeliveryService.help_request_created_for_school.
-    if NotificationDeliveryService.respond_to?(:help_request_created_for_school)
-      NotificationDeliveryService.help_request_created_for_school(
-        school_id: help_request.school_id,
-        help_request: help_request,
-        recipients: recipients
-      )
-    end
-  end
-
-  def notify_help_request_changed(help_request, reply: nil, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      NotificationDeliveryService.help_request_changed(help_request, reply: reply)
-      return
+    def staff(school: SchoolContext.current, roles: STAFF_ROLES, **options)
+      self.for(audience: :staff, school: school, roles: roles, **options)
     end
 
-    school_id = context&.school_id || help_request.school_id
-    return unless school_id && help_request.school_id == school_id
-
-    # TODO(hafa-w2-pr6): route through slice 6's school-scoped NotificationDeliveryService.help_request_changed_for_school.
-    if NotificationDeliveryService.respond_to?(:help_request_changed_for_school)
-      NotificationDeliveryService.help_request_changed_for_school(
-        school_id: school_id,
-        help_request: help_request,
-        recipient: help_request.student,
-        reply: reply
-      )
-    end
-  end
-
-  def notify_help_request_followed_up(help_request, reply:, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      NotificationDeliveryService.help_request_followed_up(help_request, reply: reply)
-      return
+    def admins(school: SchoolContext.current, **options)
+      self.for(audience: :admins, school: school, **options)
     end
 
-    recipients = for_help_request_follow_up(help_request, context: context)
-    # TODO(hafa-w2-pr6): route through slice 6's school-scoped NotificationDeliveryService.help_request_followed_up_for_school.
-    if NotificationDeliveryService.respond_to?(:help_request_followed_up_for_school)
-      NotificationDeliveryService.help_request_followed_up_for_school(
-        school_id: help_request.school_id,
-        help_request: help_request,
-        reply: reply,
-        recipients: recipients
-      )
-    end
-  end
-
-  def notify_help_request_canceled(help_request, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      NotificationDeliveryService.help_request_canceled(help_request)
-      return
+    def cohort(cohort:, school: SchoolContext.current, **options)
+      self.for(audience: :cohort, school: school, cohort: cohort, **options)
     end
 
-    school_id = context&.school_id || help_request.school_id
-    return unless school_id && help_request.school_id == school_id
-
-    # TODO(hafa-w2-pr6): route through slice 6's school-scoped NotificationDeliveryService.help_request_canceled_for_school.
-    if NotificationDeliveryService.respond_to?(:help_request_canceled_for_school)
-      NotificationDeliveryService.help_request_canceled_for_school(
-        school_id: school_id,
-        help_request: help_request
-      )
-    end
-  end
-
-  def notify_intervention_assigned(intervention, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      NotificationDeliveryService.intervention_assigned(intervention)
-      return
+    def cohort_staff(cohort:, school: SchoolContext.current, **options)
+      self.for(audience: :cohort_staff, school: school, cohort: cohort, **options)
     end
 
-    school_id = context&.school_id || intervention.school_id
-    return unless school_id && intervention.school_id == school_id && intervention.owner_valid?
-
-    # TODO(hafa-w2-pr6): route through slice 6's school-scoped NotificationDeliveryService.intervention_assigned_for_school.
-    if NotificationDeliveryService.respond_to?(:intervention_assigned_for_school)
-      NotificationDeliveryService.intervention_assigned_for_school(
-        school_id: school_id,
-        intervention: intervention,
-        recipient: intervention.owner
-      )
+    def internal(users:, school: SchoolContext.current, roles: nil, **options)
+      self.for(audience: :internal, school: school, users: users, roles: roles, **options)
     end
-  end
 
-  def notify_private_meeting_event(event, booking:, actor:, action:, context: SchoolContext.current)
-    unless SchoolContext.enabled?
-      notifications = [ booking.student, booking.instructor ].uniq.reject { |recipient| recipient.id == actor.id }.map do |recipient|
-        Notification.create!(
-          user: recipient,
-          actor: actor,
-          notifiable: event,
-          notification_type: :system,
-          title: "Private meeting #{action.tr('_', ' ')}",
-          body: "#{booking.starts_at.in_time_zone(LearningCalendar::TIMEZONE).strftime("%b %-d at %-I:%M %p")} #{SchoolTime.label(TZInfo::Timezone.get(LearningCalendar::TIMEZONE), at: booking.starts_at)}",
-          path: "#{recipient.id == booking.student_id ? "/meetings" : "/admin/meetings"}?cohort_id=#{booking.cohort_id}&booking_id=#{booking.id}&week=#{booking.week_number}"
-        )
+    def user(user:, school: SchoolContext.current, roles: nil, cohort: nil, **options)
+      self.for(audience: :user, school: school, user: user, roles: roles, cohort: cohort, **options)
+    end
+
+    def eligible?(user:, school: SchoolContext.current, roles: nil, cohort: nil)
+      return false if user.nil?
+
+      self.user(user: user, school: school, roles: roles, cohort: cohort).exists?
+    end
+
+    def school_id_for(school)
+      case school
+      when nil then nil
+      when Integer then school
+      when School then school.id
+      when SchoolContext then school.school_id
+      else
+        school.respond_to?(:school_id) ? school.school_id : nil
       end
-      NotificationDeliveryService.system_notice(event, notifications)
-      return
     end
 
-    school_id = context&.school_id || booking.school_id
-    return unless school_id && booking.school_id == school_id
+    # Returns { user_id => role } for active memberships in `school`.
+    # Only used under activation; flag-off callers keep user.role directly.
+    def roles_by_user_id(user_ids:, school: SchoolContext.current)
+      sid = school_id_for(school)
+      ids = Array(user_ids).compact.uniq
+      return {} if sid.nil? || ids.empty?
 
-    recipients = [ booking.student, booking.instructor ].uniq.reject { |recipient| recipient.id == actor.id }
-      .select { |recipient| SchoolMembership.active.where(school_id: school_id, user_id: recipient.id).exists? }
-    # TODO(hafa-w2-pr6): route through slice 6's school-scoped NotificationDeliveryService.private_meeting_event_for_school.
-    if NotificationDeliveryService.respond_to?(:private_meeting_event_for_school)
-      NotificationDeliveryService.private_meeting_event_for_school(
-        school_id: school_id,
-        event: event,
-        booking: booking,
-        actor: actor,
-        action: action,
-        recipients: recipients
-      )
+      SchoolMembership.active.where(school_id: sid, user_id: ids).pluck(:user_id, :role).to_h
+    end
+
+    private
+
+    def scoped_for(audience:, school_id:, cohort:, roles:, user:, users:, include_paused:, all_members:)
+      return User.none unless school_id
+
+      case audience
+      when :school_wide
+        scoped_school_wide(school_id, all_members: all_members)
+      when :staff
+        scoped_members(school_id, roles: normalize_roles(roles, default: STAFF_ROLES))
+      when :admins
+        scoped_members(school_id, roles: %w[admin])
+      when :cohort
+        scoped_cohort(school_id, cohort, include_paused: include_paused)
+      when :cohort_staff
+        scoped_cohort_staff(school_id, cohort)
+      when :internal
+        scoped_internal(school_id, users, roles: roles)
+      when :user
+        scoped_user(school_id, user, roles: roles, cohort: cohort)
+      end
+    end
+
+    def scoped_members(school_id, roles: nil)
+      memberships = SchoolMembership.active.where(school_id: school_id)
+      memberships = memberships.where(role: roles) if roles
+      User.not_archived.where(id: memberships.select(:user_id))
+    end
+
+    def scoped_school_wide(school_id, all_members:)
+      return scoped_members(school_id) if all_members
+
+      enrolled_ids = Enrollment.active.where(school_id: school_id).select(:user_id)
+      active_students = scoped_members(school_id).where(id: enrolled_ids)
+      active_staff = scoped_members(school_id, roles: STAFF_ROLES)
+      active_students.or(active_staff)
+    end
+
+    def scoped_cohort(school_id, cohort, include_paused:)
+      return User.none unless cohort && cohort_matches_school?(cohort, school_id)
+
+      enrollments = cohort.enrollments
+      enrollments = enrollments.where(school_id: school_id) if cohort.school_id.present?
+      enrollments = if include_paused
+        enrollments.with_read_access.where(status: %i[active paused])
+      else
+        enrollments.active
+      end
+
+      scoped_members(school_id).where(id: enrollments.select(:user_id))
+    end
+
+    def scoped_cohort_staff(school_id, cohort)
+      admins = scoped_members(school_id, roles: %w[admin])
+      return admins unless cohort
+      return User.none unless cohort_matches_school?(cohort, school_id)
+
+      assignments = cohort.cohort_instructor_assignments
+      assignments = assignments.where(school_id: school_id) if cohort.school_id.present?
+      instructors = scoped_members(school_id, roles: %w[instructor]).where(id: assignments.select(:user_id))
+      admins.or(instructors)
+    end
+
+    def scoped_internal(school_id, users, roles:)
+      candidate_ids = extract_user_ids(users)
+      return User.none if candidate_ids.is_a?(Array) && candidate_ids.empty?
+
+      requested_roles = roles ? normalize_roles(roles, default: ALL_ROLES) : nil
+      scoped_members(school_id, roles: requested_roles).where(id: candidate_ids)
+    end
+
+    def scoped_user(school_id, user, roles:, cohort:)
+      target_id = extract_single_id(user)
+      return User.none unless target_id
+
+      if cohort
+        return User.none unless cohort_matches_school?(cohort, school_id)
+
+        if roles && (normalize_roles(roles, default: ALL_ROLES) - STAFF_ROLES).empty?
+          return scoped_cohort_staff(school_id, cohort).where(id: target_id)
+        end
+
+        return scoped_cohort(school_id, cohort, include_paused: false)
+          .or(scoped_cohort_staff(school_id, cohort))
+          .where(id: target_id)
+      end
+
+      requested_roles = roles ? normalize_roles(roles, default: ALL_ROLES) : nil
+      scoped_members(school_id, roles: requested_roles).where(id: target_id)
+    end
+
+    def legacy_for(audience:, cohort:, roles:, user:, users:, include_paused:)
+      case audience
+      when :school_wide
+        active_student_ids = Enrollment.active.select(:user_id)
+        User.not_archived.where(id: active_student_ids).or(LegacyCsgMembership.staff_recipients(User.not_archived)).distinct
+      when :staff
+        LegacyCsgMembership.staff_recipients(User.not_archived, roles: normalize_roles(roles, default: STAFF_ROLES).map(&:to_sym))
+      when :admins
+        LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
+      when :cohort
+        return User.none unless cohort
+
+        enrollments = include_paused ? cohort.enrollments.with_read_access.where(status: %i[active paused]) : cohort.enrollments.active
+        User.not_archived.where(id: enrollments.select(:user_id))
+      when :cohort_staff
+        LegacyCsgMembership.cohort_staff_recipients(cohort)
+      when :internal
+        candidate_ids = extract_user_ids(users)
+        return User.none if candidate_ids.is_a?(Array) && candidate_ids.empty?
+
+        people = User.not_archived.where(id: candidate_ids)
+        roles ? LegacyCsgMembership.staff_recipients(people, roles: normalize_roles(roles, default: STAFF_ROLES).map(&:to_sym)) : people
+      when :user
+        target_id = extract_single_id(user)
+        return User.none unless target_id
+
+        people = User.not_archived.where(id: target_id)
+        roles ? LegacyCsgMembership.staff_recipients(people, roles: normalize_roles(roles, default: STAFF_ROLES).map(&:to_sym)) : people
+      end
+    end
+
+    def cohort_matches_school?(cohort, school_id)
+      cohort.school_id.nil? || cohort.school_id == school_id
+    end
+
+    def normalize_roles(roles, default:)
+      return default if roles.nil?
+
+      Array(roles).map(&:to_s) & ALL_ROLES
+    end
+
+    def extract_single_id(value)
+      case value
+      when User then value.id
+      when Integer then value
+      when String then value.match?(/\A\d+\z/) ? value.to_i : nil
+      end
+    end
+
+    def extract_user_ids(values)
+      return [] if values.nil?
+      return values.reorder(nil).select(:id) if values.is_a?(ActiveRecord::Relation) && values.klass == User
+      return values if values.is_a?(ActiveRecord::Relation)
+
+      Array(values).filter_map { |item| extract_single_id(item) }.uniq
+    end
+
+    def apply_exclusions(relation, exclude)
+      return relation if exclude.nil?
+
+      excluded_ids = Array(exclude).filter_map { |item| extract_single_id(item) }.uniq
+      excluded_ids.empty? ? relation : relation.where.not(id: excluded_ids)
     end
   end
 end

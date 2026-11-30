@@ -1,8 +1,11 @@
 class MessageJson
   class << self
     # `sources` is MessageSource.preload's result when rendering a list.
-    def render(message, current_user: nil, stream_url: false, read_receipts: nil, sources: nil, blocked: nil, reply_count: nil)
+    def render(message, current_user: nil, stream_url: false, read_receipts: nil, sources: nil, blocked: nil, reply_count: nil, school_roles: nil, school_id: nil)
       blocked = current_user.present? && message.author_id != current_user.id && current_user.blocked_relationship_with?(message.author) if blocked.nil?
+      effective_school_id = if SchoolContext.enabled?
+        school_id || SchoolContext.current&.school_id || message.school_id
+      end
       {
         id: message.id,
         channel_id: message.channel_id,
@@ -18,8 +21,8 @@ class MessageJson
         updated_at: message.updated_at,
         mine: current_user && message.author_id == current_user.id,
         blocked: blocked,
-        author: user_json(message.author),
-        attachments: blocked ? [] : message.message_attachments.map { |attachment| attachment_json(attachment, stream_url: stream_url) },
+        author: user_json(message.author, school_roles: school_roles, school_id: effective_school_id),
+        attachments: blocked ? [] : message.message_attachments.map { |attachment| attachment_json(attachment, stream_url: stream_url, school_id: effective_school_id, viewer: current_user) },
         reactions: blocked ? [] : reaction_json(message, current_user),
         reply_count: reply_count.nil? ? reply_count(message) : reply_count,
         sent_via_label: message.sent_via_label,
@@ -57,7 +60,7 @@ class MessageJson
       "#{count} attachments"
     end
 
-    def attachment_json(attachment, stream_url: false)
+    def attachment_json(attachment, stream_url: false, school_id: nil, viewer: nil)
       json = {
         id: attachment.id,
         filename: attachment.filename,
@@ -65,7 +68,27 @@ class MessageJson
         byte_size: attachment.byte_size,
         image: attachment.image?
       }
-      json[:url] = S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900) if stream_url && S3Service.configured?
+      if stream_url && S3Service.configured?
+        if SchoolContext.enabled?
+          if school_id && attachment.school_id == school_id
+            url = if defined?(StorageGrant) && SchoolContext.current&.school_id == school_id
+              StorageGrant.presign_read!(
+                context: SchoolContext.current,
+                actor: viewer,
+                record: attachment,
+                s3_key: attachment.s3_key,
+                purpose: "message_attachment_read",
+                expires_in: 900
+              )
+            else
+              S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
+            end
+            json[:url] = url if url
+          end
+        else
+          json[:url] = S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
+        end
+      end
       json
     end
 
@@ -96,11 +119,22 @@ class MessageJson
       }
     end
 
-    def user_json(user)
+    def user_json(user, school_roles: nil, school_id: nil)
+      role = if SchoolContext.enabled?
+        if school_roles&.key?(user.id)
+          school_roles[user.id]
+        elsif school_id
+          SchoolMembership.where(school_id: school_id, user_id: user.id).pick(:role) || "student"
+        else
+          "student"
+        end
+      else
+        user.role
+      end
       {
         id: user.id,
         full_name: user.full_name,
-        role: user.role,
+        role: role,
         avatar_url: user.avatar_url
       }
     end

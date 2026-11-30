@@ -1,6 +1,8 @@
 module Api
   module V1
     class MessagesSearchController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -12,11 +14,16 @@ module Api
           return
         end
 
-        channel_ids = Channel.visible_for(current_user).pluck(:id)
-        direct_ids = DirectConversation.visible_for(current_user).pluck(:id)
+        channel_ids = Channel.visible_for(current_user, context: current_school_context).pluck(:id)
+        direct_ids = DirectConversation.visible_for(current_user, context: current_school_context).pluck(:id)
+        if channel_ids.empty? && direct_ids.empty?
+          render json: { results: [] }
+          return
+        end
         pattern = "%#{ActiveRecord::Base.sanitize_sql_like(query.downcase)}%"
 
-        messages = Message.visible
+        base = SchoolContext.enabled? ? current_school_context.scope(Message) : Message
+        messages = base.visible
           .includes(:author, :channel, { direct_conversation: :users }, :message_attachments, :replies, :source, { message_reactions: :user })
           .where("LOWER(body) LIKE ?", pattern)
           .where(Message.arel_table[:channel_id].in(channel_ids).or(Message.arel_table[:direct_conversation_id].in(direct_ids)))
@@ -24,7 +31,7 @@ module Api
           .limit(search_limit)
 
         messages = messages.to_a
-        sources = MessageSource.preload(messages, viewer: current_user)
+        sources = MessageSource.preload(messages, viewer: current_user, context: current_school_context)
         render json: {
           results: messages.map { |message| result_json(message, sources) }
         }

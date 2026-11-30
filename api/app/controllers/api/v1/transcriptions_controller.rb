@@ -1,6 +1,8 @@
 module Api
   module V1
     class TranscriptionsController < ApplicationController
+      self.school_access = :account
+
       SURFACES = %w[message thread help_request grading_feedback].freeze
 
       before_action :authenticate_user!
@@ -30,7 +32,12 @@ module Api
         end
 
         inspection = VoiceAudioInspection.call(params[:audio], duration_seconds: params[:duration_seconds])
-        result = VoiceTranscriptionService.new.call(
+        service = if SchoolContext.enabled?
+          VoiceTranscriptionService.new(provider: OpenaiVoiceProvider.new(school: selected_school_for_transcription))
+        else
+          VoiceTranscriptionService.new
+        end
+        result = service.call(
           upload: params[:audio],
           duration_seconds: inspection.fetch(:duration_seconds),
           content_type: inspection.fetch(:content_type),
@@ -43,6 +50,15 @@ module Api
         render json: { error: "Voice transcription is not configured.", code: "voice_not_configured" }, status: :service_unavailable
       rescue OpenaiVoiceProvider::ProviderError => error
         render json: { error: error.message, code: "voice_provider_error" }, status: :bad_gateway
+      end
+
+      private
+
+      def selected_school_for_transcription
+        context = SchoolContext.resolve(user: current_user, selector: school_selector, optional: true)
+        context ? School.find_by(id: context.school_id) : nil
+      rescue SchoolContext::Denied
+        nil
       end
     end
   end

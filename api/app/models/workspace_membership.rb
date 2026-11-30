@@ -1,4 +1,6 @@
 class WorkspaceMembership < ApplicationRecord
+  attr_readonly :school_id
+
   enum :role, { member: 0, manager: 1 }
 
   belongs_to :workspace

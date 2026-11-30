@@ -4,11 +4,14 @@
 # Aliases reuse Clerk guard notes across actions. The repeated Clerk subject
 # lookup covers separate calls in the main path and uniqueness-error rescue.
 action_cable/connection#connect:
-  scope: platform_global
-  school_path: user
-  policy: "ApplicationCable::Connection#verified_user + channel subscription policies"
+  scope: school_scoped
+  school_path: membership
+  policy: "CableToken.consume_with_context (school-bound single-use token + SchoolContext.resolve) + school-prefixed channel subscription/typing reauthorization; legacy CableToken.consume when flag off"
   routes:
     - "ANY /cable"
+  tests:
+    - test/channels/school_realtime_isolation_test.rb
+    - test/channels/cable_access_revocation_test.rb
   reviewed_lookups: []
 api/v1/activity_events#index:
   scope: legacy_unscoped
@@ -37,103 +40,111 @@ api/v1/activity_events#index:
       lookup: "resolve_known_clerk_user: User.find_by(clerk_id: clerk_id)"
       guard: "resolve_known_clerk_user limits the unscoped subject fallback to the configured legacy issuer and calls authorized_user."
 api/v1/agent/messages#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "authenticate_agent_token! + authorize_school_request! during activation; otherwise require_community_terms! + destination.can_post?"
-  reason: "Activation denies assistant posts until destinations and recipients are school-scoped."
+  policy: "authenticate_agent_token! (school-bound active admin token + SchoolContext.resolve + selector check) + require_community_terms! + scoped destination.can_post? + MessageCreation"
   routes:
     - "POST /api/v1/agent/messages(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/agent_posting_test.rb
   reviewed_lookups:
-    - lookup: "set_destination: Channel.find_by(id: params[:channel_id])"
-      guard: "authenticate_agent_token! + require_community_terms! + destination.can_post?"
-    - lookup: "set_destination: DirectConversation.find_by(id: params[:direct_conversation_id])"
-      guard: "authenticate_agent_token! + require_community_terms! + destination.can_post?"
+    - lookup: "direct_conversation_with_recipient: current_school_context.scope(Workspace).where(id: params[:workspace_id])"
+      guard: "Filters optional workspace_id inside current_school_context.scope(Workspace) after verifying the school-bound agent token and active admin context."
 api/v1/agent_posting_tokens#create:
-  scope: platform_global
-  school_path: user
-  policy: "require_admin! + current_user.agent_posting_tokens"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_admin! (school admin) + AgentPostingToken.issue! (school-bound)"
   routes:
     - "POST /api/v1/agent_posting_tokens(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/agent_posting_tokens#index:
-  scope: platform_global
-  school_path: user
-  policy: "require_admin! + current_user.agent_posting_tokens"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_admin! (school admin) + current_school_context.scope(current_user.agent_posting_tokens)"
   routes:
     - "GET /api/v1/agent_posting_tokens(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/agent_posting_tokens#revoke:
-  scope: platform_global
-  school_path: user
-  policy: "require_admin! + current_user.agent_posting_tokens"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_admin! (school admin) + current_school_context.scope(current_user.agent_posting_tokens)"
   routes:
     - "PATCH /api/v1/agent_posting_tokens/:id/revoke(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/announcements#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_announcement_management! + can_manage? + Announcement#editable_by?"
+  policy: "authorize_school_request! (required) + require_staff! + authorize_announcement_management! + current_school_context.cohorts + school-scoped Announcement"
   routes:
     - "POST /api/v1/announcements(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/announcements#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_announcement_management! + can_manage? + Announcement#editable_by?"
+  policy: "authorize_school_request! (required) + require_staff! + current_school_context.scope(Announcement) + refreshed management authorization under row lock"
   routes:
     - "DELETE /api/v1/announcements/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_announcement: Announcement.drafts_visible_to(current_user).find_by(id: params[:id])"
-      guard: "Announcement.drafts_visible_to scopes the lookup. authorize_announcement_management! and Announcement#editable_by? gate edits."
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/announcements#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "base_announcements_scope / can_view? / can_manage_view?"
+  policy: "authorize_school_request! (required) + current_school_context.scope(Announcement) + Announcement.visible_for / manage scope + school-scoped unread projection"
   routes:
     - "GET /api/v1/announcements(.:format)"
-  reviewed_lookups: *clerk_authentication_lookups
-api/v1/announcements#show:
-  scope: legacy_unscoped
-  school_path: cohort
-  policy: "base_announcements_scope / can_view? / can_manage_view?"
-  routes:
-    - "GET /api/v1/announcements/:id(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "can_view?: Announcement.visible_for(current_user).where(id: announcement.id)"
-      guard: "Announcement.visible_for(current_user) checks visibility of the selected announcement."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_announcement: Announcement.drafts_visible_to(current_user).find_by(id: params[:id])"
-      guard: "Announcement.drafts_visible_to scopes the draft lookup. can_view? and can_manage_view? gate the response."
-api/v1/announcements#update:
-  scope: legacy_unscoped
+    - lookup: "apply_audience_filters: current_school_context.cohorts.where(id: params[:cohort_id])"
+      guard: "Narrows optional cohort_id filter through current_school_context.cohorts so foreign cohort IDs cannot match announcements."
+api/v1/announcements#show:
+  scope: school_scoped
   school_path: cohort
-  policy: "authorize_announcement_management! + can_manage? + Announcement#editable_by?"
+  policy: "authorize_school_request! (required) + current_school_context.scope(Announcement) + require_feature! + can_view? / can_manage_view?"
+  routes:
+    - "GET /api/v1/announcements/:id(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "can_view?: Announcement.visible_for(current_user, context: current_school_context).where(id: announcement.id)"
+      guard: "Announcement.visible_for enforces current_school_context ownership and school-local audience visibility before rendering the announcement."
+api/v1/announcements#update:
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_staff! + current_school_context.scope(Announcement) + refreshed management authorization under row lock"
   routes:
     - "PATCH /api/v1/announcements/:id(.:format)"
     - "PUT /api/v1/announcements/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_announcement: Announcement.drafts_visible_to(current_user).find_by(id: params[:id])"
-      guard: "Announcement.drafts_visible_to scopes the lookup. authorize_announcement_management! and Announcement#editable_by? gate edits."
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/authoring_clones#create:
   scope: school_scoped
   school_path: cohort
@@ -146,11 +157,14 @@ api/v1/authoring_clones#create:
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cable_tokens#create:
-  scope: platform_global
-  school_path: user
-  policy: "authenticate_user! + CableToken.issue"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + CableToken.issue_for (school-bound single-use token) + CableConnectionReset.switch_school"
   routes:
     - "POST /api/v1/cable_token(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/channels/school_realtime_isolation_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/certificates#show:
   scope: public
@@ -162,111 +176,71 @@ api/v1/certificates#show:
     - lookup: "show: Certificate.find_by(code: code)"
       guard: "Certificate::CODE_FORMAT validates the public verification code before lookup. Certificate#verification_json limits the response."
 api/v1/channels#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_staff! + workspace_for_mutation!"
-  reason: "Channel creation can target a community workspace without a cohort."
+  policy: "authorize_school_request! (required) + require_staff! + scoped Workspace/Cohort mutation check + Workspace#channels_manageable_by?"
   routes:
     - "POST /api/v1/channels(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "workspace_for_mutation!: Cohort.find(channel_params[:cohort_id])"
-      guard: "require_staff! + workspace_for_mutation!"
-    - lookup: "workspace_for_mutation!: Workspace.find(channel_params[:workspace_id])"
-      guard: "require_staff! + workspace_for_mutation!"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/channels#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_staff! + authorize_channel_teacher!"
-  reason: "Channel management includes community workspaces without a cohort."
+  policy: "authorize_school_request! (required) + require_staff! + current_school_context.scope(Channel) + Workspace#channels_manageable_by?"
   routes:
     - "DELETE /api/v1/channels/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_channel: Channel.includes(workspace: :cohort).find(params[:id])"
-      guard: "require_staff! + authorize_channel_teacher!"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/channels#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Channel.visible_for + Workspace.visible_for"
+  policy: "authorize_school_request! (required) + Channel.visible_for(current_user, context:) + school-scoped unread counts and preferences"
   routes:
     - "GET /api/v1/channels(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "latest_messages_for: Message.visible\n          .includes(:author, :message_attachments)\n          .select(\"DISTINCT ON (messages.channel_id) messages.*\")\n          .where(channel_id: channels.map(&:id))"
-      guard: "Uses channel IDs from Channel.visible_for(current_user)."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "unread_counts_for: Message.visible\n          .where(channel_id: channels.map(&:id))"
-      guard: "Uses only channel IDs from Channel.visible_for(current_user)."
+    - lookup: "unread_counts_for: base\n          .where(channel_id: channels.map(&:id))"
+      guard: "Counts unread messages only for channels already returned by Channel.visible_for(current_user, context:), with base scoped by current_school_context.scope(Message)."
 api/v1/channels#mark_read:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Channel#visible_to?"
-  reason: "Community channels and their read receipts use shared workspace visibility and recipients."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Channel) + Channel#visible_to? + school-scoped read state and notifications"
   routes:
     - "PATCH /api/v1/channels/:id/read(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_channel: Channel.includes(workspace: :cohort).find(params[:id])"
-      guard: "Channel#visible_to?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/channels#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Channel#visible_to?"
-  reason: "Community channels and their read receipt readers can reach shared workspace recipients."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Channel) + Channel#visible_to? + school-scoped messages and read receipts"
   routes:
     - "GET /api/v1/channels/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_channel: Channel.includes(workspace: :cohort).find(params[:id])"
-      guard: "Channel#visible_to?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/channels#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_staff! + authorize_channel_teacher!"
-  reason: "Channel management includes community workspaces without a cohort."
+  policy: "authorize_school_request! (required) + require_staff! + current_school_context.scope(Channel) + Workspace#channels_manageable_by?"
   routes:
     - "PATCH /api/v1/channels/:id(.:format)"
     - "PUT /api/v1/channels/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_channel: Channel.includes(workspace: :cohort).find(params[:id])"
-      guard: "require_staff! + authorize_channel_teacher!"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#comments:
   scope: cohort_gated
   school_path: cohort
@@ -798,21 +772,15 @@ api/v1/cohort_module_submission_windows#update:
     - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_release_communications#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + StaffCohortScope#visible?"
+  policy: "authorize_school_request! (required) + require_staff! + current_school_context.cohorts + StaffCohortScope#visible?"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/release_communications(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "show: Cohort.includes(:curriculum, :cohort_module_schedules).find_by(id: params[:cohort_id])"
-      guard: "require_staff! + StaffCohortScope#visible?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#accessible:
   scope: school_scoped
   school_path: cohort
@@ -1039,18 +1007,23 @@ api/v1/cohorts#verify_offering_price:
     - test/integration/school_teaching_spine_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/community_policies#accept:
-  scope: legacy_unscoped
-  school_path: user
-  policy: "authenticate_user! + CommunityPolicy"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + CommunityPolicy.accept! (per-school version and CommunityPolicyAcceptance receipt)"
   routes:
     - "POST /api/v1/community_policy/accept(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/community_policies#show:
-  scope: legacy_unscoped
-  school_path: user
-  policy: "authenticate_user! + CommunityPolicy"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + CommunityPolicy.as_json (per-school version and acceptance status)"
   routes:
     - "GET /api/v1/community_policy(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#create:
   scope: school_scoped
@@ -1719,101 +1692,73 @@ api/v1/data_deletion_requests#update:
     - lookup: "update: DataDeletionRequest.find(params[:id])"
       guard: "require_admin!"
 api/v1/direct_conversations#available_users:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Workspace#visible_to? + Workspace#messageable_users_for"
-  reason: "The controller remains unavailable during activation until workspace ownership is migrated. The legacy CSG workspace directory includes CSG admins."
+  policy: "authorize_school_request! (required) + scoped Workspace/Cohort + Workspace#visible_to? + Workspace#messageable_users_for (SchoolRecipients)"
   routes:
     - "GET /api/v1/direct_conversations/available_users(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "resolved_workspace: Cohort.find(conversation_params[:cohort_id])"
-      guard: "Workspace#visible_to? + Workspace#messageable_users_for"
-    - lookup: "resolved_workspace: Workspace.find(conversation_params[:workspace_id])"
-      guard: "Workspace#visible_to? + Workspace#messageable_users_for"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/direct_conversations#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Workspace#visible_to? + Workspace#messageable_users_for"
-  reason: "The controller remains unavailable during activation until workspace ownership and DM creation are migrated."
+  policy: "authorize_school_request! (required) + scoped Workspace/Cohort + Workspace#visible_to? + SchoolRecipients participant validation"
   routes:
     - "POST /api/v1/direct_conversations(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "direct_users_for: User.where(id: ids)"
-      guard: "Workspace#visible_to? gates the workspace. direct_users_for checks requested IDs against messageable_users_for."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "resolved_workspace: Cohort.find(conversation_params[:cohort_id])"
-      guard: "Workspace#visible_to? + Workspace#messageable_users_for"
-    - lookup: "resolved_workspace: Workspace.find(conversation_params[:workspace_id])"
-      guard: "Workspace#visible_to? + Workspace#messageable_users_for"
+    - lookup: "direct_users_for: User.where(id: ids)"
+      guard: "direct_users_for raises ActiveRecord::RecordNotFound unless every requested user ID is in workspace.available_users_for(current_user, context: current_school_context) (active school members)."
 api/v1/direct_conversations#index:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: workspace
-  policy: "DirectConversation.visible_for / DirectConversation#visible_to?"
+  policy: "authorize_school_request! (required) + DirectConversation.visible_for(current_user, context:) + school-scoped filters and unread counts"
   routes:
     - "GET /api/v1/direct_conversations(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "index: DirectConversationMember.where(direct_conversation_id: conversations.map(&:id), user: current_user)"
-      guard: "DirectConversation.visible_for(current_user) scopes the conversation list. The membership lookup only filters that list or reads the caller's membership."
-    - lookup: "index: DirectConversationMember.where(user_id: params[:student_id])"
-      guard: "DirectConversation.visible_for(current_user) scopes the conversation list. The membership lookup only filters that list or reads the caller's membership."
-    - lookup: "latest_messages_for: Message.visible\n          .includes(:author, :message_attachments)\n          .select(\"DISTINCT ON (messages.direct_conversation_id) messages.*\")\n          .where(direct_conversation_id: conversations.map(&:id))"
-      guard: "Uses IDs from DirectConversation.visible_for(current_user) or a conversation checked by visible_to?."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "unread_counts_for: Message.visible\n          .where(direct_conversation_id: conversations.map(&:id))"
-      guard: "Uses only conversation IDs from DirectConversation.visible_for(current_user)."
+    - lookup: "index: current_school_context.cohorts.where(id: params[:cohort_id])"
+      guard: "Filters optional cohort_id through current_school_context.cohorts before intersecting with DirectConversation.visible_for."
+    - lookup: "unread_counts_for: base\n          .where(direct_conversation_id: conversations.map(&:id))"
+      guard: "Counts unread messages only for conversations already returned by DirectConversation.visible_for(current_user, context:), with base scoped by current_school_context.scope(Message)."
 api/v1/direct_conversations#mark_read:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: workspace
-  policy: "DirectConversation.visible_for / DirectConversation#visible_to?"
+  policy: "authorize_school_request! (required) + current_school_context.scope(DirectConversation) + DirectConversation#visible_to? + school-scoped notifications"
   routes:
     - "PATCH /api/v1/direct_conversations/:id/read(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "latest_messages_for: Message.visible\n          .includes(:author, :message_attachments)\n          .select(\"DISTINCT ON (messages.direct_conversation_id) messages.*\")\n          .where(direct_conversation_id: conversations.map(&:id))"
-      guard: "Uses IDs from DirectConversation.visible_for(current_user) or a conversation checked by visible_to?."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_conversation: DirectConversation.find(params[:id])"
-      guard: "DirectConversation.visible_for / DirectConversation#visible_to?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/direct_conversations#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: workspace
-  policy: "DirectConversation.visible_for / DirectConversation#visible_to?"
+  policy: "authorize_school_request! (required) + current_school_context.scope(DirectConversation) + DirectConversation#visible_to? + school-scoped messages and read receipts"
   routes:
     - "GET /api/v1/direct_conversations/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_conversation: DirectConversation.find(params[:id])"
-      guard: "DirectConversation.visible_for / DirectConversation#visible_to?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/editor_preferences#update:
   scope: platform_global
   school_path: user
@@ -2800,255 +2745,168 @@ api/v1/lessons#update_editor:
     - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
       guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/message_attachments#presign:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_community_terms! + destination.can_post?"
-  reason: "Channel uploads can target community workspaces without a cohort."
+  policy: "authorize_school_request! (required) + require_community_terms! + scoped Channel/DirectConversation + destination.can_post? (+ StorageGrant when present)"
   routes:
     - "POST /api/v1/message_attachments/presign(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "upload_destination: Channel.find(params[:channel_id])"
-      guard: "require_community_terms! + destination.can_post?"
-    - lookup: "upload_destination: DirectConversation.find(params[:direct_conversation_id])"
-      guard: "require_community_terms! + destination.can_post?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/message_preferences#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "target.visible_to? + current_user.message_preferences"
-  reason: "Channel preferences can target community workspaces without a cohort."
+  policy: "authorize_school_request! (required) + scoped Channel/DirectConversation + target.visible_to? + typed school target columns"
   routes:
     - "PATCH /api/v1/message_preferences(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "preference_target: Channel.find(params[:target_id])"
-      guard: "target.visible_to? + current_user.message_preferences"
-    - lookup: "preference_target: DirectConversation.find(params[:target_id])"
-      guard: "target.visible_to? + current_user.message_preferences"
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_community_terms! + destination.can_post?"
-  reason: "Channel posts broadcast and notify through the shared channel recipient scope."
+  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(Channel) + Channel#can_post? + MessageCreation"
   routes:
     - "POST /api/v1/channels/:channel_id/messages(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_channel: Channel.find(params[:channel_id])"
-      guard: "require_community_terms! + destination.can_post?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#create_direct:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: workspace
-  policy: "require_community_terms! + destination.can_post?"
+  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(DirectConversation) + DirectConversation#can_post? + MessageCreation"
   routes:
     - "POST /api/v1/direct_conversations/:direct_conversation_id/messages(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_direct_conversation: DirectConversation.find(params[:direct_conversation_id])"
-      guard: "require_community_terms! + destination.can_post?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#destination:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "set_available_message"
-  reason: "Channel visibility includes community workspaces without a cohort."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Message) + destination.visible_to?"
   routes:
     - "GET /api/v1/messages/:id/destination(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_available_message: Message.find_by(id: params[:id])"
-      guard: "set_available_message checks the thread root's destination.visible_to? and rejects deleted messages."
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "message_channel_editable? + Message#editable_by?"
-  reason: "Channel deletion broadcasts through the shared channel recipient scope."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Message) + message_channel_editable? + Message#editable_by?"
   routes:
     - "DELETE /api/v1/messages/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_message: Message.find(params[:id])"
-      guard: "message_channel_editable? + Message#editable_by?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#pin:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "message_channel_editable? + User#staff?"
-  reason: "Channel pin updates broadcast through the shared channel recipient scope."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Message) + message_channel_editable? + current_school_staff?"
   routes:
     - "PATCH /api/v1/messages/:id/pin(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_message: Message.find(params[:id])"
-      guard: "message_channel_editable? + User#staff?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#react:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "message_channel_writable? + require_community_terms!"
-  reason: "Channel reaction updates broadcast through the shared channel recipient scope."
+  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(Message) + message_channel_writable?"
   routes:
     - "POST /api/v1/messages/:id/reactions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_message: Message.find(params[:id])"
-      guard: "message_channel_writable? + require_community_terms!"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#thread:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "set_available_message"
-  reason: "Channel visibility includes community workspaces without a cohort."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Message) + destination.visible_to? + school-scoped replies"
   routes:
     - "GET /api/v1/messages/:id/thread(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_available_message: Message.find_by(id: params[:id])"
-      guard: "set_available_message checks the thread root's destination.visible_to? and rejects deleted messages."
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#unpin:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "message_channel_editable? + User#staff?"
-  reason: "Channel pin updates broadcast through the shared channel recipient scope."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Message) + message_channel_editable? + current_school_staff?"
   routes:
     - "DELETE /api/v1/messages/:id/pin(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_message: Message.find(params[:id])"
-      guard: "message_channel_editable? + User#staff?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#unreact:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "message_channel_editable?"
-  reason: "Channel reaction updates broadcast through the shared channel recipient scope."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Message) + message_channel_editable?"
   routes:
     - "DELETE /api/v1/messages/:id/reactions(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_message: Message.find(params[:id])"
-      guard: "message_channel_editable?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "message_channel_writable? + Message#editable_by?"
-  reason: "Channel edits use the shared channel recipient scope for mentions and broadcasts."
+  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(Message) + message_channel_writable? + Message#editable_by?"
   routes:
     - "PATCH /api/v1/messages/:id(.:format)"
     - "PUT /api/v1/messages/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_message: Message.find(params[:id])"
-      guard: "message_channel_writable? + Message#editable_by?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/messages_search#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Channel.visible_for + DirectConversation.visible_for"
-  reason: "Channel search can span all active workspaces for admins."
+  policy: "authorize_school_request! (required) + Channel.visible_for + DirectConversation.visible_for + current_school_context.scope(Message)"
   routes:
     - "GET /api/v1/messages/search(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/mobile_push_tokens#create:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user device preferences"
+  policy: "authenticate_user! (school_access = :account) + actor-owned current_user.mobile_push_tokens"
   routes:
     - "POST /api/v1/mobile_push_tokens(.:format)"
   reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
+    - lookup: "attach_clerk_identity: ClerkIdentity.find_by(issuer: issuer, clerk_user_id: clerk_id)"
+      guard: "authenticate_user! verifies the Clerk issuer and subject. attach_clerk_identity rejects an identity owned by another user."
+    - lookup: "attach_clerk_identity: ClerkIdentity.find_by(issuer: issuer, clerk_user_id: clerk_id)"
+      guard: "authenticate_user! verifies the Clerk issuer and subject. attach_clerk_identity rejects an identity owned by another user."
     - lookup: "create: MobilePushToken.find_by(token: token_params[:token])"
       guard: "authenticate_user! + current_user device preferences"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+    - lookup: "find_user_for_verified_profile: User.find_by(\"LOWER(email) = ?\", profile[:email].downcase)"
+      guard: "resolve_new_clerk_identity requires a verified primary email from the matching Clerk Backend API."
+    - lookup: "find_user_for_verified_profile: User.find_by(id: external_id.to_i)"
+      guard: "resolve_new_clerk_identity requires a verified primary email. find_user_for_verified_profile checks the external ID format and matches the account email."
+    - lookup: "recover_concurrent_local_user: User.find_by(\"LOWER(email) = ?\", profile[:email].downcase)"
+      guard: "resolve_new_clerk_identity requires a verified primary email before concurrent account-creation recovery."
+    - lookup: "resolve_known_clerk_user: ClerkIdentity.includes(:user).find_by(issuer: issuer, clerk_user_id: clerk_id)"
+      guard: "authenticate_user! matches the JWT issuer and verifies the token. resolve_known_clerk_user matches issuer and subject, then calls authorized_user."
+    - lookup: "resolve_known_clerk_user: User.find_by(clerk_id: clerk_id)"
+      guard: "resolve_known_clerk_user limits the unscoped subject fallback to the configured legacy issuer and calls authorized_user."
 api/v1/mobile_push_tokens#destroy:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user device preferences"
+  policy: "authenticate_user! (school_access = :account) + actor-owned current_user.mobile_push_tokens"
   routes:
     - "DELETE /api/v1/mobile_push_tokens(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/mobile_push_tokens#show_config:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user device preferences"
+  policy: "authenticate_user! (school_access = :account) + actor-owned mobile push config"
   routes:
     - "GET /api/v1/mobile_push_tokens/config(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/mobile_push_tokens#update_preferences:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user device preferences"
+  policy: "authenticate_user! (school_access = :account) + actor-owned mobile push preferences"
   routes:
     - "PATCH /api/v1/mobile_push_tokens/preferences(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -3230,37 +3088,44 @@ api/v1/my_works#show:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/notifications#index:
-  scope: platform_global
-  school_path: user
-  policy: "current_user.notifications"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + current_school_context.scope(current_user.notifications).visible_to"
   routes:
     - "GET /api/v1/notifications(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/notifications#mark_all_read:
-  scope: platform_global
-  school_path: user
-  policy: "current_user.notifications"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + current_school_context.scope(current_user.notifications).visible_to"
   routes:
     - "PATCH /api/v1/notifications/mark_all_read(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/notifications#mark_read:
-  scope: platform_global
-  school_path: user
-  policy: "current_user.notifications"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + current_school_context.scope(current_user.notifications).visible_to"
   routes:
     - "PATCH /api/v1/notifications/:id/read(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/nudge_preferences#show:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user"
+  policy: "authenticate_user! (school_access = :account) + actor-owned current_user.learner_nudges_enabled"
   routes:
     - "GET /api/v1/nudge_preferences(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/nudge_preferences#update:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user"
+  policy: "authenticate_user! (school_access = :account) + actor-owned current_user.learner_nudges_enabled"
   routes:
     - "PATCH /api/v1/nudge_preferences(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -3341,12 +3206,15 @@ api/v1/personal_paces#update:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/presence#create:
-  scope: legacy_unscoped
-  school_path: user
-  policy: "authenticate_user! + current_user + PresenceBroadcastService"
-  reason: "Presence events go to the shared admin stream."
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + PresenceBroadcastService.user_seen(current_user, context: current_school_context)"
   routes:
     - "POST /api/v1/presence(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+    - test/channels/school_realtime_isolation_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/private_meetings#create:
   scope: school_scoped
@@ -3472,35 +3340,35 @@ api/v1/progress#update:
 api/v1/push_subscriptions#config:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user.push_subscriptions"
+  policy: "authenticate_user! (school_access = :account) + actor-owned web push config"
   routes:
     - "GET /api/v1/push_subscriptions/config(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/push_subscriptions#create:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user.push_subscriptions"
+  policy: "authenticate_user! (school_access = :account) + actor-owned current_user.push_subscriptions"
   routes:
     - "POST /api/v1/push_subscriptions(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/push_subscriptions#destroy:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user.push_subscriptions"
+  policy: "authenticate_user! (school_access = :account) + actor-owned current_user.push_subscriptions"
   routes:
     - "DELETE /api/v1/push_subscriptions(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/push_subscriptions#update_preferences:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user.push_subscriptions"
+  policy: "authenticate_user! (school_access = :account) + actor-owned email notification preferences"
   routes:
     - "PATCH /api/v1/push_subscriptions/preferences(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/push_subscriptions#update_web_preferences:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user.push_subscriptions"
+  policy: "authenticate_user! (school_access = :account) + actor-owned web push preferences"
   routes:
     - "PATCH /api/v1/push_subscriptions/web_preferences(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -3943,21 +3811,15 @@ api/v1/staff_private_meetings#update:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/student_communications#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + StaffCohortScope#visible_cohorts"
+  policy: "authorize_school_request! (required) + require_staff! + Enrollment.for_school + StaffCohortScope#visible_cohorts"
   routes:
     - "GET /api/v1/progress/student/:user_id/communication(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "show: Enrollment.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id))\n          .find_by!(user_id: params[:user_id], cohort_id: params.require(:cohort_id))"
-      guard: "require_staff! + StaffCohortScope#visible_cohorts"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/student_recordings#index:
   scope: legacy_unscoped
   school_path: cohort
@@ -4218,7 +4080,7 @@ api/v1/team_members#show:
 api/v1/transcriptions#create:
   scope: platform_global
   school_path: user
-  policy: "authenticate_user! + VoiceTranscriptionRateLimiter"
+  policy: "authenticate_user! (school_access = :account) + actor-owned transcription with optional selected-school vocabulary in OpenaiVoiceProvider"
   routes:
     - "POST /api/v1/transcriptions(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -4564,48 +4426,41 @@ api/v1/weekly_plans#show:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/workspace_memberships#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin! + set_workspace"
+  policy: "authorize_school_request! (required) + require_admin! + current_school_context.scope(Workspace) + SchoolRecipients.internal"
   routes:
     - "POST /api/v1/workspaces/:workspace_id/memberships(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: User.where(id: user_ids)"
-      guard: "require_admin! allows selecting users for community workspace membership."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_workspace: Workspace.includes(:cohort, workspace_memberships: :user).find(params[:workspace_id])"
-      guard: "require_admin! + set_workspace"
+    - lookup: "create: User.where(id: user_ids)"
+      guard: "Only reached when SchoolContext.enabled? is false (flag-off legacy path); activated requests resolve users via SchoolRecipients.internal(school: current_school_context, users: user_ids)."
 api/v1/workspace_memberships#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin! + set_workspace"
+  policy: "authorize_school_request! (required) + require_admin! + current_school_context.scope(Workspace) + current_school_context.scope(workspace_memberships)"
   routes:
     - "DELETE /api/v1/workspaces/:workspace_id/memberships/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_workspace: Workspace.includes(:cohort, workspace_memberships: :user).find(params[:workspace_id])"
-      guard: "require_admin! + set_workspace"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/workspaces#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + require_admin! + school-owned community Workspace + SchoolRecipients.internal"
   routes:
     - "POST /api/v1/workspaces(.:format)"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups:
-    - lookup: "add_members!: User.where(id: user_ids)"
-      guard: "require_admin! allows selecting users for community workspace membership."
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
@@ -4613,58 +4468,38 @@ api/v1/workspaces#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "add_members!: User.where(id: user_ids)"
+      guard: "Only reached when SchoolContext.enabled? is false (flag-off legacy path); activated requests resolve users via SchoolRecipients.internal(school: current_school_context, users: user_ids)."
 api/v1/workspaces#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Workspace.visible_for"
+  policy: "authorize_school_request! (required) + Workspace.visible_for(current_user, context:) + school-scoped member counts"
   routes:
     - "GET /api/v1/workspaces(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "member_counts_for: Enrollment.active.where(cohort_id: cohort_ids)"
-      guard: "Count query uses IDs from Workspace.visible_for(current_user)."
-    - lookup: "member_counts_for: WorkspaceMembership.where(workspace_id: community_ids)"
-      guard: "Count query uses IDs from Workspace.visible_for(current_user)."
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/workspaces#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "Workspace#visible_to?"
-  reason: "The visibility check can return a shared community workspace without a cohort."
+  policy: "authorize_school_request! (required) + current_school_context.scope(Workspace) + Workspace#visible_to? + SchoolRecipients listed_members"
   routes:
     - "GET /api/v1/workspaces/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_workspace: Workspace.includes(:cohort, workspace_memberships: :user).find(params[:id])"
-      guard: "Workspace#visible_to?"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+    - test/integration/school_communications_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/workspaces#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + require_admin! + current_school_context.scope(Workspace)"
   routes:
     - "PATCH /api/v1/workspaces/:id(.:format)"
     - "PUT /api/v1/workspaces/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_workspace: Workspace.includes(:cohort, workspace_memberships: :user).find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 github_webhook_endpoint#call:
   scope: webhook
   school_path: curriculum

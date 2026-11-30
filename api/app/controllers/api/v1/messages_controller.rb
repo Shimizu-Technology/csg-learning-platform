@@ -1,6 +1,8 @@
 module Api
   module V1
     class MessagesController < ApplicationController
+      self.school_access = :required
+
       include MessageWindowing
       include MessageCreation
       before_action :authenticate_user!
@@ -26,7 +28,7 @@ module Api
       # GET /api/v1/messages/:id/thread
       def thread
         root = thread_root(@message)
-        scope = root.replies.visible
+        scope = (SchoolContext.enabled? ? current_school_context.scope(root.replies) : root.replies).visible
         # Installed clients predate pagination and never request a second page.
         window_requested = %i[window message_limit around_message_id before_message_id after_message_id].any? { |key| params.key?(key) }
         params[:around_message_id] = message_anchor(:around_message_id)
@@ -45,7 +47,7 @@ module Api
 
       # POST /api/v1/channels/:channel_id/messages
       def create
-        unless @channel.can_post?(current_user)
+        unless @channel.can_post?(current_user, context: current_school_context)
           render_forbidden("Cannot post in this channel")
           return
         end
@@ -55,7 +57,7 @@ module Api
 
       # POST /api/v1/direct_conversations/:direct_conversation_id/messages
       def create_direct
-        unless @direct_conversation.can_post?(current_user)
+        unless @direct_conversation.can_post?(current_user, context: current_school_context)
           render_forbidden("Cannot post in this conversation")
           return
         end
@@ -70,7 +72,7 @@ module Api
           return
         end
 
-        unless @message.editable_by?(current_user)
+        unless @message.editable_by?(current_user, context: current_school_context)
           render_forbidden("Cannot edit this message")
           return
         end
@@ -97,7 +99,7 @@ module Api
           return
         end
 
-        unless @message.editable_by?(current_user)
+        unless @message.editable_by?(current_user, context: current_school_context)
           render_forbidden("Cannot delete this message")
           return
         end
@@ -142,7 +144,7 @@ module Api
           return
         end
 
-        unless current_user.staff?
+        unless current_school_staff?
           render_forbidden("Only staff can pin messages")
           return
         end
@@ -159,7 +161,7 @@ module Api
           return
         end
 
-        unless current_user.staff?
+        unless current_school_staff?
           render_forbidden("Only staff can unpin messages")
           return
         end
@@ -184,7 +186,9 @@ module Api
         emoji = reaction_emoji
         return if performed?
 
-        @message.message_reactions.create_or_find_by!(user: current_user, emoji: emoji)
+        @message.message_reactions.create_or_find_by!(user: current_user, emoji: emoji) do |reaction|
+          reaction.school_id = current_school_context.school_id if SchoolContext.enabled?
+        end
         MessageBroadcastService.updated(@message)
         render json: { message: message_json(@message.reload) }
       rescue ActiveRecord::RecordInvalid => e
@@ -206,7 +210,8 @@ module Api
         emoji = reaction_emoji
         return if performed?
 
-        @message.message_reactions.where(user: current_user, emoji: emoji).destroy_all
+        reaction_scope = SchoolContext.enabled? ? current_school_context.scope(@message.message_reactions) : @message.message_reactions
+        reaction_scope.where(user: current_user, emoji: emoji).destroy_all
         MessageBroadcastService.updated(@message)
         render json: { message: message_json(@message.reload) }
       end
@@ -214,23 +219,27 @@ module Api
       private
 
       def set_available_message
-        @message = Message.find_by(id: params[:id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(Message) : Message
+        @message = scope.find_by(id: params[:id])
         root = @message && thread_root(@message)
-        if !root || @message.deleted? || root.deleted? || !root.destination.visible_to?(current_user)
+        if !root || @message.deleted? || root.deleted? || !root.destination.visible_to?(current_user, context: current_school_context)
           render json: { error: "This message is no longer available." }, status: :not_found
         end
       end
 
       def set_channel
-        @channel = Channel.find(params[:channel_id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(Channel) : Channel
+        @channel = scope.find(params[:channel_id])
       end
 
       def set_direct_conversation
-        @direct_conversation = DirectConversation.find(params[:direct_conversation_id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation
+        @direct_conversation = scope.find(params[:direct_conversation_id])
       end
 
       def set_message
-        @message = Message.find(params[:id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(Message) : Message
+        @message = scope.find(params[:id])
       end
 
       def message_params
@@ -253,13 +262,13 @@ module Api
 
       def message_channel_editable?
         destination = @message.destination
-        destination.active? && destination.visible_to?(current_user)
+        destination.active? && destination.visible_to?(current_user, context: current_school_context)
       end
 
       def message_channel_writable?
         destination = @message.destination
-        return false unless destination.active? && destination.visible_to?(current_user)
-        return destination.can_post?(current_user) if destination.is_a?(Channel) && destination.cohort&.self_paced?
+        return false unless destination.active? && destination.visible_to?(current_user, context: current_school_context)
+        return destination.can_post?(current_user, context: current_school_context) if destination.is_a?(Channel) && destination.cohort&.self_paced?
 
         true
       end

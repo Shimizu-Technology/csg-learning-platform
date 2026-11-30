@@ -5,6 +5,9 @@ require "test_helper"
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
+require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
+require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -61,11 +64,18 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
 
   private
 
-  # The incomplete bootstrap schema predates teaching-spine, authoring, and learner-work references.
+  # The incomplete bootstrap schema predates teaching-spine, authoring, learner-work, and communications references.
   def remove_teaching_spine_constraints
-    ConstrainGradingLearnerWorkAndSupportOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
-    ConstrainCurriculumAuthoringOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
-    ConstrainTeachingSpineOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
+    [
+      ConstrainCommunicationsOwnership,
+      IndexCommunicationsOwnership,
+      AddCommunicationsOwnershipColumns,
+      ConstrainGradingLearnerWorkAndSupportOwnership,
+      ConstrainCurriculumAuthoringOwnership,
+      ConstrainTeachingSpineOwnership
+    ].each do |klass|
+      klass.new.tap { |migration| migration.verbose = false }.migrate(:down)
+    end
   end
 
   def connection

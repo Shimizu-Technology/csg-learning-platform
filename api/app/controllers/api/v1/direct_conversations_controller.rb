@@ -1,6 +1,8 @@
 module Api
   module V1
     class DirectConversationsController < ApplicationController
+      self.school_access = :required
+
       include MessageWindowing
 
       before_action :authenticate_user!
@@ -9,22 +11,26 @@ module Api
 
       # GET /api/v1/direct_conversations
       def index
-        scope = DirectConversation.visible_for(current_user)
+        scope = DirectConversation.visible_for(current_user, context: current_school_context)
         if params[:cohort_id].present?
-          scope = scope.where(cohort_id: params[:cohort_id])
-          scope = scope.where(cohort_id: StaffCohortScope.new(current_user).visible_cohorts.select(:id)) if current_user.staff?
+          cohort_filter = SchoolContext.enabled? ? current_school_context.cohorts.where(id: params[:cohort_id]).select(:id) : params[:cohort_id]
+          scope = scope.where(cohort_id: cohort_filter)
+          scope = scope.where(cohort_id: StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.select(:id)) if current_school_staff?
         end
         if params[:student_id].present?
-          scope = scope.where(id: DirectConversationMember.where(user_id: params[:student_id]).select(:direct_conversation_id))
+          member_scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversationMember) : DirectConversationMember
+          scope = scope.where(id: member_scope.where(user_id: params[:student_id]).select(:direct_conversation_id))
         end
         conversations = scope
           .includes({ workspace: :cohort }, :cohort, :users)
           .to_a
-        members = DirectConversationMember.where(direct_conversation_id: conversations.map(&:id), user: current_user)
+        member_base = SchoolContext.enabled? ? current_school_context.scope(DirectConversationMember) : DirectConversationMember
+        members = member_base.where(direct_conversation_id: conversations.map(&:id), user: current_user)
           .index_by(&:direct_conversation_id)
         unread_counts = unread_counts_for(conversations, members)
         latest_messages = latest_messages_for(conversations)
         muted_ids = muted_target_ids(conversations.map(&:id))
+        school_roles = school_roles_for(conversations.flat_map(&:users))
 
         render json: {
           direct_conversations: conversations.map do |conversation|
@@ -33,7 +39,8 @@ module Api
               member: members[conversation.id],
               unread_count: unread_counts[conversation.id] || 0,
               latest_message: latest_messages[conversation.id],
-              muted_ids: muted_ids
+              muted_ids: muted_ids,
+              school_roles: school_roles
             )
           end
         }
@@ -42,39 +49,43 @@ module Api
       # GET /api/v1/direct_conversations/available_users?workspace_id=1
       def available_users
         workspace = resolved_workspace
-        unless workspace&.visible_to?(current_user)
+        unless workspace&.visible_to?(current_user, context: current_school_context)
           render_forbidden("Workspace is not visible")
           return
         end
 
-        users = workspace.messageable_users_for(current_user)
+        users = workspace.messageable_users_for(current_user, context: current_school_context).to_a
+        school_roles = school_roles_for(users)
 
-        render json: { users: users.map { |user| user_json(user) } }
+        render json: { users: users.map { |user| user_json(user, school_roles: school_roles) } }
       end
 
       # GET /api/v1/direct_conversations/:id
       def show
-        unless @conversation.visible_to?(current_user)
+        unless @conversation.visible_to?(current_user, context: current_school_context)
           render_forbidden("Conversation is not visible")
           return
         end
 
-        member = @conversation.direct_conversation_members.find_by!(user: current_user)
-        message_scope = @conversation.messages.visible
+        member_scope = SchoolContext.enabled? ? current_school_context.scope(@conversation.direct_conversation_members) : @conversation.direct_conversation_members
+        member = member_scope.find_by!(user: current_user)
+        message_scope = (SchoolContext.enabled? ? current_school_context.scope(@conversation.messages) : @conversation.messages).visible
         messages = windowed_messages(message_scope)
-        pinned_messages = @conversation.messages.pinned_recent.to_a
+        pinned_messages = (SchoolContext.enabled? ? current_school_context.scope(@conversation.messages) : @conversation.messages).pinned_recent.to_a
         read_receipts = read_receipts_for(messages)
-        sources = MessageSource.preload(messages + pinned_messages, viewer: current_user)
+        sources = MessageSource.preload(messages + pinned_messages, viewer: current_user, context: current_school_context)
+        school_roles = school_roles_for(@conversation.users)
 
         render json: {
           direct_conversation: conversation_json(
             @conversation,
             member: member,
             unread_count: unread_count_for(@conversation, member),
-            latest_message: messages.last
+            latest_message: messages.last,
+            school_roles: school_roles
           ),
-          messages: messages.map { |message| MessageJson.render(message, current_user: current_user, stream_url: true, read_receipts: read_receipts[message.id], sources: sources) },
-          pinned_messages: pinned_messages.map { |message| MessageJson.render(message, current_user: current_user, stream_url: true, sources: sources) },
+          messages: messages.map { |message| MessageJson.render(message, current_user: current_user, stream_url: true, read_receipts: read_receipts[message.id], sources: sources, school_roles: school_roles) },
+          pinned_messages: pinned_messages.map { |message| MessageJson.render(message, current_user: current_user, stream_url: true, sources: sources, school_roles: school_roles) },
           meta: message_window_meta(message_scope, messages)
         }
       end
@@ -83,7 +94,7 @@ module Api
       def create
         workspace = resolved_workspace
 
-        unless workspace&.visible_to?(current_user)
+        unless workspace&.visible_to?(current_user, context: current_school_context)
           render_forbidden("Workspace is not visible")
           return
         end
@@ -98,24 +109,27 @@ module Api
           render json: { error: "This direct conversation is unavailable because one of its members is blocked" }, status: :forbidden
           return
         end
-        conversation = DirectConversation.find_or_create_for!(workspace: workspace, users: users)
+        conversation = DirectConversation.find_or_create_for!(workspace: workspace, users: users, context: current_school_context)
+        school_roles = school_roles_for(conversation.users)
 
         render json: {
-          direct_conversation: conversation_json(conversation, member: conversation.direct_conversation_members.find_by(user: current_user))
+          direct_conversation: conversation_json(conversation, member: conversation.direct_conversation_members.find_by(user: current_user), school_roles: school_roles)
         }, status: :created
       end
 
       # PATCH /api/v1/direct_conversations/:id/read
       def mark_read
-        unless @conversation.visible_to?(current_user)
+        unless @conversation.visible_to?(current_user, context: current_school_context)
           render_forbidden("Conversation is not visible")
           return
         end
 
-        member = @conversation.direct_conversation_members.find_by!(user: current_user)
+        member_scope = SchoolContext.enabled? ? current_school_context.scope(@conversation.direct_conversation_members) : @conversation.direct_conversation_members
+        member = member_scope.find_by!(user: current_user)
+        conversation_messages = SchoolContext.enabled? ? current_school_context.scope(@conversation.messages) : @conversation.messages
         last_message = latest_messages_for([ @conversation ])[@conversation.id]
         read_through = if params.key?(:message_id)
-          @conversation.messages.visible.find_by(id: params[:message_id])
+          conversation_messages.visible.find_by(id: params[:message_id])
         else
           last_message
         end
@@ -128,21 +142,24 @@ module Api
         previous_last_read_message_id = member.last_read_message_id
         member.mark_read!(read_through)
         if member.last_read_at
-          read_message_ids = MessageReadCursor.through(@conversation.messages, member).select(:id)
-          current_user.notifications.direct_message.where(path: "/messages/dm/#{@conversation.id}", notifiable_type: "Message", notifiable_id: read_message_ids)
+          read_message_ids = MessageReadCursor.through(conversation_messages, member).select(:id)
+          notification_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
+          notification_scope.direct_message.where(path: "/messages/dm/#{@conversation.id}", notifiable_type: "Message", notifiable_id: read_message_ids)
             .unread.update_all(read_at: Time.current, updated_at: Time.current)
         end
         if member.last_read_at && [ member.last_read_at, member.last_read_message_id ] != [ previous_last_read_at, previous_last_read_message_id ]
           ReadReceiptBroadcastJob.perform_later(@conversation, current_user.id, previous_last_read_at, member.last_read_at, previous_last_read_message_id, member.last_read_message_id)
         end
 
-        render json: { direct_conversation: conversation_json(@conversation, member: member, unread_count: unread_count_for(@conversation, member), latest_message: last_message) }
+        school_roles = school_roles_for(@conversation.users)
+        render json: { direct_conversation: conversation_json(@conversation, member: member, unread_count: unread_count_for(@conversation, member), latest_message: last_message, school_roles: school_roles) }
       end
 
       private
 
       def set_conversation
-        @conversation = DirectConversation.find(params[:id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation
+        @conversation = scope.find(params[:id])
       end
 
       def conversation_params
@@ -153,7 +170,7 @@ module Api
         ids = Array(requested_ids).map(&:to_i).reject(&:zero?).uniq
         ids << current_user.id
 
-        allowed_ids = workspace.available_users_for(current_user).reorder(nil).pluck(:id)
+        allowed_ids = workspace.available_users_for(current_user, context: current_school_context).reorder(nil).pluck(:id)
         allowed_ids << current_user.id
         allowed_ids.uniq!
 
@@ -168,12 +185,21 @@ module Api
         counts = conversations.index_with { 0 }
         return counts if conversations.empty?
 
-        join_sql = ApplicationRecord.sanitize_sql_array([
-          "LEFT JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ?",
-          current_user.id
-        ])
+        if SchoolContext.enabled?
+          join_sql = ApplicationRecord.sanitize_sql_array([
+            "LEFT JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ? AND current_members.school_id = ?",
+            current_user.id, current_school_context.school_id
+          ])
+          base = current_school_context.scope(Message).visible
+        else
+          join_sql = ApplicationRecord.sanitize_sql_array([
+            "LEFT JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ?",
+            current_user.id
+          ])
+          base = Message.visible
+        end
 
-        Message.visible
+        base
           .where(direct_conversation_id: conversations.map(&:id))
           .where.not(author_id: current_user.id)
           .joins(join_sql)
@@ -184,7 +210,7 @@ module Api
       end
 
       def unread_count_for(conversation, member)
-        messages = conversation.messages.visible.where.not(author_id: current_user.id)
+        messages = (SchoolContext.enabled? ? current_school_context.scope(conversation.messages) : conversation.messages).visible.where.not(author_id: current_user.id)
         messages = MessageReadCursor.after(messages, member)
         messages.count
       end
@@ -192,7 +218,8 @@ module Api
       def latest_messages_for(conversations)
         return {} if conversations.empty?
 
-        Message.visible
+        base = SchoolContext.enabled? ? current_school_context.scope(Message) : Message
+        base.visible
           .includes(:author, :message_attachments)
           .select("DISTINCT ON (messages.direct_conversation_id) messages.*")
           .where(direct_conversation_id: conversations.map(&:id))
@@ -201,7 +228,13 @@ module Api
           .index_by(&:direct_conversation_id)
       end
 
-      def conversation_json(conversation, member: nil, unread_count: 0, latest_message: nil, muted_ids: nil)
+      def conversation_json(conversation, member: nil, unread_count: 0, latest_message: nil, muted_ids: nil, school_roles: nil)
+        muted_flag = if muted_ids
+          muted_ids.include?(conversation.id)
+        else
+          pref_scope = SchoolContext.enabled? ? current_school_context.scope(MessagePreference) : MessagePreference
+          pref_scope.exists?(user: current_user, target: conversation, muted: true)
+        end
         {
           id: conversation.id,
           workspace_id: conversation.workspace_id,
@@ -211,12 +244,12 @@ module Api
           cohort_name: conversation.cohort&.name,
           title: conversation.title_for(current_user),
           status: conversation.status,
-          muted: muted_ids ? muted_ids.include?(conversation.id) : MessagePreference.exists?(user: current_user, target: conversation, muted: true),
+          muted: muted_flag,
           unread_count: unread_count,
           last_read_at: member&.last_read_at,
           last_read_message_id: member&.last_read_message_id,
           latest_message: MessageJson.latest(latest_message, current_user: current_user),
-          users: conversation.users.map { |user| user_json(user) },
+          users: conversation.users.map { |user| user_json(user, school_roles: school_roles) },
           created_at: conversation.created_at,
           updated_at: conversation.updated_at
         }
@@ -225,7 +258,12 @@ module Api
       def read_receipts_for(messages)
         return {} if messages.empty?
 
-        members = @conversation.direct_conversation_members.includes(:user).where.not(last_read_at: nil).to_a
+        members_scope = @conversation.direct_conversation_members.includes(:user).where.not(last_read_at: nil)
+        if SchoolContext.enabled?
+          active_ids = SchoolRecipients.internal(school: current_school_context, users: @conversation.users).reorder(nil).select(:id)
+          members_scope = current_school_context.scope(members_scope).where(user_id: active_ids)
+        end
+        members = members_scope.to_a
         messages.to_h do |message|
           readers = members.select { |member| member.user_id != message.author_id && MessageReadCursor.seen?(member, message) }
           [ message.id, {
@@ -243,32 +281,42 @@ module Api
         }
       end
 
-      def user_json(user)
+      def school_roles_for(users)
+        return nil unless SchoolContext.enabled?
+
+        SchoolRecipients.roles_by_user_id(school: current_school_context, user_ids: users.map(&:id))
+      end
+
+      def user_json(user, school_roles: nil)
+        role = SchoolContext.enabled? ? (school_roles&.[](user.id) || "student") : user.role
         {
           id: user.id,
           full_name: user.full_name,
-          role: user.role,
+          role: role,
           avatar_url: user.avatar_url,
           handle: user.handle,
-          is_staff: user.staff?,
-          is_admin: user.admin?
+          is_staff: SchoolContext.enabled? ? %w[admin instructor].include?(role) : user.staff?,
+          is_admin: SchoolContext.enabled? ? role == "admin" : user.admin?
         }
       end
 
       def muted_target_ids(conversation_ids)
         return [] if conversation_ids.empty?
 
-        current_user.message_preferences
+        scope = SchoolContext.enabled? ? current_school_context.scope(current_user.message_preferences) : current_user.message_preferences
+        scope
           .where(target_type: "DirectConversation", target_id: conversation_ids, muted: true)
           .pluck(:target_id)
       end
 
       def resolved_workspace
         if conversation_params[:workspace_id].present?
-          Workspace.find(conversation_params[:workspace_id])
+          scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace
+          scope.find(conversation_params[:workspace_id])
         elsif conversation_params[:cohort_id].present?
-          cohort = Cohort.find(conversation_params[:cohort_id])
-          Workspace.find_or_create_for_cohort!(cohort)
+          cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort
+          cohort = cohort_scope.find(conversation_params[:cohort_id])
+          Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
         end
       end
 

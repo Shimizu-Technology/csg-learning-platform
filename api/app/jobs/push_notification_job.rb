@@ -19,6 +19,9 @@ class PushNotificationJob < ApplicationJob
         return
       end
       return if notifiable.fanout_requested_at && !notifiable.fanout_settled_at
+      if SchoolContext.enabled?
+        notifications = notifications.where(school_id: notifiable.school_id, user_id: notifiable.recipients.reorder(nil).select(:id))
+      end
       # The push outbox (ScheduledAnnouncementPublisher): each recipient is
       # claimed per provider under the update's row lock before it is sent,
       # so a re-request after a crash, a retry, or two jobs at once push each
@@ -75,7 +78,12 @@ class PushNotificationJob < ApplicationJob
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
-      notifications = notifications.where(user_id: User.not_archived.admin.select(:id))
+      admin_ids = if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
+        SchoolRecipients.admins(school: notifiable.try(:school_id)).select(:id)
+      else
+        User.not_archived.admin.select(:id)
+      end
+      notifications = notifications.where(user_id: admin_ids)
       deliver(WebPushNotificationService, :admin_alert, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :admin_alert, notifiable, notifications, notification_ids)
     end

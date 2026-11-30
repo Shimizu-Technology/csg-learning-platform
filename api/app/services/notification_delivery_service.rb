@@ -81,6 +81,12 @@ class NotificationDeliveryService
     new.cohort_file_to_student(file, actor: comment.user, title: "New file comment", body: "A new comment was added in your files.")
   end
 
+  # Seam for PR #411 DriveNotificationDispatch: writes school-scoped file
+  # notifications strictly to active members of `school_id` (excluding actor).
+  def self.cohort_file_for_school(school_id:, file:, actor:, recipients:, title:, body:, path:)
+    new.cohort_file_for_school(school_id: school_id, file: file, actor: actor, recipients: recipients, title: title, body: body, path: path)
+  end
+
   ANNOUNCEMENT_BATCH_SIZE = 100
   ANNOUNCEMENT_INLINE_LIMIT = 50
 
@@ -118,10 +124,12 @@ class NotificationDeliveryService
     return [] if message.deleted?
 
     destination = message.destination
-    recipients = destination.recipients.to_a
+    recipients = (SchoolContext.enabled? ? destination.recipients(context: nil) : destination.recipients).to_a
     mentioned_user_ids = mentioned_user_ids_for(message, recipients)
     channel_mention = channel_mention?(message)
-    muted_user_ids = MessagePreference.where(target: destination, muted: true)
+    muted_scope = MessagePreference.where(target: destination, muted: true)
+    muted_scope = muted_scope.where(school_id: message.school_id) if SchoolContext.enabled? && message.school_id.present?
+    muted_user_ids = muted_scope
       .pluck(:user_id)
       .index_with(true)
 
@@ -299,11 +307,21 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    admins = LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
+    admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+      school_id = record.try(:school_id) || SchoolContext.current&.school_id
+      SchoolRecipients.admins(school: school_id)
+    else
+      LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
+    end
     created = admins.where.not(id: alert[:actor]&.id).find_each.filter_map do |admin|
       # Its own savepoint, so a duplicate never aborts a surrounding transaction.
       Notification.transaction(requires_new: true) do
-        Notification.create!(notifiable: record, user: admin, actor: alert[:actor], **alert.except(:actor))
+        attributes = alert.except(:actor)
+        if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+          sid = record.try(:school_id) || SchoolContext.current&.school_id
+          attributes = attributes.merge(school_id: sid) if sid
+        end
+        Notification.create!(notifiable: record, user: admin, actor: alert[:actor], **attributes)
       end
     rescue ActiveRecord::RecordNotUnique
       nil
@@ -325,6 +343,15 @@ class NotificationDeliveryService
     return [] unless Enrollment.active.exists?(cohort_id: file.cohort_id, user_id: file.student_id)
 
     [ cohort_file_notification_for(file.student, file, actor: actor, title: title, body: body, path: "/resources?cohort_id=#{file.cohort_id}&file=#{file.id}") ]
+  end
+
+  def cohort_file_for_school(school_id:, file:, actor:, recipients:, title:, body:, path:)
+    return [] unless school_id
+
+    eligible = SchoolRecipients.internal(school: school_id, users: recipients, exclude: actor)
+    eligible.find_each.map do |recipient|
+      cohort_file_notification_for(recipient, file, actor: actor, title: title, body: body, path: path, school_id: school_id)
+    end
   end
 
   private
@@ -383,7 +410,12 @@ class NotificationDeliveryService
     end
   end
 
-  def staff_for_cohort(cohort)
+  def staff_for_cohort(cohort, school: nil)
+    if SchoolContext.enabled?
+      sid = SchoolRecipients.school_id_for(school) || cohort&.school_id || SchoolContext.current&.school_id
+      return SchoolRecipients.cohort_staff(school: sid, cohort: cohort)
+    end
+
     LegacyCsgMembership.cohort_staff_recipients(cohort)
   end
 
@@ -418,7 +450,7 @@ class NotificationDeliveryService
       .update_all(read_at: Time.current, updated_at: Time.current)
   end
 
-  def cohort_file_notification_for(user, file, actor:, title:, body:, path:)
+  def cohort_file_notification_for(user, file, actor:, title:, body:, path:, school_id: nil)
     # created_at is the event's time, also when an earlier row is reused, so
     # Notification.visible_to can hide events after a learner's pause; marking
     # it read never moves it.
@@ -426,6 +458,7 @@ class NotificationDeliveryService
     attributes = { actor: actor, notification_type: :cohort_file, title: title, body: body, path: path, read_at: nil, created_at: now, updated_at: now }
     Notification.transaction(requires_new: true) do
       notification = Notification.find_or_initialize_by(notifiable: file, user: user)
+      notification.school_id = school_id if notification.new_record? && SchoolContext.enabled? && school_id.present?
       notification.update!(attributes)
       notification
     end
@@ -504,7 +537,7 @@ class NotificationDeliveryService
     now = Time.current
     email_application = ProviderEmailProvenance.marker
     rows = user_ids.map do |user_id|
-      {
+      row = {
         user_id: user_id,
         notifiable_type: "Announcement",
         notifiable_id: announcement.id,
@@ -517,6 +550,8 @@ class NotificationDeliveryService
         created_at: now,
         updated_at: now
       }
+      row[:school_id] = announcement.school_id if SchoolContext.enabled? && announcement.school_id.present?
+      row
     end
     inserted = Notification.insert_all(rows, unique_by: :index_notifications_unique_source_per_user, returning: %w[id user_id], record_timestamps: false)
     ids_by_user = inserted.rows.to_h { |id, user_id| [ user_id, id ] }
@@ -527,6 +562,7 @@ class NotificationDeliveryService
 
   def message_notification_for(user, message, mentioned: false, channel_mention: false)
     Notification.find_or_create_by!(notifiable: message, user: user) do |notification|
+      notification.school_id = message.school_id if SchoolContext.enabled? && message.school_id.present?
       notification.actor = message.author
       notification.notification_type = message.direct_message? ? :direct_message : :message
       notification.title = message_notification_title(message, mentioned: mentioned, channel_mention: channel_mention)

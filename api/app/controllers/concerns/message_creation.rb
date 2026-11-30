@@ -37,7 +37,7 @@ module MessageCreation
     end
 
     begin
-      attachments.each { |attachment| validate_uploaded_attachment!(attachment) }
+      attachments.each { |attachment| validate_uploaded_attachment!(attachment, destination: destination) }
     rescue ActiveRecord::RecordInvalid => e
       render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
       return
@@ -54,6 +54,7 @@ module MessageCreation
       delivery_tracking_requested: true,
       **message_creation_attributes
     )
+    message.school_id = current_school_context.school_id if SchoolContext.enabled?
     message.author = current_user
 
     begin
@@ -88,7 +89,8 @@ module MessageCreation
     client_message_id = message_params[:client_message_id].to_s.strip
     return if client_message_id.blank?
 
-    current_user.messages.find_by(client_message_id: client_message_id)
+    scope = SchoolContext.enabled? ? current_school_context.scope(current_user.messages) : current_user.messages
+    scope.find_by(client_message_id: client_message_id)
   end
 
   def render_existing_message(message, destination, attachments, mention_user_ids)
@@ -128,9 +130,6 @@ module MessageCreation
       [ message.source_type, message.source_id ] == requested_source_pair
   end
 
-  # { type:, id: } for a requested message source (L-1.8), nil for none, or
-  # :invalid. Whether the author may attach it is the model's validation.
-  # Agent posts don't permit these params, so they never carry a source.
   def requested_source
     type = message_params[:source_type].presence
     id = message_params[:source_id].presence
@@ -155,9 +154,6 @@ module MessageCreation
       "[MessagesController] delivery_deferred message_id=#{message.id} " \
       "error_class=#{error.class.name}"
     )
-    # Solid Queue owns durable recovery after the committed write. Inline
-    # clients with an idempotency key can safely retry; legacy clients are
-    # told the write was accepted because retrying would duplicate it.
     return true if ActiveJob::Base.queue_adapter_name == "solid_queue"
 
     if operation == :destroy || message.client_message_id.blank?
@@ -183,20 +179,46 @@ module MessageCreation
 
   def persist_files!(message, attachments)
     attachments.each do |attachment|
-      message.message_attachments.create!(
+      if SchoolContext.enabled? && defined?(StorageGrant)
+        StorageGrant.consume!(
+          context: current_school_context,
+          actor: current_user,
+          s3_key: attachment[:s3_key].to_s,
+          purpose: "message_attachment_upload",
+          parent: message.destination
+        )
+      end
+
+      attributes = {
         uploaded_by: current_user,
         s3_key: attachment[:s3_key],
         filename: attachment[:filename],
         content_type: attachment[:content_type],
         byte_size: attachment[:byte_size]
-      )
+      }
+      attributes[:school_id] = current_school_context.school_id if SchoolContext.enabled?
+      message.message_attachments.create!(attributes)
     end
   end
 
-  def validate_uploaded_attachment!(attachment)
+  def validate_uploaded_attachment!(attachment, destination: nil)
     key = attachment[:s3_key].to_s
     unless key.start_with?(message_attachment_prefix)
       raise ActiveRecord::RecordInvalid.new(@message || Message.new.tap { |record| record.errors.add(:base, "Attachment path is not allowed") })
+    end
+
+    if SchoolContext.enabled? && defined?(StorageGrant)
+      begin
+        StorageGrant.verify!(
+          context: current_school_context,
+          actor: current_user,
+          s3_key: key,
+          purpose: "message_attachment_upload",
+          parent: destination || @channel || @direct_conversation || @message&.destination
+        )
+      rescue StandardError
+        raise ActiveRecord::RecordInvalid.new(@message || Message.new.tap { |record| record.errors.add(:base, "Attachment upload grant is invalid or expired") })
+      end
     end
 
     return unless S3Service.configured?
@@ -231,7 +253,9 @@ module MessageCreation
   end
 
   def find_or_create_read_state(channel)
-    current_user.channel_read_states.find_or_create_by!(channel: channel)
+    current_user.channel_read_states.find_or_create_by!(channel: channel) do |state|
+      state.school_id = current_school_context.school_id if SchoolContext.enabled?
+    end
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
     current_user.channel_read_states.find_by!(channel: channel)
   end
@@ -240,7 +264,8 @@ module MessageCreation
     raw_ids = requested_mention_user_ids
     return [] if raw_ids.empty?
 
-    allowed_ids = destination.recipients.reorder(nil).where(id: raw_ids).pluck(:id)
+    recipients = SchoolContext.enabled? ? destination.recipients(context: current_school_context) : destination.recipients
+    allowed_ids = recipients.reorder(nil).where(id: raw_ids).pluck(:id)
     allowed_ids.reject { |id| id == current_user.id }
   end
 

@@ -16,13 +16,12 @@ class StaffContact
     learner = enrollment.user
     workspace = enrollment.cohort.workspace
     if SchoolContext.enabled?
-      school_id = context&.school_id || enrollment.school_id
-      return [] unless school_id && enrollment.school_id == school_id
-      return [] unless workspace&.visible_to?(learner, context: context)
+      sid = SchoolRecipients.school_id_for(context) || enrollment.school_id
+      return [] unless sid && enrollment.school_id == sid && workspace&.school_id == sid
+      return [] unless workspace.visible_to?(learner, context: context)
 
-      people = workspace.messageable_users_for(learner).where(id: candidates)
-      staff_ids = SchoolMembership.active.where(school_id: school_id, role: %w[admin instructor]).select(:user_id)
-      return people.where(id: staff_ids).reorder(nil).pluck(:id)
+      people = workspace.messageable_users_for(learner, context: context).where(id: candidates)
+      return SchoolRecipients.internal(school: sid, users: people, roles: SchoolRecipients::STAFF_ROLES).reorder(nil).pluck(:id)
     end
 
     return [] unless workspace&.visible_to?(learner)
