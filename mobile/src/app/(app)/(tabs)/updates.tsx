@@ -531,7 +531,7 @@ function AnnouncementEditor({ schoolName, visible, initial, defaultCohortId, wor
     if (schoolName && (publishing || scheduling)) {
       const verb = scheduling ? 'Schedule' : 'Post';
       const destination = audience === 'global' ? `everyone in ${schoolName}` : audience === 'staff' ? `${schoolName} staff only` : `${audienceLabel} (${schoolName})`;
-      const message = audience === 'global' ? `This goes to every student and staff member in ${schoolName}.` : audience === 'staff' ? 'Students will not see this update.' : `This goes to ${audienceLabel}.`;
+      const message = audience === 'global' ? `This goes to every student and staff member in ${schoolName}.` : audience === 'staff' ? 'Students will not see this update.' : `${contextCohort && !toContextCohort ? `You are viewing ${contextCohort.name}, but this` : 'This'} will go to ${audienceLabel}.`;
       return showAlert(`${verb} to ${destination}?`, message, verb);
     }
     if (publishing && !toContextCohort) return showAlert(audience === 'global' ? 'Post to everyone?' : audience === 'staff' ? 'Post to staff only?' : `Post to ${audienceLabel}?`, audience === 'global' ? 'This goes to every student and staff member in the school, not just one class.' : audience === 'staff' ? 'Students will not see this update.' : `${contextCohort ? `You are viewing ${contextCohort.name}, but this` : 'This'} will go to ${audienceLabel}.`, 'Post');

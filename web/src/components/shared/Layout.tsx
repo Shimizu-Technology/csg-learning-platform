@@ -67,8 +67,9 @@ export function Layout({ children }: LayoutProps) {
   useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute || isStaffGradingRoute)
   const { user, enrollments, isLoading, schoolFeatures, schools, schoolSlug } = useAuthContext()
   const activeSchoolName = (schools?.length ?? 0) > 1 ? schools?.find((school) => school.slug === schoolSlug)?.name ?? brand.schoolName : null
-  const activeSchoolPill = activeSchoolName && (
-    <span title={activeSchoolName} aria-label={`Active school: ${activeSchoolName}`} className="min-w-0 rounded-lg border border-primary-soft-line bg-primary-soft px-1.5 py-1 text-center text-xs font-semibold text-primary-soft-ink">
+  const activeSchoolPill = (standalone = false) => activeSchoolName && (
+    <span title={activeSchoolName} className="inline-block min-w-0 max-w-full truncate rounded-lg border border-primary-soft-line bg-primary-soft px-1.5 py-1 text-center text-xs font-semibold text-primary-soft-ink">
+      {standalone && <span className="sr-only">Active school: </span>}
       {activeSchoolName}
     </span>
   )
@@ -478,7 +479,7 @@ export function Layout({ children }: LayoutProps) {
         {/* The bottom bar's More is the one way into the drawer on phones and tablets. */}
         <Link to={homePath} className={`pressable flex min-h-11 min-w-11 ${(showMobileSchoolName || activeSchoolName) ? 'max-w-[55%] sm:max-w-none' : 'shrink-0'} items-center justify-center gap-2 rounded-xl px-1 sm:justify-start`} aria-label={activeSchoolName || showMobileSchoolName ? `${activeSchoolName || brand.schoolName}, go to Today` : 'Go to Today'}>
           <SchoolMark size={32} />
-          {activeSchoolPill ? <span className="flex min-w-0 max-h-12 overflow-hidden">{activeSchoolPill}</span> : (showMobileSchoolName
+          {activeSchoolName ? activeSchoolPill() : (showMobileSchoolName
             ? <span className="min-w-0 truncate text-sm font-bold tracking-tight text-ink sm:text-base">{brand.schoolName}</span>
             : <span className="hidden truncate font-bold tracking-tight text-ink sm:inline">{brand.productName}</span>)}
         </Link>
@@ -525,7 +526,7 @@ export function Layout({ children }: LayoutProps) {
               <X className="h-5 w-5" aria-hidden="true" />
             </IconButton>
           </div>
-          {activeSchoolPill && <div className="px-4 pt-2">{activeSchoolPill}</div>}
+          {activeSchoolName && <div className="px-4 pt-2">{activeSchoolPill(true)}</div>}
           <nav className="flex-1 space-y-1 p-3">
             <button type="button" onClick={() => { closeMobileSidebar(false); setCommandPaletteOpen(true) }} className="pressable mb-2 flex min-h-11 w-full items-center gap-3 rounded-xl border border-line-strong px-3 text-sm font-medium text-ink-muted hover:bg-surface-sunken"><Search className="h-5 w-5" aria-hidden="true" />Search and go</button>
             <div className="space-y-1 pb-2">{renderMobileLinks(primary)}</div>
@@ -550,10 +551,10 @@ export function Layout({ children }: LayoutProps) {
             aria-label={activeSchoolName ? `${activeSchoolName}, go to Today` : 'Go to Today'}
           >
             <SchoolMark size={32} />
-            {!collapsed && (activeSchoolPill || <span className="truncate font-bold tracking-tight text-ink">{brand.productName}</span>)}
+            {!collapsed && (activeSchoolPill() || <span className="truncate font-bold tracking-tight text-ink">{brand.productName}</span>)}
           </Link>
         </div>
-        {collapsed && activeSchoolPill && <div className="flex flex-col wrap-anywhere px-1 pt-2">{activeSchoolPill}</div>}
+        {collapsed && activeSchoolName && <div className="px-1 pt-2">{activeSchoolPill(true)}</div>}
         {!isStaff && (cohorts?.length ?? 0) > 1 && (
           <div className={`border-b border-line ${collapsed ? 'p-2' : 'px-4 py-3'}`}>
             <CohortSwitcher iconOnly={collapsed} />
