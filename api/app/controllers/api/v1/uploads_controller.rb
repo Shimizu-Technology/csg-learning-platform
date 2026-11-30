@@ -91,7 +91,10 @@ module Api
             purpose: purpose, parent: parent, expires_at: Time.current + S3Service::MULTIPART_PRESIGN_EXPIRY,
             content_type: content_type, max_size: params[:file_size].to_i, multipart_upload_id: upload_id, multipart_nonce: multipart_nonce)
         rescue StandardError
-          S3Service.abort_multipart_upload(key, upload_id)
+          aborted = S3Service.abort_multipart_upload(key, upload_id)
+          if current_school_context && !aborted && !S3Service.abort_multipart_upload(key, upload_id)
+            Rails.logger.error("[UploadsController] Failed to abort untracked multipart upload key=#{key} upload_id=#{upload_id}")
+          end
           raise
         end
         render json: { s3_key: key, upload_id: upload_id }

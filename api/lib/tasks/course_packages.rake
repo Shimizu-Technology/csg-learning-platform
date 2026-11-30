@@ -29,4 +29,22 @@ namespace :course_packages do
   rescue CoursePackageMarkdownConverter::Error, CoursePackageImporter::InvalidPackage => error
     abort "Error: #{error.message}"
   end
+
+  desc "Import a schema-v1 course package JSON into an explicit school (SCHOOL_SLUG=<slug>)"
+  task :import, [ :package_json ] => :environment do |_task, args|
+    package_path = args[:package_json].to_s.strip
+    school_slug = ENV["SCHOOL_SLUG"].to_s.strip
+    abort "Usage: SCHOOL_SLUG=<slug> bin/rails 'course_packages:import[PACKAGE_JSON]'" if package_path.empty? || school_slug.empty?
+
+    if !SchoolContext.enabled? && school_slug != "csg"
+      abort "Error: Non-CSG course package imports require multi-school activation (ACTIVE_SCHOOL_SLUGS). With the flag off, only SCHOOL_SLUG=csg is allowed."
+    end
+
+    school = SchoolContext.enabled? ? School.find_by!(slug: school_slug) : nil
+    package = JSON.parse(File.read(package_path))
+    result = CoursePackageImporter.new(package, school: school).call
+    puts JSON.generate(result.merge(school_slug: school&.slug || school_slug))
+  rescue ActiveRecord::RecordNotFound, Errno::ENOENT, JSON::ParserError, CoursePackageImporter::InvalidPackage => error
+    abort "Error: #{error.message}"
+  end
 end

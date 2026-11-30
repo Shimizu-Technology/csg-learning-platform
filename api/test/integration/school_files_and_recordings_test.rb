@@ -315,8 +315,10 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
         headers: headers_for(@csg_admin, "csg"), as: :json
       assert_response :created
       pending_res_id = response.parsed_body.dig("resource", "download_id")
+      @csg.school_memberships.find_by!(user: @csg_admin).update!(state: :revoked)
       delete "/api/v1/curricula/#{@csg_curriculum.id}/resources/#{pending_res_id}", headers: headers_for(@csg_admin_2, "csg")
       assert_response :no_content
+      refute CurriculumResource.exists?(pending_res_id)
     end
   end
 
@@ -372,11 +374,13 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
         headers: headers_for(@csg_instructor, "csg"), as: :json
       assert_response :no_content
 
-      # Cannot attach CSG cohort 1's grant to CSG cohort 2
+      # The uploader teaches both cohorts. Only the grant's parent blocks this attachment.
+      @csg_cohort_2.cohort_instructor_assignments.create!(user: @csg_instructor)
       post "/api/v1/cohorts/#{@csg_cohort_2.id}/recordings",
         params: { title: "Wrong Cohort", s3_key: mp_key, content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
-        headers: headers_for(@csg_admin, "csg"), as: :json
+        headers: headers_for(@csg_instructor, "csg"), as: :json
       assert_response :forbidden
+      assert_equal "storage_grant_parent_mismatch", response.parsed_body["code"]
 
       # Attach to correct cohort with same-school lesson_ids (and verify foreign lesson_id returns 404 and does nothing)
       assert_no_difference "Recording.count" do
@@ -478,11 +482,14 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
       source_url: "https://youtube.com/watch?v=hafa1", duration_seconds: 100, uploaded_by: @hafa_admin, status: :published)
 
     # Dual learner updates CSG watch progress, cannot update Hafa recording under CSG selector.
+    legacy_progress = WatchProgress.create!(user: @dual_learner, recording: csg_rec, last_position_seconds: 10, total_watched_seconds: 10)
+    WatchProgress.where(id: legacy_progress.id).update_all(school_id: nil)
     patch "/api/v1/watch_progress",
       params: { recording_id: csg_rec.id, last_position_seconds: 50, total_watched_seconds: 50, duration_seconds: 100 },
       headers: headers_for(@dual_learner, "csg"), as: :json
     assert_response :ok
-    assert_equal @csg.id, WatchProgress.find_by!(user: @dual_learner, recording: csg_rec).school_id
+    assert_equal @csg.id, legacy_progress.reload.school_id
+    refute legacy_progress.update(school_id: @hafa.id)
 
     patch "/api/v1/watch_progress",
       params: { recording_id: hafa_rec.id, last_position_seconds: 50, total_watched_seconds: 50, duration_seconds: 100 },
@@ -704,6 +711,11 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     get "/api/v1/cohorts/#{@csg_cohort.id}/files/export_zip?scope=my_files", headers: headers_for(@dual_learner, "csg")
     assert_response :ok
     assert_equal "application/zip", response.media_type
+    Zip::File.open_buffer(response.body) do |zip|
+      contents = zip.entries.reject(&:directory?).map { |entry| entry.get_input_stream.read }
+      assert contents.any? { |content| content.include?("Owned snapshot") }
+      refute contents.any? { |content| content.include?("Legacy untagged") }
+    end
   end
 
   test "multipart_initiate requires Lesson (no School fallback) under activation and binds lesson_video_new_multipart for slice 3" do

@@ -60,7 +60,8 @@ class PendingS3Deletion < ApplicationRecord
         row.update!(attempts: attempts, next_attempt_at: now + backoff(attempts), last_error: "delete failed (attempt #{attempts})")
         Rails.logger.error("[PendingS3Deletion] gave_up id=#{row.id} reason=#{row.reason}") if attempts >= MAX_ATTEMPTS
         metrics[:retrying] += 1
-      elsif owner_school_id.present? && (status == :rejected || (status == :referenced && row.reason == "upload_abandon"))
+      elsif owner_school_id.present? && (status == :rejected ||
+          (status == :referenced && (SchoolContext.enabled? || row.reason == "upload_abandon")))
         attempts = row.attempts + 1
         row.update!(attempts: attempts, next_attempt_at: now + backoff(attempts), last_error: status.to_s)
         Rails.logger.error("[PendingS3Deletion] scoped_cleanup_#{status} id=#{row.id} school_id=#{owner_school_id}")

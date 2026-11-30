@@ -3,7 +3,7 @@ set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
 # origin/main at the time of capture. Advance deliberately after reviewing main changes.
-baseline=467e3a253824709c2661207dc1a0597d2a67ef23
+baseline=02fa2e5d8ddcf4139b8dd47744379e0362cdd651
 database="csg_411p4_$(ruby -rsecurerandom -e 'puts SecureRandom.hex(8)')"
 db_user=${FILE_RECORDING_GOLDENS_DB_USER:-agent}
 [[ "$db_user" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]

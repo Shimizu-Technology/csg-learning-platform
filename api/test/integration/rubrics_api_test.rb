@@ -55,24 +55,24 @@ class RubricsApiTest < ActionDispatch::IntegrationTest
   end
 
   test "curriculum deletion reports a restricted dependent record without a server error" do
-    curriculum = @curriculum
-    original_find = Curriculum.method(:find)
-    original_destroy = curriculum.method(:destroy)
-    Curriculum.define_singleton_method(:find) { |_id| curriculum }
-    curriculum.define_singleton_method(:destroy) do
-      errors.add(:base, "Attached assessment evidence must be preserved")
-      raise ActiveRecord::RecordNotDestroyed.new("Restricted", self)
+    curriculum_id = @curriculum.id
+    original_destroy = Curriculum.instance_method(:destroy)
+    Curriculum.define_method(:destroy) do
+      if id == curriculum_id
+        errors.add(:base, "Attached assessment evidence must be preserved")
+        raise ActiveRecord::RecordNotDestroyed.new("Restricted", self)
+      end
+      original_destroy.bind_call(self)
     end
 
     as_user(@admin) do
-      delete "/api/v1/curricula/#{curriculum.id}", headers: auth_headers
+      delete "/api/v1/curricula/#{curriculum_id}", headers: auth_headers
     end
 
     assert_response :unprocessable_entity
     assert_includes JSON.parse(response.body).fetch("errors"), "Attached assessment evidence must be preserved"
   ensure
-    Curriculum.define_singleton_method(:find, original_find) if original_find
-    curriculum&.define_singleton_method(:destroy, original_destroy) if original_destroy
+    Curriculum.define_method(:destroy, original_destroy) if original_destroy
   end
 
   private

@@ -100,6 +100,11 @@ class FileAndRecordingConstraintsTest < ActiveSupport::TestCase
     refute revision.valid?
     assert_equal [ "must belong to this school" ], revision.errors[:edited_by]
 
+    doc.reload.update_columns(doc_updated_by_id: @outsider.id)
+    doc.with_lock { doc.save_doc!(content: "Updated by an authorized editor", editor: @admin) }
+    assert_nil doc.doc_revisions.order(:revision_number).first.edited_by_id
+    assert_equal @admin.id, doc.reload.doc_updated_by_id
+
     template = @curriculum.curriculum_files.build(kind: "doc", title: "Template", doc_content: "hello", doc_updated_by: @outsider, ready: true)
     refute template.valid?
     assert_equal [ "must belong to this school" ], template.errors[:doc_updated_by]

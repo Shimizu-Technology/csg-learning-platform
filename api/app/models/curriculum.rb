@@ -17,8 +17,8 @@ class Curriculum < ApplicationRecord
 
   has_many :modules, -> { order(:position) }, class_name: "CurriculumModule", dependent: :destroy
   has_many :cohorts, dependent: :restrict_with_error
-  has_many :learning_objectives, -> { ordered }, dependent: :destroy
   has_many :rubrics, dependent: :destroy
+  has_many :learning_objectives, -> { ordered }, dependent: :destroy
   has_many :curriculum_resources, dependent: :restrict_with_error
   # Template files each new cohort starts with. Each destroy queues its stored
   # objects in this transaction, after the tree lock below.
@@ -31,6 +31,7 @@ class Curriculum < ApplicationRecord
   # modules' own learner-data guards run. Those guards then re-take locks
   # this transaction already holds, so the order never inverts.
   before_destroy -> { lock_tree_for_destroy! }, prepend: true
+  before_destroy :detach_curriculum_copy_sources
 
   validates :name, presence: true
   validates :grading_scale, inclusion: { in: GRADING_SCALES, message: "must be letter_abc_redo or pass_redo" }
@@ -65,9 +66,15 @@ class Curriculum < ApplicationRecord
     where(id: id).lock(mode).pick(:id) || raise(ActiveRecord::RecordNotFound.new("Couldn't find Curriculum with 'id'=#{id}", name, "id", id))
   end
 
-  def reorder_modules!(ids)
+  def reorder_modules!(ids, context: nil)
     with_lock do
-      ordered = modules.to_a
+      ordered = context ? context.scope(modules).to_a : modules.to_a
+      if context && ids.is_a?(Array) && ids.all? { |id| id.is_a?(Integer) }
+        unknown = ids - ordered.map(&:id)
+        if unknown.any?
+          raise ActiveRecord::RecordNotFound.new("Couldn't find CurriculumModule with 'id'=#{unknown.first}", "CurriculumModule", "id", unknown.first)
+        end
+      end
       unless ids.is_a?(Array) && ids.all? { |id| id.is_a?(Integer) } && ids.sort == ordered.map(&:id).sort
         errors.add(:base, "module_ids must contain every module exactly once")
         raise ActiveRecord::RecordInvalid, self
@@ -95,6 +102,10 @@ class Curriculum < ApplicationRecord
   def lock_tree_for_destroy!
     self.class.where(id: id).lock.pluck(:id)
     CurriculumModule.lock_for_destroy!(CurriculumModule.where(curriculum_id: id).pluck(:id))
+  end
+
+  def detach_curriculum_copy_sources
+    CurriculumCopy.where(source_curriculum_id: id).update_all(source_curriculum_id: nil)
   end
 
   def archive_preserves_live_offerings

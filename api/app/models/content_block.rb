@@ -1,4 +1,6 @@
 class ContentBlock < ApplicationRecord
+  include CurriculumOwnership
+
   enum :block_type, { video: 0, text: 1, exercise: 2, code_challenge: 3, checkpoint: 4, recording: 5 }
   enum :submission_type, {
     manual_complete: 0,
@@ -11,6 +13,7 @@ class ContentBlock < ApplicationRecord
   has_one :submission_audit_review, dependent: :destroy
 
   belongs_to :lesson
+  curriculum_owned_by :lesson
   belongs_to :rubric, optional: true
   belongs_to :s3_video_uploaded_by, class_name: "User", optional: true
   has_many :progresses, dependent: :destroy
@@ -63,6 +66,7 @@ class ContentBlock < ApplicationRecord
   # runs under lock_against_learner_writes!, so a completion can't commit
   # between the check and the delete.
   before_destroy :preserve_learner_evidence, prepend: true
+  before_destroy :detach_content_redirects
   after_destroy_commit :delete_stored_video
 
   MAX_PER_LESSON = 20
@@ -540,8 +544,16 @@ class ContentBlock < ApplicationRecord
     errors.add(:video_url, "must be a valid http or https URL")
   end
 
+  def detach_content_redirects
+    ContentRedirect.where(new_content_block_id: id).update_all(new_content_block_id: nil)
+  end
+
   def rubric_matches_curriculum
-    return if rubric.nil? || rubric.curriculum_id == lesson&.curriculum_module&.curriculum_id
+    return if rubric.nil?
+
+    same_curriculum = rubric.curriculum_id == lesson&.curriculum_module&.curriculum_id
+    same_school = school_id.nil? || rubric.school_id == school_id
+    return if same_curriculum && same_school
 
     errors.add(:rubric, "must belong to the lesson curriculum")
   end

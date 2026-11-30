@@ -356,8 +356,13 @@ class CohortFile < ApplicationRecord
     saved_at = doc_updated_at || created_at
     return latest if latest && latest.created_at >= saved_at && latest.content == doc_content.to_s && latest.title == title
 
+    archived_editor_id = doc_updated_by_id
+    if SchoolContext.enabled? && school_id && archived_editor_id &&
+        !SchoolMembership.exists?(school_id: school_id, user_id: archived_editor_id)
+      archived_editor_id = nil
+    end
     doc_revisions.create!(school_id: (school_id if SchoolContext.enabled?), revision_number: (latest&.revision_number || 0) + 1, title: title, content: doc_content.to_s,
-      edited_by_id: doc_updated_by_id, summary: summary, created_at: saved_at)
+      edited_by_id: archived_editor_id, summary: summary, created_at: saved_at)
   end
 
   # Whether Markdown holds page or script markup anywhere but code, read from

@@ -30,7 +30,7 @@ require "digest"
 #   another school's objects.
 class StorageGrant
   RECONCILIATION_WINDOW = 24.hours
-  RECONCILED_ATTACHMENT_WINDOW = 1.hour
+  MULTIPART_ATTACHMENT_WINDOW = 1.hour
   MULTIPART_NONCE_KEY = "upload-nonce"
   MD5_HEX_PATTERN = /\A[0-9a-f]{32}\z/i
   MULTIPART_ETAG_PATTERN = /\A[0-9a-f]{32}-([1-9]\d*)\z/i
@@ -194,7 +194,7 @@ class StorageGrant
             raise Denied.new("Upload completion claim was lost", code: "storage_grant_in_progress", status: :conflict)
           end
           claim.update!(state: "uploaded", completion_attempt_token: nil, completion_claimed_at: nil,
-            attach_until: ((now || Time.current) + RECONCILED_ATTACHMENT_WINDOW if result == :reconciled))
+            attach_until: (now || Time.current) + MULTIPART_ATTACHMENT_WINDOW)
         end
         result
       rescue StandardError

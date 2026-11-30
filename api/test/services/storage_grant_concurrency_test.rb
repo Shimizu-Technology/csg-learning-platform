@@ -7,6 +7,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
+    @created_keys = []
     @previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     @created_csg = School.csg.nil?
     @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
@@ -18,7 +19,6 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     @admin = User.create!(email: "sg-conc-#{@suffix}@example.test", clerk_id: "sg-conc-#{@suffix}", role: :admin)
     @membership = @csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
     @context = SchoolContext.resolve(user: @admin, selector: "csg")
-    @created_keys = []
   end
 
   teardown do
@@ -196,7 +196,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
 
       t1 = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
-          ready << :t1
+          ready << [ :t1, ActiveRecord::Base.connection.raw_connection ]
           go.pop
           begin
             outcomes[:complete] = StorageGrant.complete_multipart!(
@@ -214,7 +214,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
 
       t2 = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
-          ready << :t2
+          ready << [ :t2, ActiveRecord::Base.connection.raw_connection ]
           go.pop
           begin
             StorageGrant.cancel!(
@@ -228,17 +228,19 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
         end
       end
 
-      2.times { ready.pop }
-      2.times { go << true }
-      t1.join(5)
-      t2.join(5)
+      finish_race_workers(ready, go, t1: t1, t2: t2)
 
       final_state = grant.reload.state
       if outcomes[:complete] == :completed
-        assert_equal "uploaded", final_state
         assert s3_complete_called
-        assert_equal [ :conflict, "storage_grant_in_progress" ], outcomes[:abandon]
-        refute PendingS3Deletion.exists?(key: key)
+        if outcomes[:abandon] == :cancelled
+          assert_equal "cancelled", final_state
+          assert PendingS3Deletion.exists?(key: key, school_id: @csg.id)
+        else
+          assert_equal "uploaded", final_state
+          assert_equal [ :conflict, "storage_grant_in_progress" ], outcomes[:abandon]
+          refute PendingS3Deletion.exists?(key: key)
+        end
       else
         assert_equal :cancelled, outcomes[:abandon]
         assert_equal "cancelled", final_state
@@ -267,7 +269,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
 
       t1 = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
-          ready << :t1
+          ready << [ :t1, ActiveRecord::Base.connection.raw_connection ]
           go.pop
           begin
             S3ObjectGrant.transaction do
@@ -285,7 +287,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
 
       t2 = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do
-          ready << :t2
+          ready << [ :t2, ActiveRecord::Base.connection.raw_connection ]
           go.pop
           begin
             StorageGrant.cancel!(
@@ -299,10 +301,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
         end
       end
 
-      2.times { ready.pop }
-      2.times { go << true }
-      t1.join(5)
-      t2.join(5)
+      finish_race_workers(ready, go, t1: t1, t2: t2)
 
       final_state = grant.reload.state
       if outcomes[:publish] == :published
@@ -315,6 +314,24 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
         assert_equal [ :forbidden, "storage_grant_stale" ], outcomes[:publish]
         assert PendingS3Deletion.exists?(key: key, school_id: @csg.id)
       end
+    end
+  end
+
+  private
+
+  def finish_race_workers(ready, go, **workers)
+    connections = workers.size.times.filter_map { ready.pop(timeout: 5) }.to_h
+    assert_equal workers.keys.sort, connections.keys.sort, "both workers must acquire their connections"
+    workers.size.times { go << true }
+    workers.each { |name, worker| assert worker.join(5), "#{name} did not settle" }
+  ensure
+    workers.size.times { go << true }
+    workers.each do |name, worker|
+      next unless worker.alive?
+
+      connections&.fetch(name, nil)&.cancel
+      worker.kill
+      assert worker.join(5), "#{name} remained alive after cancellation"
     end
   end
 end

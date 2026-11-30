@@ -27,7 +27,8 @@ class CurriculumRepair20261119
   REPEATS = ([ 148, 149 ] + (151..156).to_a + (165..169).to_a + [ 171 ] + (183..190).to_a).freeze
   VIDEO_LIMITS = [ 132, 136, 213, 216, 221, 223 ].freeze
 
-  def self.snapshot
+  def self.snapshot(school_slug: nil)
+    verify_csg_scope!(school_slug: school_slug)
     modules = CurriculumModule.where(curriculum_id: SOURCE_ID)
     lessons = Lesson.where(module_id: modules.select(:id))
     blocks = ContentBlock.where(lesson_id: lessons.select(:id))
@@ -50,11 +51,35 @@ class CurriculumRepair20261119
     { "exported_at" => Time.current.iso8601, "source_commit" => ENV["RENDER_GIT_COMMIT"], "tables" => scopes.to_h { |model, scope| [ model.name, JSON.parse(scope.order(:id).map(&:attributes).to_json) ] } }
   end
 
-  def initialize(output: $stdout)
+  def self.verify_csg_scope!(school_slug: nil)
+    slug = school_slug.to_s.strip.presence
+    if slug && slug != "csg"
+      raise ArgumentError, "CurriculumRepair20261119 is tied to CSG (school slug 'csg') only"
+    end
+    if SchoolContext.enabled?
+      raise ArgumentError, "Explicit SCHOOL_SLUG=csg is required when school isolation is active" unless slug == "csg"
+      raise ArgumentError, "CSG school record is required" unless School.csg
+    end
+    source_school_id = Curriculum.where(id: SOURCE_ID).pick(:school_id)
+    if SchoolContext.enabled? && source_school_id != School::CSG_ID
+      raise ArgumentError, "CurriculumRepair20261119 refuses non-CSG or untagged source curriculum"
+    end
+    if source_school_id.present? && source_school_id != School::CSG_ID
+      raise ArgumentError, "CurriculumRepair20261119 refuses non-CSG source curriculum"
+    end
+  end
+
+  def self.csg_curricula
+    SchoolContext.enabled? ? Curriculum.where(school_id: School::CSG_ID) : Curriculum.where(school_id: [ nil, School::CSG_ID ])
+  end
+
+  def initialize(output: $stdout, school_slug: nil)
     @output = output
+    @school_slug = school_slug
   end
 
   def run(apply: false, snapshot_path: nil)
+    self.class.verify_csg_scope!(school_slug: @school_slug)
     ApplicationRecord.transaction do
       connection = ApplicationRecord.connection
       connection.execute("SET LOCAL lock_timeout = '5s'")
@@ -62,11 +87,11 @@ class CurriculumRepair20261119
       # Structure -> enrollments -> plan -> content: no learner writes can race
       # the preservation check. Dry-run takes no locks and issues no writes.
       lock_source! if apply
-      if (copy = Curriculum.find_by(course_package_key: COPY_KEY))
+      if (copy = self.class.csg_curricula.find_by(course_package_key: COPY_KEY))
         @output.puts JSON.generate(status: "already_applied", curriculum_id: copy.id, mapping: JSON.parse(copy.course_package_content_snapshot))
         return copy
       end
-      before = self.class.snapshot
+      before = self.class.snapshot(school_slug: @school_slug)
       preflight!(before)
       @shared = before.fetch("tables").deep_dup
       prepare_shared!
@@ -85,7 +110,7 @@ class CurriculumRepair20261119
       git = persist_shared!
       copy = persist_copy!
       update_plan!(git)
-      after = self.class.snapshot.fetch("tables")
+      after = self.class.snapshot(school_slug: @school_slug).fetch("tables")
       protected_after = after.slice(*PROTECTED_MODELS.map(&:name)).deep_dup
       additions = protected_after.fetch("LessonAssignment").reject { |row| protected_before.fetch("LessonAssignment").any? { |old| old["id"] == row["id"] } }
       raise "Unexpected assignment changes" unless additions.one? && additions.sole.values_at("enrollment_id", "lesson_id", "unlocked") == [ LANCE_ENROLLMENT_ID, git.id, true ]
@@ -101,13 +126,14 @@ class CurriculumRepair20261119
 
   # Separate, explicitly held phase: run only once student access is arranged.
   def run_repoint(apply: false, snapshot_path: nil, access_confirmed: false)
+    self.class.verify_csg_scope!(school_slug: @school_slug)
     ApplicationRecord.transaction do
       ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '5s'")
       ApplicationRecord.connection.execute("SET LOCAL statement_timeout = '60s'")
       lock_source! if apply
-      raise "Apply the primary repair before re-pointing guides" unless Curriculum.exists?(course_package_key: COPY_KEY)
+      raise "Apply the primary repair before re-pointing guides" unless self.class.csg_curricula.exists?(course_package_key: COPY_KEY)
 
-      before = self.class.snapshot
+      before = self.class.snapshot(school_slug: @school_slug)
       @shared = before.fetch("tables").deep_dup
       @shared.fetch("ContentBlock").each do |row|
         row["body"] = repoint(row["body"])
@@ -142,7 +168,7 @@ class CurriculumRepair20261119
       states_before = lance_completions
       protected = PROTECTED_MODELS.map(&:name) + %w[LearningPlan LearningPlanRevision]
       @shared.fetch("ContentBlock").each { |row| update_row!(ContentBlock, row) }
-      after = self.class.snapshot.fetch("tables")
+      after = self.class.snapshot(school_slug: @school_slug).fetch("tables")
       raise "Re-point changed learner or plan records" unless before.fetch("tables").slice(*protected) == after.slice(*protected)
       raise "Re-point changed completion states" unless states_before == lance_completions
 
@@ -150,10 +176,11 @@ class CurriculumRepair20261119
     end
   end
 
-  def self.copy_reference_snapshot
-    copy = Curriculum.find_by!(course_package_key: COPY_KEY)
+  def self.copy_reference_snapshot(school_slug: nil)
+    verify_csg_scope!(school_slug: school_slug)
+    copy = csg_curricula.find_by!(course_package_key: COPY_KEY)
     lessons = Lesson.where(module_id: copy.modules.select(:id))
-    snapshot.merge("copy_tables" => {
+    snapshot(school_slug: school_slug).merge("copy_tables" => {
       "Curriculum" => [ copy ], "CurriculumModule" => copy.modules.order(:id),
       "Lesson" => lessons.order(:id), "ContentBlock" => ContentBlock.where(lesson_id: lessons.select(:id)).order(:id)
     }.transform_values { |records| JSON.parse(records.map(&:attributes).to_json) })
@@ -162,12 +189,13 @@ class CurriculumRepair20261119
   # Follow-up for copies made before personal reference-list items were removed.
   # The source curriculum and all learner/plan records must remain byte-for-byte equal.
   def run_copy_references(apply: false, snapshot_path: nil)
+    self.class.verify_csg_scope!(school_slug: @school_slug)
     ApplicationRecord.transaction do
       connection = ApplicationRecord.connection
       connection.execute("SET LOCAL lock_timeout = '5s'")
       connection.execute("SET LOCAL statement_timeout = '60s'")
       lock_source! if apply
-      copy = Curriculum.find_by!(course_package_key: COPY_KEY)
+      copy = self.class.csg_curricula.find_by!(course_package_key: COPY_KEY)
       copy.lock! if apply
       raise "Reference repair only supports an unassigned draft" unless copy.draft? && !copy.cohorts.exists?
 
@@ -176,7 +204,7 @@ class CurriculumRepair20261119
         Lesson.where(module_id: copy.modules.select(:id)).order(:id).lock.load
         ContentBlock.where(lesson_id: Lesson.where(module_id: copy.modules.select(:id)).select(:id)).order(:id).lock.load
       end
-      before = self.class.copy_reference_snapshot
+      before = self.class.copy_reference_snapshot(school_slug: @school_slug)
       changes = before.fetch("copy_tables").fetch("ContentBlock").filter_map do |row|
         fields = %w[body solution].filter_map do |key|
           value = generic(row[key])
@@ -196,7 +224,7 @@ class CurriculumRepair20261119
         change[:fields].each { |key, values| row[key] = values[:after] }
         update_row!(ContentBlock, row)
       end
-      raise "Source or learner records changed; rolling back" unless self.class.snapshot.fetch("tables") == before.fetch("tables")
+      raise "Source or learner records changed; rolling back" unless self.class.snapshot(school_slug: @school_slug).fetch("tables") == before.fetch("tables")
 
       @output.puts JSON.generate(status: "copy_references_applied", curriculum_id: copy.id, changed_blocks: changes.size, source_and_learner_records_unchanged: true)
     end
@@ -533,9 +561,20 @@ class CurriculumRepair20261119
   def persist_copy!
     source = @copy.fetch("Curriculum").sole.except("id", "created_at", "updated_at", "course_package_key", "course_package_digest", "course_package_content_snapshot", "course_package_revision")
     copy = Curriculum.create!(source.merge("name" => COPY_NAME, "status" => "draft", "course_package_key" => COPY_KEY))
-    module_map = insert_copies(CurriculumModule, @copy.fetch("CurriculumModule")) { |row| row["curriculum_id"] = copy.id }
-    lesson_map = insert_copies(Lesson, @copy.fetch("Lesson")) { |row| row["module_id"] = module_map.fetch(row["module_id"]) }
-    block_map = insert_copies(ContentBlock, @copy.fetch("ContentBlock")) { |row| row["lesson_id"] = lesson_map.fetch(row["lesson_id"]) }
+    module_map = insert_copies(CurriculumModule, @copy.fetch("CurriculumModule")) do |row|
+      row["curriculum_id"] = copy.id
+      row["school_id"] = copy.school_id
+    end
+    lesson_map = insert_copies(Lesson, @copy.fetch("Lesson")) do |row|
+      row["module_id"] = module_map.fetch(row["module_id"])
+      row["school_id"] = copy.school_id
+      row["curriculum_id"] = copy.school_id ? copy.id : nil
+    end
+    block_map = insert_copies(ContentBlock, @copy.fetch("ContentBlock")) do |row|
+      row["lesson_id"] = lesson_map.fetch(row["lesson_id"])
+      row["school_id"] = copy.school_id
+      row["curriculum_id"] = copy.school_id ? copy.id : nil
+    end
     # No learner or assignment data is copied; new curriculum stays unassigned.
     ContentBlock.where(id: block_map.values).find_each do |block|
       body = block.body&.gsub(%r{/(lessons|modules)/(\d+)(#block-(\d+))?}) do |match|

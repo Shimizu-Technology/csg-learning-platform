@@ -11,6 +11,13 @@
 # schools.
 class DriveNotificationDispatch
   class << self
+    def ensure_activation_ready!
+      return unless SchoolContext.enabled?
+      return if NotificationDeliveryService.respond_to?(:cohort_file_for_school)
+
+      raise "ACTIVE_SCHOOL_SLUGS requires scoped Drive notifications. Clear it until cohort_file_for_school is available."
+    end
+
     def review_requested(file, actor:, new_version: false, context: SchoolContext.current)
       unless SchoolContext.enabled?
         return NotificationDeliveryService.cohort_file_review_requested(file, actor: actor, new_version: new_version)

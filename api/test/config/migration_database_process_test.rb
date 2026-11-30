@@ -55,9 +55,19 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     prepare_and_check(locks: false)
   end
 
+  test "production refuses activation before school-scoped Drive delivery exists" do
+    skip "school-scoped Drive delivery is available" if NotificationDeliveryService.respond_to?(:cohort_file_for_school)
+
+    _, err, status = run_rails("runner", "abort 'guard missed' ", extra_env: { "ACTIVE_SCHOOL_SLUGS" => "csg" })
+    refute status.success?
+    assert_includes err, "ACTIVE_SCHOOL_SLUGS requires scoped Drive notifications"
+  end
+
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
-    20261129230000 20261129230100 20261129230200 20261130060000
+    20261129230000 20261129230100 20261129230200
+    20261129231000 20261129231100 20261129231200
+    20261130060000
   ].freeze
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
@@ -187,7 +197,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
       end
 
-      assert_migration_succeeds("db:migrate:up", "VERSION=#{WAVE2_VERSIONS[4]}")
+      WAVE2_VERSIONS[4...-1].each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
       claim_lease_version = WAVE2_VERSIONS.last
       lock.transaction do |locked|
         locked.exec("LOCK TABLE s3_object_grants IN ACCESS SHARE MODE")

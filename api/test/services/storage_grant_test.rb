@@ -85,7 +85,7 @@ class StorageGrantTest < ActiveSupport::TestCase
     end
   end
 
-  test "stale grants (expired, aborted, revoked actor, missing parent) are rejected" do
+  test "stale grants (expired, aborted, revoked actor) are rejected" do
     expired_key = "recordings/cohort_#{@csg_cohort.id}/20261129230000_11112222_old.mp4"
     StorageGrant.issue!(context: @csg_context, actor: @admin, s3_key: expired_key,
       purpose: "recording_upload", parent: @csg_cohort, expires_at: 1.minute.ago)

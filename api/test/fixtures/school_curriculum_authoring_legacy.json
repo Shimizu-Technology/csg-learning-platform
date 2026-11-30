@@ -1,0 +1,569 @@
+[
+  [
+    200,
+    "{\"curricula\":[{\"id\":31101,\"name\":\"CSG Parity Curriculum\",\"description\":null,\"total_weeks\":null,\"status\":\"active\",\"grading_scale\":\"letter_abc_redo\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"archive_blocked\":true,\"live_checkout_offerings\":[],\"active_self_paced_learners\":false,\"modules_count\":1,\"cohorts_count\":2,\"course_delivery_modes\":[\"program\"]},{\"id\":31102,\"name\":\"Other Curriculum\",\"description\":null,\"total_weeks\":null,\"status\":\"active\",\"grading_scale\":\"letter_abc_redo\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"archive_blocked\":false,\"live_checkout_offerings\":[],\"active_self_paced_learners\":false,\"modules_count\":1,\"cohorts_count\":0,\"course_delivery_modes\":[]}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "674",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"ee851e2483dbddfc317beeda37b936ed\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Staff access required\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "33",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"curriculum\":{\"id\":31101,\"name\":\"CSG Parity Curriculum\",\"description\":null,\"total_weeks\":null,\"status\":\"active\",\"grading_scale\":\"letter_abc_redo\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"archive_blocked\":true,\"live_checkout_offerings\":[],\"active_self_paced_learners\":false,\"modules_count\":1,\"editing\":{\"can_edit\":false,\"reason\":\"shared\",\"message\":\"Other cohorts use this curriculum too (1 other cohort). Make a copy for CSG Cohort 1 in Content to change it for that cohort only.\",\"grants\":[{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"granted_by\":{\"id\":31001,\"full_name\":\"CSG Admin\"},\"granted_at\":\"2026-11-29T10:00:00Z\"}],\"shared_with\":[],\"shared_with_others_count\":1,\"copy_cohorts\":[{\"id\":32001,\"name\":\"CSG Cohort 1\"}],\"copy_of\":{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"source_curriculum\":{\"id\":31102,\"name\":\"Other Curriculum\"},\"created_at\":\"2026-11-29T10:00:00Z\"}},\"modules\":[{\"id\":31201,\"curriculum_id\":31101,\"name\":\"Week One\",\"module_type\":\"prework\",\"description\":null,\"position\":0,\"total_days\":null,\"day_offset\":0,\"schedule_days\":\"daily\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"scheduled_day_names\":[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\"],\"week_count\":1,\"submissions_count\":0,\"deletion_blocked\":true,\"lessons_count\":1,\"draft_lessons_count\":0,\"archived_lessons_count\":0,\"lessons\":[{\"id\":31301,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks_count\":3}]}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1610",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"0e5acff8fc3e3413e06ab9a705fc8099\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"curriculum_copy_preview\":{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"source_curriculum\":{\"id\":31101,\"name\":\"CSG Parity Curriculum\"},\"copy_name\":\"CSG Parity Curriculum (CSG Cohort 1)\",\"shared_with\":[{\"id\":32002,\"name\":\"CSG Cohort 2\"}],\"shared_with_others_count\":0,\"already_copied\":false,\"copy_curriculum_id\":null,\"can_copy\":true,\"blockers\":[],\"counts\":{\"modules\":1,\"lessons\":1,\"content_blocks\":3,\"learning_objectives\":1,\"rubrics\":1,\"rubric_criteria\":1,\"knowledge_checks\":1,\"exercise_check_policies\":1,\"objective_alignments\":1,\"curriculum_resources\":0,\"curriculum_files\":0,\"cohorts\":1,\"cohort_module_schedules\":0,\"cohort_module_submission_windows\":0,\"github_repository_bindings\":0,\"module_assignments\":1,\"lesson_assignments\":0,\"lesson_recordings\":0,\"progresses\":0,\"submissions\":0,\"github_issue_deliveries\":0,\"submission_grade_suggestions\":0,\"submission_criterion_results\":0,\"knowledge_check_attempts\":0,\"learner_extensions\":0,\"learning_plans\":0,\"learning_plan_revisions\":0,\"help_requests\":0,\"messages\":0,\"notifications\":0,\"activity_events\":0}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1046",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"945961933be8efaf1c85f5b694f75915\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"modules\":[{\"id\":31201,\"curriculum_id\":31101,\"name\":\"Week One\",\"module_type\":\"prework\",\"description\":null,\"position\":0,\"total_days\":null,\"day_offset\":0,\"schedule_days\":\"daily\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"scheduled_day_names\":[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\"],\"week_count\":1,\"lessons_count\":1,\"submissions_count\":0,\"deletion_blocked\":true,\"archived_lessons_count\":0}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "423",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"2a877516fc38e08f32ca32f571bf5733\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"module\":{\"id\":31201,\"curriculum_id\":31101,\"name\":\"Week One\",\"module_type\":\"prework\",\"description\":null,\"position\":0,\"total_days\":null,\"day_offset\":0,\"schedule_days\":\"daily\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"scheduled_day_names\":[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\"],\"week_count\":1,\"lessons_count\":1,\"submissions_count\":0,\"deletion_blocked\":true,\"archived_lessons_count\":0,\"lessons\":[{\"id\":31301,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks\":[{\"id\":31601,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"filename\":\"parity.rb\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"solution\":\"Parity secret solution\"},{\"id\":31602,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"filename\":null,\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"solution\":null},{\"id\":31603,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"filename\":null,\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"solution\":null}]}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1474",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b8bc77c63757a29627bb2e5aec0de036\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"module\":{\"id\":31201,\"curriculum_id\":31101,\"name\":\"Week One\",\"module_type\":\"prework\",\"description\":null,\"position\":0,\"total_days\":null,\"day_offset\":0,\"schedule_days\":\"daily\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"scheduled_day_names\":[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\"],\"week_count\":1,\"lessons_count\":1,\"lessons\":[{\"id\":31301,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"content_blocks_count\":2}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "535",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1d5266f3de3622072d495ce0971b2ce8\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"lessons\":[{\"id\":31301,\"curriculum_id\":31101,\"module_id\":31201,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_blocks_count\":3,\"objectives\":[{\"alignment_id\":31801,\"id\":31401,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"active\":true,\"content_block_id\":31601,\"content_block_title\":\"Parity Exercise\"}],\"requires_submission\":true,\"submission_type\":\"text_submission\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "549",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"f41918a68b7bbcbd25c25ad7810ee0f0\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"lesson\":{\"id\":31301,\"curriculum_id\":31101,\"module_id\":31201,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_blocks_count\":3,\"objectives\":[{\"alignment_id\":31801,\"id\":31401,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"active\":true,\"content_block_id\":31601,\"content_block_title\":\"Parity Exercise\"}],\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks\":[{\"id\":31601,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"s3_video_key\":null,\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[31401],\"rubric\":{\"id\":31501,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":31502,\"title\":\"Quality\",\"description\":\"Matches bytes\",\"objective_code\":\"PAR.1\",\"rating\":null,\"feedback\":null}]},\"knowledge_check\":null,\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null,\"solution\":\"Parity secret solution\"},{\"id\":31602,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"s3_video_key\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":{\"id\":31701,\"prompt\":\"Parity question?\",\"options\":[\"Yes\",\"No\"],\"objective_code\":\"PAR.1\",\"attempt_count\":0,\"latest_attempt\":null,\"correct_option\":0,\"explanation\":\"Yes is right\",\"learning_objective_id\":31401},\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null,\"solution\":null},{\"id\":31603,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"s3_video_key\":\"content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":true,\"completion_required\":false,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":null,\"s3_video_content_type\":\"video/mp4\",\"s3_video_size\":2048,\"s3_video_duration_seconds\":120,\"s3_video_uploaded_at\":\"2026-11-29T10:00:00.000Z\",\"s3_video_uploaded_by\":\"CSG Admin\",\"solution\":null,\"video_progress_sources\":{\"default\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"versions\":{}}}],\"prev_lesson\":null,\"next_lesson\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "2904",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"54c2209f0d0026e2ec5a2f752946976d\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"lesson\":{\"id\":31301,\"curriculum_id\":31101,\"module_id\":31201,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_blocks_count\":3,\"objectives\":[{\"alignment_id\":31801,\"id\":31401,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"active\":true,\"content_block_id\":31601,\"content_block_title\":\"Parity Exercise\"}],\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks\":[{\"id\":31601,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"s3_video_key\":null,\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[31401],\"rubric\":{\"id\":31501,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":31502,\"title\":\"Quality\",\"description\":\"Matches bytes\",\"objective_code\":\"PAR.1\",\"rating\":null,\"feedback\":null}]},\"knowledge_check\":null,\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null,\"solution\":\"Parity secret solution\"},{\"id\":31602,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"s3_video_key\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":{\"id\":31701,\"prompt\":\"Parity question?\",\"options\":[\"Yes\",\"No\"],\"objective_code\":\"PAR.1\",\"attempt_count\":0,\"latest_attempt\":null,\"correct_option\":0,\"explanation\":\"Yes is right\",\"learning_objective_id\":31401},\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null,\"solution\":null},{\"id\":31603,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"s3_video_key\":\"content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":true,\"completion_required\":false,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":null,\"s3_video_content_type\":\"video/mp4\",\"s3_video_size\":2048,\"s3_video_duration_seconds\":120,\"s3_video_uploaded_at\":\"2026-11-29T10:00:00.000Z\",\"s3_video_uploaded_by\":\"CSG Admin\",\"solution\":null,\"video_progress_sources\":{\"default\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"versions\":{}}}],\"prev_lesson\":null,\"next_lesson\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "2904",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"54c2209f0d0026e2ec5a2f752946976d\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"lesson\":{\"id\":31301,\"curriculum_id\":31101,\"module_id\":31201,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_blocks_count\":3,\"objectives\":[{\"alignment_id\":31801,\"id\":31401,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"active\":true,\"content_block_id\":31601,\"content_block_title\":\"Parity Exercise\"}],\"cohort_id\":32001,\"capabilities\":{\"live_support\":true,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"guided_help\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":null},\"requires_github\":false,\"repository_name\":\"prework-exercises\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":null,\"submissions_closed\":false,\"status\":\"open\"},\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks\":[{\"id\":31601,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"s3_video_key\":null,\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[31401],\"rubric\":{\"id\":31501,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":31502,\"title\":\"Quality\",\"description\":\"Matches bytes\",\"objective_code\":\"PAR.1\",\"rating\":null,\"feedback\":null}]},\"knowledge_check\":null,\"learner_state\":\"not_started\"},{\"id\":31602,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"s3_video_key\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":{\"id\":31701,\"prompt\":\"Parity question?\",\"options\":[\"Yes\",\"No\"],\"objective_code\":\"PAR.1\",\"attempt_count\":0,\"latest_attempt\":null},\"learner_state\":\"not_started\"},{\"id\":31603,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"s3_video_key\":\"content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":true,\"completion_required\":false,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":null,\"video_progress_sources\":{\"default\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"versions\":{}},\"learner_state\":\"not_started\"}],\"learner_status\":\"open\",\"completed_blocks\":0,\"total_blocks\":2,\"next_step\":{\"id\":31301,\"title\":\"Parity Lesson\",\"module_id\":31201},\"learning_navigation\":{\"number\":1,\"total\":1,\"previous\":null,\"next\":null,\"next_module\":false,\"next_redo\":false,\"course_complete\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"manual_block_ids\":[]},\"outline\":{\"mode\":\"program\",\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"program\"},\"course_title\":\"CSG Parity Curriculum\",\"enrollment_status\":\"active\",\"paused_since\":null,\"read_only\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"course_week\":null,\"lesson_count\":1,\"next_lesson\":{\"id\":31301,\"title\":\"Parity Lesson\",\"kind\":\"exercise\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"module_id\":31201,\"group_key\":\"m31201-1\"},\"current_group_key\":\"m31201-1\",\"filters\":{\"todo\":1,\"redo\":0},\"modules\":[{\"id\":31201,\"name\":\"Week One\",\"number\":1,\"available\":true,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"groups\":[{\"key\":\"m31201-1\",\"label\":\"Week 1\",\"week\":1,\"opens_on\":\"2026-11-27\",\"available\":true,\"current\":true,\"this_week\":true,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"lessons\":[{\"id\":31301,\"title\":\"Parity Lesson\",\"kind\":\"exercise\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null}]}]}]},\"instructor\":{\"id\":31002,\"full_name\":\"CSG Inst\",\"role\":\"instructor\",\"avatar_url\":null},\"prev_lesson\":null,\"next_lesson\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "4594",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"08d8784919d5a721f19448b8e9848707\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"lesson\":{\"id\":31301,\"curriculum_id\":31101,\"module_id\":31201,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_blocks_count\":3,\"objectives\":[{\"alignment_id\":31801,\"id\":31401,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"active\":true,\"content_block_id\":31601,\"content_block_title\":\"Parity Exercise\"}],\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks\":[{\"id\":31601,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"s3_video_key\":null,\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[31401],\"rubric\":{\"id\":31501,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":31502,\"title\":\"Quality\",\"description\":\"Matches bytes\",\"objective_code\":\"PAR.1\",\"rating\":null,\"feedback\":null}]},\"knowledge_check\":null,\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null,\"solution\":\"Parity secret solution\"},{\"id\":31602,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"s3_video_key\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":{\"id\":31701,\"prompt\":\"Parity question?\",\"options\":[\"Yes\",\"No\"],\"objective_code\":\"PAR.1\",\"attempt_count\":0,\"latest_attempt\":null,\"correct_option\":0,\"explanation\":\"Yes is right\",\"learning_objective_id\":31401},\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null,\"solution\":null},{\"id\":31603,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"s3_video_key\":\"content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":true,\"completion_required\":false,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":null,\"s3_video_content_type\":\"video/mp4\",\"s3_video_size\":2048,\"s3_video_duration_seconds\":120,\"s3_video_uploaded_at\":\"2026-11-29T10:00:00.000Z\",\"s3_video_uploaded_by\":\"CSG Admin\",\"solution\":null,\"video_progress_sources\":{\"default\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"versions\":{}}}],\"prev_lesson\":null,\"next_lesson\":null},\"block_activity\":[{\"content_block_id\":31601,\"submissions\":0,\"progress\":0,\"watched\":0,\"check_attempts\":0},{\"content_block_id\":31602,\"submissions\":0,\"progress\":0,\"watched\":0,\"check_attempts\":0},{\"content_block_id\":31603,\"submissions\":0,\"progress\":0,\"watched\":0,\"check_attempts\":0}],\"context\":{\"curriculum\":{\"id\":31101,\"name\":\"CSG Parity Curriculum\"},\"module\":{\"id\":31201,\"name\":\"Week One\",\"release_days\":[{\"release_day\":0,\"week\":1,\"day_name\":\"Monday\"},{\"release_day\":1,\"week\":1,\"day_name\":\"Tuesday\"},{\"release_day\":2,\"week\":1,\"day_name\":\"Wednesday\"},{\"release_day\":3,\"week\":1,\"day_name\":\"Thursday\"},{\"release_day\":4,\"week\":1,\"day_name\":\"Friday\"},{\"release_day\":5,\"week\":1,\"day_name\":\"Saturday\"},{\"release_day\":6,\"week\":1,\"day_name\":\"Sunday\"},{\"release_day\":7,\"week\":2,\"day_name\":\"Monday\"},{\"release_day\":8,\"week\":2,\"day_name\":\"Tuesday\"},{\"release_day\":9,\"week\":2,\"day_name\":\"Wednesday\"},{\"release_day\":10,\"week\":2,\"day_name\":\"Thursday\"},{\"release_day\":11,\"week\":2,\"day_name\":\"Friday\"},{\"release_day\":12,\"week\":2,\"day_name\":\"Saturday\"},{\"release_day\":13,\"week\":2,\"day_name\":\"Sunday\"}]},\"used_in\":[{\"id\":32001,\"name\":\"CSG Cohort 1\",\"status\":\"active\",\"start_date\":\"2026-11-27\"}],\"other_cohorts_count\":1,\"github_grade_suggestions_configured\":false,\"submissions_count\":0,\"waiting_count\":0,\"open_help_count\":0},\"completion_impact\":{\"completed_learners\":0,\"cohorts\":[]},\"access\":{\"can_edit\":false,\"reason\":\"shared\",\"message\":\"Other cohorts use this curriculum too (1 other cohort). Make a copy for CSG Cohort 1 in Content to change it for that cohort only.\",\"grants\":[{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"granted_by\":{\"id\":31001,\"full_name\":\"CSG Admin\"},\"granted_at\":\"2026-11-29T10:00:00Z\"}],\"shared_with\":[],\"shared_with_others_count\":1,\"copy_cohorts\":[{\"id\":32001,\"name\":\"CSG Cohort 1\"}],\"copy_of\":{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"source_curriculum\":{\"id\":31102,\"name\":\"Other Curriculum\"},\"created_at\":\"2026-11-29T10:00:00Z\"}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "4846",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"22518d3bf081e12896f5bc7e60650abf\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_blocks\":[{\"id\":31601,\"lesson_id\":31301,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"solution\":\"Parity secret solution\",\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"s3_video_key\":null,\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null},{\"id\":31602,\"lesson_id\":31301,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"solution\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"s3_video_key\":null,\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null},{\"id\":31603,\"lesson_id\":31301,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"solution\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"s3_video_key\":\"content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"s3_video_content_type\":\"video/mp4\",\"s3_video_size\":2048,\"s3_video_duration_seconds\":120,\"s3_video_uploaded_at\":\"2026-11-29T10:00:00.000Z\",\"s3_video_uploaded_by\":\"CSG Admin\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1558",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"f40ee28f3602c63705a7ce4ae82b7ec3\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_block\":{\"id\":31601,\"lesson_id\":31301,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"solution\":\"Parity secret solution\",\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"s3_video_key\":null,\"s3_video_content_type\":null,\"s3_video_size\":null,\"s3_video_duration_seconds\":null,\"s3_video_uploaded_at\":null,\"s3_video_uploaded_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "537",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6a90577e9271d144fef971a6c1ea8850\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"stream_url\":\"https://s3.example.test/content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"video_source\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"expires_at\":\"2026-11-29T12:00:00Z\",\"video_progress\":null}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "243",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1db416f60137edf51223bffc7a41fbc4\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"video_progress\":{\"content_block_id\":31603,\"last_position\":15,\"total_watched\":15,\"duration\":120,\"status\":\"in_progress\",\"completed\":false,\"completed_video_sections\":{}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "169",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"bb342364bf27d1c4773adab95a582251\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_block_id\":31601,\"active_policy\":{\"id\":31901,\"content_block_id\":31601,\"version\":1,\"active\":true,\"required_checks\":[\"rspec\"],\"allowed_app_slugs\":[\"github-actions\"],\"allowed_branch\":null,\"expected_workflow_path\":null,\"expected_workflow_sha\":null,\"created_by_id\":31001,\"created_by_name\":\"CSG Admin\",\"created_at\":\"2026-11-29T10:00:00.000000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\"},\"versions\":[{\"id\":31901,\"content_block_id\":31601,\"version\":1,\"active\":true,\"required_checks\":[\"rspec\"],\"allowed_app_slugs\":[\"github-actions\"],\"allowed_branch\":null,\"expected_workflow_path\":null,\"expected_workflow_sha\":null,\"created_by_id\":31001,\"created_by_name\":\"CSG Admin\",\"created_at\":\"2026-11-29T10:00:00.000000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "755",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6ba992555900953bd49240bbf69f3ff3\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"learning_objectives\":[{\"id\":31401,\"curriculum_id\":31101,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"position\":0,\"active\":true,\"alignment_count\":1}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "201",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"dee636e88cfa57f0e8fcc41b95e8a58a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"rubrics\":[{\"id\":31501,\"curriculum_id\":31101,\"title\":\"Parity Rubric\",\"description\":null,\"active\":true,\"criteria\":[{\"id\":31502,\"title\":\"Quality\",\"description\":\"Matches bytes\",\"position\":0,\"learning_objective_id\":31401,\"objective_code\":\"PAR.1\"}]}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "247",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"481ef38205c3e23d9144034172228218\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"preview\":{\"key\":\"parity-pkg\",\"revision\":\"1.0.0\",\"title\":\"Parity Package\",\"modules\":1,\"lessons\":1,\"blocks\":1,\"existing_curriculum_id\":null,\"unchanged\":false,\"status\":\"draft\",\"assigned\":false,\"curriculum\":null,\"cohorts\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "224",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"cfa2630bd13b0cc74bace9d2b45ffc49\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"impact\":{\"learners_losing_access\":0,\"learners_with_work_losing_access\":0,\"learners_gaining_access\":0,\"self_paced_learners\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "132",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"a2372b8982847f2cc58c8e8d88df482f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    409,
+    "{\"error\":\"Lesson changed after this editor was opened. Reload the latest version before saving.\",\"code\":\"stale_editor\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "119",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    409,
+    "{\"error\":\"Someone else saved this lesson after you opened it. Your changes are still here: copy anything you need, then reload to see their version.\",\"code\":\"stale_editor\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "172",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    409,
+    "{\"error\":\"Lesson changed after you opened it. Reload it before moving.\",\"code\":\"stale_editor\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "94",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"lesson\":{\"id\":31301,\"curriculum_id\":31101,\"module_id\":31201,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"published\":true,\"archived_at\":null,\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_blocks_count\":3,\"objectives\":[{\"alignment_id\":31801,\"id\":31401,\"code\":\"PAR.1\",\"title\":\"Parity Objective\",\"description\":null,\"success_criteria\":\"Pass parity\",\"active\":true,\"content_block_id\":31601,\"content_block_title\":\"Parity Exercise\"}],\"cohort_id\":32001,\"capabilities\":{\"live_support\":true,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"guided_help\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":null},\"requires_github\":false,\"repository_name\":\"prework-exercises\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":null,\"submissions_closed\":false,\"status\":\"open\"},\"requires_submission\":true,\"submission_type\":\"text_submission\",\"content_blocks\":[{\"id\":31601,\"block_type\":\"exercise\",\"position\":0,\"title\":\"Parity Exercise\",\"body\":\"Complete exercise\",\"video_url\":null,\"s3_video_key\":null,\"filename\":\"parity.rb\",\"effective_submission_type\":\"text_submission\",\"submission_type\":\"text_submission\",\"submission_type_explicit\":\"text_submission\",\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[31401],\"rubric\":{\"id\":31501,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":31502,\"title\":\"Quality\",\"description\":\"Matches bytes\",\"objective_code\":\"PAR.1\",\"rating\":null,\"feedback\":null}]},\"knowledge_check\":null,\"learner_state\":\"not_started\"},{\"id\":31602,\"block_type\":\"checkpoint\",\"position\":1,\"title\":\"Parity Check\",\"body\":null,\"video_url\":null,\"s3_video_key\":null,\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":false,\"completion_required\":true,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":{\"id\":31701,\"prompt\":\"Parity question?\",\"options\":[\"Yes\",\"No\"],\"objective_code\":\"PAR.1\",\"attempt_count\":0,\"latest_attempt\":null},\"learner_state\":\"not_started\"},{\"id\":31603,\"block_type\":\"video\",\"position\":2,\"title\":\"Parity Video\",\"body\":null,\"video_url\":null,\"s3_video_key\":\"content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"filename\":null,\"effective_submission_type\":\"manual_complete\",\"submission_type\":\"manual_complete\",\"submission_type_explicit\":null,\"submission_config\":{},\"metadata\":{},\"has_s3_video\":true,\"completion_required\":false,\"objective_ids\":[],\"rubric\":null,\"knowledge_check\":null,\"video_progress_sources\":{\"default\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"versions\":{}},\"progress\":{\"status\":\"in_progress\",\"completed_at\":null,\"video_last_position\":15,\"video_total_watched\":15,\"completed_video_sections\":{}},\"learner_state\":\"in_progress\"}],\"learner_status\":\"open\",\"completed_blocks\":0,\"total_blocks\":2,\"next_step\":{\"id\":31301,\"title\":\"Parity Lesson\",\"module_id\":31201},\"learning_navigation\":{\"number\":1,\"total\":1,\"previous\":null,\"next\":null,\"next_module\":false,\"next_redo\":false,\"course_complete\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"manual_block_ids\":[]},\"outline\":{\"mode\":\"program\",\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"program\"},\"course_title\":\"CSG Parity Curriculum\",\"enrollment_status\":\"active\",\"paused_since\":null,\"read_only\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"course_week\":null,\"lesson_count\":1,\"next_lesson\":{\"id\":31301,\"title\":\"Parity Lesson\",\"kind\":\"exercise\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"module_id\":31201,\"group_key\":\"m31201-1\"},\"current_group_key\":\"m31201-1\",\"filters\":{\"todo\":1,\"redo\":0},\"modules\":[{\"id\":31201,\"name\":\"Week One\",\"number\":1,\"available\":true,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"groups\":[{\"key\":\"m31201-1\",\"label\":\"Week 1\",\"week\":1,\"opens_on\":\"2026-11-27\",\"available\":true,\"current\":true,\"this_week\":true,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"lessons\":[{\"id\":31301,\"title\":\"Parity Lesson\",\"kind\":\"exercise\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null}]}]}]},\"instructor\":{\"id\":31002,\"full_name\":\"CSG Inst\",\"role\":\"instructor\",\"avatar_url\":null},\"prev_lesson\":null,\"next_lesson\":null,\"moved_from\":{\"lesson_id\":31302,\"block_ids\":{\"31604\":31603}}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "4791",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"d717d436894b11eabcb493bdd63b8b24\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"stream_url\":\"https://s3.example.test/content_videos/00000000-0000-0000-0000-000000000001/parity.mp4\",\"video_source\":\"b2ebceeec964566d64e836f01c5a7ecb600d81eaade4c7e6e10a59028c389e3a\",\"expires_at\":\"2026-11-29T12:00:00Z\",\"video_progress\":{\"last_position\":15,\"total_watched\":15,\"duration\":120,\"status\":\"in_progress\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "316",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"fefc0abf29ad5c5de80e7790a1e1291c\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    409,
+    "{\"error\":\"CSG Cohort 2 no longer uses Other Curriculum. Reload to see its current curriculum.\",\"code\":\"content_moved\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "118",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"This account does not have access to CSG Learn yet. Ask a Code School of Guam administrator to invite this email address.\",\"code\":\"account_not_authorized\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "165",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Cannot access this lesson\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "37",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Validation failed: Learning objective must belong to the target lesson curriculum\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "96",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Couldn't find LearningObjective with 'id'=39999\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "62",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    503,
+    "{\"error\":\"S3 not configured\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "29",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"error\":\"Video version not found\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "35",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"upload_url\":\"https://s3.example.test/uploads\",\"fields\":{\"key\":\"content_videos/00000000-0000-4000-8000-000000000010/parity_clip.mp4\",\"Content-Type\":\"video/mp4\"},\"s3_key\":\"content_videos/00000000-0000-4000-8000-000000000010/parity_clip.mp4\"}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "241",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6a35d54606dacdd5c2e25caf59730970\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"upload_url\":\"https://s3.example.test/uploads\",\"fields\":{\"key\":\"content_videos/block_31603/20261129100000_parity_clip.mp4\",\"Content-Type\":\"video/mp4\"},\"s3_key\":\"content_videos/block_31603/20261129100000_parity_clip.mp4\"}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "221",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"3ff304837e38176085c4e254637ec570\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ]
+]

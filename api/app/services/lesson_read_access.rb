@@ -24,32 +24,32 @@ class LessonReadAccess
   # The columns the rule reads, per table. Titles, names, descriptions and
   # steps are not among them.
   LOOKUP_COLUMNS = {
-    lesson: %w[id module_id archived_at published release_day created_at],
-    module: %w[id curriculum_id day_offset schedule_days],
-    enrollment: %w[id user_id cohort_id status paused_at read_cutoff_at paused_lesson_ids paused_library_cutoff_at starts_on first_opened_at],
-    cohort: %w[id course_delivery start_date cohort_type learner_pace_weeks],
-    module_assignment: %w[id enrollment_id module_id unlocked unlock_date_override availability_changed_at created_at updated_at],
-    lesson_assignment: %w[id enrollment_id lesson_id unlocked unlock_date_override availability_changed_at created_at updated_at],
-    schedule: %w[id cohort_id module_id start_date]
+    lesson: %w[id module_id archived_at published release_day created_at school_id curriculum_id],
+    module: %w[id curriculum_id day_offset schedule_days school_id],
+    enrollment: %w[id user_id cohort_id status paused_at read_cutoff_at paused_lesson_ids paused_library_cutoff_at starts_on first_opened_at school_id curriculum_id],
+    cohort: %w[id course_delivery start_date cohort_type learner_pace_weeks school_id curriculum_id],
+    module_assignment: %w[id enrollment_id module_id unlocked unlock_date_override availability_changed_at created_at updated_at school_id curriculum_id],
+    lesson_assignment: %w[id enrollment_id lesson_id unlocked unlock_date_override availability_changed_at created_at updated_at school_id curriculum_id],
+    schedule: %w[id cohort_id module_id start_date school_id curriculum_id]
   }.freeze
 
-  def self.check(user, lesson, cohort_id: nil)
-    new(user, lesson, cohort_id: cohort_id).check
+  def self.check(user, lesson, cohort_id: nil, context: SchoolContext.current)
+    new(user, lesson, cohort_id: cohort_id, context: context).check
   end
 
-  def self.allowed?(user, lesson, cohort_id: nil)
-    check(user, lesson, cohort_id: cohort_id).allowed?
+  def self.allowed?(user, lesson, cohort_id: nil, context: SchoolContext.current)
+    check(user, lesson, cohort_id: cohort_id, context: context).allowed?
   end
 
   # `check` for several loaded lessons at once, keyed by lesson id. Same rule,
   # but the learner's readable enrollment loads once per curriculum (with all
   # of its lesson assignments) instead of once per lesson, so a list of
   # lesson links costs a fixed number of queries.
-  def self.check_many(user, lessons, cohort_id: nil)
+  def self.check_many(user, lessons, cohort_id: nil, context: SchoolContext.current)
     lessons = lessons.uniq
     ActiveRecord::Associations::Preloader.new(records: lessons, associations: :curriculum_module).call
     enrollments = {}
-    lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id).check(enrollments: enrollments) ] }
+    lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id, context: context).check(enrollments: enrollments) ] }
   end
 
   # A learner's access to lesson `lesson_id`, or nil when there is no such
@@ -62,13 +62,19 @@ class LessonReadAccess
   # The records in the result are partial and read-only: reload what you show
   # (ENROLLMENT_INCLUDES for the enrollment). For learners only; staff can
   # read every lesson.
-  def self.lookup(user, lesson_id, cohort_id: nil)
-    raise ArgumentError, "lookup is for learners" if user&.staff?
+  def self.lookup(user, lesson_id, cohort_id: nil, context: SchoolContext.current)
+    scoped = SchoolContext.enabled?
+    if scoped
+      raise ArgumentError, "lookup is for learners" if context&.for_user?(user) && context.staff?
+      return nil unless context&.for_user?(user)
+    else
+      raise ArgumentError, "lookup is for learners" if user&.staff?
+    end
 
-    lesson = Lookup.lesson(lesson_id)
+    lesson = Lookup.lesson(lesson_id, context: scoped ? context : nil)
     return nil unless lesson
 
-    new(user, lesson, cohort_id: cohort_id).lookup
+    new(user, lesson, cohort_id: cohort_id, context: context).lookup
   end
 
   # The rule itself, for a caller that already holds the learner's enrollment
@@ -81,36 +87,51 @@ class LessonReadAccess
     enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment, on: on)
   end
 
-  def initialize(user, lesson, cohort_id: nil)
+  def initialize(user, lesson, cohort_id: nil, context: SchoolContext.current)
     @user = user
     @lesson = lesson
     @cohort_id = cohort_id
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(user)
   end
 
   # `enrollments` is check_many's per-curriculum cache; leave it nil for one lesson.
   def check(enrollments: nil)
     return Result.new(enrollment: nil, error: NOT_ACCESSIBLE) unless @user && @lesson
-    return Result.new(enrollment: nil, error: nil) if @user.staff?
+    if @scoped
+      return denied unless @context && owned_lesson?
+      return Result.new(enrollment: nil, error: nil) if @context.staff?
+    elsif @user.staff?
+      return Result.new(enrollment: nil, error: nil)
+    end
     return denied if @lesson.archived? || @lesson.draft?
     return check_with_cached_enrollment(enrollments) if enrollments
 
     enrollment = readable_enrollments.includes(*ENROLLMENT_INCLUDES).first
     return denied unless enrollment
 
-    decide(enrollment, enrollment.module_assignments.find_by(module_id: @lesson.module_id), enrollment.lesson_assignments.find_by(lesson_id: @lesson.id))
+    assignment = enrollment.teaching_assignment_scope(ModuleAssignment, context: @context).find_by(module_id: @lesson.module_id)
+    lesson_assignment = enrollment.teaching_assignment_scope(LessonAssignment, context: @context).find_by(lesson_id: @lesson.id)
+    decide(enrollment, assignment, lesson_assignment)
   end
 
   def lookup
     return Result.new(enrollment: nil, error: NOT_ACCESSIBLE) unless @user
+    return denied if @scoped && (!@context || !owned_lesson?)
     return denied if @lesson.archived? || @lesson.draft?
 
-    enrollment, assignment, lesson_assignment = Lookup.enrollment(readable_enrollments, @lesson)
+    enrollment, assignment, lesson_assignment = Lookup.enrollment(readable_enrollments, @lesson, context: @context)
     return denied unless enrollment
 
     decide(enrollment, assignment, lesson_assignment)
   end
 
   private
+
+  def owned_lesson?
+    mod = @lesson.curriculum_module
+    @context.owns?(@lesson) && @context.owns?(mod) && @lesson.curriculum_id == mod.curriculum_id
+  end
 
   # Assignments are unique per enrollment and module or lesson, so finding
   # them in the loaded lists matches the find_by calls in `check`.
@@ -121,8 +142,10 @@ class LessonReadAccess
     end
     return denied unless enrollment
 
-    assignment = enrollment.module_assignments.detect { |record| record.module_id == @lesson.module_id }
-    lesson_assignment = enrollment.lesson_assignments.detect { |record| record.lesson_id == @lesson.id }
+    assignment = enrollment.checked_teaching_assignments(enrollment.module_assignments, context: @context)
+      .detect { |record| record.module_id == @lesson.module_id }
+    lesson_assignment = enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: @context)
+      .detect { |record| record.lesson_id == @lesson.id }
     decide(enrollment, assignment, lesson_assignment)
   end
 
@@ -139,9 +162,16 @@ class LessonReadAccess
 
   # Newest first; the caller takes the first.
   def readable_enrollments
-    enrollments = @user.enrollments
-      .joins(:cohort)
-      .where(cohorts: { curriculum_id: @lesson.curriculum_module&.curriculum_id })
+    curriculum_id = @lesson.curriculum_module&.curriculum_id
+    enrollments = if @scoped
+      @context.enrollments_for(@user)
+        .joins(:cohort)
+        .where(cohorts: { school_id: @context.school_id, curriculum_id: curriculum_id })
+    else
+      @user.enrollments
+        .joins(:cohort)
+        .where(cohorts: { curriculum_id: curriculum_id })
+    end
     enrollments = if @cohort_id.present?
       enrollments.with_read_access.where(cohort_id: @cohort_id)
     else
@@ -159,8 +189,14 @@ class LessonReadAccess
   module Lookup
     module_function
 
-    def lesson(lesson_id)
-      rows = row(Lesson.joins(:curriculum_module).where(id: lesson_id), lesson: "lessons", module: "modules")
+    def lesson(lesson_id, context: nil)
+      relation = Lesson.joins(:curriculum_module).where(id: lesson_id)
+      if context
+        relation = relation
+          .where(school_id: context.school_id, modules: { school_id: context.school_id })
+          .where("lessons.curriculum_id = modules.curriculum_id")
+      end
+      rows = row(relation, lesson: "lessons", module: "modules")
       return nil unless rows
 
       mod = build(CurriculumModule, rows[:module])
@@ -169,11 +205,28 @@ class LessonReadAccess
       lesson
     end
 
-    def enrollment(relation, lesson)
-      relation = relation
-        .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN module_assignments ON module_assignments.enrollment_id = enrollments.id AND module_assignments.module_id = ?", lesson.module_id ]))
-        .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN lesson_assignments ON lesson_assignments.enrollment_id = enrollments.id AND lesson_assignments.lesson_id = ?", lesson.id ]))
-        .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN cohort_module_schedules ON cohort_module_schedules.cohort_id = cohorts.id AND cohort_module_schedules.module_id = ?", lesson.module_id ]))
+    def enrollment(relation, lesson, context: nil)
+      if context
+        curriculum_id = lesson.curriculum_module.curriculum_id
+        relation = relation
+          .joins(Enrollment.sanitize_sql_array([
+            "LEFT JOIN module_assignments ON module_assignments.enrollment_id = enrollments.id AND module_assignments.module_id = ? AND module_assignments.school_id = ? AND module_assignments.curriculum_id = ?",
+            lesson.module_id, context.school_id, curriculum_id
+          ]))
+          .joins(Enrollment.sanitize_sql_array([
+            "LEFT JOIN lesson_assignments ON lesson_assignments.enrollment_id = enrollments.id AND lesson_assignments.lesson_id = ? AND lesson_assignments.school_id = ? AND lesson_assignments.curriculum_id = ?",
+            lesson.id, context.school_id, curriculum_id
+          ]))
+          .joins(Enrollment.sanitize_sql_array([
+            "LEFT JOIN cohort_module_schedules ON cohort_module_schedules.cohort_id = cohorts.id AND cohort_module_schedules.module_id = ? AND cohort_module_schedules.school_id = ? AND cohort_module_schedules.curriculum_id = ?",
+            lesson.module_id, context.school_id, curriculum_id
+          ]))
+      else
+        relation = relation
+          .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN module_assignments ON module_assignments.enrollment_id = enrollments.id AND module_assignments.module_id = ?", lesson.module_id ]))
+          .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN lesson_assignments ON lesson_assignments.enrollment_id = enrollments.id AND lesson_assignments.lesson_id = ?", lesson.id ]))
+          .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN cohort_module_schedules ON cohort_module_schedules.cohort_id = cohorts.id AND cohort_module_schedules.module_id = ?", lesson.module_id ]))
+      end
       rows = row(relation, enrollment: "enrollments", cohort: "cohorts", module_assignment: "module_assignments", lesson_assignment: "lesson_assignments", schedule: "cohort_module_schedules")
       return nil unless rows
 

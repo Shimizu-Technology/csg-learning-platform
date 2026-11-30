@@ -1,8 +1,12 @@
 module Api
   module V1
     class ContentBlocksController < ApplicationController
+      include CurriculumSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update, :generic_video_presign, :video_presign ]
       before_action :require_staff!, except: [ :video_stream, :video_progress ]
       before_action :require_student!, only: [ :video_progress ]
       include LessonEditAuthorization
@@ -18,7 +22,7 @@ module Api
 
       # GET /api/v1/lessons/:lesson_id/content_blocks
       def index
-        blocks = @lesson.content_blocks
+        blocks = scoped_lesson_blocks(@lesson)
         render json: { content_blocks: blocks.map { |cb| block_json(cb) } }
       end
 
@@ -59,11 +63,14 @@ module Api
 
         ApplicationRecord.transaction do
           # Storage is checked before the lesson or block is locked.
-          verified_key = verify_new_video_key!(block_params[:s3_video_key], current: @content_block.s3_video_key)
+          key = block_params[:s3_video_key]
+          managed_in_school = SchoolContext.enabled? && S3ObjectCleanup.managed_key?(key)
+          verified_key = verify_new_video_key!(key, current: @content_block.s3_video_key) unless managed_in_school
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
           @content_block.lesson.with_authoring_lock do
-            @content_block.reload
+            @content_block.reload(lock: managed_in_school && "FOR NO KEY UPDATE")
             old_s3_key = @content_block.s3_video_key
+            S3ObjectCleanup.deny_school_video_attachment!(key) if managed_in_school && key != old_s3_key
             @content_block.assign_attributes(block_params)
             @content_block.confirm_watch_reset = confirm_watch_reset?
             @content_block.verified_s3_video_key = verified_key
@@ -124,7 +131,7 @@ module Api
         safe_name = filename.to_s.gsub(/[^a-zA-Z0-9._-]/, "_")
         s3_key = "content_videos/#{SecureRandom.uuid}/#{safe_name}"
 
-        presigned = S3Service.generate_presigned_post(s3_key, content_type)
+        presigned = presign_video_upload(s3_key: s3_key, content_type: content_type)
 
         render json: {
           upload_url: presigned.url,
@@ -148,7 +155,7 @@ module Api
         safe_name = filename.to_s.gsub(/[^a-zA-Z0-9._-]/, "_")
         s3_key = "content_videos/block_#{@content_block.id}/#{timestamp}_#{safe_name}"
 
-        presigned = S3Service.generate_presigned_post(s3_key, content_type)
+        presigned = presign_video_upload(s3_key: s3_key, content_type: content_type, content_block: @content_block)
 
         render json: {
           upload_url: presigned.url,
@@ -164,10 +171,7 @@ module Api
           return
         end
 
-        unless S3Service.configured?
-          render json: { error: "S3 not configured" }, status: :service_unavailable
-          return
-        end
+        return if !SchoolContext.enabled? && !video_storage_configured?
 
         version = if params[:version_id].present?
           @content_block.video_versions.find { |item| item["id"] == params[:version_id] }
@@ -179,12 +183,24 @@ module Api
           return
         end
 
+        target_key = version ? version["s3_video_key"] : @content_block.s3_video_key
+        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(target_key)
+          # TODO(#411): replace with StorageGrant.presign_read! once #411 merges.
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
+        return if SchoolContext.enabled? && !video_storage_configured?
+
         expiry = video_stream_expiry_for(@learning_read_enrollment)
         return unless expiry
 
         expires_at = expiry.seconds.from_now
-        url = S3Service.generate_presigned_url(version ? version["s3_video_key"] : @content_block.s3_video_key, expires_in: expiry)
-        progress = current_user.progresses.find_by(enrollment: @learning_read_enrollment, content_block: @content_block) unless current_user.staff?
+        url = presign_video_stream(
+          s3_key: target_key,
+          expires_in: expiry,
+          content_block: @content_block
+        )
+        progress = current_user.progresses.find_by(enrollment: @learning_read_enrollment, content_block: @content_block) unless current_school_staff?
 
         sources = LessonVideoSections.new(@content_block).sources
         source = version ? sources.dig("versions", version["id"]) : sources["default"]
@@ -234,7 +250,7 @@ module Api
           unless hosted || sections.sources.present?
             return render json: { error: "Content block has no video to track" }, status: :unprocessable_entity
           end
-          if params.key?(:completed_section_ranges) && !recheck_content_block_write!(@content_block, @learning_write_enrollment, block_locked: true)
+          if params.key?(:completed_section_ranges) && !scoped_recheck_content_block_write!(@content_block, @learning_write_enrollment, block_locked: true)
             raise ActiveRecord::Rollback if stamped
             return
           end
@@ -258,7 +274,7 @@ module Api
         return false unless block.s3_video_key.present? && block.s3_video_duration_seconds.nil? && block.video_versions.empty? && duration.positive?
         return false if params.key?(:video_source) && !LessonVideoSections.new(block).includes_source?(source)
 
-        eligible = ContentBlock.where(id: block.id, s3_video_key: block.s3_video_key, s3_video_duration_seconds: nil)
+        eligible = content_block_scope.where(id: block.id, s3_video_key: block.s3_video_key, s3_video_duration_seconds: nil)
           .where("metadata->'video_versions' IS NULL OR metadata->'video_versions' IN ('[]'::jsonb, 'null'::jsonb)")
         eligible.where(id: eligible.select(:id).lock("FOR NO KEY UPDATE SKIP LOCKED"))
           .update_all(s3_video_duration_seconds: duration).positive?
@@ -322,7 +338,7 @@ module Api
       end
 
       def set_lesson
-        @lesson = Lesson.find(params[:lesson_id])
+        @lesson = lesson_scope.find(params[:lesson_id])
       end
 
       def edited_lesson
@@ -332,18 +348,24 @@ module Api
       def set_content_block
         # A learner's video stream and progress follow a cohort copy's
         # redirect (MovedContent); staff edits act on the id they name.
-        id = %w[video_stream video_progress].include?(action_name) ? moved_content_id("ContentBlock", params[:id]) : params[:id]
-        @content_block = ContentBlock.find(id)
+        id = %w[video_stream video_progress].include?(action_name) ? scoped_moved_content_id("ContentBlock", params[:id]) : params[:id]
+        @content_block = content_block_scope.find(id)
       end
 
       def authorize_video_access!
-        if current_user.staff?
+        if current_school_staff?
           return
         end
 
         lesson = @content_block.lesson
-        scope = current_user.enrollments.joins(:cohort)
-          .where(cohorts: { curriculum_id: lesson.curriculum_module.curriculum_id })
+        scope = if current_school_context
+          current_school_context.enrollments_for(current_user)
+            .joins(:cohort)
+            .where(cohorts: { school_id: current_school_context.school_id, curriculum_id: lesson.curriculum_module.curriculum_id })
+        else
+          current_user.enrollments.joins(:cohort)
+            .where(cohorts: { curriculum_id: lesson.curriculum_module.curriculum_id })
+        end
         scope = if params[:cohort_id].present?
           scope.with_read_access.where(cohort_id: params[:cohort_id])
         else
@@ -354,8 +376,8 @@ module Api
           render_forbidden("Not enrolled in this curriculum")
           return
         end
-        assignment = @learning_read_enrollment.module_assignments.find_by(module_id: lesson.module_id)
-        lesson_assignment = @learning_read_enrollment.lesson_assignments.find_by(lesson_id: lesson.id)
+        assignment = @learning_read_enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context).find_by(module_id: lesson.module_id)
+        lesson_assignment = @learning_read_enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context).find_by(lesson_id: lesson.id)
         unless (@learning_read_enrollment.module_reachable_for_read?(assignment) || lesson_assignment.present?) &&
             @learning_read_enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment)
           render_forbidden("Lesson is not available")
@@ -376,12 +398,31 @@ module Api
           return render_forbidden("Lesson is not available")
         end
 
-        @learning_write_enrollment = active_enrollment_for_lesson(lesson)
+        @learning_write_enrollment = scoped_active_enrollment_for_lesson(lesson)
         return if @learning_write_enrollment
 
         # Moved to the cohort's own copy after the request resolved the block.
-        raise_if_content_moved!("ContentBlock", @content_block.id)
+        scoped_raise_if_content_moved!("ContentBlock", @content_block.id)
         render_forbidden("Not enrolled in this curriculum")
+      end
+
+      # Seam for Wave 2 slice 5's school-bound storage grant service.
+      # Once slice 5 lands, bind the upload grant to current_school_context,
+      # current_user, purpose, and content_block (when present) before signing.
+      def presign_video_upload(s3_key:, content_type:, content_block: nil)
+        S3Service.generate_presigned_post(s3_key, content_type)
+      end
+
+      # Seam for Wave 2 slice 5's school-bound stream/download grant service.
+      # Content block ownership and learner/staff visibility are verified before
+      # reaching this method.
+      # TODO(#411): replace with StorageGrant.presign_read! once #411 merges.
+      def presign_video_stream(s3_key:, expires_in:, content_block:)
+        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(s3_key)
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
+        S3Service.generate_presigned_url(s3_key, expires_in: expires_in)
       end
 
       def block_params
@@ -429,11 +470,20 @@ module Api
         key = key.presence
         return nil if key.nil? || key == current
 
+        S3ObjectCleanup.deny_school_video_attachment!(key)
+
         problem = S3ObjectCleanup.verify_attachment(key)
         return key unless problem
 
         render json: { errors: [ "S3 video key #{problem}" ] }, status: :unprocessable_entity
         raise ActiveRecord::Rollback
+      end
+
+      def video_storage_configured?
+        return true if S3Service.configured?
+
+        render json: { error: "S3 not configured" }, status: :service_unavailable
+        false
       end
 
       def stamp_s3_video_upload_metadata(block)

@@ -11,12 +11,14 @@
 # the lesson, and the lesson's blocks against learner writes (`block_ids`, so
 # no learner adds work between this count and the commit).
 class LessonAccessImpact
-  def initialize(lesson:, source:, target:, release_day:, block_ids:)
+  def initialize(lesson:, source:, target:, release_day:, block_ids:, context: SchoolContext.current)
     @lesson = lesson
     @source = source
     @target = target
     @release_day = release_day
     @block_ids = block_ids
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped
   end
 
   def call
@@ -26,14 +28,17 @@ class LessonAccessImpact
     @lesson.association(:curriculum_module).target = @source
     moved = moved_lesson
     today = LearningCalendar.today
-    enrollments = Enrollment.with_read_access.joins(:cohort)
+    base_enrollments = @scoped ? (@context ? Enrollment.for_school(context: @context) : Enrollment.none) : Enrollment.all
+    enrollments = base_enrollments.with_read_access.joins(:cohort)
       .where(cohorts: { curriculum_id: @source.curriculum_id })
       .includes(cohort: :cohort_module_schedules).order(:id).to_a
     ids = enrollments.map(&:id)
-    module_assignments = ModuleAssignment.where(enrollment_id: ids, module_id: [ @source.id, @target.id ].uniq).to_a
+    ma_scope = @scoped ? (@context ? @context.scope(ModuleAssignment).where(curriculum_id: @source.curriculum_id) : ModuleAssignment.none) : ModuleAssignment.all
+    la_scope = @scoped ? (@context ? @context.scope(LessonAssignment).where(curriculum_id: @source.curriculum_id) : LessonAssignment.none) : LessonAssignment.all
+    module_assignments = ma_scope.where(enrollment_id: ids, module_id: [ @source.id, @target.id ].uniq).to_a
     module_assignments.each { |assignment| assignment.association(:curriculum_module).target = assignment.module_id == @source.id ? @source : @target }
     module_assignments = module_assignments.group_by(&:enrollment_id)
-    lesson_assignments = LessonAssignment.where(enrollment_id: ids, lesson_id: @lesson.id).index_by(&:enrollment_id)
+    lesson_assignments = la_scope.where(enrollment_id: ids, lesson_id: @lesson.id).index_by(&:enrollment_id)
 
     losing = Set.new
     gaining = Set.new
@@ -71,8 +76,10 @@ class LessonAccessImpact
   def learners_with_work(enrollment_ids)
     return 0 if enrollment_ids.empty?
 
-    enrollments = Enrollment.where(id: enrollment_ids.to_a).pluck(:id, :user_id)
-    check_ids = KnowledgeCheck.where(content_block_id: @block_ids).select(:id)
+    base_enrollments = @scoped ? (@context ? Enrollment.for_school(context: @context) : Enrollment.none) : Enrollment.all
+    enrollments = base_enrollments.where(id: enrollment_ids.to_a).pluck(:id, :user_id)
+    check_scope = @scoped ? (@context ? @context.scope(KnowledgeCheck) : KnowledgeCheck.none) : KnowledgeCheck.all
+    check_ids = check_scope.where(content_block_id: @block_ids).select(:id)
     by_enrollment = Set.new
     by_user = Set.new
     [ Progress.where(content_block_id: @block_ids), Submission.where(content_block_id: @block_ids), KnowledgeCheckAttempt.where(knowledge_check_id: check_ids) ].each do |scope|
@@ -80,6 +87,6 @@ class LessonAccessImpact
         enrollment_id ? by_enrollment << enrollment_id : by_user << user_id
       end
     end
-    enrollments.count { |id, user_id| by_enrollment.include?(id) || by_user.include?(user_id) }
+    enrollments.count { |id, user_id| by_enrollment.include?(id) || (!@scoped && by_user.include?(user_id)) }
   end
 end

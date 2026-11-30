@@ -57,13 +57,15 @@ class LessonMove
   # The parts of the impact a person confirms before moving.
   CONFIRMED_IMPACT = %i[learners_losing_access learners_gaining_access self_paced_learners].freeze
 
-  def initialize(lesson:, module_id:, release_day:, position:, base_updated_at:, expected_impact: nil)
+  def initialize(lesson:, module_id:, release_day:, position:, base_updated_at:, expected_impact: nil, context: SchoolContext.current)
     @lesson = lesson
     @module_id = integer!(module_id, "module_id")
     @release_day = integer!(release_day, "release_day")
     @position = integer!(position, "position")
     @base_updated_at = base_updated_at
     @expected_impact = expected_impact && parse_expected_impact(expected_impact)
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped
   end
 
   # Dry run: the same checks and the access impact, with nothing written.
@@ -115,15 +117,21 @@ class LessonMove
   end
 
   def prepare!
+    raise SchoolContext::Denied if @scoped && !(@context && @context.owns?(@lesson))
+
     curriculum_id = @lesson.curriculum_module.curriculum_id
-    Curriculum.where(id: curriculum_id).lock.pluck(:id)
-    modules = CurriculumModule.where(id: [ @lesson.module_id, @module_id ].uniq).order(:id).lock.index_by(&:id)
+    curriculum_scope = @scoped ? @context.scope(Curriculum) : Curriculum
+    module_scope = @scoped ? @context.scope(CurriculumModule) : CurriculumModule
+    lesson_scope = @scoped ? @context.scope(Lesson) : Lesson
+
+    curriculum_scope.where(id: curriculum_id).lock.pluck(:id)
+    modules = module_scope.where(id: [ @lesson.module_id, @module_id ].uniq).order(:id).lock.index_by(&:id)
     @source = modules.fetch(@lesson.module_id)
     @target = modules[@module_id]
     raise Invalid.new("Choose a module in this lesson's curriculum.", code: "module_mismatch") unless @target&.curriculum_id == curriculum_id
 
-    day_lesson_ids = Lesson.where(archived_at: nil, module_id: @target.id, release_day: @release_day).where.not(id: @lesson.id).pluck(:id)
-    locked = Lesson.where(id: (day_lesson_ids + [ @lesson.id ]).sort).order(:id).lock("FOR NO KEY UPDATE").index_by(&:id)
+    day_lesson_ids = lesson_scope.where(archived_at: nil, module_id: @target.id, release_day: @release_day).where.not(id: @lesson.id).pluck(:id)
+    locked = lesson_scope.where(id: (day_lesson_ids + [ @lesson.id ]).sort).order(:id).lock("FOR NO KEY UPDATE").index_by(&:id)
     @lesson = locked.fetch(@lesson.id)
     require_current_version!
     raise Invalid.new("Restore this lesson before moving it.", code: "archived") if @lesson.archived?
@@ -136,7 +144,8 @@ class LessonMove
       raise Invalid.new("position must be between 0 and #{@day_lessons.length}")
     end
 
-    @block_ids = ContentBlock.lock_against_learner_writes!(@lesson.content_blocks.pluck(:id))
+    block_scope = @scoped ? @context.scope(@lesson.content_blocks) : @lesson.content_blocks
+    @block_ids = ContentBlock.lock_against_learner_writes!(block_scope.pluck(:id))
     access_impact
   end
 
@@ -149,7 +158,7 @@ class LessonMove
   # Learners whose access to the lesson today changes (LessonAccessImpact),
   # counted under the locks prepare! took.
   def access_impact
-    LessonAccessImpact.new(lesson: @lesson, source: @source, target: @target, release_day: @release_day, block_ids: @block_ids).call
+    LessonAccessImpact.new(lesson: @lesson, source: @source, target: @target, release_day: @release_day, block_ids: @block_ids, context: @context).call
   end
 
   def apply!

@@ -113,6 +113,7 @@ interface UploadStartResult {
 }
 
 interface UploadStartOpts {
+  lessonId?: number
   contentBlockId?: number
   deferPersistence?: boolean
   cohortRecording?: CohortRecordingUploadTarget
@@ -343,6 +344,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 file_size: file.size,
                 content_block_id: opts?.contentBlockId,
                 cohort_id: opts?.cohortRecording?.cohortId,
+                lesson_id: opts?.lessonId,
               }, signal)
               if (!res.data) throw new Error(res.error || 'Failed to start multipart upload')
               multipartUploadId = res.data.upload_id

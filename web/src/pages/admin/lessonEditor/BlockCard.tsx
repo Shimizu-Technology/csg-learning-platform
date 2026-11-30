@@ -274,7 +274,7 @@ export function BlockCard({
                 )}
               </div>
             )}
-            {block.s3_video_key && !readOnly && <VideoVersionsEditor metadata={block.metadata} onAppendVersion={(version) => onAddVideoVersion?.(version) ?? false} anchorDuration={block.s3_video_duration_seconds} onChange={(metadata) => onChange({ metadata })} />}
+            {block.s3_video_key && !readOnly && <VideoVersionsEditor lessonId={lessonId} metadata={block.metadata} onAppendVersion={(version) => onAddVideoVersion?.(version) ?? false} anchorDuration={block.s3_video_duration_seconds} onChange={(metadata) => onChange({ metadata })} />}
             {(block.video_url.trim() || block.s3_video_key) && (
               <AdminVideoPreview contentBlockId={block.id} s3VideoKey={block.s3_video_key} videoUrl={block.video_url} title={block.title} />
             )}
