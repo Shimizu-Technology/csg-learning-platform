@@ -118,6 +118,28 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "background ZIP creation and S3 I/O do not check out a database connection" do
+    add_upload(@enrollment, "example.pdf", "My PDF")
+    pool = ApplicationRecord.connection_pool
+    checked = []
+    original_open = Zip::OutputStream.method(:open)
+    verify_checkout = ->(stage) { checked << [ stage, !!pool.active_connection? ] }
+    open_zip = ->(path, &block) { verify_checkout.call(:zip); original_open.call(path, &block) }
+    Zip::OutputStream.define_singleton_method(:open, open_zip)
+
+    with_storage(on_io: verify_checkout) do
+      post PATH, headers: auth
+      args = enqueued_jobs.find { |job| job[:job] == LearnerWorkExportJob }.fetch(:args)
+      Thread.new do
+        Rails.application.executor.wrap { LearnerWorkExportJob.perform_now(*args) }
+      end.value
+    end
+
+    assert_equal [ [ :zip, false ], [ :read, false ], [ :write, false ] ], checked
+  ensure
+    Zip::OutputStream.define_singleton_method(:open, original_open)
+  end
+
   test "exports learner-uploaded file versions and excludes versions written by staff" do
     upload = add_upload(@enrollment, "example.pdf", "My PDF")
     attributes = upload.attributes.symbolize_keys.slice(:filename, :content_type, :file_size, :s3_key, :upload_key, :upload_expires_at)
@@ -309,8 +331,9 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     [ JSON.parse(entries.fetch("manifest.json")), entries ]
   end
 
-  def with_storage(upload_error: nil, &block)
+  def with_storage(upload_error: nil, on_io: ->(_stage) { }, &block)
     upload = ->(key, io, fingerprint:) do
+      on_io.call(:write)
       raise upload_error if upload_error
 
       @archives[key] = { bytes: io.read, metadata: { "enrollments" => fingerprint } }
@@ -318,7 +341,7 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     presign = ->(key, expires_in:, **) { @signed << [ key, expires_in ]; SIGNED_URL }
     uploads = @uploads
     original_stream = S3Service.method(:stream_object)
-    S3Service.define_singleton_method(:stream_object) { |key, &emit| emit.call(uploads.fetch(key)); true }
+    S3Service.define_singleton_method(:stream_object) { |key, &emit| on_io.call(:read); emit.call(uploads.fetch(key)); true }
     without_real_storage = {
       configured?: true,
       put_learner_work_archive: upload,

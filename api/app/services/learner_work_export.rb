@@ -90,12 +90,27 @@ class LearnerWorkExport
       response_content_disposition: 'attachment; filename="my-work.zip"', response_content_type: "application/zip")
   end
 
-  def store!(reference)
+  def snapshot
     raise Unavailable unless available?
 
+    @submission_count = 0
+    files = learner_uploads
+    raise Unavailable if files.size > MAX_FILES || files.sum { |file| file.file_size.to_i } > MAX_BYTES
+
+    uploads = files.group_by { |file| upload_parent(file).cohort_id }.transform_values do |group|
+      group.map { |file| upload_snapshot(file) }
+    end
+    courses = enrollments.map do |enrollment|
+      entries = uploads.fetch(enrollment.cohort_id, [])
+      course_snapshot(enrollment).merge(uploads: entries.map { |entry| entry.slice(:filename, :path) })
+    end
+    { courses: courses, uploads: uploads.values.flatten, fingerprint: fingerprint }
+  end
+
+  def store!(reference, snapshot)
     Tempfile.create([ "learner-work", ".zip" ], binmode: true) do |file|
-      build!(file.path)
-      S3Service.put_learner_work_archive(object_key(reference), file, fingerprint: fingerprint)
+      build!(file.path, snapshot)
+      S3Service.put_learner_work_archive(object_key(reference), file, fingerprint: snapshot.fetch(:fingerprint))
     end
   end
 
@@ -183,17 +198,14 @@ class LearnerWorkExport
     "#{PREFIX}#{reference}/#{school_id}.zip"
   end
 
-  def build!(path)
+  def build!(path, snapshot)
     @bytes = 0
-    @submission_count = 0
-    files = learner_uploads
-    raise Unavailable if files.size > MAX_FILES || files.sum { |file| file.file_size.to_i } > MAX_BYTES
-
     Zip::OutputStream.open(path) do |zip|
-      courses = enrollments.map do |enrollment|
-        enrolled_files = files.select { |file| upload_parent(file).cohort_id == enrollment.cohort_id }
-        course_snapshot(enrollment).merge(uploads: enrolled_files.map { |file| write_upload(zip, file) })
+      snapshot.fetch(:uploads).each do |upload|
+        zip.put_next_entry(upload.fetch(:path))
+        raise Unavailable unless S3Service.stream_object(upload.fetch(:s3_key)) { |chunk| emit(zip, chunk) }
       end
+      courses = snapshot.fetch(:courses)
       zip.put_next_entry("manifest.json")
       emit(zip, JSON.pretty_generate({ version: 1, exported_at: @now.iso8601, courses: courses }))
       zip.put_next_entry("completion.csv")
@@ -299,7 +311,7 @@ class LearnerWorkExport
     nil
   end
 
-  def write_upload(zip, file)
+  def upload_snapshot(file)
     parent = upload_parent(file)
     prefix = "cohort_files/cohort_#{parent.cohort_id}/student_#{@user.id}/"
     raise Unavailable unless file.s3_key.start_with?(prefix)
@@ -307,11 +319,7 @@ class LearnerWorkExport
     StorageGrant.authorize_read!(context: @context, actor: @user, record: file, s3_key: file.s3_key, purpose: "cohort_file_export")
     name = CohortFileExport.safe_segment(file.filename, "upload")
     directory = file.is_a?(CohortFileVersion) ? "#{parent.id}/version-#{file.version_number}" : parent.id.to_s
-    path = "uploads/#{directory}/#{name}"
-    zip.put_next_entry(path)
-    raise Unavailable unless S3Service.stream_object(file.s3_key) { |chunk| emit(zip, chunk) }
-
-    { filename: name, path: path }
+    { filename: name, path: "uploads/#{directory}/#{name}", s3_key: file.s3_key }
   end
 
   def emit(zip, data)
