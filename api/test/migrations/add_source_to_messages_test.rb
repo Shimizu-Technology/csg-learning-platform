@@ -25,6 +25,6 @@ class AddSourceToMessagesTest < ActiveSupport::TestCase
     end
     Message.reset_column_information
   ensure
-    ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
+    ActiveRecord::Base.with_connection(&:clear_cache!)
   end
 end

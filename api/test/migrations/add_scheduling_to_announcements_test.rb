@@ -23,7 +23,7 @@ class AddSchedulingToAnnouncementsTest < ActiveSupport::TestCase
     index = connection.indexes(:announcements).find { |item| item.name == "index_announcements_on_scheduled_for_due" }
     assert_equal "((status = 0) AND (scheduled_for IS NOT NULL))", index.where
   ensure
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     Announcement.reset_column_information
   end
 end

@@ -21,7 +21,7 @@ class GuardGithubAppOperationsTest < ActiveSupport::TestCase
     clear_caches
   end
   def clear_caches
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     [ User, GithubAppInstallation ].each(&:reset_column_information)
   end
 end

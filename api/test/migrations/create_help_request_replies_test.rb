@@ -54,7 +54,7 @@ class CreateHelpRequestRepliesTest < ActiveSupport::TestCase
   ensure
     HelpRequestReply.reset_column_information
     # Changing tables leaves prepared statements that point at the old ones (#283).
-    ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
+    ActiveRecord::Base.with_connection(&:clear_cache!)
   end
 
   private

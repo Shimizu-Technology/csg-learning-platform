@@ -49,7 +49,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
         @lesson.with_authoring_lock { @block.update!(body: "Saved by the instructor") }
 
         @threads << Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection { change.call(@assignment, @admin) }
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { change.call(@assignment, @admin) }
         end
         wait_for_lock_waiters(holder_pid, workers: @threads)
       end
@@ -79,7 +79,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
         LessonEditAccess.authorize!(@instructor, @curriculum, lock: true)
         @lesson.with_authoring_lock { @block.update!(body: "Saved by the instructor") }
 
-        @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { change.call(self) } }
+        @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { change.call(self) } }
         wait_for_lock_waiters(holder_pid, workers: @threads)
       end
 
@@ -98,7 +98,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
         change.call(self)
 
         @threads << Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             ApplicationRecord.transaction do
               LessonEditAccess.authorize!(@instructor, @curriculum, lock: true)
               @lesson.with_authoring_lock { ContentBlock.find(@block.id).update!(body: "Saved after the change") }
@@ -122,7 +122,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
     lesson = Lesson.find(@lesson.id)
     move = Thread.new do
       Thread.stop
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         LessonMove.new(lesson: Lesson.find(@lesson.id), module_id: target.id, release_day: 0, position: 0, base_updated_at: lesson.updated_at.iso8601(6)).move!
         :moved
       rescue StandardError => error
@@ -192,7 +192,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
         if key == key_a && !replaced
           replaced = true
           Thread.new do
-            ActiveRecord::Base.connection_pool.with_connection do
+            ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
               ApplicationRecord.transaction do
                 original_verify.call(key_b)
                 Curriculum.lock_for_content!(curriculum_id)
@@ -216,7 +216,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
         @editor_started = true
         holder_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
         threads << Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             editing = Lesson.find(id)
             LessonBlockEditor.new(
               lesson: editing, user: admin,
@@ -267,7 +267,7 @@ class LessonEditAccessConcurrencyTest < ActiveSupport::TestCase
       if Thread.current == Thread.main
         attempts += 1
         Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             ApplicationRecord.transaction do
               next_key = "content_videos/#{SecureRandom.uuid}/next.mp4"
               original_verify.call(next_key)

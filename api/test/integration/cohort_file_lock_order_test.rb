@@ -28,9 +28,9 @@ class CohortFileLockOrderTest < ActiveSupport::TestCase
     go = Queue.new
     errors = Queue.new
     writer = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         Enrollment.transaction do
-          Enrollment.connection.execute("SET LOCAL lock_timeout = '10s'")
+          connection.execute("SET LOCAL lock_timeout = '10s'")
           # A learner copy or doc create: the enrollment first, then the file insert.
           Enrollment.lock.find(@enrollment.id)
           locked << true
@@ -44,9 +44,9 @@ class CohortFileLockOrderTest < ActiveSupport::TestCase
     end
     unblocked { locked.pop }
     deleter = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         Cohort.transaction do
-          Cohort.connection.execute("SET LOCAL lock_timeout = '10s'")
+          connection.execute("SET LOCAL lock_timeout = '10s'")
           Cohort.find(@cohort.id).destroy!
         end
       rescue StandardError => error
@@ -71,7 +71,7 @@ class CohortFileLockOrderTest < ActiveSupport::TestCase
     held = Queue.new
     release = Queue.new
     holder = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         Cohort.transaction do
           # Cohort#destroy's first statement.
           Cohort.where(id: @cohort.id).lock("FOR NO KEY UPDATE").pluck(:id)
