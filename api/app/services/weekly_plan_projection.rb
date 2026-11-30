@@ -1,5 +1,4 @@
 class WeeklyPlanProjection
-  TIMEZONE = LearningCalendar::TIMEZONE
   RECORDING_LIMIT = 3
   UPCOMING_UNLOCK_LIMIT = 5
 
@@ -11,15 +10,15 @@ class WeeklyPlanProjection
     @now = now
     @scoped = SchoolContext.enabled?
     @context = context if @scoped
-    @zone = Time.find_zone!(TIMEZONE)
-    @today = LearningCalendar.today(at: now)
+    @zone = Time.find_zone!(LearningCalendar.time_zone(school_id: @context&.school_id))
+    @today = now.in_time_zone(@zone).to_date
     @week_start = @today.beginning_of_week(:monday)
     @week_end = @week_start + 6.days
   end
 
   def call
     enrollment = active_enrollment
-    return { enrolled: false, timezone: TIMEZONE } unless enrollment
+    return { enrolled: false, timezone: @zone.tzinfo.identifier } unless enrollment
 
     @enrollment = enrollment
     enrollment.record_first_course_open! if @record_open
@@ -49,7 +48,7 @@ class WeeklyPlanProjection
       week_number: cohort_week_number,
       starts_on: @week_start,
       ends_on: @week_end,
-      timezone: TIMEZONE,
+      timezone: @zone.tzinfo.identifier,
       generated_at: @now,
       summary: summary(required, optional),
       required: required,
@@ -83,7 +82,7 @@ class WeeklyPlanProjection
       mode: "library",
       capabilities: EnrollmentCapabilities.for(@enrollment),
       cohort: { id: @cohort.id, name: @cohort.name },
-      timezone: TIMEZONE,
+      timezone: @zone.tzinfo.identifier,
       generated_at: @now,
       library_summary: {
         module_count: @modules.size,

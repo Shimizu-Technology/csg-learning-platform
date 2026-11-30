@@ -96,7 +96,7 @@ class SchoolCurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     CurriculumCopyForCohort.stage_hook = ->(stage) do
       next unless stage == :locked
 
-      holding << ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()").to_i
+      holding << ActiveRecord::Base.with_connection { |connection| connection.select_value("SELECT pg_backend_pid()") }.to_i
       release.pop
     end
 
@@ -105,7 +105,7 @@ class SchoolCurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     learner_thread = Thread.current
 
     watcher = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         wait_for_lock_waiters(copy_pid, workers: [ learner_thread ])
       end
       release << true
@@ -130,7 +130,7 @@ class SchoolCurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
   test "learner first on tagged school data: video progress finishes before copy repoints cohort and moves the progress row" do
     copy_thread = nil
     InsideLearnerGuard.callback = -> do
-      holder_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()").to_i
+      holder_pid = ActiveRecord::Base.with_connection { |connection| connection.select_value("SELECT pg_backend_pid()") }.to_i
       copy_thread = spawn_copy_thread
       wait_for_lock_waiters(holder_pid, workers: [ copy_thread ])
     end
@@ -149,7 +149,7 @@ class SchoolCurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
 
   def spawn_copy_thread
     thread = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         context = SchoolContext.resolve(user: @admin, selector: @slug)
         CurriculumCopyForCohort.new(
           cohort: @cohort,

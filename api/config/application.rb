@@ -27,6 +27,8 @@ module Api
 
     SchoolTime.configure.merge(SchoolBrand.configure).each { |key, value| config.x.school.public_send("#{key}=", value) }
 
+    config.x.school.boot_time_zone = config.x.school.time_zone
+
     # Please, add to the `ignore` list any other `lib` subdirectories that do
     # not contain `.rb` files, or that should not be reloaded or eager loaded.
     # Common ones are `templates`, `generators`, or `middleware`, for example.

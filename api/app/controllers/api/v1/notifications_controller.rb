@@ -109,10 +109,17 @@ module Api
         }
       end
 
+      def notification_school_json
+        return {} unless SchoolContext.enabled?
+
+        { school_slug: current_school_context.school_slug }
+      end
+
       def notification_json(notification)
         destination_path = notification.destination_path(staff_viewer: current_school_staff?)
         {
           id: notification.id,
+          **(@notification_school_json ||= notification_school_json),
           notification_type: notification.notification_type,
           title: notification.title,
           body: notification.body,

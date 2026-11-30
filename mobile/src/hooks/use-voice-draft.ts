@@ -8,6 +8,7 @@ import { Alert, AppState, Linking } from 'react-native';
 import { analyticsClient, captureProductEvent, durationBucket, latencyBucket, type VoiceSurface } from '@/lib/analytics';
 import type { CsgApi } from '@/lib/api';
 import { insertVoiceDraft, restoreRawVoiceDraft, voiceDraftWithinLimit, voiceEditDistanceBucket, type VoiceDraftReview } from '@/lib/voice-draft';
+import { useSession } from '@/providers/session-provider';
 import { useSharedVoiceRecorder } from '@/providers/voice-recorder-provider';
 
 const PERMISSION_EXPLAINED_KEY = 'csg.voice.permission-explained.v1';
@@ -31,6 +32,9 @@ interface UseVoiceDraftOptions {
 type FinalizedRecording = { uri: string | null; durationSeconds: number };
 
 export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, maxDraftLength, onDraftChange, onSelectionChange }: UseVoiceDraftOptions) {
+  const { school, schoolScope } = useSession();
+  const nonCsg = Boolean(schoolScope && schoolScope !== 'csg');
+  const enabled = school?.voiceDictation ?? !nonCsg;
   const { recorder, recorderState, claim, owns, release } = useSharedVoiceRecorder();
   const [state, setState] = useState<VoiceDraftState>('idle');
   const [review, setReview] = useState<VoiceDraftReview | null>(null);
@@ -221,22 +225,23 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
   }, [claim, deleteRecording, owner, owns, recorder, release, resetAudioMode, surface]);
 
   const start = useCallback(async () => {
-    if (disabled || startingRef.current || stateRef.current === 'recording' || stateRef.current === 'transcribing' || stateRef.current === 'preparing') return;
+    if (!enabled || disabled || startingRef.current || stateRef.current === 'recording' || stateRef.current === 'transcribing' || stateRef.current === 'preparing') return;
     if (demo) {
       Alert.alert('Voice drafts need a signed-in account', 'Typing and device keyboard dictation are still available in demo mode.');
       return;
     }
-    const explained = await AsyncStorage.getItem(PERMISSION_EXPLAINED_KEY);
+    const disclosureKey = nonCsg ? `${PERMISSION_EXPLAINED_KEY}.${schoolScope}` : PERMISSION_EXPLAINED_KEY;
+    const explained = await AsyncStorage.getItem(disclosureKey);
     if (explained) return startRecording();
     Alert.alert(
       'Dictate a draft?',
-      `${brand.productName} records only after you continue. ${brand.schoolAbbreviation} and its transcription provider temporarily process the audio; ${brand.schoolAbbreviation} deletes its app and server copies after processing. Nothing is sent or saved until you review the text and use the screen's Send or Save action.`,
+      `${brand.productName} records only after you continue. ${nonCsg ? `${brand.schoolAbbreviation} and OpenAI` : `${brand.schoolAbbreviation} and its transcription provider`} temporarily process the audio; ${brand.schoolAbbreviation} deletes its app and server copies after processing. Nothing is sent or saved until you review the text and use the screen's Send or Save action.`,
       [
         { text: 'Not now', style: 'cancel' },
-        { text: 'Continue', onPress: () => void AsyncStorage.setItem(PERMISSION_EXPLAINED_KEY, 'true').catch(() => undefined).then(startRecording) },
+        { text: 'Continue', onPress: () => void AsyncStorage.setItem(disclosureKey, 'true').catch(() => undefined).then(startRecording) },
       ],
     );
-  }, [demo, disabled, startRecording]);
+  }, [demo, disabled, enabled, nonCsg, schoolScope, startRecording]);
 
   const cancel = useCallback(async () => {
     startAttemptRef.current += 1;
@@ -325,6 +330,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
   }, [deleteRecording, finalizeRecording, owner, owns]);
 
   return {
+    enabled,
     state,
     review,
     error,

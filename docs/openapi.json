@@ -8737,6 +8737,9 @@
       "NotificationEntry": {
         "type": "object",
         "properties": {
+          "school_slug": {
+            "type": "string"
+          },
           "destination": {
             "anyOf": [
               {
@@ -34596,6 +34599,14 @@
         "type": "object",
         "description": "An active school membership the signed-in account can select or switch to.",
         "properties": {
+          "unread_notification_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unread_dm_count": {
+            "type": "integer",
+            "minimum": 0
+          },
           "id": {
             "type": "integer"
           },

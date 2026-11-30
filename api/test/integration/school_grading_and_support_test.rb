@@ -816,6 +816,48 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
+  test "Chicago review ends at local 11:59 PM after both DST changes" do
+    @foreign_cohort.update!(review_sla_business_days: 1)
+    [
+      [ Time.utc(2027, 3, 15, 1), Time.utc(2027, 3, 16, 5), "2027-03-15T23:59:59.999999-05:00" ],
+      [ Time.utc(2027, 11, 8, 1), Time.utc(2027, 11, 9, 6), "2027-11-08T23:59:59.999999-06:00" ]
+    ].each do |submitted, midnight, expected_by|
+      @foreign_submission.update_columns(created_at: submitted)
+      travel_to(midnight - 1.second) do
+        get "/api/v1/my_work", headers: auth(@foreign_student, "actualize")
+        assert_response :ok
+        item = response.parsed_body.fetch("my_work").fetch("waiting").find { |row| row["submission_id"] == @foreign_submission.id }
+        assert_equal expected_by, item.fetch("expected_review_by")
+      end
+      [ [ midnight - 1.second, 0 ], [ midnight, 1 ] ].each do |now, count|
+        travel_to(now) do
+          get "/api/v1/grading_queue", headers: auth(@foreign_admin, "actualize")
+          assert_response :ok
+          assert_equal count, response.parsed_body.fetch("counts").fetch("overdue")
+        end
+      end
+    end
+  end
+
+  test "new schedules inherit Chicago and weekly office hours preserve 6 PM across both DST changes" do
+    slot_start = Time.utc(2027, 3, 8, 0)
+    office_hour = @foreign_cohort.office_hours.create!(
+      title: "Weekly help", starts_at: slot_start, ends_at: slot_start + 1.hour,
+      meeting_url: "https://example.test/office-hours", recurrence: :weekly
+    )
+    config = PrivateMeetingConfig.create!(cohort: @foreign_cohort, instructor: @foreign_instructor)
+    assert_equal "America/Chicago", office_hour.reload.timezone
+    assert_equal "America/Chicago", config.reload.timezone
+    [
+      [ Time.utc(2027, 3, 14), Time.utc(2027, 3, 14, 23) ],
+      [ Time.utc(2027, 11, 7), Time.utc(2027, 11, 8, 0) ]
+    ].each do |from, expected|
+      occurrence = office_hour.upcoming_occurrences(limit: 1, from: from).first
+      assert_equal expected, occurrence[:starts_at].utc
+      assert_equal [ 18, 0 ], [ occurrence[:starts_at].hour, occurrence[:starts_at].min ]
+    end
+  end
+
   test "grading_queue, submission_audits, and feedback_snippets scope strictly by school" do
     # Grading queue without cohort_id omits foreign school submissions
     get "/api/v1/grading_queue", headers: auth(@admin, "csg")

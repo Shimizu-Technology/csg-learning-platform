@@ -14,7 +14,7 @@ class CreateSubmissionAuditReviewsTest < ActiveSupport::TestCase
     assert connection.columns(:submission_audit_reviews).find { |column| column.name == "reviewed_by_id" }.null
     assert_equal %w[content_blocks users], connection.foreign_keys(:submission_audit_reviews).map(&:to_table).sort
   ensure
-    ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
+    ActiveRecord::Base.with_connection(&:clear_cache!)
     SubmissionAuditReview.reset_column_information
   end
 end

@@ -46,7 +46,7 @@ class SubmissionWindowContext
       # Weekly pace milestones never close submissions, even if a cohort
       # weekly close exists. Only the final project has a firm plan date.
       return nil unless lesson.project? && final_lesson&.id == lesson.id
-      return plan.target_date&.in_time_zone(LearningCalendar.time_zone)&.end_of_day
+      return plan.target_date&.in_time_zone(time_zone)&.end_of_day
     end
     enrollment.cohort.submission_window_for(module_id: lesson.module_id,
       week_number: SubmissionWindowStatus.week_number_for_release_day(lesson.release_day))&.submissions_close_at
@@ -89,6 +89,10 @@ class SubmissionWindowContext
 
   private
 
+  def time_zone
+    @time_zone ||= LearningCalendar.time_zone(school_id: enrollment.cohort.school_id)
+  end
+
   def active_learner_pace_plan
     cohort = enrollment.cohort
     return nil unless cohort.personal_pace? && FeatureSwitches.for(cohort: cohort, school: @school)["learning_plans"]
@@ -112,6 +116,6 @@ class SubmissionWindowContext
       unlock_week = ((latest_unlock - start).to_i / 7) + 1
       due_date = start + (unlock_week * 7) - 1
     end
-    due_date.in_time_zone(LearningCalendar.time_zone).end_of_day
+    due_date.in_time_zone(time_zone).end_of_day
   end
 end

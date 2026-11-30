@@ -1,7 +1,7 @@
 import { waitFor } from '@testing-library/react-native';
 
 import type { CsgApi } from '../api';
-import { parseCableEnvelope, subscribeToMessages, subscribeToUserMessages } from '../cable';
+import { parseCableEnvelope, subscribeToMessages, subscribeToStaffPresence, subscribeToUserMessages } from '../cable';
 
 class MockWebSocket {
   static OPEN = 1;
@@ -110,5 +110,39 @@ describe('native Action Cable subscription', () => {
     expect(onTyping).toHaveBeenCalledWith(typing);
     expect(onMessage).toHaveBeenCalledWith(created);
     subscription();
+  });
+
+  it('receives Rails presence updates, ignores unknown events, and cleans up only presence on revocation', async () => {
+    const api = cableApi();
+    const onPresence = jest.fn();
+    const onMessage = jest.fn();
+    const stopPresence = subscribeToStaffPresence(api, onPresence);
+    const stopMessages = subscribeToUserMessages(api, onMessage);
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(2));
+    const [presence, messages] = MockWebSocket.instances;
+    presence.open();
+    messages.open();
+    const identifier = JSON.stringify({ channel: 'PresenceChannel' });
+    expect(presence.sent.map((payload) => JSON.parse(payload))).toEqual([{ command: 'subscribe', identifier }]);
+    presence.receive({ type: 'confirm_subscription', identifier });
+    presence.receive({ identifier, message: { event: 'presence.future_event' } });
+    expect(onPresence).not.toHaveBeenCalled();
+    const update = { event: 'presence.updated', user_id: 4, last_seen_at: '2026-11-30T00:00:00Z' };
+    presence.receive({ identifier, message: update });
+    expect(onPresence).toHaveBeenCalledWith(update);
+
+    presence.receive({ identifier, message: { event: 'presence.access_revoked' } });
+    expect(JSON.parse(presence.sent[1])).toEqual({ command: 'unsubscribe', identifier });
+    expect(presence.readyState).toBe(3);
+    expect(presence.onclose).toBeNull();
+    presence.receive({ identifier, message: update });
+    expect(onPresence).toHaveBeenCalledTimes(1);
+
+    const created = { event: 'created', channel_id: 3, message: { id: 7 } };
+    messages.receive({ identifier: JSON.stringify({ channel: 'UserMessagesChannel' }), message: created });
+    expect(onMessage).toHaveBeenCalledWith(created);
+    expect(messages.readyState).toBe(MockWebSocket.OPEN);
+    stopPresence();
+    stopMessages();
   });
 });

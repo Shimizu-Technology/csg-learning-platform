@@ -198,6 +198,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     get "/api/v1/my_schools", headers: auth(@admin)
     assert_response :ok
     assert_equal body.fetch("schools").pluck("slug"), %w[csg actualize]
+    assert_equal [ 0, 0 ], actualize_entry.values_at("unread_notification_count", "unread_dm_count")
     assert_equal actualize_entry, body.fetch("schools").last
 
     get "/api/v1/my_schools", headers: auth(@foreign)
@@ -207,6 +208,8 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     get "/api/v1/my_schools", headers: auth(@peer)
     assert_response :ok
     assert_equal %w[csg], body.fetch("schools").pluck("slug")
+    refute body.fetch("schools").first.key?("unread_notification_count")
+    refute body.fetch("schools").first.key?("unread_dm_count")
 
     get "/api/v1/my_schools"
     assert_response :unauthorized
@@ -221,7 +224,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     get "/api/v1/my_schools", headers: auth(@admin)
     assert_response :ok
-    assert_equal [], body.fetch("schools")
+    assert_equal '{"schools":[]}', response.body
   end
 
   test "unselected school_selection_required responses enforce the per-account rate limit" do

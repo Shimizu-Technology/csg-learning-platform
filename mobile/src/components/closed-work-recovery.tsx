@@ -4,7 +4,7 @@ import { LearningCard, SectionHeading } from './learning-ui';
 import { Button } from './ui/button';
 import { useSession } from '@/providers/session-provider';
 import { useTheme } from '@/providers/theme-provider';
-import { formatCourseDateTime } from '@/lib/course-time';
+import { formatViewerDateTime } from '@/lib/course-time';
 import { themedAlert as Alert } from '@/lib/alerts';
 import type { StudentDashboard } from '@/lib/types';
 
@@ -33,7 +33,7 @@ export function ClosedWorkRecovery({ dashboard }: { dashboard: StudentDashboard 
   return <LearningCard>
     <SectionHeading title="Catch up on closed work" />
     {items.map(lesson => <View key={lesson.id} style={{ gap: 4 }}>
-      <Text style={{ color: colors.text.body }}>{lesson.title}{lesson.submission_window?.submissions_close_at ? ` · Closed ${formatCourseDateTime(lesson.submission_window.submissions_close_at, { withYear: true })}` : ''}</Text>
+      <Text style={{ color: colors.text.body }}>{lesson.title}{lesson.submission_window?.submissions_close_at ? ` · Closed ${formatViewerDateTime(lesson.submission_window.submissions_close_at, { withYear: true })}` : ''}</Text>
       <Button variant="secondary" label={lesson.review_status === 'reviewed' || lesson.review_status === 'redo_requested' ? 'Read feedback' : 'Open lesson'} onPress={() => router.push({ pathname: '/lesson/[id]', params: { id: String(lesson.id), cohort_id: String(cohortId) } })} />
     </View>)}
     {contactId && <Button label="Ask for a catch-up plan" onPress={() => void requestPlan()} />}

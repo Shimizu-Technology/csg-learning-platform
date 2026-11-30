@@ -37,7 +37,7 @@ class PreserveGithubSubmittedRevisionsTest < ActiveSupport::TestCase
   private
 
   def clear_pooled_caches
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     Submission.reset_column_information
   end
 end

@@ -42,7 +42,7 @@ class CohortSlugConcurrencyTest < ActiveSupport::TestCase
       next unless cohort.curriculum_id == @curriculum.id && cohort.public_title == "Python"
 
       HoldAllocation.callback = nil
-      holding << ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
+      holding << ActiveRecord::Base.with_connection { |connection| connection.select_value("SELECT pg_backend_pid()") }
       Timeout.timeout(30) { @release.pop }
     end
     first = allocate_in_thread("Python", failure_queue: holding)
@@ -60,7 +60,7 @@ class CohortSlugConcurrencyTest < ActiveSupport::TestCase
 
   def allocate_in_thread(title, curriculum: @curriculum, failure_queue: nil)
     @threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         Cohort.create!(name: "Synthetic #{title}", public_title: title, curriculum: curriculum, start_date: Date.current).public_slug
       end
     rescue StandardError => error

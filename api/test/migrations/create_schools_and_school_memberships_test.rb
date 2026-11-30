@@ -119,7 +119,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
 
   def reset_cache
     # Discard prepared SELECT plans before models read a different column shape.
-    connection.clear_cache!
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     [ School, SchoolMembership, User ].each(&:reset_column_information)
     User.instance_variable_set(:@user_foreign_key_references, nil)
   end

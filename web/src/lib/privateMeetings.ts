@@ -1,3 +1,4 @@
+import { formatViewerDateTime } from './format'
 import type { PrivateMeetingBooking, PrivateMeetingSlot } from '../types/api'
 
 import { resolveTimeZone, schoolTimeLabel, schoolWeekEndsAt } from './schoolTime'
@@ -50,42 +51,11 @@ export function formatMeetingTime(value: string, zone?: string | null) {
   return `${formatted} ${schoolTimeLabel(date, resolved)}`
 }
 
-export const formatGuamMeetingTime = formatMeetingTime
-
-/**
- * Secondary time hint in the viewer's browser time zone when it differs from
- * the cohort's zone. Returns null when both zones show the same wall-clock time.
- */
-export function formatLocalMeetingHint(value: string, zone?: string | null, viewerZone?: string | null): string | null {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-  const cohortZone = resolveTimeZone(zone)
-  const localZone = viewerZone || Intl.DateTimeFormat().resolvedOptions().timeZone
-  if (!localZone || localZone === cohortZone) return null
-  try {
-    const compareOptions: Intl.DateTimeFormatOptions = {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: 'numeric',
-      minute: '2-digit',
-    }
-    const cohortStamp = new Intl.DateTimeFormat('en-US', { ...compareOptions, timeZone: cohortZone }).format(date)
-    const localStamp = new Intl.DateTimeFormat('en-US', { ...compareOptions, timeZone: localZone }).format(date)
-    if (cohortStamp === localStamp) return null
-    const localFormatted = new Intl.DateTimeFormat('en-US', {
-      timeZone: localZone,
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(date)
-    return `${localFormatted} ${schoolTimeLabel(date, localZone)} your time`
-  } catch {
-    return null
-  }
+export function formatViewerMeetingTime(value: string, zone?: string | null) {
+  return formatViewerDateTime(value, 'Time unavailable', zone, (classZone) => formatMeetingTime(value, classZone))
 }
+
+export const formatGuamMeetingTime = formatMeetingTime
 
 /** Start of the day after a course week ends, as epoch ms (cohort or school midnight). */
 export function courseWeekEndsAt(startDate: string, week: number, zone?: string | null): number {

@@ -13,6 +13,7 @@ class ActiveSupport::TestCase
   setup { ApiRateLimits::STORE.clear }
 end
 
+require_relative "support/non_transactional_test_cleanup"
 require_relative "support/openapi_contract"
 
 require_relative "support/pooler_migration_connections"

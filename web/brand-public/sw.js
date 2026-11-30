@@ -118,13 +118,17 @@ self.addEventListener('push', (event) => {
   }
 
   const title = data.title || PUSH_NAME;
+  const slug = typeof data.school_slug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.school_slug) ? data.school_slug : null;
+  const icon = slug && typeof data.icon === 'string' && /^(?:https:\/\/|\/[a-z0-9._-])/i.test(data.icon) ? data.icon : PUSH_ICON;
   const options = {
     body: data.body || 'You have a new update.',
-    icon: PUSH_ICON,
+    icon,
     badge: PUSH_BADGE,
-    tag: data.tag || 'csg-learning-update',
+    // CSG keeps replacing notifications posted before school activation.
+    tag: slug && slug !== 'csg' ? `${slug}:${data.tag || 'school-update'}` : (data.tag || 'csg-learning-update'),
     data: {
       path: notificationTargetPath(data),
+      ...(slug ? { school_slug: slug } : {}),
     },
   };
 
@@ -134,19 +138,33 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const path = event.notification.data?.path || '/';
-  const targetUrl = new URL(path, self.location.origin).href;
+  const target = new URL(path, self.location.origin);
+  if (target.origin !== self.location.origin) return;
+  const slug = event.notification.data?.school_slug;
+  const scoped = typeof slug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug);
+  if (scoped) target.searchParams.set('school_slug', slug);
+  const targetUrl = target.href;
+
+  const navigateClient = (client) => client.navigate(targetUrl)
+    .then((navigated) => navigated ? navigated.focus() : self.clients.openWindow(targetUrl))
+    .catch(() => self.clients.openWindow(targetUrl));
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      if (scoped) {
+        const exact = clients.find((client) => client.url === targetUrl && 'focus' in client);
+        if (exact) return exact.focus();
+        const sameOrigin = clients.filter((client) => new URL(client.url).origin === target.origin && 'navigate' in client);
+        const existing = sameOrigin.find((client) => new URL(client.url).pathname === target.pathname) || sameOrigin[0];
+        return existing ? navigateClient(existing) : self.clients.openWindow(targetUrl);
+      }
       for (const client of clients) {
         if (client.url === targetUrl && 'focus' in client) {
           return client.focus();
         }
         const openUrl = new URL(client.url);
         if (openUrl.origin === self.location.origin && openUrl.pathname === new URL(targetUrl).pathname && 'navigate' in client) {
-          return client.navigate(targetUrl)
-            .then((navigated) => navigated ? navigated.focus() : self.clients.openWindow(targetUrl))
-            .catch(() => self.clients.openWindow(targetUrl));
+          return navigateClient(client);
         }
       }
       return self.clients.openWindow(targetUrl);

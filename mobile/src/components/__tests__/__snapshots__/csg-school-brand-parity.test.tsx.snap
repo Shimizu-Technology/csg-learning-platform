@@ -3626,62 +3626,34 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             }
           }
         >
-          <View
+          <Image
+            accessible={false}
+            source={
+              {
+                "testUri": "../../../assets/brand/hafa-class/icon.png",
+              }
+            }
             style={
               {
-                "alignItems": "center",
-                "backgroundColor": "#191920",
                 "borderRadius": 15,
                 "height": 46,
-                "justifyContent": "center",
-                "shadowColor": "#191920",
-                "shadowOffset": {
-                  "height": 7,
-                  "width": 0,
-                },
-                "shadowOpacity": 0.28,
-                "shadowRadius": 14,
                 "width": 46,
               }
             }
+          />
+          <Text
+            style={
+              {
+                "color": "#0f172a",
+                "fontFamily": "Manrope_800ExtraBold",
+                "fontSize": 22,
+                "letterSpacing": -0.7,
+                "marginTop": 1,
+              }
+            }
           >
-            <View
-              accessibilityLabel="Code School of Guam"
-              accessibilityRole="image"
-              height={36}
-              testID="svg-xml"
-              width={25}
-              xml="<svg xmlns="http://www.w3.org/2000/svg" viewBox="87 157 122 177"><title>Code School of Guam gear C</title><g fill="#7d8b68"><path d="M208.128 184.135 A69.5 69.5 0 1 0 208.128 306.865 L196.203 291.999 A50.9 50.9 0 1 1 196.203 199.001 Z"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(0 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-45 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-90 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-135 175.5 245.5)"/><rect x="159.25" y="157.5" width="32.5" height="30" rx="3.5" transform="rotate(-180 175.5 245.5)"/></g></svg>
-"
-            />
-          </View>
-          <View>
-            <Text
-              style={
-                {
-                  "color": "#475569",
-                  "fontFamily": "Manrope_700Bold",
-                  "fontSize": 12,
-                  "letterSpacing": 1.8,
-                }
-              }
-            >
-              CODE SCHOOL OF GUAM
-            </Text>
-            <Text
-              style={
-                {
-                  "color": "#0f172a",
-                  "fontFamily": "Manrope_800ExtraBold",
-                  "fontSize": 22,
-                  "letterSpacing": -0.7,
-                  "marginTop": 1,
-                }
-              }
-            >
-              CSG Learn
-            </Text>
-          </View>
+            Hafa Class
+          </Text>
         </View>
         <View
           style={
@@ -3792,7 +3764,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
               }
             }
           >
-            Use the email address for your Code School account.
+            Use the email address for your school account.
           </Text>
           <View
             accessibilityRole="button"
@@ -4071,12 +4043,10 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
                 }
               }
             >
-              Can’t find it? Check spam or promotions for an email from 
-              Code School of Guam
-              , or ask us for a new one.
+              Can’t find it? Check spam or promotions for your school’s invitation, or ask us for help getting a new one.
             </Text>
             <View
-              accessibilityHint="Opens your email app to ask Code School of Guam for a new invitation"
+              accessibilityHint="Opens your email app to ask for a new invitation"
               accessibilityRole="button"
               accessibilityState={
                 {
@@ -4159,7 +4129,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
           }
         >
           <View
-            accessibilityLabel="Need help signing in? Email codeschoolofguam@gmail.com"
+            accessibilityLabel="Need help signing in? Email support@shimizu-technology.com"
             accessibilityRole="button"
             accessibilityState={
               {
@@ -4224,7 +4194,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
               }
             >
               Trouble signing in? Email 
-              codeschoolofguam@gmail.com
+              support@shimizu-technology.com
             </Text>
           </View>
         </View>
@@ -4248,9 +4218,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
               }
             }
           >
-            Access is limited to 
-            Code School
-             students and staff.
+            Access is limited to invited students and staff.
           </Text>
         </View>
       </View>

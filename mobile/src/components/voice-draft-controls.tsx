@@ -8,19 +8,22 @@ import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import type { VoiceDraftState } from '@/hooks/use-voice-draft';
 
 interface VoiceDraftButtonProps {
+  enabled?: boolean;
   state: VoiceDraftState;
   disabled?: boolean;
   onPress: () => void;
 }
 
-export function VoiceDraftButton({ state, disabled, onPress }: VoiceDraftButtonProps) {
+export function VoiceDraftButton({ enabled = true, state, disabled, onPress }: VoiceDraftButtonProps) {
   const styles = useStyles();
   const { colors: c } = useTheme();
+  if (!enabled) return null;
   const busy = state === 'preparing' || state === 'recording' || state === 'transcribing';
   return <Pressable accessibilityRole="button" accessibilityLabel="Dictate a draft" accessibilityHint="Records temporary audio and inserts editable text; it never sends automatically" accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress} style={({ pressed }) => [styles.iconButton, (disabled || busy) && styles.disabled, pressed && styles.pressed]}><Mic color={state === 'recording' ? c.status.danger.fg : c.text.body} size={19} /></Pressable>;
 }
 
 interface VoiceDraftPanelProps {
+  enabled?: boolean;
   state: VoiceDraftState;
   durationMillis: number;
   maxDurationSeconds?: number;
@@ -37,10 +40,10 @@ interface VoiceDraftPanelProps {
   onDismiss: () => void;
 }
 
-export function VoiceDraftPanel({ state, durationMillis, maxDurationSeconds = 300, metering, error, notice, hasReview, hasRecording, onStop, onCancel, onRetry, onRecordAgain, onRestore, onDismiss }: VoiceDraftPanelProps) {
+export function VoiceDraftPanel({ enabled = true, state, durationMillis, maxDurationSeconds = 300, metering, error, notice, hasReview, hasRecording, onStop, onCancel, onRetry, onRecordAgain, onRestore, onDismiss }: VoiceDraftPanelProps) {
   const styles = useStyles();
   const { colors: c } = useTheme();
-  if (state === 'idle') return null;
+  if (!enabled || state === 'idle') return null;
   if (state === 'preparing') return <View accessibilityLiveRegion="polite" style={styles.panel}><ActivityIndicator color={c.text.body} /><View style={styles.rowGrow}><Text style={styles.title}>Getting the microphone ready…</Text><Text style={styles.copy}>Your typed draft stays exactly where it is.</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Cancel voice draft" onPress={onCancel} style={styles.iconButton}><X color={c.text.body} size={19} /></Pressable></View>;
   if (state === 'recording') {
     const seconds = Math.min(maxDurationSeconds, Math.floor(durationMillis / 1_000));

@@ -1,0 +1,387 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`AccessDeniedScreen shows the support email contact and handles fallback when no mail app opens: school-neutral access denial 1`] = `
+<View
+  style={
+    {
+      "backgroundColor": "#f8f7f4",
+      "flex": 1,
+    }
+  }
+>
+  <View
+    pointerEvents="none"
+    style={
+      {
+        "backgroundColor": "#f3f2ee",
+        "borderRadius": 160,
+        "height": 320,
+        "left": -70,
+        "opacity": 0.8,
+        "position": "absolute",
+        "top": -150,
+        "width": 320,
+      }
+    }
+  />
+  <View
+    style={
+      {
+        "flex": 1,
+        "justifyContent": "center",
+        "paddingBottom": 32,
+        "paddingHorizontal": 28,
+      }
+    }
+  >
+    <View
+      style={
+        {
+          "alignItems": "center",
+          "backgroundColor": "#f3f2ee",
+          "borderColor": "#cbd5e1",
+          "borderRadius": 22,
+          "borderWidth": 1,
+          "height": 64,
+          "justifyContent": "center",
+          "marginBottom": 24,
+          "width": 64,
+        }
+      }
+    />
+    <Text
+      style={
+        {
+          "color": "#475569",
+          "fontFamily": "Manrope_700Bold",
+          "fontSize": 12,
+          "letterSpacing": 1.7,
+        }
+      }
+    >
+      ACCOUNT ACCESS NEEDED
+    </Text>
+    <Text
+      style={
+        {
+          "color": "#0f172a",
+          "fontFamily": "Manrope_800ExtraBold",
+          "fontSize": 32,
+          "letterSpacing": -1.15,
+          "lineHeight": 38,
+          "marginTop": 10,
+        }
+      }
+    >
+      No access
+    </Text>
+    <Text
+      style={
+        {
+          "color": "#475569",
+          "fontFamily": "Manrope_400Regular",
+          "fontSize": 15,
+          "lineHeight": 23,
+          "marginTop": 14,
+        }
+      }
+    >
+      This account doesn’t have access to Hafa Class. Ask your school administrator to check your access.
+    </Text>
+    <View
+      style={
+        {
+          "backgroundColor": "#ffffff",
+          "borderColor": "#e2e8f0",
+          "borderRadius": 17,
+          "borderWidth": 1,
+          "marginTop": 28,
+          "padding": 16,
+        }
+      }
+    >
+      <Text
+        style={
+          {
+            "color": "#475569",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 12,
+            "letterSpacing": 1.3,
+          }
+        }
+      >
+        SIGNED IN AS
+      </Text>
+      <Text
+        style={
+          {
+            "color": "#0f172a",
+            "fontFamily": "Manrope_600SemiBold",
+            "fontSize": 14,
+            "marginTop": 6,
+          }
+        }
+      >
+        locked@example.com
+      </Text>
+    </View>
+    <View
+      accessibilityRole="button"
+      accessibilityState={
+        {
+          "busy": false,
+          "checked": undefined,
+          "disabled": false,
+          "expanded": undefined,
+          "selected": undefined,
+        }
+      }
+      accessibilityValue={
+        {
+          "max": undefined,
+          "min": undefined,
+          "now": undefined,
+          "text": undefined,
+        }
+      }
+      accessible={true}
+      collapsable={false}
+      focusable={true}
+      onBlur={[Function]}
+      onClick={[Function]}
+      onFocus={[Function]}
+      onResponderGrant={[Function]}
+      onResponderMove={[Function]}
+      onResponderRelease={[Function]}
+      onResponderTerminate={[Function]}
+      onResponderTerminationRequest={[Function]}
+      onStartShouldSetResponder={[Function]}
+      style={
+        [
+          [
+            {
+              "alignItems": "center",
+              "borderRadius": 12,
+              "borderWidth": 1,
+              "flexDirection": "row",
+              "gap": 8,
+              "justifyContent": "center",
+              "minHeight": 48,
+              "minWidth": 44,
+              "paddingHorizontal": 16,
+              "paddingVertical": 12,
+            },
+            false,
+            [
+              {
+                "alignItems": "center",
+                "borderRadius": 17,
+                "flexDirection": "row",
+                "gap": 9,
+                "justifyContent": "center",
+                "marginTop": 24,
+                "minHeight": 52,
+              },
+              false,
+              false,
+            ],
+            {
+              "backgroundColor": "#9c292b",
+              "borderColor": "#9c292b",
+            },
+            undefined,
+            {
+              "minHeight": 52,
+              "minWidth": 44,
+            },
+          ],
+          {
+            "opacity": 1,
+            "transform": [
+              {
+                "scale": 1,
+              },
+            ],
+          },
+        ]
+      }
+    >
+      <Text
+        style={
+          [
+            {
+              "color": "#ffffff",
+              "fontFamily": "Manrope_700Bold",
+              "fontSize": 14,
+            },
+            undefined,
+            {
+              "color": "#ffffff",
+            },
+          ]
+        }
+      >
+        Check access again
+      </Text>
+    </View>
+    <View
+      accessibilityRole="button"
+      accessibilityState={
+        {
+          "busy": undefined,
+          "checked": undefined,
+          "disabled": false,
+          "expanded": undefined,
+          "selected": undefined,
+        }
+      }
+      accessibilityValue={
+        {
+          "max": undefined,
+          "min": undefined,
+          "now": undefined,
+          "text": undefined,
+        }
+      }
+      accessible={true}
+      collapsable={false}
+      focusable={true}
+      onBlur={[Function]}
+      onClick={[Function]}
+      onFocus={[Function]}
+      onResponderGrant={[Function]}
+      onResponderMove={[Function]}
+      onResponderRelease={[Function]}
+      onResponderTerminate={[Function]}
+      onResponderTerminationRequest={[Function]}
+      onStartShouldSetResponder={[Function]}
+      style={
+        [
+          [
+            {
+              "alignItems": "center",
+              "backgroundColor": "#ffffff",
+              "borderColor": "#e2e8f0",
+              "borderRadius": 17,
+              "borderWidth": 1,
+              "flexDirection": "row",
+              "gap": 9,
+              "justifyContent": "center",
+              "marginTop": 10,
+              "minHeight": 52,
+            },
+            false,
+            false,
+          ],
+          {
+            "opacity": 1,
+            "transform": [
+              {
+                "scale": 1,
+              },
+            ],
+          },
+        ]
+      }
+    >
+      <Text
+        style={
+          {
+            "color": "#475569",
+            "fontFamily": "Manrope_700Bold",
+            "fontSize": 14,
+          }
+        }
+      >
+        Use a different account
+      </Text>
+    </View>
+    <View
+      accessibilityHint="Opens your email app to contact Hafa Class support"
+      accessibilityRole="button"
+      accessibilityState={
+        {
+          "busy": undefined,
+          "checked": undefined,
+          "disabled": undefined,
+          "expanded": undefined,
+          "selected": undefined,
+        }
+      }
+      accessibilityValue={
+        {
+          "max": undefined,
+          "min": undefined,
+          "now": undefined,
+          "text": undefined,
+        }
+      }
+      accessible={true}
+      collapsable={false}
+      focusable={true}
+      onBlur={[Function]}
+      onClick={[Function]}
+      onFocus={[Function]}
+      onResponderGrant={[Function]}
+      onResponderMove={[Function]}
+      onResponderRelease={[Function]}
+      onResponderTerminate={[Function]}
+      onResponderTerminationRequest={[Function]}
+      onStartShouldSetResponder={[Function]}
+      style={
+        [
+          [
+            {
+              "alignItems": "center",
+              "borderRadius": 14,
+              "flexDirection": "row",
+              "gap": 8,
+              "justifyContent": "center",
+              "marginTop": 10,
+              "minHeight": 48,
+              "paddingHorizontal": 12,
+            },
+            false,
+          ],
+          {
+            "opacity": 1,
+            "transform": [
+              {
+                "scale": 1,
+              },
+            ],
+          },
+        ]
+      }
+    >
+      <Text
+        style={
+          {
+            "color": "#0f172a",
+            "fontFamily": "Manrope_600SemiBold",
+            "fontSize": 13,
+          }
+        }
+      >
+        Contact support (
+        support@shimizu-technology.com
+        )
+      </Text>
+    </View>
+    <Text
+      style={
+        {
+          "color": "#475569",
+          "fontFamily": "Manrope_500Medium",
+          "fontSize": 12,
+          "lineHeight": 17,
+          "marginTop": 14,
+          "textAlign": "center",
+        }
+      }
+    >
+      Use the exact email address from your school invitation.
+    </Text>
+  </View>
+</View>
+`;
