@@ -129,7 +129,10 @@ class DailyUnlockNotifications
     enrollments = Enrollment.active(at: now).joins(:cohort, :user)
       .merge(Cohort.active(on: today)).where(cohorts: { course_delivery: %w[program guided], learner_pace_weeks: nil })
       .where(users: { archived_at: nil }).includes(:user)
-    enrollments = enrollments.where(school_id: school_id) if school_id
+    if school_id
+      members = SchoolRecipients.school_wide(school: school_id, all_members: true)
+      enrollments = enrollments.where(school_id: school_id, user_id: members.select(:id))
+    end
     # Preview must not lazily create SchoolSetting through FeatureSwitches.school.
     school = school_id ? FeatureSwitches.for_school_id(school_id) : FeatureSwitches.school(read_only: true)
     candidates_for_enrollments(enrollments, now: now, school: school, school_date: today)

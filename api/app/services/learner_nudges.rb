@@ -184,8 +184,13 @@ class LearnerNudges
   end
 
   def eligible_enrollments(now)
-    Enrollment.active(at: now).where(cohort_id: opted_in_cohorts(now).select(:id)).joins(:user)
-      .where(users: { archived_at: nil, role: User.roles.fetch("student") })
+    scope = Enrollment.active(at: now).where(cohort_id: opted_in_cohorts(now).select(:id))
+    if @school_id
+      members = SchoolRecipients.school_wide(school: @school_id, roles: :student, all_members: true)
+      scope.where(school_id: @school_id, user_id: members.select(:id))
+    else
+      scope.joins(:user).where(users: { archived_at: nil, role: User.roles.fetch("student") })
+    end
   end
 
   def quiet_now?(metrics)
