@@ -12,7 +12,7 @@
       "fallbackToCacheTimeout": 0
     },
     "orientation": "default",
-    "icon": "./assets/hafa-class-placeholder/icon.png",
+    "icon": "./assets/brand/hafa-class/icon.png",
     "scheme": [
       "csgconnect",
       "csglearn",
@@ -21,9 +21,9 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": {
-        "light": "./assets/hafa-class-placeholder/icon-light.png",
-        "dark": "./assets/hafa-class-placeholder/icon-dark.png",
-        "tinted": "./assets/hafa-class-placeholder/icon-tinted.png"
+        "light": "./assets/brand/hafa-class/icon.png",
+        "dark": "./assets/brand/hafa-class/icon-dark.png",
+        "tinted": "./assets/brand/hafa-class/icon-tinted.png"
       },
       "bundleIdentifier": "com.codeschoolofguam.connect",
       "supportsTablet": true,
@@ -38,11 +38,11 @@
       ]
     },
     "android": {
-      "icon": "./assets/hafa-class-placeholder/icon.png",
+      "icon": "./assets/brand/hafa-class/icon.png",
       "adaptiveIcon": {
-        "backgroundColor": "#172235",
-        "foregroundImage": "./assets/hafa-class-placeholder/icon-foreground.png",
-        "monochromeImage": "./assets/hafa-class-placeholder/icon-monochrome.png"
+        "backgroundColor": "#0B5563",
+        "foregroundImage": "./assets/brand/hafa-class/icon-foreground.png",
+        "monochromeImage": "./assets/brand/hafa-class/icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "allowBackup": false,
@@ -57,19 +57,19 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/hafa-class-placeholder/favicon.png"
+      "favicon": "./assets/brand/hafa-class/favicon.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#f5f7fa",
-          "image": "./assets/hafa-class-placeholder/splash-icon.png",
+          "backgroundColor": "#0E6676",
+          "image": "./assets/brand/hafa-class/splash-icon.png",
           "imageWidth": 180,
           "dark": {
-            "backgroundColor": "#172235",
-            "image": "./assets/hafa-class-placeholder/splash-icon-dark.png"
+            "backgroundColor": "#0E1A1F",
+            "image": "./assets/brand/hafa-class/splash-icon-dark.png"
           }
         }
       ],
@@ -78,8 +78,8 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/hafa-class-placeholder/notification-icon.png",
-          "color": "#334c69",
+          "icon": "./assets/brand/hafa-class/notification-icon.png",
+          "color": "#0E6676",
           "defaultChannel": "messages"
         }
       ],

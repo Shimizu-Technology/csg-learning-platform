@@ -1,5 +1,3 @@
-export const platformMarkColors = { background: '#334c69', foreground: '#ffffff' } as const;
-
 import { Platform } from 'react-native';
 import { schoolPalette } from '@/lib/school-palette';
 

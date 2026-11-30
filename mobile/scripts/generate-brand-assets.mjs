@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import sharp from 'sharp';
+import { generateHafaClassAssets } from './hafa-class-brand-assets.mjs';
 
 const mobile = fileURLToPath(new URL('..', import.meta.url));
 const repo = path.dirname(mobile);
@@ -14,6 +15,8 @@ const images = path.join(mobile, 'assets/images');
 const evidenceIndex = process.argv.indexOf('--evidence');
 const evidence = evidenceIndex < 0 ? null : path.resolve(process.argv[evidenceIndex + 1]);
 const checkOnly = process.argv.includes('--check');
+await generateHafaClassAssets(checkOnly);
+
 const read = (name) => readFile(path.join(brand, name), 'utf8');
 const body = (svg) => svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<(?:title|desc)>[\s\S]*?<\/(?:title|desc)>/g, '').replace(/<\/svg>\s*$/, '');
 const svg = (content, title, viewBox = '0 0 1024 1024') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}"><title>${title}</title>${content}</svg>\n`;

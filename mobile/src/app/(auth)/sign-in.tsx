@@ -19,6 +19,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -30,7 +31,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fonts, platformMarkColors } from '@/constants/csg-theme';
+import { fonts } from '@/constants/csg-theme';
 import { authErrorMessage, isAuthCancellation } from '@/lib/auth-errors';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -285,7 +286,7 @@ export default function SignIn() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.brandRow}>
-            <View style={styles.mark} accessible={false}><Text style={styles.markText} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">HC</Text></View>
+            <Image source={require('../../../assets/brand/hafa-class/icon.png')} style={styles.mark} accessible={false} />
             <Text style={styles.brandName}>{platformBrand.productName}</Text>
           </View>
 
@@ -451,8 +452,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   gridHorizontal: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border.subtle },
   content: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 16 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 13 },
-  mark: { width: 46, height: 46, borderRadius: 15, backgroundColor: platformMarkColors.background, alignItems: 'center', justifyContent: 'center', shadowColor: platformMarkColors.background, shadowOpacity: 0.28, shadowRadius: 14, shadowOffset: { width: 0, height: 7 } },
-  markText: { color: platformMarkColors.foreground, fontFamily: fonts.extraBold, fontSize: 16 },
+  mark: { width: 46, height: 46, borderRadius: 15 },
   brandName: { color: c.text.strong, fontFamily: fonts.extraBold, fontSize: 22, letterSpacing: -0.7, marginTop: 1 },
   hero: { marginTop: 34, marginBottom: 26 },
   accessPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, borderRadius: 15, paddingHorizontal: 10, backgroundColor: c.status.success.bg, borderWidth: 1, borderColor: c.status.success.border },

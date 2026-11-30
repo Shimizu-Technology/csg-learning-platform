@@ -3626,40 +3626,21 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             }
           }
         >
-          <View
+          <Image
             accessible={false}
+            source={
+              {
+                "testUri": "../../../assets/brand/hafa-class/icon.png",
+              }
+            }
             style={
               {
-                "alignItems": "center",
-                "backgroundColor": "#334c69",
                 "borderRadius": 15,
                 "height": 46,
-                "justifyContent": "center",
-                "shadowColor": "#334c69",
-                "shadowOffset": {
-                  "height": 7,
-                  "width": 0,
-                },
-                "shadowOpacity": 0.28,
-                "shadowRadius": 14,
                 "width": 46,
               }
             }
-          >
-            <Text
-              accessibilityElementsHidden={true}
-              importantForAccessibility="no-hide-descendants"
-              style={
-                {
-                  "color": "#ffffff",
-                  "fontFamily": "Manrope_800ExtraBold",
-                  "fontSize": 16,
-                }
-              }
-            >
-              HC
-            </Text>
-          </View>
+          />
           <Text
             style={
               {
