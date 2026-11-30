@@ -33,7 +33,7 @@ export function formatViewerDateTime(
   value: string | Date | null | undefined,
   options: Parameters<typeof formatCourseDateTime>[1] = {},
   legacy = (zone: string) => formatCourseDateTime(value, { ...options, timeZone: zone }),
-  includeDateOutsideWeek = false,
+  includeDateOutsideWeek = true,
 ): string {
   const date = toDate(value);
   if (!date) return options.fallback ?? 'TBD';

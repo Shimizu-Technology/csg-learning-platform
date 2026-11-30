@@ -35,8 +35,7 @@ export function resolveTimeZone(zone?: string | null): string {
 }
 
 export function resolveClassTimeZone(zone?: string | null): string {
-  if (zone == null) return schoolTimeZone
-  return isValidTimeZone(zone) ? zone : LEGACY_SCHOOL_TIME_ZONE
+  return isValidTimeZone(zone) ? zone : schoolTimeZone
 }
 
 export function schoolTimeGenericLabel(zone?: string | null) {
@@ -154,17 +153,17 @@ function viewerIsInClassZone(classZone: string, viewerZone: string): boolean {
 
 export function formatForViewer(
   instant: Date,
-  { classZone, viewerZone, includeDateOutsideWeek = false }: {
-    classZone: string; viewerZone: string; includeDateOutsideWeek?: boolean
+  { classZone, viewerZone, includeDateOutsideWeek = true, now = new Date(Date.now()) }: {
+    classZone: string; viewerZone: string; includeDateOutsideWeek?: boolean; now?: Date
   },
 ): string {
   if (!Number.isFinite(instant.getTime())) return ''
   const school = resolveClassTimeZone(classZone)
   const device = isValidTimeZone(viewerZone) ? viewerZone : school
-  const now = new Date()
+  const sameZone = viewerIsInClassZone(school, device)
   const compact = (timeZone: string) => {
     let showDate = false
-    if (includeDateOutsideWeek) {
+    if (includeDateOutsideWeek && !sameZone) {
       const today = new Date(`${schoolDateInputValue(now, timeZone)}T00:00:00Z`)
       const endOfWeek = today.getTime() + (7 - (today.getUTCDay() + 6) % 7) * 86_400_000
       showDate = instant < now || Date.parse(schoolDateInputValue(instant, timeZone)) >= endOfWeek
@@ -177,7 +176,7 @@ export function formatForViewer(
   }
 
   const viewer = compact(device)
-  if (viewerIsInClassZone(school, device)) return viewer
+  if (sameZone) return viewer
 
   const classTime = compact(school)
   if (viewer === classTime) return viewer
@@ -187,7 +186,7 @@ export function formatForViewer(
   return `${viewer} your time · ${classTime} class time (${label})`
 }
 
-/** CSG's existing date strings are part of its flag-off output. */
+/** Preserve the existing single-zone display when the viewer uses the class clock. */
 export function preservesLegacyViewerTime(classZone: string, viewerZone: string): boolean {
-  return classZone === LEGACY_SCHOOL_TIME_ZONE && viewerIsInClassZone(classZone, viewerZone)
+  return viewerIsInClassZone(classZone, viewerZone)
 }

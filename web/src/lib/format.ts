@@ -52,7 +52,7 @@ export function formatViewerDateTime(
   fallback = 'TBD',
   timeZone?: string | null,
   legacy = (zone: string) => formatShortDateTime(value, fallback, zone),
-  includeDateOutsideWeek = false,
+  includeDateOutsideWeek = true,
 ): string {
   const date = toDate(value)
   if (!date) return fallback

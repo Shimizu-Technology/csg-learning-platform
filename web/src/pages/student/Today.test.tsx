@@ -201,7 +201,7 @@ it('offers recovery and direct feedback when the only remaining work is closed',
   await render('/dashboard?cohort_id=9', <TodayRoute />)
   const recovery = container.querySelector('[aria-labelledby="closed-work-title"]')!
   expect(recovery.textContent).toContain('Some work needs a new deadline')
-  expect(recovery.textContent).toContain('5:00 PM ChST')
+  expect([...recovery.querySelectorAll('p')].map(node => node.innerHTML)).toContain('Closed Nov 19, 2026, 5:00 PM ChST')
   expect(recovery.textContent).toContain('Ask for a catch-up plan')
   expect(recovery.querySelector('a')?.getAttribute('href')).toBe('/lessons/101?cohort_id=9#block-701')
   expect(container.textContent).not.toContain('You’re caught up')
@@ -442,11 +442,12 @@ it.each([false, true])('first-run support date describes whether support ended (
 
 it.each([
   ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
-  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Due Sun 3:59 PM your time · Sat 11:59 PM class time (CT)'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Due Mon 2:59 PM your time · Sun 11:59 PM class time (CT)'],
-  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Due Sun 2:59 PM your time · Sat 11:59 PM class time (CT)'],
-  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Due Mon 3:59 PM your time · Sun 11:59 PM class time (CT) (personal extension)'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Due Sun, Mar 14, 3:59 PM your time · Sat, Mar 13, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Due Mon, Mar 15, 2:59 PM your time · Sun, Mar 14, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Due Sun, Nov 7, 2:59 PM your time · Sat, Nov 6, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Due Mon, Nov 8, 3:59 PM your time · Sun, Nov 7, 11:59 PM class time (CT) (personal extension)'],
 ])('formats the Today deadline in %s (extended: %s)', async (time_zone, time_zone_label, submissions_close_at, extended, expected) => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-01T00:00:00Z'))
   configureSchoolTime({ time_zone, time_zone_label })
   try {
     state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
@@ -459,7 +460,7 @@ it.each([
     await render('/dashboard?cohort_id=9', <TodayRoute />)
     expect(text()).toContain(expected)
     if (!extended) expect(text()).not.toContain('(personal extension)')
-  } finally { configureSchoolTime() }
+  } finally { now.mockRestore(); configureSchoolTime() }
 })
 
 it('shows Your meetings on Today when an upcoming booking exists with scheduling disabled, and hides it with no booking', async () => {
