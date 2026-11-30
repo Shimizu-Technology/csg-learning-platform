@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, setApiCacheScope, setAuthTokenGetter } from './api'
+import { api, clearApiCacheForAccount, setApiCacheScope, setAuthTokenGetter } from './api'
 
 const lessonCacheKey = 'csg-api-cache:staff:9:/api/v1/lessons/42'
 
@@ -16,6 +16,7 @@ function unavailableFetch() {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   localStorage.clear()
   setApiCacheScope(null)
   setAuthTokenGetter(async () => null)
@@ -71,6 +72,36 @@ describe('lesson response cache compatibility', () => {
 
     expect(result.data).toEqual(cachedLesson)
     expect(result.fromCache).toBe(true)
+  })
+
+  it('serves a cached CSG lesson on 503 when storage quota prevents recording the role', async () => {
+    vi.useFakeTimers()
+    setAuthTokenGetter(async () => 'token')
+    const scope = 'clerk:csg-learner'
+    const cachedLesson = { lesson: { id: 42, title: 'Saved lesson', updated_at: '2026-11-29T10:00:00Z' } }
+    localStorage.setItem(`csg-api-cache:${scope}:/api/v1/lessons/42`, JSON.stringify({ data: cachedLesson, savedAt: Date.now() }))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage is full', 'QuotaExceededError')
+    })
+    setApiCacheScope(scope, 'student')
+    expect(localStorage.getItem(`csg-api-cache-role:${scope}`)).toBeNull()
+    vi.stubGlobal('fetch', unavailableFetch())
+
+    const resultPromise = api.getLesson(42)
+    await vi.runAllTimersAsync()
+    expect(await resultPromise).toMatchObject({ data: cachedLesson, fromCache: true })
+  })
+
+  it('clears only the signed-out account’s role marker and cached lesson', () => {
+    setApiCacheScope('clerk:csg-learner', 'student')
+    setApiCacheScope('clerk:csg-other', 'instructor')
+    localStorage.setItem('csg-api-cache:clerk:csg-learner:/api/v1/lessons/42', 'cached lesson')
+
+    clearApiCacheForAccount('csg-learner')
+
+    expect(localStorage.getItem('csg-api-cache-role:clerk:csg-learner')).toBeNull()
+    expect(localStorage.getItem('csg-api-cache:clerk:csg-learner:/api/v1/lessons/42')).toBeNull()
+    expect(localStorage.getItem('csg-api-cache-role:clerk:csg-other')).toBe('instructor')
   })
 })
 

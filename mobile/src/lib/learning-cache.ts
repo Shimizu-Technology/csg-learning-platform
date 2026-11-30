@@ -13,6 +13,10 @@ export function legacyLearningCacheKey(userId: number) {
   return `learning-v${CACHE_VERSION}:user:${userId}`;
 }
 
+function legacyLearningRoleKey(userId: number) {
+  return `learning-role-v${CACHE_VERSION}:user:${userId}`;
+}
+
 export function learningCacheKey(userId: number, school?: SchoolScope | null, role?: string | null) {
   const scope = resolveSchoolScope(school);
   if (isImplicitCsgScope(scope)) {
@@ -129,7 +133,7 @@ export function createLearningPersister(
       : maybeLoadDatabase;
   const cacheKey = learningCacheKey(userId, school, role);
   const legacy = isImplicitCsgScope(school);
-  const roleKey = legacy && role ? `learning-role-v${CACHE_VERSION}:user:${userId}` : null;
+  const roleKey = legacy && role ? legacyLearningRoleKey(userId) : null;
   const readPayload = (db: LearningDatabase, key: string) =>
     db.getFirstAsync<{ payload: string }>(`SELECT payload FROM ${CACHE_TABLE} WHERE cache_key = ?`, key);
   const writePayload = (db: LearningDatabase, key: string, payload: string) =>
@@ -156,7 +160,8 @@ export function createLearningPersister(
   return {
     persistClient: (client) => withDatabase(async (db, isCurrent) => {
       // A save queued by the previous role can arrive after the new role restores.
-      if (roleKey && (await readPayload(db, roleKey))?.payload !== role) return;
+      const storedRole = roleKey ? await readPayload(db, roleKey) : null;
+      if (storedRole && storedRole.payload !== role) return;
       if (!isCurrent()) return;
       const snapshot = legacy ? withoutPrivateNotifications(client) : withoutStaffAuthoringPayloads(client);
       await writePayload(db, cacheKey, JSON.stringify(snapshot));
@@ -165,13 +170,19 @@ export function createLearningPersister(
       if (roleKey && role) {
         const previousRole = (await readPayload(db, roleKey))?.payload;
         if (!isCurrent()) return undefined;
-        if (previousRole && previousRole !== role) {
+        if (previousRole !== undefined && previousRole !== role) {
           await removePayload(db);
           if (!isCurrent()) return undefined;
           await writePayload(db, roleKey, role);
           return undefined;
         }
-        if (!previousRole) await writePayload(db, roleKey, role);
+        if (previousRole === undefined) {
+          try {
+            await writePayload(db, roleKey, role);
+          } catch {
+            // A full database can still contain a usable legacy snapshot.
+          }
+        }
       }
       const row = await readPayload(db, cacheKey);
       if (!isCurrent() || !row) return undefined;
@@ -187,7 +198,8 @@ export function createLearningPersister(
       }
     }),
     removeClient: () => withDatabase(async (db, isCurrent) => {
-      if (roleKey && (await readPayload(db, roleKey))?.payload !== role) return;
+      const storedRole = roleKey ? await readPayload(db, roleKey) : null;
+      if (storedRole && storedRole.payload !== role) return;
       if (isCurrent()) await removePayload(db);
     }),
   };
@@ -211,8 +223,9 @@ export async function clearLearningCache(
     return;
   }
   await db.runAsync(
-    `DELETE FROM ${CACHE_TABLE} WHERE cache_key = ? OR cache_key LIKE ?`,
+    `DELETE FROM ${CACHE_TABLE} WHERE cache_key = ? OR cache_key LIKE ? OR cache_key = ?`,
     legacyLearningCacheKey(userId),
     `learning-v${CACHE_VERSION}:school:%:user:${userId}`,
+    legacyLearningRoleKey(userId),
   );
 }

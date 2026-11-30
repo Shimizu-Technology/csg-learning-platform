@@ -1,13 +1,7 @@
 require "test_helper"
 
-# Captured on origin/main at 92642b5f. To regenerate, fetch origin and create a
-# disposable worktree at the chosen main commit. Copy this test to the same path
-# in that worktree, guard and print a unique local test DATABASE_URL, then run
-# RAILS_ENV=test bin/rails db:create db:schema:load and:
-# CAPTURE_CURRICULUM_AUTHORING_GOLDENS=/absolute/path/to/school_curriculum_authoring_legacy.json \
-#   bin/rails test test/integration/school_curriculum_authoring_legacy_parity_test.rb
-# Point the output at api/test/fixtures in the PR worktree, update the baseline
-# SHA above, and drop the disposable database. CI reads the committed fixture.
+# Captured on origin/main at 92642b5f.
+# Regenerate with scripts/qa/regenerate-curriculum-authoring-goldens.sh.
 class SchoolCurriculumAuthoringLegacyParityTest < ActionDispatch::IntegrationTest
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")

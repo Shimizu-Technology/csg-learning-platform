@@ -72,11 +72,14 @@ test('file review notifications never reach the offline cache', () => {
 });
 
 describe('learning cache role transitions', () => {
-  function cacheDatabase() {
+  function cacheDatabase({ roleWriteFails = false } = {}) {
     const rows = new Map<string, string>();
     const db = {
       runAsync: jest.fn(async (sql: string, key: string, payload: string) => {
-        if (sql.startsWith('INSERT OR REPLACE')) rows.set(key, payload);
+        if (sql.startsWith('INSERT OR REPLACE')) {
+          if (roleWriteFails && key.startsWith('learning-role-')) throw new Error('SQLITE_FULL');
+          rows.set(key, payload);
+        }
         if (sql.startsWith('DELETE')) rows.delete(key);
       }),
       getFirstAsync: jest.fn(async (_sql: string, key: string) => {
@@ -90,6 +93,23 @@ describe('learning cache role transitions', () => {
   const submissionKey = ['staff-grading', 'csg', 42, 100];
   const grading = { submission: { id: 100, solution: 'STAFF_GRADING_SOLUTION' } };
   const staffLesson = { lesson: { id: 101, content_blocks: [{ solution: 'STAFF_LESSON_SOLUTION' }] } };
+
+  it('restores, updates and removes a legacy snapshot when the first role write fails', async () => {
+    const userId = 42;
+    activateUserStorage(userId);
+    const { rows, loadDatabase } = cacheDatabase({ roleWriteFails: true });
+    const key = learningCacheKey(userId, 'csg');
+    rows.set(key, JSON.stringify(persistedClient));
+    const persister = createLearningPersister(userId, 'csg', 'student', loadDatabase);
+
+    await expect(persister.restoreClient()).resolves.toEqual(persistedClient);
+    expect(rows.has('learning-role-v1:user:42')).toBe(false);
+    const updated = { ...persistedClient, timestamp: 2 };
+    await persister.persistClient(updated);
+    expect(rows.get(key)).toBe(JSON.stringify(updated));
+    await persister.removeClient();
+    expect(rows.has(key)).toBe(false);
+  });
 
   it('keeps every CSG role on the legacy key and preserves staff snapshot bytes', async () => {
     const userId = 42;
