@@ -25,7 +25,8 @@ export function createBrand(env: Record<string, string | undefined> = {}) {
   return {
     operatorName,
     operatorUrl,
-    privacyEmail: env.VITE_PRIVACY_EMAIL || 'shimizutechnology@gmail.com',
+    privacyEmail: env.VITE_PRIVACY_EMAIL && env.VITE_PRIVACY_EMAIL.toLowerCase() !== 'shimizutechnology@gmail.com'
+      ? env.VITE_PRIVACY_EMAIL : 'support@shimizu-technology.com',
     legacyAppUrl: url('VITE_LEGACY_APP_URL', 'https://csg-learn.netlify.app', true).replace(/\/$/, ''),
     schoolName,
     productName: env.VITE_PRODUCT_NAME || 'CSG Learn',
@@ -44,15 +45,42 @@ export function createBrand(env: Record<string, string | undefined> = {}) {
   }
 }
 export type Brand = ReturnType<typeof createBrand>
-/** The build's brand. Public, sign-in and legal pages always show it (CSG's today). */
+/** The default deployment brand, also used by the CSG build templates. */
 export const publicBrand: Readonly<Brand> = Object.freeze(createBrand(import.meta.env))
+export function neutralHostnames(config = ''): string[] {
+  return ['class.shimizu-technology.com', ...config.toLowerCase().split(/[\s,]+/)]
+    .filter((host) => host !== 'learn.codeschoolofguam.com' && /^[a-z0-9.-]+$/.test(host))
+}
+
+export const hafaClassBrand: Readonly<Brand> = Object.freeze(createBrand({
+  VITE_SCHOOL_NAME: 'Hafa Class',
+  VITE_SCHOOL_SHORT_NAME: 'Hafa Class',
+  VITE_SCHOOL_ABBREVIATION: 'Hafa Class',
+  VITE_PRODUCT_NAME: 'Hafa Class',
+  VITE_SUPPORT_EMAIL: 'support@shimizu-technology.com',
+  VITE_SCHOOL_SITE_URL: 'https://shimizu-technology.com/',
+  VITE_APP_URL: 'https://class.shimizu-technology.com',
+  VITE_LOGO_SRC: '/hafa-class/icon-192-PLACEHOLDER.png',
+}))
+
+const neutralHosts = neutralHostnames(import.meta.env?.VITE_NEUTRAL_HOSTS)
+
+export function publicBrandForHost(hostname: string): Readonly<Brand> {
+  return neutralHosts.includes(hostname.toLowerCase()) ? hafaClassBrand : publicBrand
+}
+
+export const hostPublicBrand = publicBrandForHost(typeof window === 'undefined' ? '' : window.location.hostname)
+export const isHafaClassHost = hostPublicBrand === hafaClassBrand
+export const HAFA_CLASS_BYLINE = 'by Shimizu Technology'
+export const HAFA_CLASS_DELETION_SUPPORT = 'Hafa Class support (Shimizu Technology)'
+
 /**
  * The signed-in app's brand: the build's, replaced in place by the session's
  * school brand when one applies (lib/schoolBrand.ts). Read it at render time.
  * `accentColor` null keeps the build palette; `logoSrc` empty draws a letter tile.
  */
 export const brand: Brand & { source: 'deployment' | 'school'; accentColor: string | null; actionColor: string | null; platformName: string; platformByline: string } = {
-  ...publicBrand, source: 'deployment', accentColor: null, actionColor: null, platformName: '', platformByline: '',
+  ...hostPublicBrand, source: 'deployment', accentColor: null, actionColor: null, platformName: '', platformByline: '',
 }
 // Build values, for public pages and build-time templates.
 export const SUPPORT_EMAIL = publicBrand.supportEmail

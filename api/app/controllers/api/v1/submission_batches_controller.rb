@@ -4,6 +4,9 @@ module Api
     # batch approval of the passing ones (SubmissionBatchGrade). Staff only;
     # every item is checked against the viewer's cohorts (StaffCohortScope).
     class SubmissionBatchesController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -11,19 +14,22 @@ module Api
       # GET /api/v1/submissions/batch_review
       def show
         # Only cohorts this viewer may see: one they can't and one that doesn't exist answer alike.
-        cohort = StaffCohortScope.new(current_user).visible_cohorts.find_by(id: params[:cohort_id]) if params[:cohort_id].present?
+        cohort = school_staff_scope.visible_cohorts.find_by(id: params[:cohort_id]) if params[:cohort_id].present?
         if params[:cohort_id].present? && cohort.nil?
           render json: { error: "Cohort not found" }, status: :not_found
           return
         end
 
+        no_store_scoped_staff_response!
         render json: SubmissionBatchReview.new(
           viewer: current_user,
           cohort: cohort,
           # Inside one cohort, ids from before "Make a copy for this cohort" name the copy's.
-          module_id: cohort ? moved_content_id("CurriculumModule", params[:module_id], cohort_id: cohort.id) : params[:module_id],
-          lesson_id: cohort ? moved_content_id("Lesson", params[:lesson_id], cohort_id: cohort.id) : params[:lesson_id],
-          content_block_id: cohort ? moved_content_id("ContentBlock", params[:content_block_id], cohort_id: cohort.id) : params[:content_block_id]
+          module_id: cohort ? scoped_moved_content_id("CurriculumModule", params[:module_id], cohort_id: cohort.id) : params[:module_id],
+          lesson_id: cohort ? scoped_moved_content_id("Lesson", params[:lesson_id], cohort_id: cohort.id) : params[:lesson_id],
+          content_block_id: cohort ? scoped_moved_content_id("ContentBlock", params[:content_block_id], cohort_id: cohort.id) : params[:content_block_id],
+          school_features: scoped_school_features,
+          context: current_school_context
         ).as_json
       end
 
@@ -44,9 +50,12 @@ module Api
 
         result = SubmissionBatchGrade.new(
           viewer: current_user, grade: grade, feedback: feedback, items: items,
-          request_started_at: @learning_request_started_at
+          request_started_at: @learning_request_started_at,
+          school_features: scoped_school_features,
+          context: current_school_context
         ).call
 
+        no_store_scoped_staff_response!
         if result[:graded].empty?
           render json: { errors: [ SubmissionBatchGrade::NONE_GRADED ], **result }, status: :unprocessable_entity
         else

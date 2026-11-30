@@ -1,4 +1,7 @@
 class RecoveryPlan < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment
+
   enum :source, { restart: 0, extended_absence: 1, manual: 2 }, prefix: true
   enum :status, { active: 0, completed: 1, canceled: 2 }, prefix: true
 
@@ -24,7 +27,7 @@ class RecoveryPlan < ApplicationRecord
   before_validation :maintain_completion_state
 
   def owner_valid?
-    owner.present? && !owner.invite_pending? && owner.can_teach_cohort?(enrollment&.cohort)
+    SupportStaffAccess.valid_cohort_owner?(owner, enrollment&.cohort)
   end
 
   private

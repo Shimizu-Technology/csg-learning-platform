@@ -24,7 +24,8 @@ class CohortGradeProgressExport
     @school_features = school_features
     @now = now
     @include_former_learners = include_former_learners
-    @zone = Time.find_zone!(LearningCalendar.time_zone)
+    school_id = cohort.school_id unless cohort.school_id == School::CSG_ID
+    @zone = Time.find_zone!(LearningCalendar.time_zone(school_id: school_id))
   end
 
   def filename

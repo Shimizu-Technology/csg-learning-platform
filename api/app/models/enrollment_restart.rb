@@ -1,4 +1,7 @@
 class EnrollmentRestart < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :cohort, :enrollment
+
   belongs_to :enrollment, optional: true
   belongs_to :student, class_name: "User"
   belongs_to :cohort

@@ -30,7 +30,14 @@ class LearningDestination
   # The exercise blocks a list of help requests was asked from, by id.
   def self.help_request_blocks(requests)
     ids = requests.select(&:context_type_exercise?).map(&:context_id).uniq
-    ids.empty? ? {} : ContentBlock.where(id: ids).select(:id, :lesson_id).index_by(&:id)
+    return {} if ids.empty?
+
+    scope = ContentBlock.where(id: ids)
+    if SchoolContext.enabled?
+      school_ids = requests.filter_map(&:school_id).uniq
+      scope = school_ids.any? ? scope.where(school_id: school_ids) : scope.none
+    end
+    scope.select(:id, :lesson_id).index_by(&:id)
   end
 
   def self.recording(recording_id:, cohort_id:, source: "primary")

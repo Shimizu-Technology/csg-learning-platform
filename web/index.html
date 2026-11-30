@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
+    <script>
+      if ('%%neutralHosts%%'.split(',').includes(location.hostname.toLowerCase())) {
+        document.documentElement.dataset.publicBrand = 'hafa-class';
+      }
+    </script>
+
     <!-- Primary Meta Tags -->
     <title>%%productName%% · %%schoolName%%</title>
     <meta name="title" content="%%productName%% · %%schoolName%%" />
@@ -56,6 +62,7 @@
         // Keep in sync with surfaceForPath() in src/lib/brand.ts (asserted in brand.test.ts).
         var PUBLIC_SURFACE = /^\/((sign-in|sign-up|courses|certificates|privacy|terms|account-deletion)(\/.*)?)?$/;
         var isPublic = PUBLIC_SURFACE.test(location.pathname);
+        var neutral = root.dataset.publicBrand === 'hafa-class';
         root.setAttribute('data-surface', isPublic ? 'public' : 'app');
         // Keep in sync with readThemePreference() and THEME_COLORS in src/lib/theme.ts (asserted in theme.test.ts).
         var preference = 'system';
@@ -73,6 +80,7 @@
         if (scheme) scheme.setAttribute('content', theme);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', isPublic ? (dark ? '#11100d' : '#faf7f0') : (dark ? '#151a22' : '#ffffff'));
+        if (neutral && isPublic && meta) meta.setAttribute('content', dark ? '#101820' : '#f4f7fa');
         // Keep in sync with src/lib/schoolBrand.ts (hint key, identityTag). The hint can style
         // this boot shell only, using the Clerk session cookie to match the viewer.
         if (!isPublic) {
@@ -112,6 +120,10 @@
       html[data-surface="public"] { background: #faf7f0; }
       html[data-theme="dark"] { background: #0c0f14; }
       html[data-theme="dark"][data-surface="public"] { background: #11100d; }
+      html[data-public-brand="hafa-class"][data-surface="public"] { background: #f4f7fa; }
+      html[data-public-brand="hafa-class"][data-theme="dark"][data-surface="public"] { background: #101820; }
+      html[data-public-brand="hafa-class"] #boot-shell button { background: #254d70; }
+      html[data-public-brand="hafa-class"][data-theme="dark"] #boot-shell button { background: #315e83; }
       #boot-shell { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 2rem 1rem; text-align: center; color: #0f172a; font-family: "Manrope Variable", "Avenir Next", system-ui, sans-serif; }
       #boot-shell img { width: 48px; height: 48px; border-radius: 6px; }
       #boot-shell .boot-name { margin: 0; font-size: 1.125rem; font-weight: 700; letter-spacing: -0.01em; }
@@ -160,13 +172,34 @@
       "url": "%%appUrl%%"
     }
     </script>
+    <script>
+      (function () {
+        if (document.documentElement.dataset.publicBrand !== 'hafa-class') return;
+        var description = 'Hafa Class is a learning platform for schools by Shimizu Technology.';
+        if (document.documentElement.dataset.bootBrand !== 'school') document.title = 'Hafa Class';
+        document.querySelector('link[rel="manifest"]').href = '/hafa-class/manifest.json';
+        document.querySelector('link[rel="canonical"]').href = location.origin + '/';
+        document.querySelector('link[rel="apple-touch-icon"]').href = '/hafa-class/icon-180-PLACEHOLDER.png';
+        document.querySelectorAll('link[rel="icon"]').forEach(function (link) {
+          link.href = '/hafa-class/icon-192-PLACEHOLDER.png';
+          link.type = 'image/png';
+          link.sizes.value = '192x192';
+        });
+        document.querySelectorAll('meta[name="title"], meta[property="og:title"], meta[name="twitter:title"], meta[name="apple-mobile-web-app-title"]').forEach(function (tag) { tag.content = 'Hafa Class'; });
+        document.querySelectorAll('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]').forEach(function (tag) { tag.content = description; });
+        document.querySelectorAll('meta[property="og:url"], meta[name="twitter:url"]').forEach(function (tag) { tag.content = location.origin + '/'; });
+        document.querySelector('meta[name="author"]').content = 'Shimizu Technology';
+        document.querySelector('meta[name="msapplication-TileColor"]').content = '#254d70';
+        document.querySelectorAll('meta[name="keywords"], meta[property^="og:image"], meta[name^="twitter:image"], script[type="application/ld+json"]').forEach(function (tag) { tag.remove(); });
+      })();
+    </script>
   </head>
   <body>
     <div id="root">
       <div id="boot-shell" role="status" aria-live="polite">
-        <img src="%%logoSrc%%" alt="" width="48" height="48" />
-        <p class="boot-name">%%productName%%</p>
-        <p class="boot-sub">%%schoolName%%</p>
+        <img data-csg-src="%%logoSrc%%" alt="" width="48" height="48" />
+        <p class="boot-name" data-csg-label="%%productName%%"></p>
+        <p class="boot-sub" data-csg-label="%%schoolName%%"></p>
         <p id="boot-slow" class="boot-slow" hidden>
           Still loading. Check your connection, then try again.<br />
           <button type="button" onclick="window.location.reload()">Reload</button>
@@ -175,8 +208,18 @@
     </div>
     <script>
       (function () {
-        if (document.documentElement.getAttribute('data-boot-brand') !== 'school') return;
+        var root = document.documentElement;
         var shell = document.getElementById('boot-shell');
+        if (root.dataset.bootBrand !== 'school') {
+          var neutral = root.dataset.publicBrand === 'hafa-class';
+          var image = shell.querySelector('img');
+          var name = shell.querySelector('.boot-name');
+          var byline = shell.querySelector('.boot-sub');
+          image.src = neutral ? '/hafa-class/icon-192-PLACEHOLDER.png' : image.dataset.csgSrc;
+          name.textContent = neutral ? 'Hafa Class' : name.dataset.csgLabel;
+          byline.textContent = neutral ? 'by Shimizu Technology' : byline.dataset.csgLabel;
+          return;
+        }
         try {
           var school = JSON.parse(window.localStorage.getItem('csg-learn:school-brand') || 'null').brand;
           var logo = shell.querySelector('img');
