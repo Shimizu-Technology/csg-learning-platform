@@ -10,7 +10,7 @@ module Api
       include AuthenticatedRateLimits
 
       def index
-        render json: { schools: SchoolContext.selectable_schools_for(current_user) }
+        render json: { schools: SchoolContext.selectable_schools_for(current_user, pending: true) }
       end
     end
   end

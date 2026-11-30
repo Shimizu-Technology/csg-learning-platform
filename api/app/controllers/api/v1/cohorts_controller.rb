@@ -550,7 +550,7 @@ module Api
           enrolled: true,
           mode: "library",
           cohort: { id: cohort.id, name: cohort.name },
-          timezone: LearningCalendar::TIMEZONE,
+          timezone: LearningCalendar.time_zone(school_id: cohort.school_id),
           generated_at: Time.current.iso8601,
           library_summary: {
             module_count: module_data.size,

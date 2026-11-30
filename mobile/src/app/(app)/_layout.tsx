@@ -1,13 +1,13 @@
 import { brand } from '../../lib/brand'
 import { useSchoolBrand } from '@/lib/school-brand';
-import { SCHOOL_ACTION_UNAVAILABLE_MESSAGE } from '@/lib/school-context';
+import { parseSelectableSchools, SCHOOL_ACTION_UNAVAILABLE_MESSAGE } from '@/lib/school-context';
 import { SchoolPicker } from '@/components/school-picker';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { Redirect, Stack, useRouter, usePathname, type Href } from 'expo-router';
 import { X } from 'lucide-react-native';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { useCsgAuth } from '@/providers/auth-provider';
@@ -20,6 +20,29 @@ import { requiresStaff } from '@/lib/notification-path';
 // SDK 57 getRoutesCore supports initialRouteName (and the newer anchor alias).
 export const unstable_settings = { initialRouteName: '(tabs)' };
 
+function InitialSchoolPicker() {
+  const { api, availableSchools, error, selectSchool, signOut } = useSession();
+  const [freshSchools, setFreshSchools] = useState<typeof availableSchools>([]);
+  const hasSeveralSchools = availableSchools.length > 1;
+  useEffect(() => {
+    if (!hasSeveralSchools) return;
+    let active = true;
+    void api.mySchools().then((response) => {
+      if (active) setFreshSchools(parseSelectableSchools(response.schools));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [api, hasSeveralSchools]);
+
+  return (
+    <SchoolPicker
+      schools={freshSchools.length ? freshSchools : availableSchools}
+      error={error}
+      onSelect={(choice) => void selectSchool(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName })}
+      onSignOut={() => void signOut()}
+    />
+  );
+}
+
 export default function AppLayout() {
   const styles = useStyles();
   const { colors: c, dark } = useTheme();
@@ -31,12 +54,10 @@ export default function AppLayout() {
     loading,
     error,
     accessDenied,
-    availableSchools,
     schoolSelectionRequired,
     schoolActionUnavailable,
     refresh,
     requestSchoolSelection,
-    selectSchool,
     signOut,
   } = useSession();
   const router = useRouter();
@@ -73,16 +94,7 @@ export default function AppLayout() {
   if (!signedIn) return <Redirect href="/(auth)/sign-in" />;
   if (loading) return <View style={styles.gate}><LoadingState label={`Opening your ${brand.schoolAbbreviation} account`} /></View>;
   if (accessDenied) return <Redirect href={'/(auth)/access-denied' as Href} />;
-  if (schoolSelectionRequired) {
-    return (
-      <SchoolPicker
-        schools={availableSchools}
-        error={error}
-        onSelect={(choice) => void selectSchool(choice.slug, { id: choice.id, name: choice.name, shortName: choice.shortName })}
-        onSignOut={() => void signOut()}
-      />
-    );
-  }
+  if (schoolSelectionRequired) return <InitialSchoolPicker />;
   if (schoolActionUnavailable) {
     return (
       <View style={styles.gate}>

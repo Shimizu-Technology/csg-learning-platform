@@ -98,6 +98,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         ORDER BY target
       SQL
       assert_equal [ [ "cohorts", "f", "n" ], [ "schools", "f", "a" ], [ "users", "f", "n" ] ], foreign_keys
+      %w[actor_reference_id cohort_reference_id].each do |column|
+        index = "index_school_access_audits_on_#{column}"
+        assert_equal index, db.exec_params("SELECT to_regclass($1)", [ index ]).getvalue(0, 0)
+      end
     end
   end
 

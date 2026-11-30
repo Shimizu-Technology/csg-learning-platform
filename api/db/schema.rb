@@ -1751,6 +1751,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
     t.string "request_id", null: false
     t.datetime "created_at", null: false
     t.index ["actor_id"], name: "index_school_access_audits_on_actor_id"
+    t.index ["actor_reference_id"], name: "index_school_access_audits_on_actor_reference_id"
+    t.index ["cohort_reference_id"], name: "index_school_access_audits_on_cohort_reference_id"
     t.index ["school_id"], name: "index_school_access_audits_on_school_id"
     t.check_constraint "row_count >= 0", name: "school_access_audits_nonnegative_row_count"
   end

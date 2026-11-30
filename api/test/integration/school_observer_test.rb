@@ -62,6 +62,25 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     assert_equal "instructor", body.dig("user", "role")
   end
 
+  test "school picker preserves pending counts for a dual member and hides observer notifications" do
+    @foreign_school.school_memberships.create!(user: @learner, role: :observer, state: :active)
+    [ @school, @foreign_school ].each do |school|
+      Notification.create!(school: school, user: @learner, notifiable: school, notification_type: :system, title: "Synthetic notification", path: "/dashboard")
+    end
+    account_headers = headers_for(@learner).except("X-School-Slug")
+
+    post "/api/v1/sessions", headers: account_headers
+    assert_response :forbidden
+    assert_equal "school_selection_required", body["code"]
+    choices = body.fetch("schools").index_by { |school| school.fetch("slug") }
+    assert_equal [ "student", 1, 0 ], choices.fetch("csg").values_at("role", "unread_notification_count", "unread_dm_count")
+    assert_equal [ "observer", 0, 0 ], choices.fetch("actualize").values_at("role", "unread_notification_count", "unread_dm_count")
+
+    get "/api/v1/my_schools", headers: account_headers
+    assert_response :success
+    assert_equal choices, body.fetch("schools").index_by { |school| school.fetch("slug") }
+  end
+
   test "dual member can manage account preferences without a school selector" do
     @foreign_school.school_memberships.create!(user: @learner, role: :observer, state: :active)
     account_headers = headers_for(@learner).except("X-School-Slug")

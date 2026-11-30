@@ -1,8 +1,8 @@
 import { mailtoHref } from '../../lib/mailto'
 import { NoAccess } from '../shared/NoAccess'
 import { brand } from '../../lib/brand'
-import { Fragment, useState } from 'react'
-import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
@@ -19,8 +19,28 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, requiredRole, noAccessElement }: ProtectedRouteProps) {
-  const { isSignedIn, isLoading, user, sessionError, accessDenied, syncSession, signOut, schools, schoolSelectionRequired, schoolSlug } = useAuthContext()
+  const { isSignedIn, isLoading, user, sessionError, accessDenied, syncSession, signOut, schools, schoolSelectionRequired, schoolSlug, selectSchool } = useAuthContext()
   const location = useLocation()
+  const navigate = useNavigate()
+  const requestedSchool = new URLSearchParams(location.search).get('school_slug')
+  const [failedLocation, setFailedLocation] = useState<string | null>(null)
+  const switching = useRef(false)
+  const canSwitch = !!requestedSchool && !!schools?.some((school) => school.slug === requestedSchool)
+  const destinationMatches = requestedSchool === schoolSlug
+  useEffect(() => {
+    if (!isSignedIn || isLoading || accessDenied || !requestedSchool) return
+    if (destinationMatches) {
+      const params = new URLSearchParams(location.search)
+      params.delete('school_slug')
+      navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state })
+      return
+    }
+    if (!canSwitch || !selectSchool || failedLocation === location.key || switching.current) return
+    switching.current = true
+    void selectSchool(requestedSchool).then((switched) => {
+      if (!switched) setFailedLocation(location.key)
+    }).catch(() => setFailedLocation(location.key)).finally(() => { switching.current = false })
+  }, [isSignedIn, isLoading, accessDenied, requestedSchool, destinationMatches, canSwitch, selectSchool, failedLocation, location, navigate])
   const [retrying, setRetrying] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
@@ -57,6 +77,13 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
 
   if (accessDenied) {
     return <Navigate to={`/sign-in?${new URLSearchParams({ redirect_url: location.pathname + location.search + location.hash })}`} replace />
+  }
+
+  if (requestedSchool && destinationMatches) return <LoadingSpinner message="Opening notification..." fullScreen={false} />
+
+  if (requestedSchool && !destinationMatches && (user || schoolSelectionRequired)) {
+    if (canSwitch && selectSchool && failedLocation !== location.key) return <LoadingSpinner message="Opening school..." fullScreen={false} />
+    return <NoAccess />
   }
 
   if (schoolSelectionRequired && schools?.length) return <SchoolSelectionPage />

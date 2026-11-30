@@ -24,6 +24,21 @@ class ReviewSlaTest < ActiveSupport::TestCase
     assert_equal [ "2026-11-27", true, 1 ], sla.call(submitted_at: submitted_at, business_days: 5, now: ZONE.local(2026, 12, 1, 10)).values_at(*keys)
   end
 
+  test "uses the owning Chicago calendar when the school is activated" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    school = School.create!(name: "Chicago SLA", slug: "chicago-sla", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+    sla = ReviewSla.new(holidays: [], school_id: school.id)
+
+    # Sunday night in Chicago is already Monday in Guam.
+    now = Time.utc(2027, 3, 15, 1)
+    target = sla.call(submitted_at: now, business_days: 1, now: now)
+    assert_equal "2027-03-15T23:59:59.999999-05:00", target[:expected_by]
+    assert_equal Time.utc(2027, 3, 12, 6), sla.overdue_submitted_before(business_days: 1, now: now)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+  end
+
   test "the query cutoff matches the deadline across weekends and holidays" do
     sla = ReviewSla.new(holidays: [ Date.new(2026, 11, 23), Date.new(2026, 11, 25) ])
     [ ZONE.local(2026, 11, 25), ZONE.local(2026, 11, 26), ZONE.local(2026, 11, 29) ].each do |now|

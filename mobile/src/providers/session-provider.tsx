@@ -288,9 +288,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
       if (switchingSchool) {
         if (result.school?.slug !== sentHeaderSlug) throw new Error('This school is no longer available.');
+        void api.clearCohortFilesZips?.();
+      }
+      if (lastUserIdRef.current !== null && lastUserIdRef.current !== result.user.id) {
         clearIncomingLink();
         void clearHeldNotifications();
-        void api.clearCohortFilesZips?.();
       }
       const hasExplicitSessionSchools = Array.isArray(result.schools) || Array.isArray(result.available_schools);
       const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
@@ -547,8 +549,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
       return;
     }
 
-    clearIncomingLink();
-    void clearHeldNotifications();
     void api.clearCohortFilesZips?.();
     activeSchoolRef.current = nextSelection;
     confirmedBrandRef.current = false;

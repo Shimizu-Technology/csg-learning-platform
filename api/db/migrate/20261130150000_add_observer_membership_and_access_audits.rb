@@ -13,8 +13,8 @@ class AddObserverMembershipAndAccessAudits < ActiveRecord::Migration[8.1]
       t.references :actor, null: false
       t.references :school, null: false
       t.bigint :cohort_id, null: false
-      t.bigint :actor_reference_id
-      t.bigint :cohort_reference_id
+      t.references :actor_reference
+      t.references :cohort_reference
       t.string :export_kind, null: false
       t.integer :row_count, null: false
       t.string :request_id, null: false
