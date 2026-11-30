@@ -69,7 +69,11 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "teaching spine index rollback names dependent foreign keys before dropping indexes" do
     version = "20261129220100"
     assert_migration_succeeds("db:schema:load")
-    %w[20261129231200 20261129231100 20261129231000 20261129220200].each do |later_version|
+    %w[
+      20261130021200 20261130021100 20261130021000
+      20261129231200 20261129231100 20261129231000
+      20261129220200
+    ].each do |later_version|
       assert_migration_succeeds("db:migrate:down", "VERSION=#{later_version}")
     end
 
@@ -98,7 +102,11 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
-    versions = %w[20261129220000 20261129220100 20261129220200 20261129231000 20261129231100 20261129231200]
+    versions = %w[
+      20261129220000 20261129220100 20261129220200
+      20261129231000 20261129231100 20261129231200
+      20261130021000 20261130021100 20261130021200
+    ]
     assert_migration_succeeds("db:schema:load")
     versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 

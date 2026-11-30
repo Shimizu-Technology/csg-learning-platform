@@ -1,0 +1,814 @@
+[
+  [
+    200,
+    "{\"submissions\":[{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"content_block_id\":41501,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 'fb'\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"feedback\":null,\"graded_by\":null,\"graded_at\":null,\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"FizzBuzz\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"fb.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":{\"id\":41401,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":41402,\"title\":\"Clarity\",\"description\":\"Clear code\",\"objective_code\":null,\"rating\":null,\"feedback\":null}]}},{\"id\":41902,\"enrollment_id\":41801,\"latest_submission_id\":41902,\"content_block_id\":41502,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 1\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"feedback\":null,\"graded_by\":null,\"graded_at\":null,\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"Batch Drill\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"drill.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":null}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1942",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"2e5cc5eaea30ed5aad5f492af4492aef\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"submissions\":[{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"content_block_id\":41501,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 'fb'\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"feedback\":null,\"graded_by\":null,\"graded_at\":null,\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"FizzBuzz\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"fb.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":{\"id\":41401,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":41402,\"title\":\"Clarity\",\"description\":\"Clear code\",\"objective_code\":null,\"rating\":null,\"feedback\":null}]}},{\"id\":41902,\"enrollment_id\":41801,\"latest_submission_id\":41902,\"content_block_id\":41502,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 1\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"feedback\":null,\"graded_by\":null,\"graded_at\":null,\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"Batch Drill\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"drill.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":null}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1942",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"2e5cc5eaea30ed5aad5f492af4492aef\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"This account does not have access to CSG Learn yet. Ask a Code School of Guam administrator to invite this email address.\",\"code\":\"account_not_authorized\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "165",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"submissions\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "18",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"ff9adb183df850d5bac15521142bbff3\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    200,
+    "{\"submission\":{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"content_block_id\":41501,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 'fb'\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"feedback\":null,\"graded_by\":null,\"graded_at\":null,\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"FizzBuzz\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"fb.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":{\"id\":41401,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":41402,\"title\":\"Clarity\",\"description\":\"Clear code\",\"objective_code\":null,\"rating\":null,\"feedback\":null}]},\"github_checks\":{\"head_sha\":null,\"fetched_at\":null,\"summary\":{\"total\":0,\"passed\":0,\"failed\":0,\"pending\":0,\"neutral\":0},\"runs\":[]},\"redo_posts_to_github\":false,\"solution\":null,\"exercise_body\":\"Write FizzBuzz\",\"exercise_video_url\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1296",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"24f0616d0b03b2cff26c5e98059f247f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"submission\":{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"content_block_id\":41501,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 'fb'\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"feedback\":null,\"graded_by\":null,\"graded_at\":null,\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"FizzBuzz\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"fb.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":{\"id\":41401,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":41402,\"title\":\"Clarity\",\"description\":\"Clear code\",\"objective_code\":null,\"rating\":null,\"feedback\":null}]},\"github_checks\":{\"head_sha\":null,\"fetched_at\":null,\"summary\":{\"total\":0,\"passed\":0,\"failed\":0,\"pending\":0,\"neutral\":0},\"runs\":[]}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1192",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"8afb41d9b3941894a1ae77ea69df7be9\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    200,
+    "{\"submissions\":[{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"content_block_id\":41501,\"user_id\":41003,\"user_name\":\"CSG Student\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"graded_at\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"FizzBuzz\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1},{\"id\":41902,\"enrollment_id\":41801,\"latest_submission_id\":41902,\"content_block_id\":41502,\"user_id\":41003,\"user_name\":\"CSG Student\",\"grade\":null,\"grading_scale\":\"letter_abc_redo\",\"graded_at\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"Batch Drill\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1}],\"meta\":{\"page\":1,\"per_page\":50,\"total_count\":2,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false},\"previous\":null,\"next\":null,\"counts\":{\"ungraded\":2,\"redo\":0,\"all\":2},\"modules\":[{\"id\":41201,\"name\":\"Week One\",\"count\":2}],\"students\":[{\"id\":41003,\"name\":\"CSG Student\",\"count\":2}],\"module_grids\":[{\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"module_id\":41201,\"module_name\":\"Week One\",\"waiting\":2}],\"github_sync_module_ids\":[],\"lesson\":null}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1617",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"9fcb0ec5d531d347f76980dfe7e2a052\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"submissions\":[],\"meta\":{\"page\":1,\"per_page\":50,\"total_count\":0,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false},\"previous\":null,\"next\":null,\"counts\":{\"ungraded\":0,\"redo\":0,\"all\":0},\"modules\":[],\"students\":[],\"module_grids\":[{\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"module_id\":41201,\"module_name\":\"Week One\",\"waiting\":2}],\"github_sync_module_ids\":[],\"lesson\":null}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "390",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"3c6275189798ded277375439161f6feb\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    200,
+    "{\"exercises\":[{\"content_block_id\":41501,\"title\":\"FizzBuzz\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"waiting\":1,\"has_rubric\":true,\"grading_scale\":\"letter_abc_redo\"},{\"content_block_id\":41502,\"title\":\"Batch Drill\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"waiting\":1,\"has_rubric\":false,\"grading_scale\":\"letter_abc_redo\"}],\"exercise\":{\"content_block_id\":41501,\"title\":\"FizzBuzz\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"waiting\":1,\"has_rubric\":true,\"grading_scale\":\"letter_abc_redo\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"submission_type\":\"text_submission\",\"filename\":\"fb.rb\",\"language_hint\":null,\"submission_config\":{}},\"submissions\":[{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"user_id\":41003,\"user_name\":\"CSG Student\",\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"submission_type\":\"text_submission\",\"text\":\"puts 'fb'\",\"repo_url\":null,\"github_code_url\":null,\"pr_url\":null,\"live_url\":null,\"commit_sha\":null}],\"total_count\":1,\"max_batch_size\":50}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1293",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"8e382bd2942fceb59ff37c1ae058b8af\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"exercises\":[],\"exercise\":null,\"submissions\":[],\"total_count\":0,\"max_batch_size\":50}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "85",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"9f5c6b8535f7d464818e159f611ae5f3\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"error\":\"Cohort not found\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "28",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"graded\":[{\"submission_id\":41902,\"user_id\":41003,\"user_name\":\"CSG Student\",\"grade\":\"B\",\"graded_at\":\"2026-11-29T10:00:00.000000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\"}],\"skipped\":[{\"submission_id\":999999,\"code\":\"not_found\",\"reason\":\"Submission not found.\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "264",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"ce745f5dc5b6440e99e80826670b7072\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"submission\":{\"id\":41901,\"enrollment_id\":41801,\"latest_submission_id\":41901,\"content_block_id\":41501,\"user_id\":41003,\"user_name\":\"CSG Student\",\"submission_type\":\"text_submission\",\"text\":\"puts 'fb'\",\"grade\":\"A\",\"grading_scale\":\"letter_abc_redo\",\"feedback\":\"Nice\",\"graded_by\":\"CSG Inst\",\"graded_at\":\"2026-11-29T10:00:00.000Z\",\"github_issue_url\":null,\"github_code_url\":null,\"repo_url\":null,\"pr_url\":null,\"live_url\":null,\"branch\":null,\"commit_sha\":null,\"notes\":null,\"num_submissions\":1,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000000Z\",\"content_block_title\":\"FizzBuzz\",\"content_block_type\":\"exercise\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"module_position\":0,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"course_delivery\":\"program\",\"week_number\":1,\"filename\":\"fb.rb\",\"submission_config\":{},\"language_hint\":null,\"rubric\":{\"id\":41401,\"title\":\"Parity Rubric\",\"description\":null,\"criteria\":[{\"id\":41402,\"title\":\"Clarity\",\"description\":\"Clear code\",\"objective_code\":null,\"rating\":\"meets\",\"feedback\":null}]},\"github_checks\":{\"head_sha\":null,\"fetched_at\":null,\"summary\":{\"total\":0,\"passed\":0,\"failed\":0,\"pending\":0,\"neutral\":0},\"runs\":[]},\"redo_posts_to_github\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1253",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"413a443561f4c61a107a26adb8ab4d30\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"blocks\":[{\"id\":41504,\"title\":\"Audit Target\",\"body\":\"Create a new repo and submit your GitHub link\",\"lesson_id\":41301,\"lesson_title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"curriculum_id\":41101,\"curriculum_name\":\"CSG Grading Parity Curriculum\",\"completed_learners\":0,\"suggested_type\":\"repo_url_submission\",\"content_digest\":\"78633a3b50d339482da15bf6ba7c995ea7362096d16749189b251bf432f9d020\",\"cohort_submissions\":[{\"id\":41701,\"name\":\"CSG Parity Cohort\",\"submission_type\":\"manual_complete\"}],\"completion_impact\":{\"completed_learners\":0,\"cohorts\":[]}}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "570",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"e18280d23cb452030145d920e7fdd36b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"feedback_snippets\":[{\"id\":42151,\"title\":\"Good\",\"body\":\"Nice job\",\"usage_count\":0,\"created_by\":\"CSG Admin\",\"can_manage\":false}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "129",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"d917e2cf26619037673e9e676276496b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"feedback_snippet\":{\"id\":42152,\"title\":\"Parity\",\"body\":\"Great\",\"usage_count\":0,\"created_by\":\"CSG Inst\",\"can_manage\":true}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "123",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"e8faa8501517b73e57dc6e28567de942\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"progress\":[{\"id\":1,\"content_block_id\":41502,\"status\":\"completed\",\"completed_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":2,\"content_block_id\":41501,\"status\":\"completed\",\"completed_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "208",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"049cc7b7305695da44917fb2c2dfed1b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"personal_plan\":null,\"continue_lesson\":{\"id\":41301,\"title\":\"Parity Lesson\"},\"status\":{\"label\":\"Needs help\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"since\":\"2026-11-29T09:00:00.000Z\"}],\"ungraded_count\":0,\"redo_count\":0,\"help_request_count\":1,\"next_review_submission_id\":null,\"active_intervention_count\":1,\"active_intervention_id\":42051},\"enrollments\":[{\"id\":41801,\"cohort_id\":41701,\"cohort_name\":\"CSG Parity Cohort\",\"status\":\"active\"}],\"can_message\":true,\"media_summary\":{\"recordings_completed\":0,\"recordings_total\":0,\"lesson_videos_completed\":0,\"lesson_videos_total\":0,\"videos_completed\":0},\"weekly_plan\":{\"enrolled\":true,\"personal_plan\":null,\"capabilities\":{\"live_support\":true,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"guided_help\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":null},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"week_number\":1,\"starts_on\":\"2026-11-23\",\"ends_on\":\"2026-11-29\",\"timezone\":\"Pacific/Guam\",\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"summary\":{\"required_count\":1,\"required_completed_count\":0,\"open_redo_count\":0,\"optional_count\":0},\"required\":[{\"id\":\"lesson-41301\",\"kind\":\"lesson\",\"lesson_id\":41301,\"module_id\":41201,\"title\":\"Parity Lesson\",\"module_title\":\"Week One\",\"lesson_type\":\"exercise\",\"required\":true,\"scheduled_for\":\"2026-11-24\",\"carried_forward\":false,\"state\":\"open\",\"learner_status\":\"in_progress\",\"review_status\":\"reviewed\",\"submission_close_at\":\"2026-12-02T10:00:00.000Z\",\"submissions_closed\":false}],\"optional\":[],\"redos\":[],\"events\":[],\"upcoming_unlocks\":[],\"recording_catch_up\":[]},\"enrollment\":{\"id\":41801,\"restart_version\":null,\"status\":\"active\",\"access_expires_at\":null,\"support_expires_at\":null,\"first_opened_at\":null,\"learner_nudges_enabled\":false,\"module_assignments\":[{\"id\":41851,\"module_id\":41201,\"module_name\":\"Week One\",\"module_type\":\"prework\",\"unlocked\":true,\"unlock_date_override\":null,\"available\":true,\"next_unlock_date\":\"2026-11-24\"}]},\"user\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\",\"github_username\":null,\"avatar_url\":null,\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"last_active_at\":\"2026-11-29T10:00:00.000Z\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\",\"start_date\":\"2026-11-24\",\"status\":\"active\",\"course_delivery\":\"program\"},\"learning_evidence_scope\":{\"kind\":\"enrollment\",\"curriculum_id\":41101,\"curriculum_name\":\"CSG Grading Parity Curriculum\",\"enrollment_count\":1,\"shared_across_enrollments\":false},\"overall_progress\":{\"completed\":2,\"total\":4,\"percentage\":50.0,\"completed_lessons\":0,\"total_lessons\":1},\"modules\":[{\"id\":41201,\"name\":\"Week One\",\"module_type\":\"prework\",\"position\":0,\"total_blocks\":4,\"completed_blocks\":2,\"progress_percentage\":50.0,\"completed_lessons\":0,\"total_lessons\":1,\"lessons\":[{\"id\":41301,\"title\":\"Parity Lesson\",\"lesson_type\":\"exercise\",\"position\":0,\"release_day\":0,\"required\":true,\"review_status\":\"reviewed\",\"learner_status\":\"in_progress\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T10:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"},\"assigned\":true,\"available\":true,\"unlock_date\":\"2026-11-24\",\"total_blocks\":4,\"completed_blocks\":2,\"completed\":false,\"lesson_assignment\":null,\"blocks\":[{\"id\":41501,\"title\":\"FizzBuzz\",\"block_type\":\"exercise\",\"position\":0,\"status\":\"completed\",\"completed_at\":\"2026-11-29T10:00:00.000Z\",\"submission\":{\"id\":41901,\"grade\":\"A\",\"feedback\":\"Nice\",\"submitted_at\":\"2026-11-29T10:00:00.000Z\",\"graded_at\":\"2026-11-29T10:00:00.000Z\"}},{\"id\":41502,\"title\":\"Batch Drill\",\"block_type\":\"exercise\",\"position\":1,\"status\":\"completed\",\"completed_at\":\"2026-11-29T10:00:00.000Z\",\"submission\":{\"id\":41902,\"grade\":\"B\",\"feedback\":\"Good\",\"submitted_at\":\"2026-11-29T10:00:00.000Z\",\"graded_at\":\"2026-11-29T10:00:00.000Z\"}},{\"id\":41503,\"title\":\"Reading\",\"block_type\":\"text\",\"position\":2,\"status\":\"not_started\",\"completed_at\":null,\"submission\":null},{\"id\":41504,\"title\":\"Audit Target\",\"block_type\":\"exercise\",\"position\":3,\"status\":\"not_started\",\"completed_at\":null,\"submission\":null},{\"id\":41505,\"title\":\"Quick Check\",\"block_type\":\"checkpoint\",\"position\":4,\"status\":\"not_started\",\"completed_at\":null,\"submission\":null}]}]}],\"recent_activity\":[{\"content_block_id\":41502,\"block_title\":\"Batch Drill\",\"block_type\":\"exercise\",\"completed_at\":\"2026-11-29T10:00:00.000Z\"},{\"content_block_id\":41501,\"block_title\":\"FizzBuzz\",\"block_type\":\"exercise\",\"completed_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "4834",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"32bdc794690b91daedd5ffc43ba4404a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    200,
+    "{\"progress\":{\"id\":3,\"content_block_id\":41503,\"status\":\"in_progress\",\"completed_at\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "89",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"a1a5b77b80695f3411741a81658d294b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"knowledge_check\":{\"id\":41601,\"prompt\":\"2+2?\",\"options\":[\"3\",\"4\"],\"objective_code\":null,\"attempt_count\":1,\"latest_attempt\":{\"id\":1,\"selected_option\":1,\"correct\":true,\"correct_option\":1,\"explanation\":\"Four\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}},\"progress\":{\"status\":\"completed\",\"completed_at\":\"2026-11-29T10:00:00.000Z\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "325",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"4b606e2afd0b4b6eebdadf012de26192\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"weekly_plan\":{\"enrolled\":true,\"personal_plan\":null,\"capabilities\":{\"live_support\":true,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"guided_help\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":null},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"week_number\":1,\"starts_on\":\"2026-11-23\",\"ends_on\":\"2026-11-29\",\"timezone\":\"Pacific/Guam\",\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"summary\":{\"required_count\":1,\"required_completed_count\":0,\"open_redo_count\":0,\"optional_count\":0},\"required\":[{\"id\":\"lesson-41301\",\"kind\":\"lesson\",\"lesson_id\":41301,\"module_id\":41201,\"title\":\"Parity Lesson\",\"module_title\":\"Week One\",\"lesson_type\":\"exercise\",\"required\":true,\"scheduled_for\":\"2026-11-24\",\"carried_forward\":false,\"state\":\"open\",\"learner_status\":\"in_progress\",\"review_status\":\"reviewed\",\"submission_close_at\":\"2026-12-02T10:00:00.000Z\",\"submissions_closed\":false}],\"optional\":[],\"redos\":[],\"events\":[],\"upcoming_unlocks\":[],\"recording_catch_up\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1305",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"5e38225197a82c79cdc2ad21e85b0049\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"my_work\":{\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"read_only\":false,\"review_response_time\":\"usually reviewed within 2 days\",\"reviewer\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"contact\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"counts\":{\"needs_you\":0,\"waiting\":0,\"graded\":2},\"needs_you\":[],\"waiting\":[],\"graded\":[{\"submission_id\":41902,\"status\":\"graded\",\"cohort_id\":41701,\"lesson_id\":41301,\"content_block_id\":41502,\"lesson_title\":\"Parity Lesson\",\"block_title\":\"Batch Drill\",\"module_name\":\"Week One\",\"week\":1,\"attempt\":1,\"grade\":\"B\",\"feedback\":\"Good\",\"submitted_at\":\"2026-11-29T10:00:00.000Z\",\"graded_at\":\"2026-11-29T10:00:00.000Z\",\"grader\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"ask_to\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"submission_type\":\"text_submission\",\"submissions_closed\":false,\"can_resubmit\":false},{\"submission_id\":41901,\"status\":\"graded\",\"cohort_id\":41701,\"lesson_id\":41301,\"content_block_id\":41501,\"lesson_title\":\"Parity Lesson\",\"block_title\":\"FizzBuzz\",\"module_name\":\"Week One\",\"week\":1,\"attempt\":1,\"grade\":\"A\",\"feedback\":\"Nice\",\"submitted_at\":\"2026-11-29T10:00:00.000Z\",\"graded_at\":\"2026-11-29T10:00:00.000Z\",\"grader\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"ask_to\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"submission_type\":\"text_submission\",\"submissions_closed\":false,\"can_resubmit\":false}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1301",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"bf7b56c02fe6ce1ae5a34519ef76fa4b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"personal_pace\":false,\"extensions\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "39",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"18c80c36577defc856492a50c530b47a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"learning_plan\":null,\"lessons\":[{\"id\":41301,\"title\":\"Parity Lesson\",\"module_id\":41201,\"module_name\":\"Week One\",\"standard_required\":true,\"week\":1,\"status\":\"in_progress\",\"completed\":false}],\"revisions\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "204",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"a88ef40131aa1a31d91cfd84f8a1a0f9\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"personal_pace\":null}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "22",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"bc912f3bac600d6facfa7e1fa40c61be\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"enabled\":false,\"learner_opted_out\":false,\"nudges\":[{\"id\":42201,\"kind\":\"due_soon\",\"threshold\":\"week_1\",\"essential\":false,\"title\":\"Due soon\",\"body\":null,\"event_at\":\"2026-11-29T08:00:00Z\",\"sent_at\":\"2026-11-29T10:00:00Z\",\"email_status\":\"not_requested\",\"push_status\":\"not_requested\",\"read_at\":null}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "298",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"4a3bf1db772a94776f35d022100dc78a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"help_requests\":[{\"id\":42001,\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"context_type\":\"lesson\",\"context_source\":\"primary\",\"context_id\":41301,\"context_label\":\"Parity Lesson\",\"context_path\":\"/lessons/41301?cohort_id=41701\",\"context_destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"destination\":{\"kind\":\"help_request\",\"id\":42001,\"context\":{},\"anchor\":{}},\"category\":\"concept\",\"urgency\":\"normal\",\"status\":\"open\",\"message\":\"Need help\",\"staff_response\":null,\"acknowledged_at\":null,\"resolved_at\":null,\"canceled_at\":null,\"created_at\":\"2026-11-29T09:00:00.000Z\",\"updated_at\":\"2026-11-29T09:00:00.000Z\",\"owner\":null,\"replies\":[],\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"}}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "758",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"634ea873590e19890cf067763ee3c2b4\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"help_requests\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "20",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"232e785ed0d92f88896329f6d5e2e17e\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"help_request\":{\"id\":42001,\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"context_type\":\"lesson\",\"context_source\":\"primary\",\"context_id\":41301,\"context_label\":\"Parity Lesson\",\"context_path\":\"/lessons/41301?cohort_id=41701\",\"context_destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"destination\":{\"kind\":\"help_request\",\"id\":42001,\"context\":{},\"anchor\":{}},\"category\":\"concept\",\"urgency\":\"normal\",\"status\":\"open\",\"message\":\"Need help\",\"staff_response\":null,\"acknowledged_at\":null,\"resolved_at\":null,\"canceled_at\":null,\"created_at\":\"2026-11-29T09:00:00.000Z\",\"updated_at\":\"2026-11-29T09:00:00.000Z\",\"owner\":null,\"replies\":[],\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"follow_up\":{\"id\":42051,\"status\":\"open\",\"destination\":{\"kind\":\"follow_up\",\"id\":42051,\"context\":{},\"anchor\":{}}}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "867",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1cecd222b32ea9983ce192178f8c6629\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"help_request\":{\"id\":42002,\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"context_type\":\"lesson\",\"context_source\":\"primary\",\"context_id\":41301,\"context_label\":\"Parity Lesson\",\"context_path\":\"/lessons/41301?cohort_id=41701\",\"context_destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"category\":\"concept\",\"urgency\":\"normal\",\"status\":\"open\",\"message\":\"Question\",\"staff_response\":null,\"acknowledged_at\":null,\"resolved_at\":null,\"canceled_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"owner\":null,\"replies\":[]},\"created\":true}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "695",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b729b0a995c5932fc02ca2063fd20f5d\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"help_request\":{\"id\":42001,\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"context_type\":\"lesson\",\"context_source\":\"primary\",\"context_id\":41301,\"context_label\":\"Parity Lesson\",\"context_path\":\"/lessons/41301?cohort_id=41701\",\"context_destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"destination\":{\"kind\":\"help_request\",\"id\":42001,\"context\":{},\"anchor\":{}},\"category\":\"concept\",\"urgency\":\"normal\",\"status\":\"acknowledged\",\"message\":\"Need help\",\"staff_response\":\"Answer\",\"acknowledged_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"canceled_at\":null,\"created_at\":\"2026-11-29T09:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"owner\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"replies\":[{\"id\":1,\"body\":\"Answer\",\"resolved_request\":false,\"from_student\":false,\"author\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"created_at\":\"2026-11-29T10:00:00.000Z\"}],\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"follow_up\":{\"id\":42051,\"status\":\"open\",\"destination\":{\"kind\":\"follow_up\",\"id\":42051,\"context\":{},\"anchor\":{}}}},\"reply\":{\"id\":1,\"body\":\"Answer\",\"resolved_request\":false,\"from_student\":false,\"author\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"created_at\":\"2026-11-29T10:00:00.000Z\"},\"replayed\":false}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1268",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b4ddde547bdccf0265593716a76d9f39\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"interventions\":[{\"id\":42051,\"trigger_type\":\"manual\",\"severity\":\"normal\",\"status\":\"open\",\"evidence_snapshot\":{},\"action_summary\":null,\"next_follow_up_at\":\"2026-12-05T10:00:00.000Z\",\"follow_up_due\":false,\"outcome\":null,\"resolution_summary\":null,\"resolved_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"enrollment\":{\"id\":41801,\"status\":\"active\",\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"}},\"owner_valid\":true,\"owner\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"help_request_id\":42001,\"recovery_plan_id\":42101}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "691",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"22253374b33c53695a6de8866dbed4c9\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"interventions\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "20",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"2061df86d27f34fe57f06bbd18edca4f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"intervention\":{\"id\":42051,\"trigger_type\":\"manual\",\"severity\":\"normal\",\"status\":\"open\",\"evidence_snapshot\":{},\"action_summary\":null,\"next_follow_up_at\":\"2026-12-05T10:00:00.000Z\",\"follow_up_due\":false,\"outcome\":null,\"resolution_summary\":null,\"resolved_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"enrollment\":{\"id\":41801,\"status\":\"active\",\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"}},\"owner_valid\":true,\"owner\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"help_request_id\":42001,\"recovery_plan_id\":42101,\"notes\":[],\"evidence_links\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "719",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"c49842c0248f9bec042c9a950c93f824\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    200,
+    "{\"recovery_plans\":[{\"id\":42101,\"source\":\"manual\",\"status\":\"active\",\"target_pace\":\"1w\",\"required_scope\":\"Week 1\",\"optional_scope\":null,\"check_in_cadence\":\"weekly\",\"next_check_in_at\":\"2026-12-05T10:00:00.000Z\",\"last_check_in_at\":null,\"check_in_due\":false,\"outcome\":null,\"completed_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"enrollment\":{\"id\":41801,\"status\":\"active\",\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"}},\"owner_valid\":true,\"owner\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"enrollment_restart_id\":null,\"intervention_id\":42051}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "719",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"f3d782819bccdd1bf0c44926cd6c2b4a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"recovery_plans\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "21",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1995fd0e6664c6297f38e4cfd5ae434f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"recovery_plan\":{\"id\":42101,\"source\":\"manual\",\"status\":\"active\",\"target_pace\":\"1w\",\"required_scope\":\"Week 1\",\"optional_scope\":null,\"check_in_cadence\":\"weekly\",\"next_check_in_at\":\"2026-12-05T10:00:00.000Z\",\"last_check_in_at\":null,\"check_in_due\":false,\"outcome\":null,\"completed_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"enrollment\":{\"id\":41801,\"status\":\"active\",\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"}},\"owner_valid\":true,\"owner\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"enrollment_restart_id\":null,\"intervention_id\":42051,\"check_ins\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "731",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"71d9c3657c7824b65b252a16554af530\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    200,
+    "{\"support_queue\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"summary\":{\"open_help_count\":1,\"acknowledged_help_count\":1,\"urgent_help_count\":0,\"student_count\":2,\"checked_enrollment_count\":2,\"ungraded_count\":0,\"redo_count\":0,\"reason_counts\":{\"help_response\":2},\"active_intervention_count\":1,\"due_follow_up_count\":0,\"active_recovery_plan_count\":1,\"due_recovery_check_in_count\":0},\"help_filter\":null,\"help_requests\":[{\"id\":42001,\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"context_type\":\"lesson\",\"context_source\":\"primary\",\"context_id\":41301,\"context_label\":\"Parity Lesson\",\"context_path\":\"/lessons/41301?cohort_id=41701\",\"context_destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"destination\":{\"kind\":\"help_request\",\"id\":42001,\"context\":{},\"anchor\":{}},\"category\":\"concept\",\"urgency\":\"normal\",\"status\":\"acknowledged\",\"message\":\"Need help\",\"staff_response\":\"Answer\",\"acknowledged_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"canceled_at\":null,\"created_at\":\"2026-11-29T09:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"owner\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"replies\":[{\"id\":1,\"body\":\"Answer\",\"resolved_request\":false,\"from_student\":false,\"author\":{\"id\":41002,\"full_name\":\"CSG Inst\"},\"created_at\":\"2026-11-29T10:00:00.000Z\"}],\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"}},{\"id\":42002,\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"},\"context_type\":\"lesson\",\"context_source\":\"primary\",\"context_id\":41301,\"context_label\":\"Parity Lesson\",\"context_path\":\"/lessons/41301?cohort_id=41701\",\"context_destination\":{\"kind\":\"lesson\",\"id\":\"41301\",\"context\":{\"cohort_id\":\"41701\"},\"anchor\":{}},\"destination\":{\"kind\":\"help_request\",\"id\":42002,\"context\":{},\"anchor\":{}},\"category\":\"concept\",\"urgency\":\"normal\",\"status\":\"open\",\"message\":\"Question\",\"staff_response\":null,\"acknowledged_at\":null,\"resolved_at\":null,\"canceled_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"owner\":null,\"replies\":[],\"student\":{\"id\":41004,\"full_name\":\"CSG StudentTwo\",\"email\":\"parity-g-student2@example.test\"}}],\"recently_resolved\":[],\"students\":[{\"enrollment_id\":41801,\"user_id\":41003,\"cohort_id\":41701,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\",\"cohort_name\":\"CSG Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[42001],\"since\":\"2026-11-29T09:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/42001?cohort_id=41701&student_id=41003&enrollment_id=41801\",\"native_path\":\"/staff/support/42001?cohort_id=41701&student_id=41003&enrollment_id=41801\",\"web_handoff\":false,\"enrollment_id\":41801}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/42001?cohort_id=41701&student_id=41003&enrollment_id=41801\",\"native_path\":\"/staff/support/42001?cohort_id=41701&student_id=41003&enrollment_id=41801\",\"web_handoff\":false,\"enrollment_id\":41801},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":75.0,\"completed_blocks\":3,\"total_blocks\":4,\"completed_lessons\":0,\"total_lessons\":1,\"released_blocks\":4,\"released_unfinished_blocks\":1,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":1,\"active_intervention_id\":42051,\"intervention_status\":\"open\",\"follow_up_due\":false,\"recovery_plan_id\":42101,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"github_username\":null,\"blocks_this_week\":3,\"submissions_this_week\":2},{\"enrollment_id\":41802,\"user_id\":41004,\"cohort_id\":41701,\"full_name\":\"CSG StudentTwo\",\"email\":\"parity-g-student2@example.test\",\"cohort_name\":\"CSG Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[42002],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/42002?cohort_id=41701&student_id=41004&enrollment_id=41802\",\"native_path\":\"/staff/support/42002?cohort_id=41701&student_id=41004&enrollment_id=41802\",\"web_handoff\":false,\"enrollment_id\":41802}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/42002?cohort_id=41701&student_id=41004&enrollment_id=41802\",\"native_path\":\"/staff/support/42002?cohort_id=41701&student_id=41004&enrollment_id=41802\",\"web_handoff\":false,\"enrollment_id\":41802},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":0.0,\"completed_blocks\":0,\"total_blocks\":4,\"completed_lessons\":0,\"total_lessons\":1,\"released_blocks\":4,\"released_unfinished_blocks\":4,\"last_activity_at\":null,\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":0}],\"interventions\":[{\"id\":42051,\"trigger_type\":\"manual\",\"severity\":\"normal\",\"status\":\"open\",\"evidence_snapshot\":{},\"action_summary\":null,\"next_follow_up_at\":\"2026-12-05T10:00:00.000Z\",\"follow_up_due\":false,\"outcome\":null,\"resolution_summary\":null,\"resolved_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"enrollment\":{\"id\":41801,\"status\":\"active\",\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"}},\"owner_valid\":true,\"owner\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"help_request_id\":42001,\"recovery_plan_id\":42101}],\"recovery_plans\":[{\"id\":42101,\"source\":\"manual\",\"status\":\"active\",\"target_pace\":\"1w\",\"required_scope\":\"Week 1\",\"optional_scope\":null,\"check_in_cadence\":\"weekly\",\"next_check_in_at\":\"2026-12-05T10:00:00.000Z\",\"last_check_in_at\":null,\"check_in_due\":false,\"outcome\":null,\"completed_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"enrollment\":{\"id\":41801,\"status\":\"active\",\"student\":{\"id\":41003,\"full_name\":\"CSG Student\",\"email\":\"parity-g-student@example.test\"},\"cohort\":{\"id\":41701,\"name\":\"CSG Parity Cohort\"}},\"owner_valid\":true,\"owner\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\"},\"enrollment_restart_id\":null,\"intervention_id\":42051}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "7120",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"fc0429663c672c465b14fca1b3541ab9\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"support_queue\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"summary\":{\"open_help_count\":0,\"acknowledged_help_count\":0,\"urgent_help_count\":0,\"student_count\":0,\"checked_enrollment_count\":0,\"ungraded_count\":0,\"redo_count\":0,\"reason_counts\":{},\"active_intervention_count\":0,\"due_follow_up_count\":0,\"active_recovery_plan_count\":0,\"due_recovery_check_in_count\":0},\"help_filter\":{\"type\":\"lesson\",\"id\":999999,\"name\":null},\"help_requests\":[],\"recently_resolved\":[],\"students\":[],\"interventions\":[],\"recovery_plans\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "511",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"215ab70285fdb89a14ab541f957f02ba\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Cannot access this cohort\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "37",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"office_hours\":[{\"id\":42251,\"cohort_id\":41701,\"title\":\"Weekly OH\",\"description\":null,\"starts_at\":\"2026-12-02T18:00:00.000Z\",\"ends_at\":\"2026-12-02T19:00:00.000Z\",\"meeting_url\":\"https://example.com/oh\",\"timezone\":\"Pacific/Guam\",\"recurrence\":\"once\",\"event_kind\":\"office_hours\",\"active\":true,\"occurrences\":[{\"office_hour_id\":42251,\"title\":\"Weekly OH\",\"description\":null,\"starts_at\":\"2026-12-02T18:00:00.000Z\",\"ends_at\":\"2026-12-02T19:00:00.000Z\",\"meeting_url\":\"https://example.com/oh\",\"timezone\":\"Pacific/Guam\",\"recurrence\":\"once\",\"event_kind\":\"office_hours\"}],\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\",\"email\":\"parity-g-admin@example.test\"}}],\"upcoming\":[{\"office_hour_id\":42251,\"title\":\"Weekly OH\",\"description\":null,\"starts_at\":\"2026-12-02T18:00:00.000Z\",\"ends_at\":\"2026-12-02T19:00:00.000Z\",\"meeting_url\":\"https://example.com/oh\",\"timezone\":\"Pacific/Guam\",\"recurrence\":\"once\",\"event_kind\":\"office_hours\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "914",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"70e18189592d67c7232661b1d40f51f5\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"office_hour\":{\"id\":42252,\"cohort_id\":41701,\"title\":\"New OH\",\"description\":null,\"starts_at\":\"2026-12-04T18:00:00.000Z\",\"ends_at\":\"2026-12-04T19:00:00.000Z\",\"meeting_url\":\"https://example.com/oh2\",\"timezone\":\"Pacific/Guam\",\"recurrence\":\"once\",\"event_kind\":\"office_hours\",\"active\":true,\"occurrences\":[{\"office_hour_id\":42252,\"title\":\"New OH\",\"description\":null,\"starts_at\":\"2026-12-04T18:00:00.000Z\",\"ends_at\":\"2026-12-04T19:00:00.000Z\",\"meeting_url\":\"https://example.com/oh2\",\"timezone\":\"Pacific/Guam\",\"recurrence\":\"once\",\"event_kind\":\"office_hours\"}],\"created_by\":{\"id\":41001,\"full_name\":\"CSG Admin\",\"email\":\"parity-g-admin@example.test\"}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "641",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"289954e7de3fcaae983693a78cafe1ac\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"cohorts\":[{\"id\":41701,\"name\":\"CSG Parity Cohort\",\"start_date\":\"2026-11-24\",\"end_date\":null,\"instructor_id\":41002,\"instructor_name\":\"CSG Inst\",\"weeks\":3,\"timezone\":\"Pacific/Guam\",\"reschedule_cutoff_hours\":24,\"max_student_changes\":1,\"slots\":[{\"id\":42351,\"starts_at\":\"2026-12-03T18:00:00.000Z\",\"ends_at\":\"2026-12-03T18:30:00.000Z\",\"instructor_id\":41002,\"instructor_name\":\"CSG Inst\",\"available\":true}],\"bookings\":[]}],\"other_cohorts\":[],\"admin_contacts\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "455",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1466976a1f95af1310c3097c6e7affba\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"cohorts\":[{\"id\":41701,\"name\":\"CSG Parity Cohort\",\"start_date\":\"2026-11-24\",\"end_date\":null,\"instructor_id\":41002,\"instructor_name\":\"CSG Inst\",\"weeks\":3,\"timezone\":\"Pacific/Guam\",\"reschedule_cutoff_hours\":24,\"max_student_changes\":1,\"slots\":[{\"id\":42351,\"starts_at\":\"2026-12-03T18:00:00.000Z\",\"ends_at\":\"2026-12-03T18:30:00.000Z\",\"instructor_id\":41002,\"instructor_name\":\"CSG Inst\",\"available\":true}],\"bookings\":[]}],\"other_cohorts\":[],\"admin_contacts\":[{\"id\":41001,\"full_name\":\"CSG Admin\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "491",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"c67893f46ceb5dfa9b09f3e2c94122ce\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"cohorts\":[],\"other_cohorts\":[],\"admin_contacts\":[]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "53",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"9f1e326189b4296e636512331b1efc40\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"cohorts\":[{\"id\":41701,\"name\":\"CSG Parity Cohort\",\"start_date\":\"2026-11-24\",\"end_date\":null,\"instructor_id\":41002,\"instructor_name\":\"CSG Inst\",\"message_instructor_id\":41002,\"message_instructor_name\":\"CSG Inst\",\"booking_enabled\":true,\"weeks\":3,\"timezone\":\"Pacific/Guam\",\"duration_minutes\":30,\"reschedule_cutoff_hours\":24,\"max_student_changes\":1,\"bookable_week_numbers\":[1,2,3],\"bookings\":[],\"slots\":[{\"id\":42351,\"starts_at\":\"2026-12-03T18:00:00.000Z\",\"ends_at\":\"2026-12-03T18:30:00.000Z\",\"instructor_id\":41002,\"instructor_name\":\"CSG Inst\",\"available\":true}]}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "560",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"c01b74f396bc1450bba41a8de7a84c41\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"booking\":{\"id\":1,\"cohort_id\":41701,\"instructor_name\":\"CSG Inst\",\"starts_at\":\"2026-12-03T18:00:00.000Z\",\"ends_at\":\"2026-12-03T18:30:00.000Z\",\"zoom_url\":null,\"status\":\"confirmed\",\"week_number\":2,\"reschedule_count\":0}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "217",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"d084285b411ed1f5265195d7c06ffb4e\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ]
+]
