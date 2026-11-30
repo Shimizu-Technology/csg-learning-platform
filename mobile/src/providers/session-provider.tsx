@@ -5,6 +5,8 @@ import { configureSchoolTime } from '../lib/school-time';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { Alert } from 'react-native';
+
 import { ApiError, CsgApi } from '@/lib/api';
 import { clearSchoolInvitation, loadSchoolInvitation, peekSchoolInvitation, subscribeSchoolInvitation, type SchoolInvitation } from '@/lib/school-invitation';
 import { demoUser } from '@/lib/demo-data';
@@ -376,8 +378,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (switchingSchool) throw requestError;
       if (!isCurrentRefresh()) return;
       if (invitation && requestError instanceof ApiError && requestError.code === 'school_invite_invalid') {
-        clearSchoolInvitation(invitation);
+        void clearSchoolInvitation(invitation);
+        Alert.alert('This invite link has expired or was already used');
+        await executeRefresh(selection, retryFlags);
+        return;
       }
+      if (invitation && isSessionAccessDenied(requestError)) void clearSchoolInvitation(invitation);
 
       // If a stored/explicit school selector is stale (e.g. membership revoked),
       // drop it and retry once without the header so single-school users recover
@@ -613,6 +619,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     clearIncomingLink();
     refreshGenerationRef.current += 1;
     try {
+      await clearSchoolInvitation();
       await clearHeldNotifications();
       await api.clearCohortFilesZips?.();
       const pushToken = await AsyncStorage.getItem(PUSH_TOKEN_KEY).catch(() => null);

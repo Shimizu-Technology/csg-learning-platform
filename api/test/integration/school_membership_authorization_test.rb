@@ -601,6 +601,47 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "provider calls run outside the dispatch lock and retries reuse the email key" do
+    post "/api/v1/users", params: { email: @peer.email }, headers: auth(@foreign, "actualize"), as: :json
+    membership = @peer.school_memberships.find_by!(school: @actualize)
+    baseline = SchoolMembership.connection.open_transactions
+    attempts = []
+    on_clerk = -> { assert_equal baseline, SchoolMembership.connection.open_transactions }
+    on_mail = ->(payload, options) do
+      assert_equal baseline, SchoolMembership.connection.open_transactions
+      assert membership.reload.invitation_dispatch["lease"].present?
+      attempts << [ payload, options.fetch(:idempotency_key) ]
+      raise Timeout::Error, "provider response lost" if attempts.one?
+    end
+
+    with_fake_invitation_delivery(on_clerk: on_clerk, on_mail: on_mail) do |clerk_calls, _mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      refute service.call
+      assert_nil membership.reload.current_invitation_sent_at
+      assert service.call
+      assert service.call
+      assert_equal 1, clerk_calls.length
+      assert_equal 2, attempts.length
+      assert_equal attempts.first, attempts.last
+      assert_nil membership.reload.invitation_dispatch
+    end
+  end
+
+  test "dispatch timestamps include a membership revision ahead of the current clock" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    freeze_time do
+      membership.update_columns(updated_at: Time.current + Rational(1, 1_000_000))
+      with_fake_invitation_delivery do |clerk_calls, mail|
+        service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+        assert service.call
+        assert_equal membership.updated_at, membership.reload.current_invitation_sent_at
+        assert service.call
+        assert_equal 1, clerk_calls.length
+        assert_equal 1, mail.length
+      end
+    end
+  end
+
   test "a pending invite requires a verified new Clerk identity" do
     user = account("pending_new_identity", role: :student)
     membership = @csg.school_memberships.create!(user: user, role: :instructor, state: :pending)
@@ -1066,7 +1107,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
 
   private
 
-  def with_fake_invitation_delivery
+  def with_fake_invitation_delivery(on_clerk: nil, on_mail: nil)
     env = { "RESEND_API_KEY" => "re_fake", "RESEND_FROM_EMAIL" => "CSG Learn <noreply@shimizu-technology.com>",
       "PUBLIC_FRONTEND_URL" => "https://learn.example.test" }
     previous = env.keys.index_with { |key| ENV[key] }
@@ -1078,10 +1119,12 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     mail = []
     ClerkInvitationService.define_method(:configured?) { true }
     ClerkInvitationService.define_method(:create_invitation) do |**params|
+      on_clerk&.call
       clerk_calls << params
       { success: true, url: "https://clerk.example.test/invite" }
     end
     Resend::Emails.define_singleton_method(:send) do |params, options: {}|
+      on_mail&.call(params, options)
       mail << params
       { id: "fake-message" }
     end

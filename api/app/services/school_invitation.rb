@@ -4,11 +4,11 @@ module SchoolInvitation
   HEADER = "X-School-Invite".freeze
   PURPOSE = "school-membership-invite".freeze
 
-  def self.issue(membership)
+  def self.issue(membership, issued_at: Time.current)
     raise ArgumentError, "Membership must be pending" unless membership.pending?
 
     verifier.generate([ membership.id, membership.updated_at.utc.iso8601(6) ],
-      purpose: PURPOSE, expires_in: User::INVITE_LINK_LIFETIME)
+      purpose: PURPOSE, expires_at: issued_at + User::INVITE_LINK_LIFETIME)
   end
 
   def self.redeem!(user:, selector:, token:, active_slugs:)

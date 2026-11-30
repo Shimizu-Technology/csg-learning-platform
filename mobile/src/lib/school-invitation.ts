@@ -23,6 +23,7 @@ function saveInvitation(invitation: SchoolInvitation | null) {
     const value = new URLSearchParams({ school: invitation.slug, invite: invitation.token }).toString();
     return SecureStore.setItemAsync(storageKey, value);
   }).catch(() => undefined); // The current process can still redeem from memory.
+  return storageWrite;
 }
 
 export function holdSchoolInvitation(path: string): boolean {
@@ -59,10 +60,10 @@ export async function loadSchoolInvitation(): Promise<SchoolInvitation | null> {
   return pendingLoad;
 }
 
-export function clearSchoolInvitation(invitation: SchoolInvitation) {
-  if (pending !== invitation) return;
+export function clearSchoolInvitation(invitation?: SchoolInvitation) {
+  if (invitation && pending !== invitation) return;
   pending = null;
-  saveInvitation(null);
+  return saveInvitation(null);
 }
 
 export function subscribeSchoolInvitation(listener: () => void) {

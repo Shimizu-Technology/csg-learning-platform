@@ -9,7 +9,7 @@ class UserInviteEmailService
   }.freeze
 
   class << self
-    def send_invite(user:, invited_by:, invitation_url: nil, school: nil, membership_role: nil, app_url: nil)
+    def send_invite(user:, invited_by:, invitation_url: nil, school: nil, membership_role: nil, app_url: nil, idempotency_key: nil)
       return false unless configured?
 
       button_link = invitation_url.presence || frontend_url
@@ -32,7 +32,11 @@ class UserInviteEmailService
         params[:tags] = [ { name: "school_slug", value: school.slug } ]
         params[:reply_to] = brand.support_email
       end
-      response = Resend::Emails.send(params)
+      response = if idempotency_key
+        Resend::Emails.send(params, options: { idempotency_key: idempotency_key })
+      else
+        Resend::Emails.send(params)
+      end
 
       Rails.logger.info(
         "[InviteEmail] delivered recipient_user_id=#{user.id} " \

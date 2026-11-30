@@ -1,47 +1,123 @@
 class SchoolInvitationDispatch
+  LEASE = 2.minutes
+  # Resend remembers an idempotency key for 24 hours. Leave room for clock skew.
+  SAFE_EMAIL_RETRY_WINDOW = 23.hours
+  LINK_PURPOSE = "school-invitation-dispatch-links".freeze
+
   def initialize(membership:, invited_by:)
     @membership = membership
     @invited_by = invited_by
   end
 
   def call
-    @membership.with_lock do
-      return false unless @membership.pending?
-      return true if recently_sent?
+    claim = claim_dispatch
+    return claim if claim == true || claim == false
 
-      user = @membership.user
-      return false if user.archived? || !UserInviteEmailService.configured?
+    user = @membership.user
+    return false if user.archived? || !UserInviteEmailService.configured?
 
-      school = @membership.school
-      issued_at = Time.current
-      redirect_url = invitation_redirect(user, school)
-      clerk_url = clerk_invitation_url(user, redirect_url)
-      return false if clerk_url.blank?
+    links = delivery_links(claim, user)
+    return false unless links && mark_email_started(claim, links)
 
-      return false unless UserInviteEmailService.send_invite(
-        user: user, invited_by: @invited_by, invitation_url: clerk_url,
-        school: school, membership_role: @membership.role, app_url: (redirect_url unless user.invite_pending?)
-      )
-
-      # Keep the expiry aligned with issuance, without changing the token's membership revision.
-      @membership.update_columns(invitation_sent_at: issued_at)
-    end
+    delivered = UserInviteEmailService.send_invite(
+      user: user, invited_by: @invited_by, invitation_url: links.fetch("clerk"),
+      school: @membership.school, membership_role: claim.fetch("role"), app_url: links["app"],
+      idempotency_key: "school-invitation/#{claim.fetch('id')}"
+    )
+    finish_dispatch(claim, delivered)
   rescue StandardError => error
     Rails.logger.error("[SchoolInvite] delivery_failed membership_id=#{@membership.id} error_class=#{error.class.name}")
     false
+  ensure
+    release_claim(claim) if claim.is_a?(Hash)
   end
 
   private
 
+  def claim_dispatch
+    @membership.with_lock do
+      return false unless @membership.pending?
+      return true if recently_sent?
+
+      now = Time.current
+      revision = @membership.updated_at.utc.iso8601(6)
+      attempt = @membership.invitation_dispatch
+      if attempt&.fetch("revision") == revision
+        return false if attempt["lease_until"] && Time.iso8601(attempt["lease_until"]) > now
+        return false if attempt["email_started_at"] && Time.iso8601(attempt["email_started_at"]) <= now - SAFE_EMAIL_RETRY_WINDOW
+      else
+        issued_at = [ now, @membership.updated_at ].max
+        attempt = { "id" => SecureRandom.uuid, "revision" => revision, "issued_at" => issued_at.utc.iso8601(6),
+          "role" => @membership.role }
+      end
+
+      attempt = attempt.merge("lease" => SecureRandom.uuid, "lease_until" => (now + LEASE).utc.iso8601(6))
+      @membership.update_columns(invitation_dispatch: attempt)
+      attempt
+    end
+  end
+
+  def delivery_links(claim, user)
+    if claim["links"]
+      return encryptor.decrypt_and_verify(claim["links"], purpose: LINK_PURPOSE)
+    end
+
+    path = user.invite_pending? ? "/sign-in" : "/school-invitation"
+    # This object still holds the claimed revision until the next lock/reload.
+    token = SchoolInvitation.issue(@membership, issued_at: Time.iso8601(claim.fetch("issued_at")))
+    query = URI.encode_www_form(school: @membership.school.slug, invite: token)
+    redirect_url = FrontendUrlResolver.safe_deep_link("#{path}?#{query}")
+    clerk_url = clerk_invitation_url(user, redirect_url)
+    return if clerk_url.blank?
+
+    { "clerk" => clerk_url, "app" => (redirect_url unless user.invite_pending?) }
+  end
+
+  def mark_email_started(claim, links)
+    @membership.with_lock do
+      return false unless current_claim?(claim)
+      return false unless @membership.pending? && @membership.updated_at.utc.iso8601(6) == claim["revision"]
+
+      attempt = @membership.invitation_dispatch
+      attempt["links"] ||= encryptor.encrypt_and_sign(links, purpose: LINK_PURPOSE)
+      attempt["email_started_at"] ||= Time.current.utc.iso8601(6)
+      @membership.update_columns(invitation_dispatch: attempt)
+    end
+  end
+
+  def finish_dispatch(claim, delivered)
+    return false unless delivered
+
+    @membership.with_lock do
+      return false unless current_claim?(claim)
+      return false unless @membership.pending? && @membership.updated_at.utc.iso8601(6) == claim["revision"]
+
+      @membership.update_columns(invitation_sent_at: Time.iso8601(claim.fetch("issued_at")), invitation_dispatch: nil)
+    end
+  end
+
+  def release_claim(claim)
+    @membership.with_lock do
+      return unless current_claim?(claim)
+
+      @membership.update_columns(invitation_dispatch: @membership.invitation_dispatch.except("lease", "lease_until"))
+    end
+  rescue StandardError => error
+    Rails.logger.error("[SchoolInvite] release_failed membership_id=#{@membership.id} error_class=#{error.class.name}")
+  end
+
+  def current_claim?(claim)
+    @membership.invitation_dispatch&.fetch("lease", nil) == claim["lease"]
+  end
+
+  def encryptor
+    key = Rails.application.key_generator.generate_key(LINK_PURPOSE, ActiveSupport::MessageEncryptor.key_len("aes-256-gcm"))
+    ActiveSupport::MessageEncryptor.new(key, cipher: "aes-256-gcm")
+  end
+
   def recently_sent?
     sent_at = @membership.current_invitation_sent_at
     sent_at && sent_at >= UserInvitationDispatchService::QUEUE_DEDUPLICATION_WINDOW.ago
-  end
-
-  def invitation_redirect(user, school)
-    path = user.invite_pending? ? "/sign-in" : "/school-invitation"
-    query = URI.encode_www_form(school: school.slug, invite: SchoolInvitation.issue(@membership))
-    FrontendUrlResolver.safe_deep_link("#{path}?#{query}")
   end
 
   def clerk_invitation_url(user, redirect_url)

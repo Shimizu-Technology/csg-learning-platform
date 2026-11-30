@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { Alert, Text, View } from 'react-native';
 
 const mockAuthState = {
   current: {
@@ -90,7 +90,7 @@ import { SchoolPicker } from '@/components/school-picker';
 // eslint-disable-next-line import/first
 import { ApiError } from '@/lib/api';
 // eslint-disable-next-line import/first
-import { holdSchoolInvitation, loadSchoolInvitation } from '@/lib/school-invitation';
+import { clearSchoolInvitation, holdSchoolInvitation, loadSchoolInvitation } from '@/lib/school-invitation';
 // eslint-disable-next-line import/first
 import { brand } from '@/lib/brand';
 // eslint-disable-next-line import/first
@@ -131,7 +131,7 @@ import {
   saveRecentSearches,
 } from '@/lib/search-history';
 // eslint-disable-next-line import/first
-import { saveGradingDraft, loadGradingDraft } from '@/lib/submission-storage';
+import { saveGradingDraft, loadGradingDraft, saveSubmissionDraft, loadSubmissionDraft } from '@/lib/submission-storage';
 // eslint-disable-next-line import/first
 import { ServerStateProvider } from '../server-state-provider';
 // eslint-disable-next-line import/first
@@ -271,6 +271,7 @@ function DashboardProbe() {
 }
 
 beforeEach(async () => {
+  await clearSchoolInvitation();
   mockCurrentSchoolSlug = null;
   observedSession = null;
   mockSqliteRows.clear();
@@ -335,18 +336,42 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     expect(await loadSchoolInvitation()).toBeNull();
   });
 
-  it('shows an expired invitation error and checks normal access on retry', async () => {
-    mockSession.mockRejectedValueOnce(new ApiError('This invitation has expired.', 403, 'school_invite_invalid'));
-    mockSession.mockResolvedValueOnce(csgSessionResponse);
-    holdSchoolInvitation('/school-invitation?school=actualize&invite=expired');
+  it('warns about a stale link, continues to the existing account, and preserves drafts', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockSession.mockResolvedValueOnce(csgSessionResponse)
+      .mockRejectedValueOnce(new ApiError('This invitation has expired.', 403, 'school_invite_invalid'))
+      .mockResolvedValueOnce(csgSessionResponse);
     const screen = render(<SessionProvider><SessionInviteProbe /></SessionProvider>);
-    await waitFor(() => expect(screen.getByText('This invitation has expired.')).toBeTruthy());
-    expect(observedSession?.accessDenied).toBe(true);
-    expect(await loadSchoolInvitation()).toBeNull();
+    await waitFor(() => expect(observedSession?.user?.id).toBe(7));
+    await saveSubmissionDraft(7, 55, 'Keep my submission draft', null, null, 4, 'csg');
 
-    await act(async () => { await observedSession?.refresh(); });
+    await act(async () => { holdSchoolInvitation('/school-invitation?school=actualize&invite=expired'); });
+    await waitFor(() => expect(mockSession).toHaveBeenCalledTimes(3));
+    expect(alert).toHaveBeenCalledWith('This invite link has expired or was already used');
+    expect(observedSession?.accessDenied).toBe(false);
+    expect(await loadSchoolInvitation()).toBeNull();
     expect(mockSession).toHaveBeenLastCalledWith();
     expect(screen.getByText('csg')).toBeTruthy();
+    expect((await loadSubmissionDraft(7, 55, 4, 'csg'))?.text).toBe('Keep my submission draft');
+    expect(mockClearZips).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it('clears a pending grant before explicit native sign-out', async () => {
+    mockSession.mockResolvedValueOnce(csgSessionResponse);
+    let rejectRedemption!: (error: Error) => void;
+    mockSession.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRedemption = reject; }));
+    mockAuthState.current.signOut.mockImplementation(async () => {
+      expect(await loadSchoolInvitation()).toBeNull();
+    });
+    render(<SessionProvider><SessionInviteProbe /></SessionProvider>);
+    await waitFor(() => expect(observedSession?.user?.id).toBe(7));
+    act(() => { holdSchoolInvitation('/sign-in?school=actualize&invite=pending'); });
+    await act(async () => {
+      await observedSession!.signOut();
+      rejectRedemption(new ApiError('Connection interrupted'));
+    });
+    expect(mockAuthState.current.signOut).toHaveBeenCalledTimes(1);
   });
 
   it('handles school_selection_required by showing the school picker, setting X-School-Slug, and retrying', async () => {

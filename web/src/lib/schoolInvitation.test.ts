@@ -28,7 +28,17 @@ it('ignores invitation parameters on unrelated routes and rejects invalid header
   window.history.replaceState(null, '', '/lessons/4?school=school-one&invite=abc')
   captureSchoolInvitation()
   expect(readSchoolInvitation()).toBeNull()
+  expect(window.location.search).toBe('')
   window.history.replaceState(null, '', '/sign-in?school=school-one&invite=bad%0Atoken')
   captureSchoolInvitation()
+  expect(readSchoolInvitation()).toBeNull()
+})
+
+
+it.each(['school=invalid+slug&invite=secret', 'invite=secret'])('scrubs malformed grant %s from the landing URL', async (query) => {
+  const { captureSchoolInvitation, readSchoolInvitation } = await import('./schoolInvitation')
+  window.history.replaceState(null, '', `/sign-in?${query}&offering_id=5`)
+  captureSchoolInvitation()
+  expect(window.location.search).toBe('?offering_id=5')
   expect(readSchoolInvitation()).toBeNull()
 })

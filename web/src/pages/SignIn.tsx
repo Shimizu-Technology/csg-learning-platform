@@ -14,7 +14,7 @@ import { AuthWidgetStatus } from '../components/auth/AuthWidgetStatus'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib/courseIntent'
 import { invitationDestination, hasInvitationTicket, PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
-import { clearSchoolInvitation, readSchoolInvitation } from '../lib/schoolInvitation'
+import { readSchoolInvitation } from '../lib/schoolInvitation'
 import { signOutViewer } from '../lib/signOutViewer'
 
 const SUPPORT_EMAIL = `${brand.supportEmail}`
@@ -89,10 +89,7 @@ function AccessDeniedCard() {
   const [checking, setChecking] = useState(false)
   const email = user?.primaryEmailAddress?.emailAddress
 
-  const invalidInvite = sessionErrorCode === 'school_invite_invalid'
-  const heading = invalidInvite
-    ? 'This invitation can’t be accepted'
-    : sessionErrorCode === 'identity_unverified'
+  const heading = sessionErrorCode === 'identity_unverified'
     ? 'We couldn’t verify your email'
     : sessionErrorCode === 'identity_conflict'
       ? 'We couldn’t match this sign-in to your account'
@@ -100,9 +97,7 @@ function AccessDeniedCard() {
         ? 'This account is inactive'
         : 'This account isn’t on the class list'
 
-  const guidance = invalidInvite
-    ? 'If you already accepted this invitation, continue to your account.'
-    : sessionErrorCode === 'identity_unverified'
+  const guidance = sessionErrorCode === 'identity_unverified'
     ? 'Verify your email address or try signing in with Google, or contact support for help.'
     : sessionErrorCode === 'identity_conflict'
       ? `Sign out to try another account, or email ${SCHOOL_NAME} support so we can link your account safely.`
@@ -123,10 +118,6 @@ function AccessDeniedCard() {
   const handleCheckAccess = async () => {
     setChecking(true)
     try {
-      if (invalidInvite) {
-        const invitation = readSchoolInvitation()
-        if (invitation) clearSchoolInvitation(invitation)
-      }
       await syncSession()
     } finally {
       setChecking(false)
@@ -154,7 +145,7 @@ function AccessDeniedCard() {
         <p className="text-sm leading-6 text-ink-secondary">{guidance}</p>
         <Button size="lg" shape="brand" fullWidth onClick={() => void handleCheckAccess()} disabled={checking || signingOut}>
           {checking ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
-          {checking ? 'Checking access…' : sessionErrorCode === 'account_not_authorized' || !sessionErrorCode ? 'I’ve been invited — check again' : invalidInvite ? 'Continue to my account' : 'Check again'}
+          {checking ? 'Checking access…' : sessionErrorCode === 'account_not_authorized' || !sessionErrorCode ? 'I’ve been invited — check again' : 'Check again'}
         </Button>
         <Button size="lg" shape="brand" variant="secondary" fullWidth onClick={() => void handleSignOut()} disabled={checking || signingOut}>
           {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}

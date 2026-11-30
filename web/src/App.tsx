@@ -4,7 +4,7 @@ import { NotFoundRoute } from './components/shared/NotFound'
 import { NoAccess } from './components/shared/NoAccess'
 import { RouteErrorBoundary } from './components/shared/AppErrorBoundary'
 import { CohortSettingsEntry } from './pages/admin/CohortSettingsEntry'
-import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createBrowserRouter, RouterProvider, Navigate, Routes, Route, useLocation } from 'react-router-dom'
 import { applySurface, invitationDestination } from './lib/brand'
 import { applySchoolFavicon, isSchoolBrandPending, useSchoolBrand } from './lib/schoolBrand'
@@ -19,7 +19,7 @@ import { MessagesLoadingShell } from './components/shared/MessagesLoadingShell'
 import { AuthLoadingShell } from './components/auth/AuthLoadingShell'
 import { UploadProvider } from './contexts/UploadContext'
 import { CohortProvider } from './contexts/CohortContext'
-import { ToastProvider } from './contexts/ToastContext'
+import { ToastProvider, useToast } from './contexts/ToastContext'
 import { ConfirmProvider } from './contexts/ConfirmContext'
 import { LeaveGuardProvider } from './lib/useLeaveGuard'
 import {
@@ -215,6 +215,18 @@ function AppRoutes() {
   )
 }
 
+function SchoolInviteNotice() {
+  const { schoolInviteNotice } = useAuthContext()
+  const { error } = useToast()
+  const shown = useRef(0)
+  useEffect(() => {
+    if (!schoolInviteNotice || shown.current === schoolInviteNotice) return
+    shown.current = schoolInviteNotice
+    error('This invite link has expired or was already used')
+  }, [error, schoolInviteNotice])
+  return null
+}
+
 function SchoolRoutes() {
   const { schoolSlug } = useAuthContext()
   return <CohortProvider key={schoolSlug ?? 'legacy'}><AppRoutes /></CohortProvider>
@@ -228,6 +240,7 @@ const makeRouter = () => createBrowserRouter([{
   element: (
     <LeaveGuardProvider>
       <ToastProvider>
+        <SchoolInviteNotice />
         <ConfirmProvider>
           <UploadProvider>
             <SchoolRoutes />
