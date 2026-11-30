@@ -1213,6 +1213,10 @@ export const api = {
   // Profile
   getProfile: () =>
     fetchApi<ProfileResponse>('/api/v1/profile'),
+  getLearnerWorkExport: () =>
+    fetchApi<components['schemas']['LearnerWorkExportStatus']>('/api/v1/learner_work_export', { cache: 'no-store' }),
+  requestLearnerWorkExport: () =>
+    fetchApi<components['schemas']['LearnerWorkExportQueued']>('/api/v1/learner_work_export', { method: 'POST' }),
   updateProfile: (data: { github_username?: string; avatar_url?: string; handle?: string }) =>
     fetchApi<ProfileUpdateResponse>('/api/v1/profile', {
       method: 'PATCH',

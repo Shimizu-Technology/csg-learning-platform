@@ -7,7 +7,7 @@ import { Profile } from './Profile'
 import { api } from '../../lib/api'
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference'].map(key => [key, vi.fn()])) }))
+vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference', 'getLearnerWorkExport', 'requestLearnerWorkExport'].map(key => [key, vi.fn()])) }))
 vi.mock('@clerk/clerk-react', () => ({ useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }) }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 3, role: 'student' } }) }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => toast }))
@@ -60,4 +60,38 @@ it('offers a retry when the preference does not load, and keeps the switch on a 
   await act(async () => reminderSwitch()!.click())
   expect(reminderSwitch()!.getAttribute('aria-checked')).toBe('true')
   expect(toast.error).toHaveBeenCalledWith('Server error')
+})
+
+
+it.each([1280, 390])('queues and downloads work from the mocked Profile at %ipx', async width => {
+  vi.stubGlobal('innerWidth', width)
+  container.style.width = `${width}px`
+  try {
+    vi.mocked(api.getLearnerWorkExport)
+      .mockResolvedValueOnce({ data: { download_url: null, pending: false }, error: null })
+      .mockResolvedValueOnce({ data: { download_url: null, pending: true }, error: null })
+      .mockResolvedValueOnce({ data: { download_url: 'https://storage.example.test/archive.zip', pending: false }, error: null })
+    vi.mocked(api.requestLearnerWorkExport).mockResolvedValue({ data: { status: 'queued' }, error: null })
+    await mount([{ ...enrollment, status: 'completed', can_open: false }])
+    const archive = container.querySelector('#download-my-work')!
+    await act(async () => archive.querySelector('button')!.click())
+    expect(api.requestLearnerWorkExport).toHaveBeenCalledTimes(1)
+    expect(archive.querySelector('[role="status"]')?.textContent).toContain('when your ZIP is ready')
+    await act(async () => archive.querySelector('button')!.click())
+    expect(archive.querySelector('[role="status"]')?.textContent).toContain('Check Notifications')
+    expect(api.requestLearnerWorkExport).toHaveBeenCalledTimes(1)
+    await act(async () => archive.querySelector('button')!.click())
+    expect(archive.querySelector('a')?.getAttribute('href')).toBe('https://storage.example.test/archive.zip')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows the export access denial without requesting an archive', async () => {
+  vi.mocked(api.getLearnerWorkExport).mockResolvedValue({ data: null, error: 'No course work is available to export.' })
+  await mount([{ ...enrollment, status: 'completed', can_open: false }])
+  const archive = container.querySelector('#download-my-work')!
+  await act(async () => archive.querySelector('button')!.click())
+  expect(archive.querySelector('[role="alert"]')?.textContent).toBe('No course work is available to export.')
+  expect(api.requestLearnerWorkExport).not.toHaveBeenCalled()
 })

@@ -403,6 +403,8 @@ export class CsgApi {
   updateCohortOfficeHour = (cohortId: number, officeHourId: number, input: Partial<Pick<CohortOfficeHour, 'title' | 'description' | 'starts_at' | 'ends_at' | 'meeting_url' | 'timezone' | 'recurrence' | 'event_kind' | 'active'>>) => this.request<{ office_hour: CohortOfficeHour }>(`/api/v1/cohorts/${cohortId}/office_hours/${officeHourId}`, { method: 'PATCH', body: JSON.stringify(input) });
   weeklyPlan = (signal?: AbortSignal, cohortId?: number | null) => this.request<{ weekly_plan: WeeklyPlan }>(`/api/v1/weekly_plan${queryString({ cohort_id: cohortId })}`, { signal });
   profile = (signal?: AbortSignal) => this.request<ProfilePayload>('/api/v1/profile', { signal });
+  getLearnerWorkExport = () => this.request<components['schemas']['LearnerWorkExportStatus']>('/api/v1/learner_work_export');
+  requestLearnerWorkExport = () => this.request<components['schemas']['LearnerWorkExportQueued']>('/api/v1/learner_work_export', { method: 'POST' });
   updateProfile = (data: { github_username?: string | null; handle?: string | null }) => this.request<components['schemas']['ProfileUpdateResponse']>('/api/v1/profile', { method: 'PATCH', body: JSON.stringify(data) });
   checkoutReceipt = (purchaseId: number) => this.request<operations['getCourseReceipt']['responses']['200']['content']['application/json']>(`/api/v1/course_checkouts/${purchaseId}/receipt`);
   gradingQueue = (filter: 'ungraded' | 'redo', cohortId?: number | null, page = 1, signal?: AbortSignal, moduleId?: number) => this.request<components['schemas']['GradingQueueResponse']>(`/api/v1/grading_queue?filter=${filter}&page=${page}${cohortId ? `&cohort_id=${cohortId}` : ''}${moduleId ? `&module_id=${moduleId}` : ''}`, { signal });

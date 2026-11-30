@@ -37,7 +37,10 @@ module Api
             cohort.update!(settings: params.key?(:features) ? (cohort.settings || {}).merge("features" => features.compact) : cohort.settings)
           else
             mode = params[:public_catalog_mode] || record.public_catalog_mode
-            record.update!(features: params.key?(:features) ? features.compact : record.features, public_catalog_mode: mode)
+            if params.key?(:features)
+              record.features = (record.features || {}).slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY).merge(features.compact)
+            end
+            record.update!(public_catalog_mode: mode)
           end
           history = current_school_context ? current_school_context.scope(FeatureSwitchChange) : FeatureSwitchChange
           history.create!(actor: current_user, cohort: cohort, before: before, after: payload)

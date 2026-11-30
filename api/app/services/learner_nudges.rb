@@ -405,8 +405,8 @@ class LearnerNudges
     [ Candidate.new(enrollment: enrollment, kind: "access_ending", threshold: threshold, essential: true, event_at: ends_at, priority: 0,
       key: "access_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
       title: "Your access to #{cohort.name} ends #{day_phrase(last_moment(ends_at), now, zone)}",
-      body: "After that you can't open its lessons or hand in work. Finish what you're working on and save anything you want to keep.",
-      path: "/cohorts/#{cohort.id}") ]
+      body: "After that you can't open its lessons or hand in work. You can download your work from Profile.",
+      path: LearnerWorkExport::PROFILE_PATH) ]
   end
 
   def before(type, at, now)

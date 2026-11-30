@@ -1,3 +1,4 @@
+import type { CsgApi } from '@/lib/api';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { OtaRestartRow } from '@/components/ota-update-notice';
 import { CsgMark } from '@/components/csg-mark';
@@ -357,6 +358,7 @@ export default function ProfileScreen() {
         return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} onPress={() => router.push((studentDashboard?.cohort?.id ? `/meetings?cohort_id=${studentDashboard.cohort.id}` : '/meetings') as Href)} style={styles.manage} testID="profile-book-private-hour"><View style={styles.settingIcon}><CalendarCheck color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>{title}</Text><Text style={styles.settingCopy}>{copy}</Text></View><ChevronRight color={c.text.body} size={18} /></Pressable>;
       })()}
       {user?.is_staff && <Pressable accessibilityRole="button" accessibilityLabel="Open meetings" onPress={() => router.push('/meetings' as Href)} style={styles.manage}><View style={styles.settingIcon}><CalendarCheck color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>1:1 meetings</Text><Text style={styles.settingCopy}>Review bookings, join meetings, and update meeting links.</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>}
+      {!auth.demo && !!profileQuery.data?.enrollments.length && <WorkArchive key={`${user?.id}:${schoolScope}`} api={api} />}
       {!!profileQuery.data?.enrollments.length && <><Text style={styles.sectionLabel}>ENROLLMENTS</Text><View style={styles.group}>{profileQuery.data.enrollments.map((enrollment, index) => {
         const certificate = enrollment.course_completion?.certificate && !enrollment.course_completion.certificate.revoked ? enrollment.course_completion.certificate : null;
         const certificateUrl = certificate ? `${brand.appUrl}/certificates/${encodeURIComponent(certificate.code)}` : null;
@@ -469,6 +471,31 @@ export default function ProfileScreen() {
       </Modal>
     </ScrollView></SafeAreaView>
   );
+}
+
+function WorkArchive({ api }: { api: CsgApi }) {
+  const styles = useStyles();
+  const [queued, setQueued] = useState(false);
+  const download = useMutation({
+    mutationFn: async () => {
+      const { download_url, pending } = await api.getLearnerWorkExport();
+      if (download_url) {
+        await Linking.openURL(download_url);
+        setQueued(false);
+      } else {
+        if (!pending) await api.requestLearnerWorkExport();
+        setQueued(true);
+      }
+    },
+  });
+
+  return <View style={styles.githubCard}>
+    <Text style={styles.settingTitle}>Your work archive</Text>
+    <Text style={styles.settingCopy}>Save a ZIP of your submissions, uploads, feedback, grades, and course progress.</Text>
+    <Button variant="secondary" disabled={download.isPending} label={download.isPending ? 'Checking…' : queued ? 'Check download' : 'Download my work'} onPress={() => download.mutate()} />
+    {queued && <Text accessibilityLiveRegion="polite" style={styles.settingCopy}>We’ll notify you in Learn when your ZIP is ready.</Text>}
+    {download.isError && <Text accessibilityRole="alert" style={styles.settingCopy}>{download.error instanceof Error ? download.error.message : 'Could not check your archive. Try again.'}</Text>}
+  </View>;
 }
 
 function PolicyRow({ icon: Icon, title, copy, onPress, divider = false, destructive = false }: { icon: typeof ShieldCheck; title: string; copy: string; onPress: () => void; divider?: boolean; destructive?: boolean }) {

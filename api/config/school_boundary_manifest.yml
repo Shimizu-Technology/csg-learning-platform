@@ -2984,6 +2984,24 @@ api/v1/private_meetings#update:
   tests:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/learner_work_exports#create:
+  scope: school_scoped
+  school_path: membership
+  observer: deny
+  policy: "Verified actor and required SchoolContext; queue only the actor's eligible enrollments in the selected school"
+  tests: ["test/integration/learner_work_exports_test.rb"]
+  routes:
+    - "POST /api/v1/learner_work_export(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/learner_work_exports#show:
+  scope: school_scoped
+  school_path: membership
+  observer: deny
+  policy: "Verified actor and required SchoolContext; sign only the actor's current selected-school archive within their export window"
+  tests: ["test/integration/learner_work_exports_test.rb"]
+  routes:
+    - "GET /api/v1/learner_work_export(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/profile#show:
   scope: school_scoped
   school_path: membership

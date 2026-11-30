@@ -86,6 +86,8 @@ beforeEach(() => {
   mockReminderQueries.length = 0;
   mockApi = {
     profile: jest.fn(),
+    getLearnerWorkExport: jest.fn(),
+    requestLearnerWorkExport: jest.fn(),
     updateNudgePreference: jest.fn().mockResolvedValue({ learner_nudges_enabled: false }),
     mobilePushConfig: jest.fn().mockResolvedValue({ notifications_enabled: false, active_device_count: 0 }),
     pushConfig: jest.fn().mockResolvedValue({ notifications_enabled: true }),
@@ -402,4 +404,26 @@ it.each([
   const screen = render(<ProfileScreen />);
   expect(screen.getByText(copy)).toBeTruthy();
   expect(screen.queryByText('Connect GitHub on web')).toBeNull();
+});
+
+
+it('requests learner work and opens the signed ZIP when it is ready', async () => {
+  mockProfile = { user: mockUser, enrollments: [{ id: 1, cohort_id: 1, cohort_name: 'Python', status: 'completed' }] };
+  const url = 'https://storage.example.test/my-work.zip';
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    mockApi.getLearnerWorkExport
+      .mockResolvedValueOnce({ download_url: null, pending: false })
+      .mockResolvedValueOnce({ download_url: url, pending: false });
+    mockApi.requestLearnerWorkExport.mockResolvedValue({ status: 'queued' });
+    const screen = render(<ProfileScreen />);
+    fireEvent.press(screen.getByRole('button', { name: 'Download my work' }));
+    expect(await screen.findByText('We’ll notify you in Learn when your ZIP is ready.')).toBeTruthy();
+    expect(mockApi.requestLearnerWorkExport).toHaveBeenCalledTimes(1);
+
+    fireEvent.press(screen.getByRole('button', { name: 'Check download' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(url));
+  } finally {
+    open.mockRestore();
+  }
 });

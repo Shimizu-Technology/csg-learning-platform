@@ -1,0 +1,263 @@
+require "test_helper"
+require "minitest/mock"
+
+class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
+  include ActiveJob::TestHelper
+  include ActiveSupport::Testing::TimeHelpers
+
+  PATH = "/api/v1/learner_work_export".freeze
+  SIGNED_URL = "https://storage.example.test/my-work.zip?signature=fixture".freeze
+
+  setup do
+    @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
+    @verify = ClerkAuth.method(:verify)
+    ClerkAuth.define_singleton_method(:verify) do |token|
+      user = User.find_by!(clerk_id: token)
+      { "sub" => token, "email" => user.email, "iss" => "https://test.clerk.invalid" }
+    end
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+
+    @learner = create_user("export-learner")
+    @peer = create_user("export-peer")
+    [ @csg, @actualize ].each { |school| school.school_memberships.create!(user: @learner, role: :student, state: :active) }
+    @csg.school_memberships.create!(user: @peer, role: :student, state: :active)
+    @enrollment, @module, @lesson, @block = course(@csg)
+    @foreign, _, _, @foreign_block = course(@actualize)
+    @peer_enrollment = enroll(@enrollment.cohort, @module, @peer)
+    @archives = {}
+    @uploads = {}
+    @signed = []
+  end
+
+  teardown do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
+    ClerkAuth.define_singleton_method(:verify, @verify)
+  end
+
+  test "queues once and authorizes signatures by verified learner and selected school" do
+    with_storage do
+      assert_enqueued_jobs 1, only: LearnerWorkExportJob do
+        post PATH, params: { user_id: @peer.id, school_id: @actualize.id }, headers: auth
+        assert_response :accepted
+        post PATH, headers: auth
+        assert_response :accepted
+      end
+      get PATH, headers: auth
+      assert_equal({ "download_url" => nil, "pending" => true }, response.parsed_body)
+      get "/api/v1/notifications", headers: auth
+      refute_includes response.body, "Preparing your work archive"
+
+      perform_enqueued_jobs(only: LearnerWorkExportJob)
+      get PATH, headers: auth
+      assert_response :ok
+      assert_equal SIGNED_URL, response.parsed_body.fetch("download_url")
+      assert_equal "no-store", response.headers["Cache-Control"]
+      assert_equal 300, @signed.sole.last
+
+      get PATH, headers: auth(@peer), params: { user_id: @learner.id }
+      assert_response :ok
+      assert_nil response.parsed_body.fetch("download_url")
+      get PATH, headers: auth(@learner, "actualize"), params: { school_id: @csg.id }
+      assert_response :ok
+      assert_nil response.parsed_body.fetch("download_url")
+      get PATH, headers: auth(@peer, "actualize")
+      assert_response :forbidden
+      assert_equal 1, @signed.size
+
+      travel 25.hours do
+        get PATH, headers: auth
+        assert_response :ok
+        assert_nil response.parsed_body.fetch("download_url")
+        assert_equal 1, @signed.size
+      end
+    end
+  end
+
+  test "job exports only learner work, visible grades, rubric ratings and progression with a safe upload path" do
+    rubric = @enrollment.cohort.curriculum.rubrics.create!(title: "Review",
+      rubric_criteria_attributes: [ { title: "Clarity", description: "Staff solution recipe", position: 0 } ])
+    @block.update!(rubric: rubric, solution: "Instructor answer key")
+    attempt = submit(@enrollment, @block, "puts :own_code", grade: :A, rubric_id: rubric.id, feedback: "Good approach", notes: "Internal comment",
+      repo_url: "https://github.com/example/own?token=SecretQuery", live_url: "https://user:SecretUserinfo@example.test")
+    attempt.submission_criterion_results.create!(rubric_criterion: rubric.rubric_criteria.sole, rubric_id: rubric.id, rating: :meets, feedback: "Clear names")
+    submit(@peer_enrollment, @block, "Sibling learner text")
+    submit(@foreign, @foreign_block, "Cross-school text")
+    draft = @module.all_lessons.create!(title: "Hidden draft", lesson_type: :exercise, position: 1, release_day: 0, published: false)
+    submit(@enrollment, draft.content_blocks.create!(block_type: :exercise, position: 0), "Hidden draft work")
+    upload = add_upload(@enrollment, "example.pdf", "My PDF")
+    add_upload(@peer_enrollment, "other.pdf", "Peer PDF")
+
+    with_storage do
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth }
+      assert_response :accepted
+      manifest, entries = archive_entries
+      course = manifest.fetch("courses").sole
+      snapshot = course.fetch("submissions").sole
+      assert_equal "puts :own_code", snapshot.fetch("text")
+      assert_equal "A", snapshot.fetch("grade")
+      assert_equal "Good approach", snapshot.fetch("feedback")
+      assert_equal({ "repository" => "https://github.com/example/own" }, snapshot.fetch("links"))
+      assert_equal [ { "criterion" => "Clarity", "rating" => "meets", "feedback" => "Clear names" } ], snapshot.fetch("rubric_results")
+      assert course.fetch("modules").sole.fetch("lessons").sole.fetch("completed")
+      assert_equal "My PDF", entries.fetch("uploads/#{upload.id}/example.pdf")
+      assert_includes entries.fetch("completion.csv"), @lesson.title
+      assert_equal 3, entries.size
+      %w[Instructor Internal Sibling Cross-school Hidden recipe Actualize SecretQuery SecretUserinfo].each do |secret|
+        refute_includes entries.values.join, secret
+      end
+
+      get "/api/v1/notifications", headers: auth
+      assert_response :ok
+      assert_includes response.body, "[#{SchoolBranding.for_school(@csg).short_name}] Your work archive is ready"
+      assert_includes response.body, "/profile#download-my-work"
+      refute_includes response.body, "work_export="
+      refute_includes response.body, "signature"
+    end
+  end
+
+  test "exports learner-uploaded file versions and excludes versions written by staff" do
+    upload = add_upload(@enrollment, "example.pdf", "My PDF")
+    attributes = upload.attributes.symbolize_keys.slice(:filename, :content_type, :file_size, :s3_key, :upload_key, :upload_expires_at)
+    upload.versions.create!(**attributes, version_number: 1, uploaded_by: @learner, ready: true)
+    instructor = create_user("export-instructor")
+    @csg.school_memberships.create!(user: instructor, role: :instructor, state: :active)
+    staff_key = "cohort_files/cohort_#{@enrollment.cohort_id}/student_#{@learner.id}/#{SecureRandom.uuid}/staff.pdf"
+    upload.versions.create!(**attributes.merge(s3_key: staff_key), version_number: 2, uploaded_by: instructor, ready: true)
+    upload.update!(version_number: 2, s3_key: staff_key)
+
+    with_storage do
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth }
+      assert_response :accepted
+      _, entries = archive_entries
+      assert_equal [ "uploads/#{upload.id}/version-1/example.pdf" ], entries.keys.grep(%r{\Auploads/})
+      assert_equal "My PDF", entries.fetch("uploads/#{upload.id}/version-1/example.pdf")
+    end
+  end
+
+  test "expired access is read only for export within the window, and cut off at the boundary" do
+    @enrollment.update!(status: :completed, access_expires_at: 13.days.ago)
+    submit(@enrollment, @block, "Course history")
+    with_storage do
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth }
+      assert_response :accepted
+      @enrollment.update!(access_expires_at: 14.days.ago + 45.seconds)
+      get PATH, headers: auth
+      assert_response :ok
+      assert_operator @signed.sole.last, :<=, 45
+      @enrollment.update!(access_expires_at: 14.days.ago)
+      get PATH, headers: auth
+      assert_response :forbidden
+      post PATH, headers: auth
+      assert_response :forbidden
+    end
+  end
+
+  test "export limit is per authenticated user across schools" do
+    with_storage do
+      post PATH, headers: auth
+      assert_response :accepted
+      post PATH, headers: auth(@learner, "actualize")
+      assert_response :accepted
+      post PATH, headers: auth
+      assert_response :too_many_requests
+      assert_equal "3600", response.headers["Retry-After"]
+      post PATH, headers: auth(@peer)
+      assert_response :accepted
+    end
+  end
+
+  test "flag-off compatibility still excludes the other school's records and notices" do
+    with_storage do
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth(@learner, "actualize") }
+      @archives.clear
+      ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+      get "/api/v1/notifications", headers: auth(@learner, nil)
+      assert_response :ok
+      refute_includes response.body, "Your work archive is ready"
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth(@learner, nil) }
+      assert_response :accepted
+      manifest, = archive_entries
+      assert_equal [ @enrollment.cohort.name ], manifest.fetch("courses").pluck("name")
+    end
+  end
+
+  test "tick recovers an interrupted queue and a dropped enrollment does not produce an archive" do
+    with_storage do
+      post PATH, headers: auth
+      @enrollment.update!(status: :dropped)
+      travel 16.minutes do
+        LearnerWorkExport.recover!(now: Time.current)
+        assert_empty @archives
+        assert_match(/could not be prepared/, @learner.notifications.system.sole.title)
+      end
+    end
+  end
+
+  private
+
+  def create_user(name)
+    User.create!(email: "#{name}@example.test", clerk_id: name, role: :student)
+  end
+
+  def auth(user = @learner, slug = "csg")
+    headers = { "Authorization" => "Bearer #{user.clerk_id}" }
+    headers["X-School-Slug"] = slug if slug
+    headers
+  end
+
+  def course(school)
+    curriculum = Curriculum.create!(school_id: school.id, name: "#{school.name} Curriculum", status: :active)
+    cohort = Cohort.create!(curriculum: curriculum, name: "#{school.name} Course", school_id: school.id, start_date: 30.days.ago.to_date, status: :active)
+    mod = curriculum.modules.create!(name: "First module", position: 0, day_offset: 0, schedule_days: "daily")
+    lesson = mod.all_lessons.create!(title: "First exercise", lesson_type: :exercise, position: 0, release_day: 0, published: true)
+    block = lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Print a greeting", submission_type: :text_submission)
+    [ enroll(cohort, mod, @learner), mod, lesson, block ]
+  end
+
+  def enroll(cohort, mod, user)
+    enrollment = cohort.enrollments.create!(user: user, status: :active)
+    enrollment.module_assignments.create!(curriculum_module: mod, unlocked: true)
+    enrollment
+  end
+
+  def submit(enrollment, block, text, **attributes)
+    enrollment.submissions.create!(user: enrollment.user, content_block: block, text: text, **attributes)
+  end
+
+  def add_upload(enrollment, filename, bytes)
+    user = enrollment.user
+    key = "cohort_files/cohort_#{enrollment.cohort_id}/student_#{user.id}/#{SecureRandom.uuid}/#{filename}"
+    @uploads[key] = bytes
+    enrollment.cohort.cohort_files.create!(student: user, uploaded_by: user, title: filename,
+      filename: filename, content_type: "application/pdf", file_size: bytes.bytesize, s3_key: key, upload_key: "cohort_file_uploads/#{SecureRandom.uuid}",
+      upload_expires_at: 1.hour.from_now, ready: true)
+  end
+
+  def archive_entries
+    entries = nil
+    Zip::File.open_buffer(@archives.values.sole.fetch(:bytes)) do |zip|
+      entries = zip.to_h { |entry| [ entry.name, entry.get_input_stream.read ] }
+    end
+    [ JSON.parse(entries.fetch("manifest.json")), entries ]
+  end
+
+  def with_storage(&block)
+    upload = ->(key, io, fingerprint:) { @archives[key] = { bytes: io.read, metadata: { "enrollments" => fingerprint } } }
+    presign = ->(key, expires_in:, **) { @signed << [ key, expires_in ]; SIGNED_URL }
+    uploads = @uploads
+    original_stream = S3Service.method(:stream_object)
+    S3Service.define_singleton_method(:stream_object) { |key, &emit| emit.call(uploads.fetch(key)); true }
+    without_real_storage = {
+      configured?: true,
+      put_learner_work_archive: upload,
+      object_metadata: ->(key) { @archives[key] },
+      generate_presigned_url: presign
+    }
+    wrapped = without_real_storage.reduce(block) { |inner, (method, replacement)| ->(*) { S3Service.stub(method, replacement, &inner) } }
+    wrapped.call
+  ensure
+    S3Service.define_singleton_method(:stream_object, original_stream)
+  end
+end

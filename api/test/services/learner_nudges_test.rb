@@ -140,6 +140,9 @@ class LearnerNudgesTest < ActiveSupport::TestCase
     nudge = LearnerNudge.sole
     assert_equal [ "access_ending", "14d", true ], [ nudge.kind, nudge.threshold, nudge.essential ]
     assert_includes @emails.sole[:html], "sent even when reminders are turned off"
+    assert_includes @emails.sole[:html], "Download my work"
+    assert_includes @emails.sole[:html], "/profile#download-my-work"
+    assert_equal "/profile#download-my-work", Notification.find_by!(notifiable: nudge).path
     at(2026, 12, 27, 13) { tick! }
     assert_equal %w[14d 3d], LearnerNudge.order(:id).pluck(:threshold)
   end

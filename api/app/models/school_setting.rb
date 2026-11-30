@@ -1,4 +1,11 @@
 class SchoolSetting < ApplicationRecord
+  LEARNER_WORK_EXPORT_WINDOW_KEY = "learner_work_export_window_days".freeze
+
+  def learner_work_export_window_days
+    value = features&.[](LEARNER_WORK_EXPORT_WINDOW_KEY)
+    value.is_a?(Integer) && (0..30).cover?(value) ? value : 14
+  end
+
   validates :public_catalog_mode, inclusion: { in: %w[automatic always hidden] }
 
   validates :review_response_time, presence: true, length: { maximum: 200 }
