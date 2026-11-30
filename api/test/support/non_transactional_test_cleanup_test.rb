@@ -165,18 +165,34 @@ class NonTransactionalTestCleanupTest < ActiveSupport::TestCase
   end
 
   test "preserves the fixture teardown exception while reporting a dead owner" do
-    leaked = Thread.new do
-      @pool.lease_connection.tap { |connection| connection.select_value("SELECT 1") }
-    end.value
+    ready = Queue.new
+    finish = Queue.new
+    worker = Thread.new do
+      connection = @pool.lease_connection
+      connection.select_value("SELECT 1")
+      ready << connection
+      finish.pop
+    end
+    leaked = ready.pop(timeout: 5)
+    assert leaked, "worker did not acquire its adapter"
     original = RuntimeError.new("fixture cleanup failed")
     @cleanup.teardown_error = original
 
-    _stdout, stderr = capture_io do
-      assert_same original, assert_raises(RuntimeError) { @cleanup.after_teardown }
+    # Keep the reaper from reclaiming the checkout between thread exit and teardown.
+    _stdout, stderr = @pool.synchronize do
+      finish << true
+      worker.join
+      assert_same worker, leaked.owner
+      capture_io do
+        assert_same original, assert_raises(RuntimeError) { @cleanup.after_teardown }
+      end
     end
 
     assert_match(/Connections still checked out by dead test threads/, stderr)
     refute_includes @pool.connections, leaked
     refute leaked.connected?
+  ensure
+    finish << true
+    worker&.join
   end
 end
