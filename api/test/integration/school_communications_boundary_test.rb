@@ -752,7 +752,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
       fanout_requested_at: outbox_time, fanout_recipient_ids: [ @other_student.id ], push_requested_at: outbox_time)
     push_ready = Announcement.create!(**attributes, title: "Foreign push ready", status: :published,
       fanout_requested_at: outbox_time, fanout_settled_at: outbox_time, push_requested_at: outbox_time)
-    notification = Notification.create!(school_id: @other.id, user: @other_student, actor: @dual_user,
+    notification = Notification.create!(school_id: @other.id, user: @dual_user, actor: @dual_user,
       notifiable: push_ready, notification_type: :announcement, title: push_ready.title, body: push_ready.body, path: "/announcements/#{push_ready.id}")
     foreign_ids = [ draft.id, scheduled.id, published.id, push_ready.id ]
 
@@ -770,6 +770,13 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
 
     patch "/api/v1/announcements/#{draft.id}", params: { status: "published" }, headers: auth(@csg_admin), as: :json
     assert_response :not_found
+
+    get "/api/v1/notifications", params: { category: "updates" }, headers: auth(@dual_user)
+    assert_response :ok
+    refute_includes json.fetch("notifications").map { |row| row.fetch("id") }, notification.id
+    patch "/api/v1/notifications/#{notification.id}/read", headers: auth(@dual_user), as: :json
+    assert_response :not_found
+    assert_nil notification.reload.read_at
 
     post "/api/v1/announcements",
       params: { title: "Legacy draft", audience: "global", status: "draft", client_request_id: draft.client_request_id },

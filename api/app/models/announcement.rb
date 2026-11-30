@@ -52,6 +52,7 @@ class Announcement < ApplicationRecord
   # Older schemas have no ownership column and contain only legacy CSG rows.
   LEGACY_SCHOOL_IDS = [ nil, School::CSG_ID ].freeze
   scope :legacy_csg, -> { column_names.include?("school_id") ? where(school_id: LEGACY_SCHOOL_IDS) : all }
+  scope :outside_legacy_csg, -> { column_names.include?("school_id") ? where.not(school_id: LEGACY_SCHOOL_IDS) : none }
   scope :available_to_delivery, -> { SchoolContext.enabled? ? all : legacy_csg }
 
   scope :visible_now, -> { published.where("published_at IS NULL OR published_at <= ?", Time.current) }
