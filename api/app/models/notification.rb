@@ -28,34 +28,53 @@ class Notification < ApplicationRecord
   belongs_to :actor, class_name: "User", optional: true
   belongs_to :notifiable, polymorphic: true
 
-  def self.pending_counts_for(user, context:)
-    notifications = user.notifications.visible_to(user, context: context).unread
-    conversations = DirectConversation.visible_for(user, context: context)
-    messages = context.scope(Message).visible.where(direct_conversation_id: conversations.select(:id))
-      .where.not(author_id: user.id)
-      .joins(sanitize_sql_array([
-        "INNER JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ? AND current_members.school_id = messages.school_id",
-        user.id
-      ]))
-    {
-      unread_notification_count: notifications.where.not(notification_type: :direct_message).count,
-      unread_dm_count: MessageReadCursor.after_joined(messages, "current_members").count
-    }
+  def self.pending_counts_for(user, contexts:)
+    excluded_authors = [ user.id, *user.blocked_relationship_user_ids ]
+    cursor_join = sanitize_sql_array([
+      "INNER JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ? AND current_members.school_id = messages.school_id",
+      user.id
+    ])
+    notifications = contexts.map do |context|
+      user.notifications.visible_to(user, context: context).unread.where.not(notification_type: :direct_message)
+    end
+    unread_dms = contexts.map do |context|
+      conversations = DirectConversation.visible_for(user, context: context)
+      messages = context.scope(Message).visible.where(direct_conversation_id: conversations.select(:id))
+        .where.not(author_id: excluded_authors).joins(cursor_join)
+      MessageReadCursor.after_joined(messages, "current_members")
+    end
+    notification_counts = counts_by_school(notifications, "notifications")
+    dm_counts = counts_by_school(unread_dms, "messages")
+    contexts.index_by(&:school_id).transform_values do |context|
+      {
+        unread_notification_count: notification_counts.fetch(context.school_id, 0),
+        unread_dm_count: dm_counts.fetch(context.school_id, 0)
+      }
+    end
   end
 
-  def push_school_fields(payload, native: false)
+  # Each branch applies that school's role and visibility predicates. One
+  # round trip per counter keeps the membership picker independent of school count.
+  def self.counts_by_school(scopes, table)
+    sql = scopes.map do |scope|
+      scope.reselect("#{table}.school_id", "COUNT(*)").reorder(nil).group("#{table}.school_id").to_sql
+    end.join(" UNION ALL ")
+    with_connection { |connection| connection.select_rows(sql).to_h }
+  end
+  private_class_method :counts_by_school
+
+  def push_school_fields(payload, native: false, multi_school: nil)
     return payload unless SchoolContext.enabled?
 
     event_school = school || School.find_by(id: notifiable.try(:school_id))
     return payload unless event_school
 
     brand = SchoolBranding.for_school(event_school)
-    multi_school = SchoolBranding.multiple_notification_schools?(user)
-    slug = SchoolBranding.notification_slug(brand, user, multi_school: multi_school)
-    return payload unless slug
+    multi_school = SchoolBranding.multiple_notification_schools?(user) if multi_school.nil?
+    slug = brand.slug
 
     title = SchoolBranding.notification_title(payload[:title], brand, user, multi_school: multi_school)
-    if !brand.deployment? && !multi_school
+    if !brand.deployment? && !multi_school && !payload[:body].to_s.start_with?("#{brand.product_name} · ")
       payload = payload.merge(body: [ brand.product_name, payload[:body].presence ].compact.join(" · "))
     end
     if native

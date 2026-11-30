@@ -64,7 +64,7 @@ class NotificationEmailService
       raise ConfigurationError, "No safe sender for school_id=#{school_brand.school_id}" unless sender
 
       lessons = lessons.uniq(&:id)
-      slug = SchoolBranding.notification_slug(school_brand, user)
+      slug = SchoolBranding.notification_slug(school_brand)
       lesson_list = lessons.map { |lesson| daily_unlock_lesson_item(lesson, cohort, school_slug: slug) }.join
 
       payload = {
@@ -338,8 +338,8 @@ class NotificationEmailService
       SchoolBranding.email_subject(SchoolBranding.notification_title(title, school_brand, user))
     end
 
-    def notification_url(path, school_brand, user)
-      frontend_path(SchoolBranding.notification_path(path, SchoolBranding.notification_slug(school_brand, user)))
+    def notification_url(path, school_brand)
+      frontend_path(SchoolBranding.notification_path(path, SchoolBranding.notification_slug(school_brand)))
     end
 
     def school_email_header(school_brand)
@@ -408,7 +408,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;" align="center">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(notification_url("/materials?cohort_id=#{cohort.id}", school_brand, user))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
+                        <a href="#{h(notification_url("/materials?cohort_id=#{cohort.id}", school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
                           Open Learn
                         </a>
                       </td></tr>
@@ -457,7 +457,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(notification_url(path, school_brand, user))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">Open Learn</a>
+                        <a href="#{h(notification_url(path, school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">Open Learn</a>
                       </td></tr>
                     </table>
                   </td></tr>
@@ -501,7 +501,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;" align="center">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(notification_url(destination, school_brand, user))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
+                        <a href="#{h(notification_url(destination, school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
                           View Exercise
                         </a>
                       </td></tr>
@@ -539,7 +539,7 @@ class NotificationEmailService
       sender = h(message.author.full_name)
       context = h(message_context_label(message))
       preview = h(mention_preview(message))
-      path = h(notification_url(message_path(message), school_brand, user))
+      path = h(notification_url(message_path(message), school_brand))
 
       <<~HTML
         <!doctype html>
@@ -604,7 +604,7 @@ class NotificationEmailService
       context = h(message_context_label(message))
       title = h(notification.title)
       preview = h(strip_markdown(notification.body.presence || mention_preview(message)))
-      path = h(notification_url(message_path(message), school_brand, user))
+      path = h(notification_url(message_path(message), school_brand))
 
       <<~HTML
         <!doctype html>

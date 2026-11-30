@@ -138,17 +138,19 @@ module SchoolBranding
     for_school(School.find_by(id: school_id))
   end
 
-  def notification_slug(brand, user, multi_school: nil)
-    return unless SchoolContext.enabled? && brand.slug
-    return brand.slug unless brand.deployment?
+  def notification_slug(brand)
+    brand.slug if SchoolContext.enabled?
+  end
 
-    multi_school = multiple_notification_schools?(user) if multi_school.nil?
-    brand.slug if multi_school
+  def multi_school_notification_user_ids(user_ids)
+    return Set.new if user_ids.empty?
+
+    SchoolMembership.active.joins(:school).where(user_id: user_ids, schools: { slug: SchoolContext.active_slugs })
+      .group(:user_id).having("COUNT(*) > 1").pluck(:user_id).to_set
   end
 
   def multiple_notification_schools?(user)
-    user.school_memberships.active.joins(:school)
-      .where(schools: { slug: SchoolContext.active_slugs }).limit(2).pluck(:id).size > 1
+    multi_school_notification_user_ids([ user.id ]).include?(user.id)
   end
 
   def notification_title(title, brand, user, multi_school: nil)

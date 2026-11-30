@@ -112,8 +112,6 @@ module Api
       def notification_school_json
         return {} unless SchoolContext.enabled?
 
-        return {} if current_school_context.csg? && !SchoolBranding.multiple_notification_schools?(current_user)
-
         { school_slug: current_school_context.school_slug }
       end
 

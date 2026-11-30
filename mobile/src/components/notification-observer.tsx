@@ -1,4 +1,4 @@
-import { peekIncomingLink, takeIncomingLink, subscribeIncomingLink } from '@/lib/incoming-link';
+import { peekIncomingTarget, takeIncomingLink, subscribeIncomingLink } from '@/lib/incoming-link';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { useNavigationContainerRef, useRootNavigationState } from 'expo-router';
@@ -26,9 +26,13 @@ export function NotificationObserver() {
   const sessionSettled = auth.loaded && auth.signedIn && !session.loading && !session.accessDenied;
   const ready = sessionSettled && !!session.user && (!session.user.community_policy || session.user.community_policy.accepted);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [link, setLink] = useState<string | null>(peekIncomingLink);
-  useEffect(() => { const receive = () => { setLink(peekIncomingLink()); }; receive(); return subscribeIncomingLink(receive); }, []);
-  const switching = useRef<string | null>(null);
+  const latestPending = useRef(pending);
+  useLayoutEffect(() => { latestPending.current = pending; }, [pending]);
+  const [link, setLink] = useState(peekIncomingTarget);
+  useEffect(() => { const receive = () => { setLink(peekIncomingTarget()); }; receive(); return subscribeIncomingLink(receive); }, []);
+  const switching = useRef<symbol | null>(null);
+  const attemptedPush = useRef<string | null>(null);
+  const attemptedLink = useRef<typeof link>(null);
   const handled = useRef<string | null>(null);
   const inFlight = useRef<string | null>(null);
   const currentUserId = session.user?.id ?? null;
@@ -43,6 +47,8 @@ export function NotificationObserver() {
     handled.current = pending?.id ?? null;
     inFlight.current = null;
     switching.current = null;
+    attemptedPush.current = null;
+    attemptedLink.current = null;
     setPending(null);
   }), [pending]);
   const finish = useCallback((id: string) => {
@@ -62,7 +68,8 @@ export function NotificationObserver() {
       const subject = identity.current.signedIn ? identity.current.subject : null;
       const data = response?.notification.request.content.data;
       const recipient = typeof data?.recipient_user_id === 'number' && Number.isSafeInteger(data.recipient_user_id) && data.recipient_user_id > 0 ? data.recipient_user_id : null;
-      const owner = recipient ?? userId.current ?? (Number(await AsyncStorage.getItem(LAST_NOTIFICATION_USER_KEY).catch(() => null)) || null);
+      const schoolSlug = normalizeSchoolSlug(typeof data?.school_slug === 'string' ? data.school_slug : null);
+      const owner = schoolSlug ? recipient : recipient ?? userId.current ?? (Number(await AsyncStorage.getItem(LAST_NOTIFICATION_USER_KEY).catch(() => null)) || null);
       if (generation !== notificationGeneration()) return;
       if (!active || !response || handled.current === response.notification.request.identifier) return;
       received = true;
@@ -70,7 +77,7 @@ export function NotificationObserver() {
       const path = mobileNotificationPath(data?.destination, data?.message_id ?? data?.messageId, data?.destination_path ?? data?.path);
       setPending(current => {
         if (current?.id === response.notification.request.identifier) return current;
-        return { id: response.notification.request.identifier, path, expires: Date.now() + HELD_NOTIFICATION_TTL, userId: owner, subject, schoolSlug: normalizeSchoolSlug(typeof data?.school_slug === 'string' ? data.school_slug : null), ...(destination ? { destination } : {}) };
+        return { id: response.notification.request.identifier, path, expires: Date.now() + HELD_NOTIFICATION_TTL, userId: owner, subject, schoolSlug, ...(destination ? { destination } : {}) };
       });
     };
     const generation = notificationGeneration();
@@ -100,26 +107,34 @@ export function NotificationObserver() {
   useEffect(() => {
     if (!pending || handled.current === pending.id || pending.expires <= Date.now()) return;
     const school = pending.schoolSlug;
-    const choosing = session.schoolSelectionRequired && !!pending.userId;
-    const canSwitch = school && sessionSettled && (session.user || choosing);
-    if (!ready && !canSwitch) return;
-    const wrongRecipient = pending.userId && session.user
+    if (!sessionSettled || !session.user) return;
+    const wrongRecipient = pending.userId
       ? pending.userId !== session.user.id
-      : pending.subject ? pending.subject !== auth.subject : !choosing;
-    if (wrongRecipient) {
+      : !pending.subject || pending.subject !== auth.subject;
+    if (wrongRecipient || (school && !pending.userId)) {
       finish(pending.id);
       return;
     }
+    if (switching.current) return;
     if (school && school !== session.school?.slug) {
-      if (switching.current === pending.id) return;
+      if (attemptedPush.current === pending.id) return;
       const choice = session.availableSchools?.find((entry) => entry.slug === school);
       if (!choice) {
         finish(pending.id);
         return;
       }
-      switching.current = pending.id;
+      attemptedPush.current = pending.id;
+      const attempt = Symbol();
+      switching.current = attempt;
       void session.selectSchool(school, { id: choice.id, name: choice.name, shortName: choice.short_name })
-        .catch(() => { if (switching.current === pending.id) finish(pending.id); });
+        .catch(() => {
+          if (switching.current === attempt && latestPending.current?.id === pending.id) finish(pending.id);
+        })
+        .finally(() => {
+          if (switching.current !== attempt) return;
+          switching.current = null;
+          setNavigationTick(tick => tick + 1);
+        });
       return;
     }
     if (!ready) return;
@@ -141,16 +156,43 @@ export function NotificationObserver() {
     } catch { inFlight.current = null; }
   }, [navigation, pending, ready, sessionSettled, auth.subject, session, state, navigationTick, finish]);
   useEffect(() => {
-    if (!link || !ready) return;
+    if (!link || !sessionSettled) return;
+    const school = link.schoolSlug;
+    let path = link.path;
+    if (switching.current) return;
+    if (school && school !== session.school?.slug) {
+      if (attemptedLink.current === link) return;
+      const choice = session.availableSchools?.find((entry) => entry.slug === school);
+      if (choice && (session.user || session.schoolSelectionRequired)) {
+        attemptedLink.current = link;
+        const attempt = Symbol();
+        switching.current = attempt;
+        void session.selectSchool(school, { id: choice.id, name: choice.name, shortName: choice.short_name })
+          .catch(() => {
+            if (peekIncomingTarget() === link) {
+              takeIncomingLink();
+              setLink({ path: '/link-unavailable', schoolSlug: null });
+            }
+          })
+          .finally(() => {
+            if (switching.current !== attempt) return;
+            switching.current = null;
+            setNavigationTick(tick => tick + 1);
+          });
+        return;
+      }
+      path = '/link-unavailable';
+    }
+    if (!ready) return;
     const navigator = applicationNavigator(navigation.getRootState());
     const app = navigator?.routes[navigator.index ?? 0];
     if (app?.name !== '(app)' || !app.state?.key) return;
-    const path = routeForViewer(link, { is_staff: session.user?.is_staff });
+    path = routeForViewer(path, { is_staff: session.user?.is_staff });
     navigation.dispatch({ type: 'RESET', target: app.state.key, payload: { ...app.state, ...notificationStack(path, app.state) } });
     takeIncomingLink();
     // Navigation is synchronized with an external native URL event.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLink(null);
-  }, [link, ready, navigation, state, navigationTick, session.user?.is_staff]);
+  }, [link, ready, sessionSettled, navigation, state, navigationTick, session]);
   return null;
 }

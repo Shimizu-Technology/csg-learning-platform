@@ -73,12 +73,15 @@ class SchoolNotificationDeliveryTest < ActionDispatch::IntegrationTest
     assert_equal [ 0, 1 ], schools.fetch("csg").values_at("unread_notification_count", "unread_dm_count")
     assert_equal [ 1, 1 ], schools.fetch("actualize").values_at("unread_notification_count", "unread_dm_count")
 
+    UserBlock.create!(blocker: @dual, blocked_user: @csg_staff)
     notice.mark_read!
     @message.direct_conversation.direct_conversation_members.find_by!(user: @dual).update!(
       last_read_at: @message.created_at, last_read_message_id: @message.id
     )
     get "/api/v1/my_schools", headers: auth(@dual)
-    assert_equal [ 1, 0 ], response.parsed_body.fetch("schools").find { |school| school["slug"] == "actualize" }.values_at("unread_notification_count", "unread_dm_count")
+    schools = response.parsed_body.fetch("schools").index_by { |school| school.fetch("slug") }
+    assert_equal [ 0, 0 ], schools.fetch("csg").values_at("unread_notification_count", "unread_dm_count")
+    assert_equal [ 1, 0 ], schools.fetch("actualize").values_at("unread_notification_count", "unread_dm_count")
     get "/api/v1/my_schools", headers: auth(@single)
     assert_response :ok
     refute response.parsed_body.fetch("schools").first.key?("unread_dm_count")

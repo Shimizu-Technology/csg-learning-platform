@@ -14,13 +14,13 @@ class ExpoPushNotificationService
   DELIVERY_DEADLINE = 10
 
   def self.announcement_published(announcement, notifications)
-    return false if SchoolContext.enabled? && announcement.school_id.nil?
+    return false if SchoolContext.enabled? && announcement.respond_to?(:school_id) && announcement.school_id.nil?
 
     scoped = matching_notifications_for(announcement, notifications)
     new.deliver_notifications(scoped) do |notification|
       {
         title: announcement.title,
-        body: "#{announcement.author&.full_name || SchoolBranding.for_notification_school(announcement.school_id).name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
+        body: "#{announcement.author&.full_name || SchoolBranding.for_notification_school(announcement.try(:school_id)).name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
         data: { destination: RecordDestination.build(kind: "announcement", id: announcement.id), path: "/updates", destination_path: "/updates?announcement_id=#{announcement.id}" },
         sound: "default",
         channelId: "announcements"
@@ -165,15 +165,23 @@ class ExpoPushNotificationService
 
   def deliver_notifications(notifications, drain_receipts: true)
     notification_list = Array.wrap(notifications).sort_by(&:id)
-    ActiveRecord::Associations::Preloader.new(records: notification_list, associations: { user: :mobile_push_tokens }).call
+    scoped = SchoolContext.enabled?
+    associations = { user: :mobile_push_tokens }
+    associations = [ associations, :school ] if scoped
+    ActiveRecord::Associations::Preloader.new(records: notification_list, associations: associations).call
+    multi_school_ids = SchoolBranding.multi_school_notification_user_ids(notification_list.map(&:user_id).uniq) if scoped
     entries = notification_list.flat_map do |notification|
       next [] unless notification.user.mobile_push_notifications_enabled?
 
-      notification.user.mobile_push_tokens.select { |token| token.failed_at.nil? }.sort_by(&:id).map do |token|
-        payload = notification.push_school_fields(yield(notification), native: true)
-        payload = payload.merge(data: (payload[:data] || {}).merge(recipient_user_id: notification.user_id))
-        [ token, payload.merge(to: token.token), notification.id ]
+      tokens = notification.user.mobile_push_tokens.select { |token| token.failed_at.nil? }.sort_by(&:id)
+      next [] if tokens.empty?
+
+      payload = yield(notification)
+      if scoped
+        payload = notification.push_school_fields(payload, native: true, multi_school: multi_school_ids.include?(notification.user_id))
       end
+      payload = payload.merge(data: (payload[:data] || {}).merge(recipient_user_id: notification.user_id))
+      tokens.map { |token| [ token, payload.merge(to: token.token), notification.id ] }
     end
 
     if entries.empty?

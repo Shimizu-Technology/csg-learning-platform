@@ -53,7 +53,7 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
         raise Denied.new(
           "Select a school to continue",
           code: "school_selection_required",
-          schools: serialize_selectable_schools(memberships)
+          schools: serialize_selectable_schools(memberships, pending_for: user)
         )
       end
       membership = memberships.first
@@ -79,17 +79,17 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
   end
 
   def self.serialize_selectable_schools(memberships, pending_for: nil)
+    counts_by_school = if pending_for && memberships.size > 1
+      Notification.pending_counts_for(pending_for, contexts: memberships.map { |membership| from_membership(membership) })
+    else
+      {}
+    end
+
     memberships.map do |membership|
       school = membership.school
       brand = SchoolBranding.for_school(school)
-      counts = if pending_for && memberships.size > 1
-        context = from_membership(membership)
-        Notification.pending_counts_for(pending_for, context: context)
-      else
-        {}
-      end
       {
-        **counts,
+        **counts_by_school.fetch(school.id, {}),
         id: school.id,
         slug: school.slug,
         name: brand.name,

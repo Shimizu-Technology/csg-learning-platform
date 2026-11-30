@@ -80,21 +80,23 @@ class WebPushNotificationService
   end
 
   def announcement_published(announcement, notifications)
-    if SchoolContext.enabled? && announcement.school_id.nil?
+    if SchoolContext.enabled? && announcement.respond_to?(:school_id) && announcement.school_id.nil?
       return false
     end
 
     scoped = matching_notifications_for(announcement, notifications)
     payload = {
       title: announcement.title,
-      body: "#{announcement.author&.full_name || SchoolBranding.for_notification_school(announcement.school_id).name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
+      body: "#{announcement.author&.full_name || SchoolBranding.for_notification_school(announcement.try(:school_id)).name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
       path: "/announcements/#{announcement.id}",
       destination: RecordDestination.build(kind: "announcement", id: announcement.id),
       destination_path: "/announcements/#{announcement.id}",
       tag: "announcement-#{announcement.id}"
     }
 
-    deliver_to_notifications(scoped, payload)
+    deliver_to_notifications(scoped, payload.to_json) do |notification|
+      push_payload_json(notification, payload)
+    end
   end
 
   def message_created(message, notifications)
@@ -204,7 +206,7 @@ class WebPushNotificationService
   private
 
   def push_payload_json(notification, payload)
-    (SchoolContext.enabled? ? notification.push_school_fields(payload) : payload).to_json
+    (SchoolContext.enabled? ? notification.push_school_fields(payload, multi_school: @multi_school_notification_ids.include?(notification.user_id)) : payload).to_json
   end
 
   def deliver_path_notifications(notifications)
@@ -227,18 +229,27 @@ class WebPushNotificationService
       next if delivered_user_ids[notification.user_id]
 
       delivered_user_ids[notification.user_id] = true
-      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
+      deliver_to_user(notification.user_id, SchoolContext.enabled? ? yield(notification) : payload)
     end
   end
 
   # Each send queued while a notification is yielded is tagged with its id, so
   # a deadline can report which notifications were never started.
   def each_notification(notifications)
-    if notifications.is_a?(ActiveRecord::Relation)
+    if SchoolContext.enabled?
+      batches = notifications.is_a?(ActiveRecord::Relation) ? notifications.find_in_batches : Array(notifications).each_slice(1_000)
+      batches.each do |batch|
+        ActiveRecord::Associations::Preloader.new(records: batch, associations: :school).call
+        @multi_school_notification_ids = SchoolBranding.multi_school_notification_user_ids(batch.map(&:user_id).uniq)
+        batch.each { |notification| with_current_notification(notification) { yield notification } }
+      end
+    elsif notifications.is_a?(ActiveRecord::Relation)
       notifications.find_each { |notification| with_current_notification(notification) { yield notification } }
     else
       Array(notifications).each { |notification| with_current_notification(notification) { yield notification } }
     end
+  ensure
+    @multi_school_notification_ids = nil
   end
 
   def with_current_notification(notification)

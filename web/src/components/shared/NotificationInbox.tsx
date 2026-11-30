@@ -169,7 +169,7 @@ export function NotificationInbox() {
               {item.body && <p className="line-clamp-2 whitespace-pre-wrap text-sm text-ink-secondary [overflow-wrap:anywhere]">{markdownExcerpt(item.body)}</p>}
               <p className="mt-1 text-xs text-ink-muted">{formatShortDateTime(item.created_at)}</p>
               {!destination && <p className="mt-2 text-sm text-ink-secondary">This item is no longer available.</p>}
-              {!item.read_at && <Button variant="quiet" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}
+              {!item.read_at && (!item.school_slug || item.school_slug === schoolSlug) && <Button variant="quiet" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}
             </div>
           </article>
         </div>
