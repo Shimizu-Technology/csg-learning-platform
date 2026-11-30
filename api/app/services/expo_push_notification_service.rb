@@ -20,7 +20,7 @@ class ExpoPushNotificationService
     new.deliver_notifications(scoped) do |notification|
       {
         title: announcement.title,
-        body: "#{announcement.author&.full_name || SchoolBrand.current.name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
+        body: "#{announcement.author&.full_name || SchoolBranding.for_notification_school(announcement.school_id).name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
         data: { destination: RecordDestination.build(kind: "announcement", id: announcement.id), path: "/updates", destination_path: "/updates?announcement_id=#{announcement.id}" },
         sound: "default",
         channelId: "announcements"
@@ -170,7 +170,7 @@ class ExpoPushNotificationService
       next [] unless notification.user.mobile_push_notifications_enabled?
 
       notification.user.mobile_push_tokens.select { |token| token.failed_at.nil? }.sort_by(&:id).map do |token|
-        payload = yield(notification)
+        payload = notification.push_school_fields(yield(notification), native: true)
         payload = payload.merge(data: (payload[:data] || {}).merge(recipient_user_id: notification.user_id))
         [ token, payload.merge(to: token.token), notification.id ]
       end

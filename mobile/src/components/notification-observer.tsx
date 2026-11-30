@@ -8,12 +8,13 @@ import { isAllowedNotificationPath, mobileNotificationPath, routeForViewer } fro
 import { applicationNavigator, notificationArrived, notificationStack } from '@/lib/notification-navigation';
 import { fromWebPath, toWebPath, toNativeHref } from '@/lib/record-destination';
 import { useCsgAuth } from '@/providers/auth-provider';
+import { normalizeSchoolSlug } from '@/lib/school-context';
 import { useSession } from '@/providers/session-provider';
 
 import { HELD_NOTIFICATION_KEY, LAST_NOTIFICATION_USER_KEY, notificationGeneration, onNotificationSignOut, queueNotificationStorage } from '@/lib/held-notification';
 export { HELD_NOTIFICATION_KEY } from '@/lib/held-notification';
 export const HELD_NOTIFICATION_TTL = 15 * 60 * 1000;
-type Pending = { id: string; path: string; expires: number; userId: number | null; subject?: string | null; destination?: unknown };
+type Pending = { id: string; path: string; expires: number; userId: number | null; subject?: string | null; destination?: unknown; schoolSlug?: string | null };
 
 export function NotificationObserver() {
   const navigation = useNavigationContainerRef();
@@ -22,10 +23,12 @@ export function NotificationObserver() {
   useEffect(() => navigation.addListener('state', () => setNavigationTick(tick => tick + 1)), [navigation]);
   const auth = useCsgAuth();
   const session = useSession();
-  const ready = auth.loaded && auth.signedIn && !session.loading && !session.accessDenied && !!session.user && (!session.user.community_policy || session.user.community_policy.accepted);
+  const sessionSettled = auth.loaded && auth.signedIn && !session.loading && !session.accessDenied;
+  const ready = sessionSettled && !!session.user && (!session.user.community_policy || session.user.community_policy.accepted);
   const [pending, setPending] = useState<Pending | null>(null);
   const [link, setLink] = useState<string | null>(peekIncomingLink);
   useEffect(() => { const receive = () => { setLink(peekIncomingLink()); }; receive(); return subscribeIncomingLink(receive); }, []);
+  const switching = useRef<string | null>(null);
   const handled = useRef<string | null>(null);
   const inFlight = useRef<string | null>(null);
   const currentUserId = session.user?.id ?? null;
@@ -39,6 +42,7 @@ export function NotificationObserver() {
   useEffect(() => onNotificationSignOut(() => {
     handled.current = pending?.id ?? null;
     inFlight.current = null;
+    switching.current = null;
     setPending(null);
   }), [pending]);
   const finish = useCallback((id: string) => {
@@ -66,7 +70,7 @@ export function NotificationObserver() {
       const path = mobileNotificationPath(data?.destination, data?.message_id ?? data?.messageId, data?.destination_path ?? data?.path);
       setPending(current => {
         if (current?.id === response.notification.request.identifier) return current;
-        return { id: response.notification.request.identifier, path, expires: Date.now() + HELD_NOTIFICATION_TTL, userId: owner, subject, ...(destination ? { destination } : {}) };
+        return { id: response.notification.request.identifier, path, expires: Date.now() + HELD_NOTIFICATION_TTL, userId: owner, subject, schoolSlug: normalizeSchoolSlug(typeof data?.school_slug === 'string' ? data.school_slug : null), ...(destination ? { destination } : {}) };
       });
     };
     const generation = notificationGeneration();
@@ -75,7 +79,7 @@ export function NotificationObserver() {
       try {
         const saved = JSON.parse(raw);
         const path = isAllowedNotificationPath(saved.path) ? saved.path : toNativeHref(saved.destination);
-        if (path && typeof saved.id === 'string' && saved.expires > Date.now() && saved.expires <= Date.now() + HELD_NOTIFICATION_TTL) setPending({ id: saved.id, path, expires: saved.expires, userId: typeof saved.userId === 'number' ? saved.userId : null, subject: typeof saved.subject === 'string' ? saved.subject : null, ...(toNativeHref(saved.destination) ? { destination: saved.destination } : {}) });
+        if (path && typeof saved.id === 'string' && saved.expires > Date.now() && saved.expires <= Date.now() + HELD_NOTIFICATION_TTL) setPending({ id: saved.id, path, expires: saved.expires, userId: typeof saved.userId === 'number' ? saved.userId : null, schoolSlug: normalizeSchoolSlug(typeof saved.schoolSlug === 'string' ? saved.schoolSlug : null), subject: typeof saved.subject === 'string' ? saved.subject : null, ...(toNativeHref(saved.destination) ? { destination: saved.destination } : {}) });
         else { if (typeof saved.id === 'string') handled.current = saved.id; queueNotificationStorage(() => AsyncStorage.removeItem(HELD_NOTIFICATION_KEY)); }
       } catch { queueNotificationStorage(() => AsyncStorage.removeItem(HELD_NOTIFICATION_KEY)); }
     }).catch(() => undefined).then(() => generation === notificationGeneration() ? Notifications.getLastNotificationResponseAsync() : null).then(open).catch(() => undefined);
@@ -85,7 +89,7 @@ export function NotificationObserver() {
 
   useEffect(() => {
     if (!pending) return;
-    void queueNotificationStorage(() => AsyncStorage.setItem(HELD_NOTIFICATION_KEY, JSON.stringify({ id: pending.id, expires: pending.expires, userId: pending.userId, subject: pending.subject, path: pending.path, ...(pending.destination ? { destination: pending.destination } : {}) })));
+    void queueNotificationStorage(() => AsyncStorage.setItem(HELD_NOTIFICATION_KEY, JSON.stringify({ id: pending.id, expires: pending.expires, userId: pending.userId, subject: pending.subject, path: pending.path, ...(pending.schoolSlug ? { schoolSlug: pending.schoolSlug } : {}), ...(pending.destination ? { destination: pending.destination } : {}) })));
     const remaining = pending.expires - Date.now();
     const expire = () => finish(pending.id);
     if (remaining <= 0) { expire(); return; }
@@ -94,11 +98,31 @@ export function NotificationObserver() {
   }, [pending, finish]);
 
   useEffect(() => {
-    if (!pending || handled.current === pending.id || !ready || pending.expires <= Date.now()) return;
-    if (pending.userId ? pending.userId !== session.user?.id : !pending.subject || pending.subject !== auth.subject) {
+    if (!pending || handled.current === pending.id || pending.expires <= Date.now()) return;
+    const school = pending.schoolSlug;
+    const choosing = session.schoolSelectionRequired && !!pending.userId;
+    const canSwitch = school && sessionSettled && (session.user || choosing);
+    if (!ready && !canSwitch) return;
+    const wrongRecipient = pending.userId && session.user
+      ? pending.userId !== session.user.id
+      : pending.subject ? pending.subject !== auth.subject : !choosing;
+    if (wrongRecipient) {
       finish(pending.id);
       return;
     }
+    if (school && school !== session.school?.slug) {
+      if (switching.current === pending.id) return;
+      const choice = session.availableSchools?.find((entry) => entry.slug === school);
+      if (!choice) {
+        finish(pending.id);
+        return;
+      }
+      switching.current = pending.id;
+      void session.selectSchool(school, { id: choice.id, name: choice.name, shortName: choice.short_name })
+        .catch(() => { if (switching.current === pending.id) finish(pending.id); });
+      return;
+    }
+    if (!ready) return;
     const path = routeForViewer(pending.path, { is_staff: session.user?.is_staff });
     const current = navigation.getRootState();
     // Wait for the auth redirect and policy gate to mount the app navigator.
@@ -115,7 +139,7 @@ export function NotificationObserver() {
     try {
       navigation.dispatch({ type: 'RESET', target: appStackKey, payload: { ...navigator.routes[navigator.index ?? 0].state, ...notificationStack(path, navigator.routes[navigator.index ?? 0].state) } });
     } catch { inFlight.current = null; }
-  }, [navigation, pending, ready, auth.subject, state, navigationTick, session.user?.id, session.user?.is_staff, finish]);
+  }, [navigation, pending, ready, sessionSettled, auth.subject, session, state, navigationTick, finish]);
   useEffect(() => {
     if (!link || !ready) return;
     const navigator = applicationNavigator(navigation.getRootState());

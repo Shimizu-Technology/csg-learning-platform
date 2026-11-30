@@ -23,9 +23,49 @@ class Notification < ApplicationRecord
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
 
+  belongs_to :school, optional: true
   belongs_to :user
   belongs_to :actor, class_name: "User", optional: true
   belongs_to :notifiable, polymorphic: true
+
+  def self.pending_counts_for(user, context:)
+    notifications = user.notifications.visible_to(user, context: context).unread
+    conversations = DirectConversation.visible_for(user, context: context)
+    messages = context.scope(Message).visible.where(direct_conversation_id: conversations.select(:id))
+      .where.not(author_id: user.id)
+      .joins(sanitize_sql_array([
+        "INNER JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ? AND current_members.school_id = messages.school_id",
+        user.id
+      ]))
+    {
+      unread_notification_count: notifications.where.not(notification_type: :direct_message).count,
+      unread_dm_count: MessageReadCursor.after_joined(messages, "current_members").count
+    }
+  end
+
+  def push_school_fields(payload, native: false)
+    return payload unless SchoolContext.enabled?
+
+    event_school = school || School.find_by(id: notifiable.try(:school_id))
+    return payload unless event_school
+
+    brand = SchoolBranding.for_school(event_school)
+    multi_school = SchoolBranding.multiple_notification_schools?(user)
+    slug = SchoolBranding.notification_slug(brand, user, multi_school: multi_school)
+    return payload unless slug
+
+    title = SchoolBranding.notification_title(payload[:title], brand, user, multi_school: multi_school)
+    if !brand.deployment? && !multi_school
+      payload = payload.merge(body: [ brand.product_name, payload[:body].presence ].compact.join(" · "))
+    end
+    if native
+      payload.merge(title: title, data: payload.fetch(:data).merge(school_slug: slug))
+    else
+      payload.merge(title: title, school_slug: slug).tap do |fields|
+        fields[:icon] = brand.logo_url if brand.logo_url.present?
+      end
+    end
+  end
 
   validates :notification_type, presence: true
   validates :title, presence: true

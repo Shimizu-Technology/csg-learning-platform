@@ -87,12 +87,12 @@ class WebPushNotificationService
     scoped = matching_notifications_for(announcement, notifications)
     payload = {
       title: announcement.title,
-      body: "#{announcement.author&.full_name || SchoolBrand.current.name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
+      body: "#{announcement.author&.full_name || SchoolBranding.for_notification_school(announcement.school_id).name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
       path: "/announcements/#{announcement.id}",
       destination: RecordDestination.build(kind: "announcement", id: announcement.id),
       destination_path: "/announcements/#{announcement.id}",
       tag: "announcement-#{announcement.id}"
-    }.to_json
+    }
 
     deliver_to_notifications(scoped, payload)
   end
@@ -114,9 +114,9 @@ class WebPushNotificationService
         destination_path: destination_path,
         message_id: message.id,
         tag: message.direct_message? ? "dm-#{message.direct_conversation_id}" : "channel-#{message.channel_id}"
-      }.to_json
+      }
 
-      deliver_to_user(notification.user_id, payload)
+      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
     end
   end
 
@@ -131,9 +131,9 @@ class WebPushNotificationService
         destination: notification.destination(destination_path),
         destination_path: destination_path,
         tag: "submission-#{submission.id}"
-      }.to_json
+      }
 
-      deliver_to_user(notification.user_id, payload)
+      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
     end
   end
 
@@ -147,9 +147,9 @@ class WebPushNotificationService
         destination: notification.destination(destination_path),
         destination_path: destination_path,
         tag: "help-request-#{help_request.id}"
-      }.to_json
+      }
 
-      deliver_to_user(notification.user_id, payload)
+      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
     end
   end
 
@@ -167,8 +167,8 @@ class WebPushNotificationService
         destination: notification.destination(destination_path),
         destination_path: destination_path,
         tag: "intervention-#{intervention.id}"
-      }.to_json
-      deliver_to_user(notification.user_id, payload)
+      }
+      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
     end
   end
 
@@ -186,8 +186,8 @@ class WebPushNotificationService
         destination: notification.destination(destination_path),
         destination_path: destination_path,
         tag: "#{record.class.name.underscore.dasherize}-#{record.id}"
-      }.to_json
-      deliver_to_user(notification.user_id, payload)
+      }
+      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
     end
   end
 
@@ -203,6 +203,10 @@ class WebPushNotificationService
 
   private
 
+  def push_payload_json(notification, payload)
+    (SchoolContext.enabled? ? notification.push_school_fields(payload) : payload).to_json
+  end
+
   def deliver_path_notifications(notifications)
     items = notifications.to_a
     subscriptions = PushSubscription.active.joins(:user)
@@ -210,8 +214,9 @@ class WebPushNotificationService
     each_notification(items) do |notification|
       payload = { title: notification.title, body: notification.body, path: notification.path,
         destination: RecordDestination.from_path(notification.path), destination_path: notification.path,
-        tag: yield(notification) }.to_json
-      subscriptions.fetch(notification.user_id, []).each { |subscription| deliver(subscription, payload) }
+        tag: yield(notification) }
+      payload_json = push_payload_json(notification, payload)
+      subscriptions.fetch(notification.user_id, []).each { |subscription| deliver(subscription, payload_json) }
     end
   end
 
@@ -222,7 +227,7 @@ class WebPushNotificationService
       next if delivered_user_ids[notification.user_id]
 
       delivered_user_ids[notification.user_id] = true
-      deliver_to_user(notification.user_id, payload)
+      deliver_to_user(notification.user_id, push_payload_json(notification, payload))
     end
   end
 

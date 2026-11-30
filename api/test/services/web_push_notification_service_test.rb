@@ -46,7 +46,7 @@ class WebPushNotificationServiceTest < ActiveSupport::TestCase
     notification = author.notifications.create!(notifiable: announcement, notification_type: :announcement, title: announcement.title, body: announcement.body, path: "/updates")
     payload = nil
     service = WebPushNotificationService.new
-    service.define_singleton_method(:deliver_to_notifications) { |_notifications, raw_payload| payload = JSON.parse(raw_payload) }
+    service.define_singleton_method(:deliver_to_notifications) { |_notifications, raw_payload| payload = raw_payload.stringify_keys }
 
     service.announcement_published(announcement, [ notification ])
 
@@ -98,7 +98,7 @@ class WebPushNotificationServiceTest < ActiveSupport::TestCase
     payloads = []
     service = WebPushNotificationService.new
     service.define_singleton_method(:deliver_to_user) { |_user_id, raw_payload| payloads << JSON.parse(raw_payload) }
-    service.define_singleton_method(:deliver_to_notifications) { |_notifications, raw_payload| payloads << JSON.parse(raw_payload) }
+    service.define_singleton_method(:deliver_to_notifications) { |_notifications, raw_payload| payloads << raw_payload.stringify_keys }
 
     service.message_created(message, [ notification ])
     announcement = Announcement.create!(title: "Setup", body: "Run **`bin/rails db:migrate`** first.", author: author, audience: :global, status: :published)

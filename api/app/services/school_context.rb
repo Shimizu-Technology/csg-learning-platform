@@ -71,18 +71,25 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
       membership_id: membership.id, state: membership.state.dup.freeze, role: membership.role.dup.freeze)
   end
 
-  def self.selectable_schools_for(user, slugs: active_slugs)
+  def self.selectable_schools_for(user, slugs: active_slugs, pending: false)
     return [] if slugs.empty?
     return [] unless user&.persisted? && !user.archived? && School.csg
 
-    serialize_selectable_schools(active_memberships(user, slugs: slugs).includes(:school).order("schools.id ASC"))
+    serialize_selectable_schools(active_memberships(user, slugs: slugs).includes(:school).order("schools.id ASC"), pending_for: pending ? user : nil)
   end
 
-  def self.serialize_selectable_schools(memberships)
+  def self.serialize_selectable_schools(memberships, pending_for: nil)
     memberships.map do |membership|
       school = membership.school
       brand = SchoolBranding.for_school(school)
+      counts = if pending_for && memberships.size > 1
+        context = from_membership(membership)
+        Notification.pending_counts_for(pending_for, context: context)
+      else
+        {}
+      end
       {
+        **counts,
         id: school.id,
         slug: school.slug,
         name: brand.name,
