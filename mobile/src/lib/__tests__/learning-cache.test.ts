@@ -179,11 +179,13 @@ describe('learning cache role transitions', () => {
 
     const admin = createLearningPersister(userId, 'actualize', 'admin', loadDatabase);
     const student = createLearningPersister(userId, 'actualize', 'student', loadDatabase);
+    const observer = createLearningPersister(userId, 'actualize', 'observer', loadDatabase);
     const snapshot = { ...persistedClient, clientState: dehydrate(client) };
     await admin.persistClient(snapshot);
     expect(rows.get(adminKey)).not.toContain('STAFF_LESSON_SOLUTION');
     expect(rows.get(adminKey)).toContain('Learner feedback');
     await expect(student.restoreClient()).resolves.toBeUndefined();
+    await expect(observer.restoreClient()).resolves.toBeUndefined();
     rows.set(adminKey, JSON.stringify(snapshot));
     expect((await admin.restoreClient())?.clientState.queries).toHaveLength(1);
     client.clear();

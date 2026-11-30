@@ -20,6 +20,21 @@ module Api
         render json: { school: school_json(school) }
       end
 
+      def observer_invitations
+        raise SchoolContext::Denied unless SchoolContext.enabled?
+
+        school = School.where(slug: SchoolContext.active_slugs).find(params[:id])
+        email = params[:email].to_s.strip.downcase
+        return render json: { errors: [ "Email is required" ] }, status: :unprocessable_entity if email.blank?
+
+        SchoolDirectory.new(nil, school: school, platform_owner: current_user).invite(email: email, role: :observer)
+        render json: { message: "School invitation request received" }, status: :accepted
+      rescue SchoolDirectory::RoleConflict => error
+        render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
       def update
         school = School.find_by(id: params[:id])
         return render json: { error: "School not found" }, status: :not_found unless school

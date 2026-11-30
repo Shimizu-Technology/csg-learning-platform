@@ -77,8 +77,24 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-    20261130060000
+    20261130060000 20261130150000
   ].freeze
+
+  test "observer migration explicitly rolls back and restores the role and audit boundary" do
+    assert_migration_succeeds("db:schema:load")
+    version = "20261130150000"
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_nil db.exec("SELECT to_regclass('school_access_audits')").getvalue(0, 0)
+      assert_equal 1, db.exec("SELECT 1 FROM pg_constraint WHERE conname = 'school_memberships_role_valid'").ntuples
+    end
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_equal "school_access_audits", db.exec("SELECT to_regclass('school_access_audits')").getvalue(0, 0)
+      assert_equal "f", db.exec("SELECT convalidated FROM pg_constraint WHERE conname = 'school_memberships_observer_role_valid'").getvalue(0, 0)
+      assert_equal "f", db.exec("SELECT convalidated FROM pg_constraint WHERE conname = 'fk_school_access_audits_cohort_school'").getvalue(0, 0)
+    end
+  end
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
     assert_migration_succeeds("db:schema:load")
@@ -207,8 +223,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_curriculum_files_school_id_id')").getvalue(0, 0)
       end
 
-      WAVE2_VERSIONS[4...-1].each { |version| assert_migration_succeeds("db:migrate:up", "VERSION=#{version}") }
-      claim_lease_version = WAVE2_VERSIONS.last
+      claim_lease_version = "20261130060000"
+      WAVE2_VERSIONS[4..].take_while { |version| version < claim_lease_version }.each do |version|
+        assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+      end
       lock.transaction do |locked|
         locked.exec("LOCK TABLE s3_object_grants IN ACCESS SHARE MODE")
         _out, err, status = run_rails("db:migrate:up", "VERSION=#{claim_lease_version}")
@@ -231,7 +249,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback names dependent foreign keys before dropping indexes" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    rollback_wave2_from("20261130060000")
 
     with_probe_database do |db|
       _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
@@ -252,7 +270,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "communications index rollback reports duplicate retry keys across schools" do
     version = "20261130022100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    rollback_wave2_from("20261130060000")
     assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
     with_probe_database do |db|
       db.exec(<<~SQL)

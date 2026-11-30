@@ -93,6 +93,13 @@ module Api
       end
 
       def authorize_module_read!
+        if current_school_observer?
+          cohorts = school_cohorts.where(curriculum_id: @module.curriculum_id)
+          cohorts = cohorts.where(id: params[:cohort_id]) if params[:cohort_id].present?
+          raise ActiveRecord::RecordNotFound unless cohorts.exists?
+
+          return
+        end
         return if current_school_staff?
 
         enrollment = active_enrollment_for_curriculum(@module.curriculum_id)
@@ -145,6 +152,8 @@ module Api
         lessons = if staff_viewer
           relation = mod.all_lessons.includes(:content_blocks)
           context ? context.scope(relation).where(curriculum_id: mod.curriculum_id) : relation
+        elsif current_school_observer?
+          context.scope(mod.lessons).where(curriculum_id: mod.curriculum_id)
         else
           @student_content.lessons_for(mod)
         end
@@ -170,6 +179,9 @@ module Api
 
         if include_lessons
           json[:lessons] = lessons.map { |l|
+            if current_school_observer?
+              next { id: l.id, title: l.title, lesson_type: l.lesson_type, position: l.position, release_day: l.release_day }
+            end
             unless staff_viewer
               assignment = @student_content.module_assignments[mod.id]
               lesson_assignment = @student_content.lesson_assignments[l.id]

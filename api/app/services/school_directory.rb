@@ -4,8 +4,10 @@ class SchoolDirectory
   class InvalidChange < StandardError; end
   class RoleConflict < StandardError; end
 
-  def initialize(context)
+  def initialize(context, school: nil, platform_owner: nil)
     @context = context
+    @school = school
+    @platform_owner = platform_owner
   end
 
   # Invite and inactive membership rows carry only school-local information.
@@ -24,25 +26,10 @@ class SchoolDirectory
   def invite(email:, role:)
     email = email.to_s.strip.downcase
     role = role.to_s
-    with_admin do
+    with_inviter(role) do |school_id, actor_id|
       raise InvalidChange, "Role is not included in the list" unless SchoolMembership::ROLES.include?(role)
 
-      user = User.where("LOWER(email) = ?", email).first ||
-        User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
-      user.lock!
-      if user.archived?
-        Rails.logger.info("[SchoolDirectory] invitation requested for archived account user_id=#{user.id} school_id=#{@context.school_id} actor_id=#{@context.user_id}")
-      end
-
-      membership = @context.memberships.find_or_initialize_by(user: user)
-      if membership.new_record?
-        membership.update!(role: role, state: :pending)
-      elsif membership.revoked? || (user.archived? && membership.active?)
-        membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
-      elsif membership.role != role
-        raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
-      end
-      membership
+      invite_membership(school_id, actor_id, email, role)
     end
   end
 
@@ -71,6 +58,39 @@ class SchoolDirectory
   end
 
   private
+
+  def with_inviter(role)
+    return with_admin { yield @context.school_id, @context.user_id } if @context
+
+    unless role == "observer" && @school && PlatformOwner.granted_to?(@platform_owner)
+      raise SchoolContext::Denied
+    end
+
+    @school.with_lock do
+      raise SchoolContext::Denied unless SchoolContext.active_slugs.include?(@school.slug)
+
+      yield @school.id, @platform_owner.id
+    end
+  end
+
+  def invite_membership(school_id, actor_id, email, role)
+    user = User.where("LOWER(email) = ?", email).first ||
+      User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
+    user.lock!
+    if user.archived?
+      Rails.logger.info("[SchoolDirectory] invitation requested for archived account user_id=#{user.id} school_id=#{school_id} actor_id=#{actor_id}")
+    end
+
+    membership = SchoolMembership.where(school_id: school_id).find_or_initialize_by(user: user)
+    if membership.new_record?
+      membership.update!(role: role, state: :pending)
+    elsif membership.revoked? || (user.archived? && membership.active?)
+      membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
+    elsif membership.role != role
+      raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
+    end
+    membership
+  end
 
   def change(user_id)
     with_admin do

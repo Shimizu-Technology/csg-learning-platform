@@ -14,7 +14,9 @@ Rails.application.routes.draw do
       patch "cohorts/:cohort_id/feature_settings", to: "feature_settings#update"
       get "cohorts/:cohort_id/feature_settings/changes", to: "feature_settings#changes"
       resource :school_identity, only: :show
-      resources :schools, only: [ :index, :show, :update ]
+      resources :schools, only: [ :index, :show, :update ] do
+        post :observer_invitations, on: :member
+      end
       get "my_schools", to: "my_schools#index"
       get "ready", to: "/readiness#show", as: :readiness_check
 
@@ -93,7 +95,7 @@ Rails.application.routes.draw do
       resources :recovery_plans, only: [ :index, :show, :create, :update ] do
         resources :check_ins, only: :create, controller: "recovery_plan_check_ins"
       end
-      get "push_subscriptions/config", to: "push_subscriptions#config"
+      get "push_subscriptions/config", to: "push_subscriptions#configuration"
       patch "push_subscriptions/preferences", to: "push_subscriptions#update_preferences"
       patch "push_subscriptions/web_preferences", to: "push_subscriptions#update_web_preferences"
       post "push_subscriptions", to: "push_subscriptions#create"

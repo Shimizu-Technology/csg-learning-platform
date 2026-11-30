@@ -8,13 +8,19 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_staff!
+      before_action :require_staff_or_observer_read!
 
       def index
         cohort = nil
         if params[:cohort_id].present?
           cohort = school_cohorts.find(params[:cohort_id])
           return unless require_cohort_access!(cohort, teacher: true)
+        end
+
+        if current_school_observer?
+          school_modules.find(params[:module_id]) if params[:module_id].present?
+          school_lessons.active.find(params[:lesson_id]) if params[:lesson_id].present?
+          school_member_user(params[:student_id]) if params[:student_id].present?
         end
 
         no_store_scoped_staff_response!

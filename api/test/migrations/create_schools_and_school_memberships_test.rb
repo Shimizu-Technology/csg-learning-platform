@@ -14,12 +14,14 @@ require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_
 require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130060000_add_completion_claimed_at_to_s3_object_grants").to_s
+require Rails.root.join("db/migrate/20261130150000_add_observer_membership_and_access_audits").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      AddObserverMembershipAndAccessAudits,
       AddCompletionClaimedAtToS3ObjectGrants,
       ConstrainCommunicationsOwnership,
       IndexCommunicationsOwnership,

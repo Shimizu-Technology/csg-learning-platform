@@ -19,12 +19,13 @@ class CohortGradeProgressExport
   SQL
   GRADING_SCALES = { "letter_abc_redo" => "A / B / C / Redo", "pass_redo" => "Pass / Redo" }.freeze
 
-  def initialize(cohort, school_features:, now: Time.current, include_former_learners: false)
+  def initialize(cohort, school_features:, now: Time.current, include_former_learners: false, context: nil)
     @cohort = cohort
+    @context = context
     @school_features = school_features
     @now = now
     @include_former_learners = include_former_learners
-    @zone = Time.find_zone!(LearningCalendar.time_zone)
+    @zone = Time.find_zone!(context ? School.find(context.school_id).time_zone : LearningCalendar.time_zone)
   end
 
   def filename
@@ -32,8 +33,8 @@ class CohortGradeProgressExport
     "#{name}-grades-#{@now.in_time_zone(@zone).to_date.iso8601}.csv"
   end
 
-  def each
-    return enum_for(__method__) unless block_given?
+  def each(strict: false)
+    return enum_for(__method__, strict: strict) unless block_given?
 
     rows_written = 0
     # The UTF-8 marker lets spreadsheet apps open names with diacritics directly.
@@ -49,6 +50,8 @@ class CohortGradeProgressExport
     end
     yield csv_row([ "Total rows: #{rows_written}" ])
   rescue StandardError => error
+    raise if strict
+
     # Headers may already be committed. Omit the completion line and avoid
     # logging exception messages, which can contain values from private records.
     Rails.logger.error("[CohortGradeProgressExport] incomplete cohort_id=#{@cohort.id} rows_written=#{rows_written} error=#{error.class}")
@@ -57,7 +60,8 @@ class CohortGradeProgressExport
   private
 
   def each_enrollment_batch
-    scope = @cohort.enrollments.joins(:user)
+    enrollments = @context ? Enrollment.for_school(context: @context).where(cohort_id: @cohort.id) : @cohort.enrollments
+    scope = enrollments.joins(:user)
       .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
     scope = scope.merge(User.not_archived) unless @include_former_learners
     # Keep the sorted IDs only. Learner records and projections are loaded a batch at a time.

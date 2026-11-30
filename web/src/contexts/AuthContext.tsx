@@ -146,7 +146,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.user) {
         const resolvedSlug = res.data.school?.slug ?? null
         const memberships = res.data.schools ?? []
-        const selector = resolvedSlug === 'csg' && !schoolSlug ? null : resolvedSlug
+        const selector = resolvedSlug === 'csg' && !schoolSlug && memberships.length < 2 ? null : resolvedSlug
         selectorRef.current = selector
         setApiSchoolSlug(selector)
         if (selector || schoolSlug) rememberSchoolSelection(clerkUserId, selector)
@@ -172,7 +172,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         if (previousScope !== nextScope) {
           // Explicit switches discard the school-scoped caches. Background session
           // refreshes keep learner caches and discard a departing staff scope.
-          if (previousScope && previousScope !== legacyScope && (requestedSlug || /:role:(?:admin|instructor)$/.test(previousScope))) {
+          if (previousScope && previousScope !== legacyScope && (requestedSlug || /:role:(?:admin|instructor|observer)$/.test(previousScope))) {
             clearApiCache(previousScope)
           }
           if (requestedSlug && isNonCsgSchool) clearApiCache(nextScope)

@@ -92,6 +92,9 @@ module Api
         end
 
         return create_school_member(email) if current_school_context
+        if params[:role].to_s.strip.casecmp?("observer")
+          return render json: { errors: [ "Observer invitations require an active school" ] }, status: :unprocessable_entity
+        end
 
         user = User.where("LOWER(email) = ?", email).first || User.new(email: email)
         is_new = user.new_record?

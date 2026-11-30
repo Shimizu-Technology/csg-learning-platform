@@ -16,6 +16,10 @@ module Api
       def index
         recordings = recordings_scope.ordered.includes(:uploaded_by)
 
+        if current_school_observer?
+          return render json: { recordings: recordings.student_visible.map { |recording| recording_json(recording) } }
+        end
+
         if current_school_staff?
           render json: { recordings: with_attached_lessons(recordings).map { |r| recording_json(r, staff: true) } }
         else
@@ -195,6 +199,7 @@ module Api
         expires_at = expiry.seconds.from_now
         url = StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: @recording,
           s3_key: @recording.s3_key, purpose: "recording_stream", expires_in: expiry)
+        record_observer_access!(@cohort, kind: "recording_stream", row_count: 1)
         render json: { stream_url: url, expires_at: expires_at.iso8601 }
       end
 
@@ -276,7 +281,8 @@ module Api
       end
 
       def set_recording
-        @recording = recordings_scope.find(params[:id])
+        scope = current_school_observer? ? recordings_scope.student_visible : recordings_scope
+        @recording = scope.find(params[:id])
       end
 
       def enrolled_in_cohort?
@@ -285,6 +291,7 @@ module Api
       end
 
       def recording_available_to_current_user?
+        return true if current_school_observer?
         current_user.can_teach_cohort?(@cohort, context: current_school_context) ||
           (enrolled_in_cohort? && @recording_read_enrollment.recording_available_for_read?(@recording))
       end

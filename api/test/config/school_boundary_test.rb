@@ -25,6 +25,16 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     "/api/v1/webhooks/github" => "github_webhook_endpoint#call"
   }.freeze
 
+  require_relative "../integration/school_observer_test"
+
+  test "observer reads have request coverage and only use GET" do
+    reads = manifest.select { |_action, entry| entry["observer"] == "read" }
+    assert_inventory_matches "observer request coverage", SchoolObserverTest::READ_ACTIONS, reads.keys
+    reads.each do |action, entry|
+      assert entry.fetch("routes").all? { |route| route.start_with?("GET ") }, "#{action} exposes a non-GET observer route"
+    end
+  end
+
   test "every routed endpoint has a valid boundary entry" do
     parsed = YAML.parse_file(MANIFEST_PATH)
     assert_kind_of Psych::Nodes::Mapping, parsed.root
@@ -35,6 +45,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     assert_inventory_matches "school boundary entries", route_signatures.keys, manifest.keys
     manifest.each do |key, entry|
       assert_kind_of Hash, entry, "Invalid school boundary entry for #{key}"
+      assert_includes %w[read deny], entry["observer"], "Missing observer policy for #{key}"
       assert_includes SCOPES, entry["scope"], "Unknown scope for #{key}"
       assert_includes SCHOOL_PATHS, entry["school_path"], "Unknown school path for #{key}"
       assert_present_string entry["policy"], "Missing policy for #{key}"

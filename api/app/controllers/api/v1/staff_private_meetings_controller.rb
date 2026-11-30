@@ -7,7 +7,8 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_staff!
+      before_action :require_staff_or_observer_read!, only: :index
+      before_action :require_staff!, except: :index
 
       # Admins see every cohort's meetings. An instructor sees the meetings they
       # host, plus `other_cohorts`: the cohorts they teach where someone else
@@ -15,6 +16,8 @@ module Api
       # stay admin-assigned; `other_cohorts` names people and never includes
       # another host's slots, bookings or students.
       def index
+        return render_observer_history if current_school_observer?
+
         configs = school_private_meeting_configs.includes(:cohort, :instructor).order(created_at: :desc)
         configs = configs.where(instructor_id: current_user.id, cohort_id: school_staff_scope.visible_cohorts.select(:id)) unless current_school_admin?
         configs = configs.where(cohort_id: params[:cohort_id]) if params[:cohort_id].present?
@@ -81,6 +84,19 @@ module Api
       end
 
       private
+
+      def render_observer_history
+        cohorts = school_cohorts
+        cohorts = cohorts.where(id: cohorts.find(params[:cohort_id]).id) if params[:cohort_id].present?
+        bookings = school_private_meeting_bookings.where(cohort_id: cohorts.select(:id))
+        bookings = bookings.where(student_id: school_member_user(params[:student_id]).id) if params[:student_id].present?
+        bookings_by_cohort = bookings.includes(:instructor, :student).order(:starts_at).group_by(&:cohort_id)
+        render json: { cohorts: cohorts.order(:name).map do |cohort|
+          { id: cohort.id, name: cohort.name, bookings: bookings_by_cohort.fetch(cohort.id, []).map do |booking|
+            PrivateMeetingSerializer.booking(booking, staff: true).except(:zoom_url, :reschedule_count)
+          end }
+        end }
+      end
 
       # Running cohorts this instructor teaches with meetings switched on that
       # they don't host. Unconfigured self-paced courses stay out; configured
