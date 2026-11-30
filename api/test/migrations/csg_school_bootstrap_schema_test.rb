@@ -2,8 +2,14 @@ require "test_helper"
 
 # Bootstrap cases that change the schema inside the test transaction. They live
 # under test/migrations so the pooler suite runs them on a direct connection.
+require Rails.root.join("db/migrate/20261129220000_add_teaching_spine_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261129220100_index_teaching_spine_ownership").to_s
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
+require Rails.root.join("db/migrate/20261129230000_add_file_and_recording_ownership_schema").to_s
+require Rails.root.join("db/migrate/20261129230100_index_file_and_recording_ownership").to_s
 require Rails.root.join("db/migrate/20261129230200_constrain_file_and_recording_ownership").to_s
+require Rails.root.join("db/migrate/20261129231000_add_curriculum_authoring_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261129231100_index_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_columns").to_s
@@ -15,7 +21,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
 
   test "a partial schema with schools but no memberships is refused as schema_not_ready" do
-    remove_teaching_spine_constraints
+    roll_back_school_ownership
     connection.drop_table :school_memberships
     reset_cache
 
@@ -37,7 +43,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   end
 
   test "missing tables are refused as schema_not_ready" do
-    remove_teaching_spine_constraints
+    roll_back_school_ownership
     connection.drop_table :school_memberships
     connection.drop_table :schools
     reset_cache
@@ -66,8 +72,8 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
 
   private
 
-  # The incomplete bootstrap schema predates teaching-spine, authoring, learner-work, and communications references.
-  def remove_teaching_spine_constraints
+  # The incomplete bootstrap schema predates Wave 2 ownership references.
+  def roll_back_school_ownership
     [
       AddCompletionClaimedAtToS3ObjectGrants,
       ConstrainCommunicationsOwnership,
@@ -75,8 +81,14 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
       AddCommunicationsOwnershipColumns,
       ConstrainGradingLearnerWorkAndSupportOwnership,
       ConstrainCurriculumAuthoringOwnership,
+      IndexCurriculumAuthoringOwnership,
+      AddCurriculumAuthoringOwnershipColumns,
       ConstrainFileAndRecordingOwnership,
-      ConstrainTeachingSpineOwnership
+      IndexFileAndRecordingOwnership,
+      AddFileAndRecordingOwnershipSchema,
+      ConstrainTeachingSpineOwnership,
+      IndexTeachingSpineOwnership,
+      AddTeachingSpineOwnershipColumns
     ].each do |klass|
       klass.new.tap { |migration| migration.verbose = false }.migrate(:down)
     end

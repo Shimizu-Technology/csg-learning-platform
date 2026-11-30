@@ -33781,7 +33781,8 @@
             "enum": [
               "attempted",
               "skipped",
-              "pending"
+              "pending",
+              "unavailable"
             ]
           },
           "recipient_count": {
@@ -33818,7 +33819,10 @@
         "type": "object",
         "properties": {
           "scope": {
-            "const": "school_wide"
+            "enum": [
+              "school_wide",
+              "platform"
+            ]
           },
           "task_name": {
             "type": "string"

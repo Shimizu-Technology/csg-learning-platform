@@ -38,6 +38,7 @@ export const IMPLICIT_CSG_SCHOOL_SLUG = 'csg';
 export const IMPLICIT_CSG_SCHOOL_ID = 1;
 export const SCHOOL_SELECTOR_HEADER = 'X-School-Slug';
 export const SCHOOL_SELECTION_REQUIRED_CODE = 'school_selection_required';
+export const COMMUNITY_POLICY_NOT_CONFIGURED_CODE = 'community_policy_not_configured';
 export const SCHOOL_ACTION_UNAVAILABLE_CODE = 'school_action_unavailable';
 export const SCHOOL_ACCESS_REQUIRED_CODE = 'school_access_required';
 

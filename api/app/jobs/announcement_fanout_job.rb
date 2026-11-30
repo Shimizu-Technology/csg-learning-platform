@@ -6,7 +6,7 @@ class AnnouncementFanoutJob < ApplicationJob
   def perform(id)
     loop do
       done = Announcement.transaction do
-        announcement = Announcement.lock.find_by(id: id)
+        announcement = Announcement.available_to_delivery.lock.find_by(id: id)
         next true unless announcement && announcement.fanout_requested_at && !announcement.fanout_settled_at
 
         unless announcement.published?
@@ -16,9 +16,10 @@ class AnnouncementFanoutJob < ApplicationJob
 
         ids = announcement.fanout_recipient_ids.drop_while { |user_id| user_id <= announcement.fanout_cursor }
           .first(NotificationDeliveryService::ANNOUNCEMENT_BATCH_SIZE)
-        # Deleted/archived accounts are skipped, while the immutable publication
-        # snapshot prevents later enrollments from receiving an old alert.
-        active_ids = User.not_archived.where(id: ids).pluck(:id)
+        # Intersect the publication snapshot with current legacy eligibility.
+        # Advance the cursor for skipped IDs so a retry cannot get stuck.
+        recipients = SchoolContext.enabled? ? User.not_archived : announcement.recipients
+        active_ids = recipients.where(id: ids).reorder(nil).pluck(:id)
         NotificationDeliveryService.new.announcement_batch(announcement, active_ids)
         finished = ids.size < NotificationDeliveryService::ANNOUNCEMENT_BATCH_SIZE
         changes = { fanout_cursor: ids.last || announcement.fanout_cursor }
@@ -29,7 +30,7 @@ class AnnouncementFanoutJob < ApplicationJob
       break if done
     end
 
-    announcement = Announcement.find_by(id: id)
+    announcement = Announcement.available_to_delivery.find_by(id: id)
     return unless announcement&.published? && announcement.fanout_settled_at && announcement.push_requested_at && !announcement.push_settled_at
 
     if announcement.push_requested_at < Time.current - ScheduledAnnouncementPublisher::PUSH_MAX_AGE

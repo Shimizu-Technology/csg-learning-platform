@@ -1,7 +1,13 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261129130000_create_schools_and_school_memberships").to_s
+require Rails.root.join("db/migrate/20261129220000_add_teaching_spine_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261129220100_index_teaching_spine_ownership").to_s
 require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
+require Rails.root.join("db/migrate/20261129230000_add_file_and_recording_ownership_schema").to_s
+require Rails.root.join("db/migrate/20261129230100_index_file_and_recording_ownership").to_s
 require Rails.root.join("db/migrate/20261129230200_constrain_file_and_recording_ownership").to_s
+require Rails.root.join("db/migrate/20261129231000_add_curriculum_authoring_ownership_columns").to_s
+require Rails.root.join("db/migrate/20261129231100_index_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261129231200_constrain_curriculum_authoring_ownership").to_s
 require Rails.root.join("db/migrate/20261130021200_constrain_grading_learner_work_and_support_ownership").to_s
 require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_columns").to_s
@@ -20,8 +26,14 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
       AddCommunicationsOwnershipColumns,
       ConstrainGradingLearnerWorkAndSupportOwnership,
       ConstrainCurriculumAuthoringOwnership,
+      IndexCurriculumAuthoringOwnership,
+      AddCurriculumAuthoringOwnershipColumns,
       ConstrainFileAndRecordingOwnership,
-      ConstrainTeachingSpineOwnership
+      IndexFileAndRecordingOwnership,
+      AddFileAndRecordingOwnershipSchema,
+      ConstrainTeachingSpineOwnership,
+      IndexTeachingSpineOwnership,
+      AddTeachingSpineOwnershipColumns
     ].each do |klass|
       klass.new.tap { |migration| migration.verbose = false }.migrate(:down)
     end

@@ -55,17 +55,16 @@ class CommunityPolicy
       return false unless version == expected_version
 
       now = Time.current
-      CommunityPolicyAcceptance.transaction(requires_new: true) do
-        receipt = CommunityPolicyAcceptance.find_or_initialize_by(
+      user.with_lock do
+        receipt = CommunityPolicyAcceptance.find_or_create_by!(
           school_id: context.school_id,
           user_id: user.id,
           version: expected_version
-        )
-        receipt.accepted_at ||= now
-        receipt.save!
+        ) { |acceptance| acceptance.accepted_at = now }
+        if csg_context?(context) && version == VERSION && !legacy_accepted?(user)
+          user.update!(community_terms_version: VERSION, community_terms_accepted_at: receipt.accepted_at)
+        end
       end
-      true
-    rescue ActiveRecord::RecordNotUnique
       true
     end
 

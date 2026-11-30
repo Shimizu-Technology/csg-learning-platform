@@ -1,6 +1,7 @@
 class CableToken
   PURPOSE = :action_cable_connection
   EXPIRES_IN = 90.seconds
+  SWEEP_BATCH_SIZE = 100
 
   class << self
     def issue_for(user, context: nil)
@@ -14,14 +15,10 @@ class CableToken
         CableTokenNonce.transaction do
           # Lock the user's DB row directly without mutating any in-memory user instance.
           User.where(id: user.id).lock.pluck(:id)
-          # Keep unexpired used nonces for their 90s lifetime so an older
-          # in-flight cross-school connect cannot outrace a school switch.
-          CableTokenNonce.where("expires_at <= ?", now).delete_all
-          CableTokenNonce.where(user_id: user.id, used_at: nil)
-            .where.not(school_id: resolved.school_id)
-            .update_all(used_at: now)
+          CableTokenNonce.where(user_id: user.id).where(expires_at: ..now).delete_all
           CableTokenNonce.create!(user: user, school_id: resolved.school_id, nonce: nonce, expires_at: EXPIRES_IN.from_now)
         end
+        sweep_expired_nonces(now, except_user_id: user.id)
         return verifier.generate(
           { user_id: user.id, school_id: resolved.school_id, school_slug: resolved.school_slug, nonce: nonce },
           expires_in: EXPIRES_IN,
@@ -42,6 +39,7 @@ class CableToken
 
       payload = verifier.verified(token, purpose: PURPOSE)
       return nil unless payload
+      return nil unless [ nil, School::CSG_ID ].include?(payload["school_id"])
 
       user_id = payload.fetch("user_id")
       nonce = payload.fetch("nonce")
@@ -59,7 +57,7 @@ class CableToken
       nil
     end
 
-    def consume_with_context(token, expected_selector: nil)
+    def consume_with_context(token)
       payload = verifier.verified(token, purpose: PURPOSE)
       return nil unless payload
 
@@ -68,7 +66,6 @@ class CableToken
       school_id = payload["school_id"]
       school_slug = payload["school_slug"]
       return nil unless school_id.is_a?(Integer) && school_slug.is_a?(String) && school_slug.present?
-      return nil if expected_selector.present? && expected_selector.to_s != school_slug
 
       user = User.find_by(id: user_id)
       return nil if user.nil? || user.archived?
@@ -79,13 +76,8 @@ class CableToken
         record = CableTokenNonce.lock.find_by(nonce: nonce, user_id: user_id, school_id: school_id)
         next false if record.nil?
         next false if record.used_at.present? || record.expires_at <= now
-        next false if CableTokenNonce.where(user_id: user_id).where("id > ?", record.id).where.not(school_id: school_id).exists?
 
         record.update!(used_at: now)
-        CableTokenNonce.where(user_id: user_id, used_at: nil)
-          .where("id < ?", record.id)
-          .where.not(school_id: school_id)
-          .update_all(used_at: now)
         true
       end
       return nil unless consumed
@@ -99,6 +91,12 @@ class CableToken
     end
 
     private
+
+    def sweep_expired_nonces(now, except_user_id:)
+      expired = CableTokenNonce.where(expires_at: ..now).where.not(user_id: except_user_id)
+        .order(:expires_at, :id).limit(SWEEP_BATCH_SIZE).lock("FOR UPDATE SKIP LOCKED")
+      CableTokenNonce.where(id: expired.select(:id)).delete_all
+    end
 
     def verifier
       Rails.application.message_verifier(:cable_token)

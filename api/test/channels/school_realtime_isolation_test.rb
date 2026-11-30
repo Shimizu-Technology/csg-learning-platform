@@ -135,7 +135,7 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
     wait_for_frame(other_socket) { |frame| frame["type"] == "reject_subscription" }
   end
 
-  test "presence stays isolated per school and switching schools disconnects old school connection" do
+  test "presence stays isolated while the same student is connected to both schools" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,rt-other"
     csg_admin_ctx = SchoolContext.resolve(user: @csg_admin, selector: "csg")
     other_admin_ctx = SchoolContext.resolve(user: @other_admin, selector: "rt-other")
@@ -160,15 +160,13 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
     sleep 0.05
     assert_empty presence_frames(other_admin_socket), "CSG presence must not leak to Other school admin"
 
-    # Student switches to Other school -> old CSG connection disconnects cleanly with reconnect: false
     student_other_conn, student_other_socket = open_connection_with_token(CableToken.issue_for(@dual_student, context: student_other_ctx))
     subscribe(student_other_conn, student_other_socket, "UserMessagesChannel")
 
-    wait_until { student_csg_socket.closed? }
-    disconnects = student_csg_socket.drain.select { |frame| frame["type"] == "disconnect" }
-    assert_equal [ { "type" => "disconnect", "reason" => "remote", "reconnect" => false } ], disconnects
-    close(student_csg_conn)
-    refute student_other_socket.closed?, "new school connection must stay open"
+    refute student_csg_socket.closed?
+    refute student_other_socket.closed?
+    assert_equal [ "school:#{@csg.id}:user_messages:#{@dual_student.id}" ], streams_for(student_csg_conn, UserMessagesChannel)
+    assert_equal [ "school:#{@other.id}:user_messages:#{@dual_student.id}" ], streams_for(student_other_conn, UserMessagesChannel)
 
     # Student heartbeat in Other school reaches Other admin only, never CSG admin
     @dual_student.last_seen_at = Time.current
@@ -231,78 +229,96 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
     close(reconnected)
   end
 
-  test "idle revoked PresenceChannel subscriber receives zero events and is closed on next broadcast" do
-    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,rt-other"
+  test "presence authorization is cached per stream and rechecked after 30 seconds" do
     admin_ctx = SchoolContext.resolve(user: @csg_admin, selector: "csg")
     teacher_ctx = SchoolContext.resolve(user: @csg_teacher, selector: "csg")
     student_ctx = SchoolContext.resolve(user: @dual_student, selector: "csg")
 
     admin_conn, admin_socket = open_connection_with_token(CableToken.issue_for(@csg_admin, context: admin_ctx))
     subscribe(admin_conn, admin_socket, "PresenceChannel")
-
     teacher_conn, teacher_socket = open_connection_with_token(CableToken.issue_for(@csg_teacher, context: teacher_ctx))
     subscribe(teacher_conn, teacher_socket, "PresenceChannel")
 
-    # Revoke admin membership and drop teacher cohort assignment directly in DB (bypassing disconnect callbacks)
+    now = Time.current.change(usec: 0)
+    travel_to now
+    @dual_student.last_seen_at = Time.current
+    PresenceBroadcastService.user_seen(@dual_student, context: student_ctx)
+    wait_until { presence_frames(admin_socket).any? }
+    wait_until { presence_frames(teacher_socket).any? }
+
+    # Bypass the normal disconnect callbacks to exercise the fallback.
     SchoolMembership.where(school_id: @csg.id, user_id: @csg_admin.id).update_all(state: "revoked")
     CohortInstructorAssignment.where(cohort_id: @csg_cohort.id, user_id: @csg_teacher.id).delete_all
 
-    # Next student heartbeat must NOT be delivered to either stale idle subscriber, and closes both sockets.
-    @dual_student.last_seen_at = Time.current
+    travel_to now + 29.seconds
+    PresenceBroadcastService.user_seen(@dual_student, context: student_ctx)
+    wait_until { presence_frames(admin_socket).any? }
+    wait_until { presence_frames(teacher_socket).any? }
+
+    travel_to now + 30.seconds
     PresenceBroadcastService.user_seen(@dual_student, context: student_ctx)
     wait_until { admin_socket.closed? && teacher_socket.closed? }
-    wait_for_event_loop
-
-    assert_empty presence_frames(admin_socket), "revoked idle admin must receive no presence events"
-    assert_empty presence_frames(teacher_socket), "unassigned idle instructor must receive no presence events"
+    assert_empty presence_frames(admin_socket)
+    assert_empty presence_frames(teacher_socket)
   end
 
-  test "overlapping connects across a school switch cannot let an older token outrace the new school" do
-    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,rt-other"
+  test "overlapping tokens survive either handshake order and membership revocation resets both connections" do
     csg_ctx = SchoolContext.resolve(user: @dual_student, selector: "csg")
     other_ctx = SchoolContext.resolve(user: @dual_student, selector: "rt-other")
 
-    # 1. Issue token A for CSG, then switch to rt-other and issue token B.
-    #    Token B connects first; delayed in-flight token A must be rejected without closing B.
-    token_a = CableToken.issue_for(@dual_student, context: csg_ctx)
-    token_b = CableToken.issue_for(@dual_student, context: other_ctx)
+    [ [ csg_ctx, other_ctx ], [ other_ctx, csg_ctx ] ].each do |first_context, second_context|
+      first_token = CableToken.issue_for(@dual_student, context: first_context)
+      second_token = CableToken.issue_for(@dual_student, context: second_context)
 
-    conn_b, socket_b = open_connection_with_token(token_b)
-    assert_equal @other.id, conn_b.current_school_id
-    subscribe(conn_b, socket_b, "UserMessagesChannel")
+      second_conn, second_socket = open_connection_with_token(second_token)
+      first_conn, first_socket = open_connection_with_token(first_token)
+      assert_equal first_context.school_id, first_conn.current_school_id
+      assert_equal second_context.school_id, second_conn.current_school_id
+      refute first_socket.closed?
+      refute second_socket.closed?
+      close(first_conn)
+      close(second_conn)
+    end
 
-    stale_conn_a, stale_socket_a = open_connection_with_token(token_a)
-    assert stale_socket_a.closed?, "stale in-flight token from older school must be rejected"
-    assert_nil stale_conn_a.current_school_id
-    wait_for_event_loop
-    refute socket_b.closed?, "rejected older token must not disconnect the newer school connection"
-    close(conn_b)
+    csg_conn, csg_socket = open_connection_with_token(CableToken.issue_for(@dual_student, context: csg_ctx))
+    other_conn, other_socket = open_connection_with_token(CableToken.issue_for(@dual_student, context: other_ctx))
+    @csg.school_memberships.find_by!(user: @dual_student).update!(state: :revoked)
+    wait_until { csg_socket.closed? && other_socket.closed? }
+    [ csg_socket, other_socket ].each do |socket|
+      assert_equal [ { "type" => "disconnect", "reason" => "remote", "reconnect" => true } ],
+        socket.drain.select { |frame| frame["type"] == "disconnect" }
+    end
+    close(csg_conn)
+    close(other_conn)
 
-    # 2. Reversed arrival order: token C for CSG issued, token D for rt-other issued,
-    #    stale token C arrives BEFORE token D connects -> C rejected, D still connects cleanly.
-    token_c = CableToken.issue_for(@dual_student, context: csg_ctx)
-    token_d = CableToken.issue_for(@dual_student, context: other_ctx)
+    assert_raises(SchoolContext::Denied) { SchoolContext.resolve(user: @dual_student, selector: "csg") }
+    _, reconnected_socket = open_connection_with_token(CableToken.issue_for(@dual_student, context: other_ctx))
+    refute reconnected_socket.closed?
+  end
 
-    stale_conn_c, stale_socket_c = open_connection_with_token(token_c)
-    assert stale_socket_c.closed?
-    assert_nil stale_conn_c.current_school_id
+  test "a pending non-CSG token cannot connect to legacy CSG after rollback" do
+    context = SchoolContext.resolve(user: @dual_student, selector: "rt-other")
+    token = CableToken.issue_for(@dual_student, context: context)
 
-    conn_d, socket_d = open_connection_with_token(token_d)
-    assert_equal @other.id, conn_d.current_school_id
-    refute socket_d.closed?
-    close(conn_d)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
 
-    # 3. Mismatched explicit school selector on connect is rejected.
-    token_e = CableToken.issue_for(@dual_student, context: csg_ctx)
-    env = Rack::MockRequest.env_for("/cable", params: { token: token_e, school: "rt-other" })
-    mismatched_conn = ApplicationCable::Connection.new(ActionCable.server, env)
-    mismatched_socket = RecordingSocket.new
-    mismatched_conn.instance_variable_set(:@websocket, mismatched_socket)
-    mismatched_conn.send(:handle_open)
-    @connections << mismatched_conn
-    wait_for_event_loop
-    assert mismatched_socket.closed?
-    assert_nil mismatched_conn.current_school_id
+    _, socket = open_connection_with_token(token)
+    assert socket.closed?
+  end
+
+  test "active token issuance prunes expired nonces and preserves other users' valid tokens" do
+    csg_context = SchoolContext.resolve(user: @csg_admin, selector: "csg")
+    other_context = SchoolContext.resolve(user: @other_admin, selector: "rt-other")
+    other_token = CableToken.issue_for(@other_admin, context: other_context)
+    own_expired = CableTokenNonce.create!(user: @csg_admin, school: @csg, nonce: SecureRandom.hex(16), expires_at: 1.minute.ago)
+    other_expired = CableTokenNonce.create!(user: @other_admin, school: @other, nonce: SecureRandom.hex(16), expires_at: 1.minute.ago)
+
+    CableToken.issue_for(@csg_admin, context: csg_context)
+
+    refute CableTokenNonce.exists?(own_expired.id)
+    refute CableTokenNonce.exists?(other_expired.id)
+    _, socket = open_connection_with_token(other_token)
+    refute socket.closed?
   end
 
   private

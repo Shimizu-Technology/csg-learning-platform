@@ -1,7 +1,7 @@
 require "test_helper"
 
 # Flag-off parity proof comparing HEAD against committed goldens captured on the
-# merge-base (origin/feat/hafa-w2-cohort-spine at 44f2c792).
+# legacy implementation on origin/main.
 # Regenerate goldens from the base commit with scripts/qa/regenerate-comms-goldens.sh.
 class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
   GOLDENS = Rails.root.join("test/fixtures/school_communications_legacy.json")
@@ -84,6 +84,10 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
       workspace = cohort.reload.workspace
       channel = workspace.channels.first
       dm = DirectConversation.find_or_create_for!(workspace: workspace, users: [ admin, student ])
+      # A row rewrite can change the physical order of the unordered DM member query.
+      unless ENV["CAPTURE_COMMS_GOLDENS"]
+        ApplicationRecord.connection.execute("UPDATE users SET last_seen_at = last_seen_at WHERE id = #{admin.id}")
+      end
       msg = channel.messages.create!(author: admin, body: "Welcome parity_term")
       dm_msg = dm.messages.create!(author: admin, body: "DM parity_term")
       ann = Announcement.create!(author: admin, title: "Parity Update", body: "Body", audience: :cohort, cohort: cohort, status: :published)
@@ -138,10 +142,29 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
         [ "nudge_preferences_show", :get, "/api/v1/nudge_preferences", student, nil, {} ],
         [ "agent_posting_tokens_index", :get, "/api/v1/agent_posting_tokens", admin, nil, {} ],
         [ "agent_messages_create", :post, "/api/v1/agent/messages", nil, { channel_id: channel.id, body: "Agent parity post" },
-          { "Authorization" => "Bearer #{agent_plaintext}", "Idempotency-Key" => "parity-agent-0001" } ]
+          { "Authorization" => "Bearer #{agent_plaintext}", "Idempotency-Key" => "parity-agent-0001" } ],
+        [ "direct_conversations_create_success", :post, "/api/v1/direct_conversations", admin,
+          { workspace_id: workspace.id, user_ids: [ teacher.id ] }, {} ]
       ]
 
-      http_actual = requests.map { |name, method, path, actor, params, extra| capture_request(name, method, path, actor, params, extra) }
+      http_actual = requests.map do |name, method, path, actor, params, extra|
+        actor.update_column(:last_seen_at, 1.hour.ago) if name == "presence_create"
+        actor.update_columns(community_terms_version: nil, community_terms_accepted_at: nil) if name == "community_policy_accept"
+
+        entry = capture_request(name, method, path, actor, params, extra)
+        case name
+        when "presence_create"
+          assert_equal Time.current, actor.reload.last_seen_at
+        when "community_policy_accept"
+          assert_equal CommunityPolicy::VERSION, actor.reload.community_terms_version
+          assert_equal Time.current, actor.community_terms_accepted_at
+        when "direct_conversations_create_success"
+          assert_response :created
+          conversation = DirectConversation.find(response.parsed_body.dig("direct_conversation", "id"))
+          assert_equal [ admin.id, teacher.id ].sort, conversation.direct_conversation_members.order(:user_id).pluck(:user_id)
+        end
+        entry
+      end
 
       # Cable token contains a random nonce; compare status, non-etag headers, keys, and expires_in.
       post "/api/v1/cable_token", headers: { "Authorization" => "Bearer #{student.clerk_id}", "Accept" => "application/json", "X-School-Slug" => "stale-foreign-slug" }
@@ -165,7 +188,7 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
         expected = JSON.parse(GOLDENS.read).fetch(scenario)
         assert_equal expected["http"].size, actual["http"].size
         expected["http"].zip(actual["http"]).each do |golden, observed|
-          assert_equal golden, observed, "#{scenario} HTTP #{golden['name']}"
+          assert_equal normalize_member_order(golden), normalize_member_order(observed), "#{scenario} HTTP #{golden['name']}"
         end
         assert_equal expected["cable"], actual["cable"], "#{scenario} Cable streams & broadcasts"
 
@@ -196,6 +219,28 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
 
       connection.execute("ALTER SEQUENCE #{connection.quote_table_name("#{table}_id_seq")} RESTART WITH 900001")
     end
+  end
+
+  def normalize_member_order(entry)
+    name = entry.fetch("name")
+    return entry unless name.start_with?("direct_conversations") || name == "dm_mark_read"
+
+    body = JSON.parse(entry.fetch("body"))
+    conversations = [ body["direct_conversation"], *Array(body["direct_conversations"]) ].compact
+    return entry if conversations.empty?
+
+    conversations.each { |conversation| conversation["users"]&.sort_by! { |user| user.fetch("id") } }
+    normalized_body = JSON.generate(body)
+    headers = entry.fetch("headers")
+    if headers.key?("etag")
+      assert_equal body_etag(entry.fetch("body")), headers.fetch("etag"), "#{name} ETag"
+      headers = headers.merge("etag" => body_etag(normalized_body))
+    end
+    entry.merge("body" => normalized_body, "headers" => headers)
+  end
+
+  def body_etag(body)
+    'W/"' + Digest::SHA256.hexdigest(body).first(32) + '"'
   end
 
   def normalized_headers(resp)

@@ -2,13 +2,14 @@
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
-baseline=44f2c792
+baseline=$(git rev-parse origin/main)
 database="csg_comms_goldens_$(ruby -rsecurerandom -e 'puts SecureRandom.hex(8)')"
 db_user=${COMMS_GOLDENS_DB_USER:-agent}
 [[ "$db_user" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
 database_url="postgresql://$db_user@127.0.0.1:5432/$database"
 export RAILS_ENV=test PARALLEL_WORKERS=1 DATABASE_URL="$database_url"
 export PRIMARY_DATABASE_URL="$DATABASE_URL"
+unset WEB_PUSH_PUBLIC_KEY WEB_PUSH_PRIVATE_KEY WEB_PUSH_SUBJECT
 
 scratch=$(mktemp -d)
 fixture_dir="$root/api/test/fixtures"

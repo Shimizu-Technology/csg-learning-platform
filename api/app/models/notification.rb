@@ -72,6 +72,7 @@ class Notification < ApplicationRecord
       .or(Message.where(direct_conversation_id: DirectConversation.visible_for(user).select(:id))).select(:id)
     scope = where.not(notifiable_type: "Message")
       .or(where(notifiable_type: "Message", notifiable_id: visible_message_ids))
+    scope = scope.where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
     blocked_actor_ids = user.blocked_relationship_user_ids
     scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
     owned_case_ids = if user.staff?
@@ -106,13 +107,16 @@ class Notification < ApplicationRecord
     path
   end
 
+  def staff_recipient?
+    return user.staff? unless SchoolContext.enabled?
+    return false unless school_id
+
+    SchoolMembership.active.exists?(school_id: school_id, user_id: user_id, role: SchoolRecipients::STAFF_ROLES)
+  end
+
   def destination_path(staff_viewer: nil)
-    staff = if !staff_viewer.nil?
-      staff_viewer
-    elsif SchoolContext.enabled?
-      SchoolContext.current&.for_user?(user) ? SchoolContext.current.staff? : false
-    else
-      user.staff?
+    if notifiable.is_a?(Submission) || notifiable.is_a?(HelpRequest)
+      staff = staff_viewer.nil? ? staff_recipient? : staff_viewer
     end
     return LearningDestination.submission(notifiable) if notifiable.is_a?(Submission) && !staff
     return LearningDestination.help_request(notifiable, open: true) if notifiable.is_a?(HelpRequest) && !staff

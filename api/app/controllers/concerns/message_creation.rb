@@ -16,6 +16,12 @@ module MessageCreation
 
   def create_message_for(destination)
     attachments = Array(message_params[:attachments])
+    if SchoolContext.enabled? && attachments.any?
+      # TODO(#411): Verify (StorageGrant.verify!(..., purposes:)) and consume
+      # (StorageGrant.consume!(..., purposes:)) upload grants once PR #411 merges.
+      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+    end
+
     mention_user_ids = sanitized_mention_user_ids_for(destination)
     return if performed?
 
@@ -34,12 +40,6 @@ module MessageCreation
     if message_params[:body].to_s.strip.blank? && attachments.empty?
       render json: { errors: [ "Message must include text or an attachment" ] }, status: :unprocessable_entity
       return
-    end
-
-    if SchoolContext.enabled? && attachments.any?
-      # TODO(#411): Verify (StorageGrant.verify!(..., purposes:)) and consume
-      # (StorageGrant.consume!(..., purposes:)) upload grants once PR #411 merges.
-      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
     end
 
     begin

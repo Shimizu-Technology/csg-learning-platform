@@ -162,7 +162,9 @@ class StorageGrantTest < ActiveSupport::TestCase
     recipients = DriveNotificationDispatch.staff_recipients_for(file, actor: @student, context: student_context).order(:id).pluck(:id)
     assert_equal expected_ids, recipients
 
-    DriveNotificationDispatch.review_requested(file, actor: @student, context: student_context)
+    assert_difference "Notification.count", expected_ids.length do
+      DriveNotificationDispatch.review_requested(file, actor: @student, context: student_context)
+    end
 
     notices = Notification.where(notifiable: file).order(:user_id).pluck(:user_id, :school_id)
     assert_equal expected_ids.map { |id| [ id, @csg.id ] }, notices

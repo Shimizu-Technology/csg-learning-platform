@@ -4,11 +4,11 @@
 # cohorts. Students have no presence UI, so their subscriptions are rejected.
 #
 # Streams are evaluated when the subscription starts, from a fresh read of the
-# user. Under activation, each forwarded event also rechecks fresh school
-# membership and presence access so an idle revoked subscriber cannot receive
-# stale presence events even if a disconnect signal was missed.
+# user. Authorization changes close affected connections through
+# CableConnectionReset. Forwarded events also periodically recheck access.
 class PresenceChannel < ApplicationCable::Channel
   ADMIN_STREAM = "presence:admins".freeze
+  ACCESS_RECHECK_INTERVAL = 30.seconds
 
   def self.admin_stream(school_id = nil)
     return ADMIN_STREAM unless SchoolContext.enabled? && school_id
@@ -59,8 +59,16 @@ class PresenceChannel < ApplicationCable::Channel
   private
 
   def stream_presence(stream, admin_only: false, cohort_id: nil)
+    authorized_until = nil
     stream_from(stream, coder: ActiveSupport::JSON) do |payload|
-      unless presence_delivery_authorized?(admin_only: admin_only, cohort_id: cohort_id)
+      now = Time.current
+      authorized = authorized_until && now < authorized_until
+      unless authorized
+        authorized = presence_delivery_authorized?(admin_only: admin_only, cohort_id: cohort_id)
+        authorized_until = now + ACCESS_RECHECK_INTERVAL if authorized
+      end
+
+      unless authorized
         stop_all_streams
         close_unauthorized_connection!
         next

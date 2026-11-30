@@ -14447,15 +14447,15 @@ export interface components {
             date: string;
             key: string;
             /** @enum {string} */
-            status: "attempted" | "skipped" | "pending";
+            status: "attempted" | "skipped" | "pending" | "unavailable";
             recipient_count: number;
             lesson_claim_count: number;
             attempted_at: string | null;
             note: string | null;
         };
         ReleaseCommunicationsSchedulerHealth: {
-            /** @constant */
-            scope: "school_wide";
+            /** @enum {unknown} */
+            scope: "school_wide" | "platform";
             task_name: string;
             /** @enum {string} */
             status: "healthy" | "error" | "skipped" | "never_run";
