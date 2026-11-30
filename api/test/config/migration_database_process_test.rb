@@ -65,6 +65,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "teaching spine index rollback names dependent foreign keys before dropping indexes" do
     version = "20261129220100"
     assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
     assert_migration_succeeds("db:migrate:down", "VERSION=20261129220200")
 
     PG.connect(@url) do |db|
@@ -88,6 +89,26 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       db.exec("DROP TABLE teaching_spine_rollback_probe")
       assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
       assert_nil db.exec("SELECT to_regclass('idx_rubric_criteria_school_id_rubric_id_id')").getvalue(0, 0)
+    end
+  end
+
+  test "communications index rollback names dependent foreign keys before dropping indexes" do
+    version = "20261130022100"
+    assert_migration_succeeds("db:schema:load")
+
+    PG.connect(@url) do |db|
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "fk_channels_workspace_school"
+      assert_includes err, "newest-first"
+      assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
+      assert_equal "idx_workspaces_school_id_id",
+        db.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_nil db.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
     end
   end
 

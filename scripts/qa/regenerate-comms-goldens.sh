@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
-baseline=2c1be5e1
+baseline=44f2c792
 scratch=$(mktemp -d)
 database="csg_comms_goldens_$$"
 export RAILS_ENV=test PARALLEL_WORKERS=1 DATABASE_URL="postgresql://agent@127.0.0.1:5432/$database"

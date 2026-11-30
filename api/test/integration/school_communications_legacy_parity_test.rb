@@ -1,7 +1,7 @@
 require "test_helper"
 
 # Flag-off parity proof comparing HEAD against committed goldens captured on the
-# merge-base (origin/feat/hafa-w2-cohort-spine at 2c1be5e1).
+# merge-base (origin/feat/hafa-w2-cohort-spine at 44f2c792).
 # Regenerate goldens from the base commit with scripts/qa/regenerate-comms-goldens.sh.
 class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
   GOLDENS = Rails.root.join("test/fixtures/school_communications_legacy.json")
