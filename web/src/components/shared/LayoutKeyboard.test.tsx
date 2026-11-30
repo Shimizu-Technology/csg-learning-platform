@@ -6,11 +6,14 @@ import { expect, it, vi } from 'vitest'
 import { Layout } from './Layout'
 
 const keyboard = vi.hoisted(() => vi.fn())
+const schoolSession = vi.hoisted(() => ({ schools: [] as { slug: string; name: string }[] }))
 vi.mock('../../lib/visualViewport', () => ({ useKeyboardAwareViewport: keyboard }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuthContext: () => ({
     user: { id: 1, role: 'admin', is_staff: true, is_admin: true },
     enrollments: [],
+    schoolSlug: 'actualize',
+    schools: schoolSession.schools,
   }),
 }))
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ cohorts: [] }) }))
@@ -51,6 +54,35 @@ it.each([
     )
     expect(keyboard).toHaveBeenLastCalledWith(enabled)
   } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
+
+it('shows an accessible, truncating school pill only for multiple schools', async () => {
+  const name = 'Actualize School of Software Development'
+  schoolSession.schools = [{ slug: 'actualize', name }, { slug: 'csg', name: 'Code School of Guam' }]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
+    const headerPill = host.querySelector(`header [title="${name}"]`)!
+    expect(headerPill.classList.contains('truncate')).toBe(true)
+    expect(headerPill.hasAttribute('aria-label')).toBe(false)
+    expect(headerPill.querySelector('.sr-only')).toBeNull()
+    expect(headerPill.closest('a')?.getAttribute('aria-label')).toContain(name)
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Collapse sidebar"]')!.click())
+    const sidebarPill = host.querySelector(`aside span[title="${name}"]`)!
+    expect(sidebarPill.textContent).toBe(`Active school: ${name}`)
+    expect(sidebarPill.classList.contains('truncate')).toBe(true)
+    expect(sidebarPill.hasAttribute('aria-label')).toBe(false)
+    schoolSession.schools = [{ slug: 'actualize', name }]
+    await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
+    expect(host.querySelector(`span[title="${name}"]`)).toBeNull()
+  } finally {
+    schoolSession.schools = []
+    localStorage.removeItem('sidebar-collapsed')
     await act(async () => root.unmount())
     host.remove()
   }

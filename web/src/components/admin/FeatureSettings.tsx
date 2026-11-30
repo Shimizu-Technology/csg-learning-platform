@@ -1,3 +1,4 @@
+import { useAuthContext } from '../../contexts/AuthContext'
 import { useEffect, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { History, Settings2 } from 'lucide-react'
@@ -38,7 +39,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
   {
     title: 'Communication and support',
     description: 'Class chat, course community, updates, help requests, and follow-up plans.',
-    keys: ['class_channels', 'self_paced_peer_space', 'announcements', 'help_requests', 'interventions'],
+    keys: ['class_channels', 'self_paced_peer_space', 'announcements', 'help_requests', 'interventions', 'voice_dictation'],
   },
   {
     title: 'Learning experience and completion',
@@ -60,6 +61,10 @@ export const FEATURE_SWITCH_GROUPS: Array<{
 ]
 
 export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
+  voice_dictation: {
+    label: 'Voice dictation',
+    description: 'Lets users turn microphone recordings into editable drafts with OpenAI.',
+  },
   grade_progress_csv: {
     label: 'Grade and progress CSV',
     description: 'Lets staff who can grade a cohort download learner grades and progress from its Learning tab.',
@@ -220,6 +225,7 @@ export function FeatureSettings({
   showReviewResponse?: boolean
   onEffectiveChange?: (effective: Record<string, boolean>) => void
 }) {
+  const { schoolSlug } = useAuthContext()
   const [data, setData] = useState<FeatureSettingsData | null>(null)
   const [values, setValues] = useState<Record<string, boolean | null>>({})
   const [mode, setMode] = useState('automatic')
@@ -342,6 +348,7 @@ export function FeatureSettings({
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   {group.keys.map((key) => {
+                    if (key === 'voice_dictation' && (cohortId || !schoolSlug)) return null
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
                     const schoolOn = Boolean(data.defaults[key])

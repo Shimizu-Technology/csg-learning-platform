@@ -47,7 +47,7 @@ class ContentBlockLearnerWorkConcurrencyTest < ActiveSupport::TestCase
         Progress.find(@progress.id).update!(status: :completed)
 
         @threads << Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection { change.call(@block) }
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { change.call(@block) }
         end
         # The change can't read learner evidence until the completion commits.
         wait_for_lock_waiters(holder_pid, workers: @threads)
@@ -67,7 +67,7 @@ class ContentBlockLearnerWorkConcurrencyTest < ActiveSupport::TestCase
       ContentBlock.lock_against_learner_writes!([ @block.id ])
 
       @threads << Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           Progress.find(@progress.id).update!(status: :completed)
           :saved
         rescue ActiveRecord::RecordNotFound
@@ -103,7 +103,7 @@ class ContentBlockLearnerWorkConcurrencyTest < ActiveSupport::TestCase
         # An author's ascending pass has locked the lower block...
         ContentBlock.lock_for_authoring!([ first.id ], exclusive: [ first.id ])
         @threads << Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             service.sync_student(user: @student, cohort: @cohort, curriculum_module: @module)
           end
         end
@@ -137,7 +137,7 @@ class ContentBlockLearnerWorkConcurrencyTest < ActiveSupport::TestCase
           holder_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
           Lesson.where(id: @lesson.id).lock("FOR NO KEY UPDATE").load
           @threads << Thread.new do
-            ActiveRecord::Base.connection_pool.with_connection do
+            ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
               delete.call(@block)
             rescue ActiveRecord::ActiveRecordError => error
               error
@@ -163,7 +163,7 @@ class ContentBlockLearnerWorkConcurrencyTest < ActiveSupport::TestCase
       # The learner's write holds FOR KEY SHARE on the block until commit.
       Progress.find(@progress.id).update!(status: :in_progress)
       @threads << Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           LessonBlockEditor.new(lesson: Lesson.find(@lesson.id), params: { base_updated_at: @lesson.reload.updated_at.iso8601(6), blocks: blocks }, user: admin).save!
           :saved
         end
@@ -181,7 +181,7 @@ class ContentBlockLearnerWorkConcurrencyTest < ActiveSupport::TestCase
     Progress.transaction do
       Progress.find(@progress.id).update!(status: :in_progress)
       @threads << Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           Progress.create!(user: other, enrollment: other_enrollment, content_block: @block, status: :completed)
           :saved
         end

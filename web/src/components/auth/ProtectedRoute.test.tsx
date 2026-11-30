@@ -103,3 +103,21 @@ it('remounts the signed-in pages when another account takes over in place', asyn
     expect(container.textContent).toContain('Editor 2')
   } finally { act(() => root.unmount()); container.remove(); auth.isSignedIn = false; auth.user = prevUser }
 })
+
+it('opens a school-tagged link in a flag-off session and retains the target anchor', async () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([
+    { path: '/messages/dm/:id', element: <ProtectedRoute><p>DM destination</p></ProtectedRoute> },
+  ], { initialEntries: ['/messages/dm/6?message_id=42&school_slug=actualize#message-42'] })
+  try {
+    auth.isSignedIn = true
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(router.state.location.search).toBe('?message_id=42')
+    expect(router.state.location.hash).toBe('#message-42')
+    expect(container.textContent).toContain('DM destination')
+  } finally {
+    act(() => root.unmount())
+    auth.isSignedIn = false
+  }
+})

@@ -32,9 +32,16 @@ class ReviewSlaTest < ActiveSupport::TestCase
 
     # Sunday night in Chicago is already Monday in Guam.
     now = Time.utc(2027, 3, 15, 1)
-    target = sla.call(submitted_at: now, business_days: 1, now: now)
-    assert_equal "2027-03-15T23:59:59.999999-05:00", target[:expected_by]
-    assert_equal Time.utc(2027, 3, 12, 6), sla.overdue_submitted_before(business_days: 1, now: now)
+    [
+      [ now, Time.utc(2027, 3, 16, 5), "2027-03-15T23:59:59.999999-05:00", Time.utc(2027, 3, 12, 6) ],
+      [ Time.utc(2027, 11, 8, 1), Time.utc(2027, 11, 9, 6), "2027-11-08T23:59:59.999999-06:00", Time.utc(2027, 11, 5, 5) ]
+    ].each do |submitted, midnight, expected_by, prior_cutoff|
+      target = sla.call(submitted_at: submitted, business_days: 1, now: midnight - 1.second)
+      assert_equal expected_by, target[:expected_by]
+      assert_not target[:overdue]
+      assert sla.call(submitted_at: submitted, business_days: 1, now: midnight)[:overdue]
+      assert_equal prior_cutoff, sla.overdue_submitted_before(business_days: 1, now: submitted)
+    end
   ensure
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
   end

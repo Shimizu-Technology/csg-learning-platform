@@ -81,9 +81,10 @@ export function useUpdateRequest(): UpdateRequest {
 
 export interface UpdateComposerProps {
   form: UpdateForm
+  schoolName?: string
   setForm: Dispatch<SetStateAction<UpdateForm>>
   cohorts: CohortSummary[]
-  /** The cohort the page is scoped to. Posting there needs no confirmation (U-0.3). */
+  /** The cohort the page is scoped to. Single-school posters can post there without confirmation. */
   contextCohort: CohortSummary | null
   /** The cohort used while `form.cohort_id` is null (the page's cohort). */
   defaultCohortId: string | null
@@ -104,7 +105,7 @@ const countLabel = (count: number) => `${count} ${count === 1 ? 'student' : 'stu
  * tick then posts it. A posted update keeps its audience; its title and body
  * can change without notifying anyone again.
  */
-export function UpdateComposer({ form, setForm, cohorts, contextCohort, defaultCohortId, editing, onSaved, onCancel, request: heldRequest }: UpdateComposerProps) {
+export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCohort, defaultCohortId, editing, onSaved, onCancel, request: heldRequest }: UpdateComposerProps) {
   const confirmAction = useConfirm()
   const ownRequest = useUpdateRequest()
   const { busy, setBusy, inFlight, clientRequestId } = heldRequest ?? ownRequest
@@ -125,20 +126,23 @@ export function UpdateComposer({ form, setForm, cohorts, contextCohort, defaultC
 
   const confirmAudience = async () => {
     const fromContext = form.audience === 'cohort' && audienceCohort?.id === contextCohort?.id
-    if (fromContext) return true
+    if (fromContext && !schoolName) return true
     const verb = scheduling ? 'Schedule' : 'Post'
+    const globalLabel = schoolName ? `everyone in ${schoolName}` : 'everyone'
+    const staffLabel = schoolName ? `${schoolName} staff` : 'staff'
+    const cohortLabel = audienceCohort && (schoolName ? `${audienceCohort.name} (${schoolName})` : audienceCohort.name)
     return confirmAction(form.audience === 'global' ? {
-      title: `${verb} to everyone?`,
-      description: 'This update goes to every student and staff member in the school, not just one cohort.',
-      confirmLabel: `${verb} to everyone`,
+      title: `${verb} to ${globalLabel}?`,
+      description: schoolName ? `This update goes to every student and staff member in ${schoolName}.` : 'This update goes to every student and staff member in the school, not just one cohort.',
+      confirmLabel: `${verb} to ${globalLabel}`,
     } : form.audience === 'staff' ? {
-      title: `${verb} to staff only?`,
+      title: `${verb} to ${staffLabel} only?`,
       description: 'Students will not see this update.',
-      confirmLabel: `${verb} to staff`,
+      confirmLabel: `${verb} to ${staffLabel}`,
     } : {
-      title: `${verb} to ${audienceCohort!.name}?`,
-      description: `${contextCohort ? `You are viewing ${contextCohort.name}, but this` : 'This'} will go to ${audienceCohort!.name} (${countLabel(audienceCohort!.enrolled_count)}).`,
-      confirmLabel: `${verb} to ${audienceCohort!.name}`,
+      title: `${verb} to ${cohortLabel}?`,
+      description: `${contextCohort && !fromContext ? `You are viewing ${contextCohort.name}, but this` : 'This'} will go to ${audienceCohort!.name} (${countLabel(audienceCohort!.enrolled_count)}).`,
+      confirmLabel: `${verb} to ${cohortLabel}`,
     })
   }
 

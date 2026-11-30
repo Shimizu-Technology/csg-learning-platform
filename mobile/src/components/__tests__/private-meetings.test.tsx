@@ -18,7 +18,7 @@ it('orders weeks and hides past meetings until expanded; completed meetings neve
   expect(screen.getAllByRole('header').map((h) => [h.props.children].flat().join(''))).toEqual(['Python Fundamentals', 'Week 2', 'Week 3']);
   fireEvent.press(screen.getByTestId('past-weeks-2'));
   expect(screen.getByText('Completed')).toBeTruthy();
-  expect(screen.queryByText('Join on Zoom')).toBeNull();
+  expect(screen.queryByText('Join meeting')).toBeNull();
 });
 it('selects a time without writing until the confirmation, with ChST labels', async () => {
   const screen = show(); await settle();
@@ -62,12 +62,12 @@ it('retains long instructor names, course titles, empty slots and scaled labels 
   const long = 'Aleksandra Wiśniewska-Kowalczyk';
   const screen = show({ ...cohort, instructor_name: long, name: 'Python Fundamentals — December invited beginner cohort with weekend private meetings', slots: [], bookings: [{ ...booking, instructor_name: long, zoom_url: null }] }); await settle();
   expect(screen.getByText(`60 minutes with ${long}`)).toBeTruthy();
-  expect(screen.getByText(/Your Zoom link is being prepared/)).toBeTruthy();
+  expect(screen.getByText(/Your meeting link is being prepared/)).toBeTruthy();
   expect(screen.getByText(`60 minutes with ${long}`).props.numberOfLines).toBeUndefined();
 });
-it('keeps the cached Zoom join usable near the hour even while availability refresh is unavailable', async () => {
+it('keeps the cached meeting link usable near the hour even while availability refresh is unavailable', async () => {
   const screen = show({ ...cohort, bookings: [booking] }, true, Date.parse(booking.starts_at)); await settle();
-  fireEvent.press(screen.getByLabelText('Join Week 2 meeting on Zoom'));
+  fireEvent.press(screen.getByLabelText('Join Week 2 meeting'));
   expect(join).toHaveBeenCalledWith(booking.zoom_url);
 });
 
@@ -96,7 +96,7 @@ it('uses a 30-minute configuration in the intro and actual slot duration for con
   const shortBooking = { ...booking, ends_at: '2026-12-12T12:30:00+10:00' };
   const shortCohort = { ...cohort, duration_minutes: 30, bookings: [shortBooking] };
   const screen = show(shortCohort); await settle();
-  expect(screen.getByText(/One private 30-minute Zoom meeting/)).toBeTruthy();
+  expect(screen.getByText(/One private 30-minute meeting/)).toBeTruthy();
   expect(screen.getByText('30 minutes with Leon')).toBeTruthy();
   screen.unmount();
   const confirmation = render(<MeetingConfirmation action={{ kind: 'book', cohort: shortCohort, week: 2, slot: { ...cohort.slots[0], starts_at: shortBooking.starts_at, ends_at: shortBooking.ends_at } }} busy={false} disabled={false} onDismiss={jest.fn()} onConfirm={jest.fn()} />);
@@ -110,13 +110,13 @@ it('renders slots, bookings, and confirmations in the cohort timezone over oppos
   const chicagoCohort = { ...cohort, timezone: 'America/Chicago', slots: [chicagoSlot], bookings: [] };
   const screen = show(chicagoCohort);
   await settle();
-  expect(screen.getByText(/All times are Central Time \(CT\)\./)).toBeTruthy();
+  expect(screen.getByText(/Class time is Central Time \(CT\)\./)).toBeTruthy();
   expect(screen.queryByText(/CT time \(CT\)/)).toBeNull();
-  expect(screen.getByLabelText(/Choose Week 2, Sat, Dec 12, 12:00 PM – 1:00 PM CST/)).toBeTruthy();
+  expect(screen.getByLabelText(/Choose Week 2, Sun, Dec 13, 4:00 AM your time · Sat, Dec 12, 12:00 PM class time \(CT\) · 60 min/)).toBeTruthy();
   screen.unmount();
 
   const confirmation = render(<MeetingConfirmation action={{ kind: 'book', cohort: chicagoCohort, week: 2, slot: chicagoSlot }} busy={false} disabled={false} onDismiss={jest.fn()} onConfirm={jest.fn()} />);
-  expect(confirmation.getByText(/Sat, Dec 12, 12:00 PM – 1:00 PM CST/)).toBeTruthy();
+  expect(confirmation.getByText(/Sun, Dec 13, 4:00 AM your time · Sat, Dec 12, 12:00 PM class time \(CT\) · 60 min/)).toBeTruthy();
   confirmation.unmount();
 
   configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CST' });

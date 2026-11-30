@@ -117,7 +117,10 @@ export function NotificationObserver() {
     }
     if (switching.current) return;
     if (school && school !== session.school?.slug) {
-      if (attemptedPush.current === pending.id) return;
+      if (attemptedPush.current === pending.id) {
+        finish(pending.id);
+        return;
+      }
       const choice = session.availableSchools?.find((entry) => entry.slug === school);
       if (!choice) {
         finish(pending.id);
@@ -157,10 +160,12 @@ export function NotificationObserver() {
   }, [navigation, pending, ready, sessionSettled, auth.subject, session, state, navigationTick, finish]);
   useEffect(() => {
     if (!link || !sessionSettled) return;
-    const school = link.schoolSlug;
+    // The flag-off session carries a user without a school or memberships.
+    const legacySession = !!session.user && !session.school && !session.schoolSelectionRequired && !session.availableSchools?.length;
+    const school = legacySession ? null : link.schoolSlug;
     let path = link.path;
     if (switching.current) return;
-    if (school && school !== session.school?.slug) {
+    if (school !== null && school !== session.school?.slug) {
       if (attemptedLink.current === link) return;
       const choice = session.availableSchools?.find((entry) => entry.slug === school);
       if (choice && (session.user || session.schoolSelectionRequired)) {

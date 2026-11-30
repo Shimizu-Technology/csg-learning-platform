@@ -14,7 +14,7 @@ class AdminContinuityTest < ActiveSupport::TestCase
     results = Queue.new
     threads = []
     threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         User.transaction do
           record = User.find(admins.first.id)
           results << [ record.update(role: :instructor), record.errors.full_messages ]
@@ -26,7 +26,7 @@ class AdminContinuityTest < ActiveSupport::TestCase
     Timeout.timeout(10) { locked.pop }
     backend = Queue.new
     threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         User.transaction do
           connection.execute("SET LOCAL lock_timeout = '10s'")
           backend << connection.select_value("SELECT pg_backend_pid()")
@@ -99,7 +99,7 @@ class AdminContinuityTest < ActiveSupport::TestCase
     release = Queue.new
     threads = []
     threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         User.find(pending.id).with_lock do
           connection.execute("SET LOCAL lock_timeout = '5s'")
           accepting << connection.select_value("SELECT pg_backend_pid()")
@@ -113,7 +113,7 @@ class AdminContinuityTest < ActiveSupport::TestCase
     end
     accepting_pid = Timeout.timeout(10) { accepting.pop }
     threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         User.transaction do
           connection.execute("SET LOCAL lock_timeout = '5s'")
           updating << connection.select_value("SELECT pg_backend_pid()")

@@ -21,7 +21,7 @@ class AddFanoutOutboxToAnnouncementsTest < ActiveSupport::TestCase
     index = ActiveRecord::Base.connection.indexes(:announcements).find { |item| item.name == "index_announcements_on_fanout_pending" }
     assert_equal "((fanout_requested_at IS NOT NULL) AND (fanout_settled_at IS NULL))", index.where
   ensure
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     Announcement.reset_column_information
   end
 end

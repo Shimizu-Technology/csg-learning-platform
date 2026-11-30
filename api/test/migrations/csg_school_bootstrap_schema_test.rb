@@ -16,7 +16,6 @@ require Rails.root.join("db/migrate/20261130022000_add_communications_ownership_
 require Rails.root.join("db/migrate/20261130022100_index_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130022200_constrain_communications_ownership").to_s
 require Rails.root.join("db/migrate/20261130060000_add_completion_claimed_at_to_s3_object_grants").to_s
-
 require Rails.root.join("db/migrate/20261130120000_scope_school_settings_to_schools").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
@@ -103,7 +102,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
 
   # Dropped tables would otherwise linger in memoized FK and column caches.
   def reset_cache
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     [ School, SchoolMembership, User ].each(&:reset_column_information)
     User.instance_variable_set(:@user_foreign_key_references, nil)
   end

@@ -57,7 +57,7 @@ class UserRecordSeenTest < ActiveSupport::TestCase
         holder_pid = connection.select_value("SELECT pg_backend_pid()")
 
         waiter = Thread.new do
-          User.with_connection do |worker_connection|
+          User.with_connection(prevent_permanent_checkout: true) do |worker_connection|
             worker_connection.transaction do
               waiter_pid << worker_connection.select_value("SELECT pg_backend_pid()")
               stale.record_seen!(now: first_time + 1.second)

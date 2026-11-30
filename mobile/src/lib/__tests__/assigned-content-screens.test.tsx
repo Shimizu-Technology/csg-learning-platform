@@ -255,7 +255,7 @@ it('shows duration-neutral meetings entry on Today with cohort scope and hides i
 
 it.each([
   [true, 'Pacific/Guam', 'Wed, Dec 2, 6:00 AM ChST'],
-  [false, undefined, 'Tue, Dec 1, 2:00 PM CST'],
+  [false, undefined, 'Wed 6:00 AM your time · Tue 2:00 PM class time (CT)'],
 ])('shows the booked time with booking enabled=%s and meeting time zone=%s', (enabled, timezone, expectedTime) => {
   const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-30T12:00:00Z'));
   configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CT' });

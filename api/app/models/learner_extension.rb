@@ -52,13 +52,13 @@ class LearnerExtension < ApplicationRecord
       return
     end
 
-    target = enrollment.learner_extensions.reload.select(&:effective?).select { |item| item.scope == "final" }.map { |item| LearningCalendar.today(at: item.submissions_close_at) }.max
+    target = enrollment.learner_extensions.reload.select(&:effective?).select { |item| item.scope == "final" }.map { |item| LearningCalendar.today(at: item.submissions_close_at, school_id: enrollment.school_id) }.max
     shift = (target - plan.target_date).to_i
     return unless shift.positive?
 
     plan.milestones = plan.milestones.map do |milestone|
       date = Date.iso8601(milestone.fetch("due_on"))
-      date >= LearningCalendar.today ? milestone.merge("due_on" => (date + shift).iso8601) : milestone
+      date >= LearningCalendar.today(school_id: enrollment.school_id) ? milestone.merge("due_on" => (date + shift).iso8601) : milestone
     end
     plan.target_date = target
     plan.save!
@@ -72,7 +72,7 @@ class LearnerExtension < ApplicationRecord
 
     return if persisted? && !will_save_change_to_submissions_close_at?
 
-    zone = LearningCalendar.time_zone
+    zone = LearningCalendar.time_zone(school_id: enrollment.school_id)
     local = submissions_close_at.in_time_zone(zone)
     errors.add(:submissions_close_at, "must be end of day (23:59:59) in #{zone} for a final-date grant") unless [ local.hour, local.min, local.sec ] == [ 23, 59, 59 ]
   end

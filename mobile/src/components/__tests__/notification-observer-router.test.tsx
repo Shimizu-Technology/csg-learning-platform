@@ -69,10 +69,8 @@ it('does not carry a signed-out tap from A to B', async () => {
 
 it('waits for a tapped push to activate its school before opening the target', async () => {
   initial = { signedIn: true, loading: false, accepted: true, id: 1 };
-  mockSchoolSwitch.mockImplementation(async (slug: string) => {
-    expect(screen.getByText('Today home')).toBeTruthy();
-    expect(slug).toBe('actualize');
-  });
+  let completeSwitch!: () => void;
+  mockSchoolSwitch.mockImplementation(() => new Promise<void>(resolve => { completeSwitch = resolve; }));
   const result = mount();
   await act(async () => mockReceive({ notification: { request: { identifier: 'cross-school', content: {
     data: { school_slug: 'actualize', recipient_user_id: 1, path: '/lesson/42' },
@@ -81,7 +79,22 @@ it('waits for a tapped push to activate its school before opening the target', a
   expect(mockSchoolSwitch).toHaveBeenCalledWith('actualize', { id: 2, name: 'Actualize', shortName: undefined });
   expect(result.getPathname()).toBe('/');
   fireEvent.press(screen.getByLabelText('Finish school switch'));
+  await act(async () => completeSwitch());
   await waitFor(() => expect(result.getPathname()).toBe('/lesson/42'));
   await waitFor(() => expect(mockClear).toHaveBeenCalled());
+  result.unmount();
+});
+
+it('discards a push when selection resolves without changing schools', async () => {
+  initial = { signedIn: true, loading: false, accepted: true, id: 1 };
+  mockSchoolSwitch.mockResolvedValue(undefined);
+  const result = mount();
+  await act(async () => mockReceive({ notification: { request: { identifier: 'unchanged-school', content: {
+    data: { school_slug: 'actualize', recipient_user_id: 1, path: '/lesson/42' },
+  } } } }));
+  await waitFor(() => expect(mockClear).toHaveBeenCalled());
+  await waitFor(async () => expect(await AsyncStorage.getItem(HELD_NOTIFICATION_KEY)).toBeNull());
+  expect(mockSchoolSwitch).toHaveBeenCalledTimes(1);
+  expect(result.getPathname()).toBe('/');
   result.unmount();
 });

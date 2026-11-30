@@ -6,12 +6,16 @@ import { useVoiceDraft } from '../../hooks/useVoiceDraft'
 import { api, setAuthTokenGetter } from '../../lib/api'
 import { VoiceDraftButton, VoiceDraftPanel } from './VoiceDraftControls'
 
+const school = vi.hoisted(() => ({ schoolSlug: 'actualize', schoolFeatures: { voice_dictation: true } }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => school }))
+
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  school.schoolFeatures.voice_dictation = true
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -184,6 +188,13 @@ describe('useVoiceDraft browser workflow', () => {
       </div>
     )
   }
+
+  it('hides the mic when the selected school has dictation off', async () => {
+    stubBrowserRecording()
+    school.schoolFeatures.voice_dictation = false
+    await act(async () => root.render(<Harness onSend={vi.fn()} />))
+    expect(container.querySelector('[aria-label="Dictate a draft"]')).toBeNull()
+  })
 
   it('records, stops tracks, inserts editable draft without auto-sending, retries on error, and restores raw text', async () => {
     const { trackStop } = stubBrowserRecording()

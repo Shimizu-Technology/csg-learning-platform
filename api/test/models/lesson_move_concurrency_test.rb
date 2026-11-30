@@ -43,7 +43,7 @@ class LessonMoveConcurrencyTest < ActiveSupport::TestCase
       Progress.create!(user: @student, enrollment: @enrollment, content_block: @block, status: :completed)
 
       @threads << Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           LessonMove.new(lesson: Lesson.find(@lesson.id), module_id: @target.id, release_day: 0, position: 0,
                          base_updated_at: @lesson.updated_at.iso8601(6)).move!
           :moved
