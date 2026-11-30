@@ -124,6 +124,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     WAVE2_VERSIONS.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
     script = <<~'RUBY'
+      require "active_support/testing/time_helpers"
+      extend ActiveSupport::Testing::TimeHelpers
+      first_tick_at = Time.utc(2026, 11, 30, 4)
+      travel_to first_tick_at
       ENV.delete("ACTIVE_SCHOOL_SLUGS")
       curriculum = Curriculum.create!(name: "Old schema")
       cohort = Cohort.create!(name: "Cron cohort", curriculum: curriculum, start_date: Date.current)
@@ -146,7 +150,14 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       deleted = []
       S3Service.define_singleton_method(:configured?) { true }
       S3Service.define_singleton_method(:delete_object) { |key| deleted << key; true }
-      abort "old-schema cleanup drain failed" unless ScheduledTick.new(now: 10.minutes.from_now, tasks: [ task ]).call
+      # The queue becomes due before the scheduler permits another run of this hourly task.
+      same_hour = first_tick_at + 10.minutes
+      abort "both keys should be due during the first hour" unless PendingS3Deletion.due(same_hour).where(key: pending_keys).count == 2
+      abort "same-hour tick failed" unless ScheduledTick.new(now: same_hour, tasks: [ task ]).call
+      abort "cleanup ran twice in one hour" unless deleted.empty?
+
+      travel_to first_tick_at + 1.hour
+      abort "old-schema cleanup drain failed" unless ScheduledTick.new(tasks: [ task ]).call
       abort "cleanup did not delete both objects" unless deleted.sort == pending_keys.sort
       abort "confirmed deletions stayed queued" if PendingS3Deletion.exists?(key: pending_keys)
     RUBY
