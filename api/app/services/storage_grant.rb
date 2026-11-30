@@ -136,7 +136,7 @@ class StorageGrant
     # - Expired grants within RECONCILIATION_WINDOW (24h) enter a bounded
     #   reconciliation-only path that performs HEAD only and never calls
     #   CompleteMultipartUpload.
-    def complete_multipart!(context:, actor:, s3_key:, multipart_upload_id:, parts: nil, purposes: S3ObjectGrant::MULTIPART_PURPOSES, now: Time.current)
+    def complete_multipart!(context:, actor:, s3_key:, multipart_upload_id:, parts: nil, purposes: S3ObjectGrant::MULTIPART_PURPOSES, now: nil)
       unless SchoolContext.enabled?
         yield
         return :completed
@@ -146,23 +146,24 @@ class StorageGrant
 
       claim = S3ObjectGrant.transaction do
         grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+        claimed_at = now || Time.current
         verify_grant_record!(grant, context: context, actor: actor, purposes: purposes,
           multipart_upload_id: multipart_upload_id,
           allow_states: %w[issued completing uploaded completed cancelled aborted],
-          require_actor: true, check_expiry: false, now: now)
+          require_actor: true, check_expiry: false, now: claimed_at)
 
         next if grant.uploaded? || grant.completed?
         if grant.cancelled? || grant.aborted?
           raise Denied.new("Storage grant has been cancelled", code: "storage_grant_cancelled", status: :conflict)
         end
-        if grant.completion_claim_active?(now)
+        if grant.completion_claim_active?(claimed_at)
           raise Denied.new("Upload completion is already in progress", code: "storage_grant_in_progress", status: :conflict)
         end
-        if now > grant.expires_at + RECONCILIATION_WINDOW
+        if claimed_at > grant.expires_at + RECONCILIATION_WINDOW
           raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
         end
 
-        grant.update!(state: "completing", completion_attempt_token: SecureRandom.uuid, completion_claimed_at: now)
+        grant.update!(state: "completing", completion_attempt_token: SecureRandom.uuid, completion_claimed_at: claimed_at)
         grant
       end
 
@@ -170,8 +171,10 @@ class StorageGrant
 
       attempt_token = claim.completion_attempt_token
       begin
-        result = if claim.expired?(now)
-          unless reconcile_completed_multipart?(claim, S3Service.object_metadata(claim.s3_key), parts: parts)
+        dispatched_at = now || Time.current
+        result = if claim.expired?(dispatched_at)
+          unless dispatched_at <= claim.expires_at + RECONCILIATION_WINDOW &&
+              reconcile_completed_multipart?(claim, S3Service.object_metadata(claim.s3_key), parts: parts)
             raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
           end
           :reconciled
@@ -191,7 +194,7 @@ class StorageGrant
             raise Denied.new("Upload completion claim was lost", code: "storage_grant_in_progress", status: :conflict)
           end
           claim.update!(state: "uploaded", completion_attempt_token: nil, completion_claimed_at: nil,
-            attach_until: (now + RECONCILED_ATTACHMENT_WINDOW if result == :reconciled))
+            attach_until: ((now || Time.current) + RECONCILED_ATTACHMENT_WINDOW if result == :reconciled))
         end
         result
       rescue StandardError
@@ -289,12 +292,13 @@ class StorageGrant
     # is in progress or already published. Persists state="cancelled" (never
     # active/referenced) and optional PendingS3Deletion in the SAME transaction,
     # committing before the caller performs any S3 delete/abort outside the lock.
-    def cancel!(context:, actor:, s3_key:, purposes: nil, multipart_upload_id: :unspecified, allow_admin: false, allow_missing_parent: false, enqueue_deletion: false, deletion_reason: "upload_abandon", now: Time.current)
+    def cancel!(context:, actor:, s3_key:, purposes: nil, multipart_upload_id: :unspecified, allow_admin: false, allow_missing_parent: false, enqueue_deletion: false, deletion_reason: "upload_abandon", now: nil)
       return nil unless SchoolContext.enabled?
 
       validate_context_and_actor!(context, actor)
       S3ObjectGrant.transaction do
         grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+        now ||= Time.current
         raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
 
         actor_allowed = grant.actor_id == actor.id || (allow_admin && context.admin?)
