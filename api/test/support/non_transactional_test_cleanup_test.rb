@@ -110,6 +110,43 @@ class NonTransactionalTestCleanupTest < ActiveSupport::TestCase
     waiter&.kill&.join
   end
 
+  test "a checkin waiting for the pool lock cannot requeue an adapter detached during cancellation" do
+    ready = Queue.new
+    start_checkin = Queue.new
+    checking_in = Queue.new
+    worker = Thread.new do
+      connection = @pool.checkout
+      connection.select_value("SELECT 1")
+      ready << connection
+      start_checkin.pop
+      checking_in << true
+      @pool.checkin(connection)
+    end
+    detached = ready.pop(timeout: 5)
+    assert detached, "worker did not acquire its adapter"
+
+    @pool.synchronize do
+      start_checkin << true
+      assert checking_in.pop(timeout: 5), "worker did not reach checkin"
+      Timeout.timeout(5) { Thread.pass until worker.status == "sleep" }
+      # Pause cancellation just after detaching the adapter, before killing the
+      # worker, so its pending checkin can proceed.
+      worker.thread_variable_set(:discard_test_connections, [ detached ])
+      @pool.remove(detached)
+    end
+
+    assert worker.join(5)
+    assert detached.connected?, "checkin closed the detached adapter"
+    @pool.with_connection { |replacement| refute_same detached, replacement }
+    refute_includes @pool.connections, detached
+  ensure
+    worker&.kill&.join
+    if detached
+      @pool.remove(detached)
+      detached.disconnect!
+    end
+  end
+
   test "keeps Rails' pinned connection checked out" do
     @pool.pin_connection!(false)
     pinned = @pool.checkout

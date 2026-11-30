@@ -72,9 +72,16 @@ end
 module DiscardCancelledTestConnections
   def checkin(connection)
     return super if @pinned_connection.equal?(connection)
-    return if Thread.current.thread_variable_get(:discard_test_connections)&.include?(connection)
 
-    super
+    # Cancellation records and removes adapters under the pool lock. Keep the
+    # check and Rails' insertion together, using Rails' adapter-then-pool order.
+    connection.lock.synchronize do
+      synchronize do
+        return if Thread.current.thread_variable_get(:discard_test_connections)&.include?(connection)
+
+        super
+      end
+    end
   end
 end
 
