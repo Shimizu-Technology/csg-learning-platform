@@ -84,6 +84,11 @@ class ApplicationController < ActionController::API
 
     context = SchoolContext.resolve(user: current_user, selector: school_selector)
     context if context.observer?
+  rescue SchoolContext::Denied => error
+    raise unless school_selector.nil? && error.code == "school_selection_required" &&
+      memberships.active.where.not(role: :observer).joins(:school).exists?(schools: { slug: SchoolContext.active_slugs })
+
+    nil
   end
 
   OBSERVER_BOUNDARY = YAML.safe_load_file(
@@ -120,7 +125,7 @@ class ApplicationController < ActionController::API
   end
 
   def can_observe_cohort?(cohort)
-    current_school_observer? && current_school_context.can_access_cohort?(current_user, cohort)
+    request.get? && current_school_observer? && current_school_context.can_access_cohort?(current_user, cohort)
   end
 
   def observer_grade_csv_enabled?(cohort)
@@ -199,9 +204,13 @@ class ApplicationController < ActionController::API
   end
 
   def require_cohort_access!(cohort, teacher: false)
-    return true if can_observe_cohort?(cohort) && request.get?
-
-    allowed = teacher ? current_user.can_teach_cohort?(cohort) : current_user.can_access_cohort?(cohort)
+    allowed = if current_school_observer?
+      can_observe_cohort?(cohort)
+    elsif teacher
+      current_user.can_teach_cohort?(cohort)
+    else
+      current_user.can_access_cohort?(cohort)
+    end
     return true if allowed
 
     render_forbidden("Cannot access this cohort")

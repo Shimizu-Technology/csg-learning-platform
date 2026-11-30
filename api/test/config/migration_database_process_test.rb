@@ -92,7 +92,12 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     with_probe_database do |db|
       assert_equal "school_access_audits", db.exec("SELECT to_regclass('school_access_audits')").getvalue(0, 0)
       assert_equal "f", db.exec("SELECT convalidated FROM pg_constraint WHERE conname = 'school_memberships_observer_role_valid'").getvalue(0, 0)
-      assert_equal "f", db.exec("SELECT convalidated FROM pg_constraint WHERE conname = 'fk_school_access_audits_cohort_school'").getvalue(0, 0)
+      foreign_keys = db.exec(<<~SQL).map { |row| [ row.fetch("target"), row.fetch("convalidated"), row.fetch("confdeltype") ] }
+        SELECT confrelid::regclass::text AS target, convalidated, confdeltype
+        FROM pg_constraint WHERE conrelid = 'school_access_audits'::regclass AND contype = 'f'
+        ORDER BY target
+      SQL
+      assert_equal [ [ "cohorts", "f", "n" ], [ "schools", "f", "a" ], [ "users", "f", "n" ] ], foreign_keys
     end
   end
 

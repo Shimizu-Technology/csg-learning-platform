@@ -3,6 +3,10 @@ module Api
     # Platform owners view and edit school brands. Activation uses the configured
     # account grant. CSG's brand stays on the deployment settings and is read-only here.
     class SchoolsController < ApplicationController
+      rescue_from SchoolDirectory::ObserverRoleConflict do |error|
+        render json: { error: error.message, code: "observer_role_conflict" }, status: :unprocessable_entity
+      end
+
       self.school_access = :account
 
       before_action :authenticate_user!

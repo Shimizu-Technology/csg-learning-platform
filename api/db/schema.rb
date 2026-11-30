@@ -1744,6 +1744,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
     t.bigint "actor_id", null: false
     t.bigint "school_id", null: false
     t.bigint "cohort_id", null: false
+    t.bigint "actor_reference_id"
+    t.bigint "cohort_reference_id"
     t.string "export_kind", null: false
     t.integer "row_count", null: false
     t.string "request_id", null: false
@@ -2502,9 +2504,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
   add_foreign_key "rubrics", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_rubrics_curriculum_school", validate: false
   add_foreign_key "s3_object_grants", "school_memberships", column: ["school_id", "actor_id"], primary_key: ["school_id", "user_id"], name: "fk_s3_object_grants_actor_membership", validate: false
   add_foreign_key "s3_object_grants", "schools", name: "fk_s3_object_grants_school", validate: false
-  add_foreign_key "school_access_audits", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_school_access_audits_cohort_school", validate: false
+  add_foreign_key "school_access_audits", "cohorts", column: "cohort_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_access_audits", "schools", validate: false
-  add_foreign_key "school_access_audits", "users", column: "actor_id", validate: false
+  add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"

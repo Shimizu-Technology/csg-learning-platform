@@ -1,6 +1,10 @@
 module Api
   module V1
     class UsersController < ApplicationController
+      rescue_from SchoolDirectory::ObserverRoleConflict do |error|
+        render json: { error: error.message, code: "observer_role_conflict" }, status: :unprocessable_entity
+      end
+
       rescue_from SchoolDirectory::InvalidChange do |error|
         render json: { error: error.message }, status: :unprocessable_entity
       end

@@ -62,6 +62,66 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     assert_equal "instructor", body.dig("user", "role")
   end
 
+  test "dual member can manage account preferences without a school selector" do
+    @foreign_school.school_memberships.create!(user: @learner, role: :observer, state: :active)
+    account_headers = headers_for(@learner).except("X-School-Slug")
+    token = @learner.mobile_push_tokens.create!(token: "ExponentPushToken[observer-test]", platform: "ios", last_seen_at: Time.current)
+
+    patch "/api/v1/profile", headers: account_headers, params: { handle: "observer_fixture" }, as: :json
+    assert_response :success
+    assert_equal "observer_fixture", @learner.reload.handle
+    delete "/api/v1/mobile_push_tokens", headers: account_headers, params: { token: token.token }, as: :json
+    assert_response :no_content
+    refute MobilePushToken.exists?(token.id)
+    patch "/api/v1/editor_preferences", headers: account_headers, params: { mode: "markdown" }, as: :json
+    assert_response :success
+    assert_equal "markdown", @learner.reload.editor_mode
+    patch "/api/v1/nudge_preferences", headers: account_headers, params: { learner_nudges_enabled: false }, as: :json
+    assert_response :success
+    get "/api/v1/nudge_preferences", headers: account_headers
+    assert_response :success
+    assert_equal false, body["learner_nudges_enabled"]
+
+    patch "/api/v1/editor_preferences", headers: headers_for(@learner, @foreign_school.slug), params: { mode: "rich" }, as: :json
+    assert_response :forbidden
+    assert_equal "observer_read_only", body["code"]
+    assert_equal "markdown", @learner.reload.editor_mode
+  end
+
+  test "observer conversion refuses active enrollments and instructor assignments" do
+    instructor = person("assigned-instructor", @school, :instructor)
+    assignment = @cohort.cohort_instructor_assignments.create!(user: instructor)
+
+    [ @learner, instructor ].each do |member|
+      patch "/api/v1/users/#{member.id}", headers: headers_for(@admin), params: { role: "observer" }, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "observer_role_conflict", body["code"]
+    end
+
+    assert @learner.school_memberships.sole.student?
+    assert @enrollment.reload.active?
+    assert instructor.school_memberships.sole.instructor?
+    assert CohortInstructorAssignment.exists?(assignment.id)
+  end
+
+  test "audit history survives cohort and actor deletion" do
+    cohort = Cohort.create!(name: "Retired cohort", curriculum: @cohort.curriculum, school_id: @school.id,
+      start_date: Date.current)
+    audit = SchoolAccessAudit.create!(school: @school, cohort: cohort, actor: @observer,
+      export_kind: "grade_progress_csv", row_count: 0, request_id: "observer-deletion-test")
+
+    assert_equal [ @observer.id, cohort.id ], audit.attributes.values_at("actor_reference_id", "cohort_reference_id")
+    delete "/api/v1/cohorts/#{cohort.id}", headers: headers_for(@admin)
+    assert_response :no_content
+    refute Cohort.exists?(cohort.id)
+    @observer.school_memberships.sole.destroy!
+    @observer.destroy!
+    refute User.exists?(@observer.id)
+    assert_equal [ @observer.id, cohort.id, @school.id ], audit.reload.attributes.values_at("actor_id", "cohort_id", "school_id")
+    assert_nil audit.actor_reference_id
+    assert_nil audit.cohort_reference_id
+  end
+
   test "observer-only account has neutral legacy sign-in denial even with a CSG membership" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     post "/api/v1/sessions", headers: @headers
@@ -144,7 +204,9 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     detail = read("/cohorts/#{@cohort.id}").fetch("cohort")
     assert_equal [ @lesson.id ], detail.fetch("modules").first.fetch("lessons").pluck("id")
     assert_equal({ "cohort_count" => 1, "learner_count" => 1 }, read("/dashboard"))
-    assert_equal [ @learner.id ], read("/cohorts/#{@cohort.id}/enrollments").fetch("enrollments").pluck("user").pluck("id")
+    roster = read("/cohorts/#{@cohort.id}/enrollments").fetch("enrollments").pluck("user")
+    assert_equal [ @learner.id ], roster.pluck("id")
+    refute roster.first.key?("email")
     assert_equal @learner.id, read("/enrollments/#{@enrollment.id}").dig("enrollment", "user", "id")
     assert_equal @mod.id, read("/progress/student/#{@learner.id}?cohort_id=#{@cohort.id}").fetch("modules").first.fetch("id")
     assert_equal [ @lesson.id ], read("/modules/#{@mod.id}").dig("module", "lessons").pluck("id")

@@ -3,6 +3,7 @@
 class SchoolDirectory
   class InvalidChange < StandardError; end
   class RoleConflict < StandardError; end
+  class ObserverRoleConflict < StandardError; end
 
   def initialize(context, school: nil, platform_owner: nil)
     @context = context
@@ -36,7 +37,10 @@ class SchoolDirectory
   def update(user_id, role:)
     change(user_id) do |membership|
       preserve_admin!(membership) unless role == "admin"
-      membership.update!(role: role, updated_at: next_revision(membership)) unless membership.role == role
+      unless membership.role == role
+        ensure_observer_eligible!(membership) if role == "observer"
+        membership.update!(role: role, updated_at: next_revision(membership))
+      end
     end
   end
 
@@ -82,6 +86,7 @@ class SchoolDirectory
     end
 
     membership = SchoolMembership.where(school_id: school_id).find_or_initialize_by(user: user)
+    ensure_observer_eligible!(membership) if role == "observer" && !membership.observer?
     if membership.new_record?
       membership.update!(role: role, state: :pending)
     elsif membership.revoked? || (user.archived? && membership.active?)
@@ -90,6 +95,13 @@ class SchoolDirectory
       raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
     end
     membership
+  end
+
+  def ensure_observer_eligible!(membership)
+    scope = { school_id: membership.school_id, user_id: membership.user_id }
+    return unless Enrollment.where(scope).exists?(status: %i[active paused]) || CohortInstructorAssignment.exists?(scope)
+
+    raise ObserverRoleConflict, "End active enrollments and remove instructor assignments before changing this membership to observer."
   end
 
   def change(user_id)

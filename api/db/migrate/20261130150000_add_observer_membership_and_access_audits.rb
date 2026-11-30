@@ -9,9 +9,12 @@ class AddObserverMembershipAndAccessAudits < ActiveRecord::Migration[8.1]
     remove_check_constraint :school_memberships, name: ROLE_CONSTRAINT
 
     create_table :school_access_audits do |t|
+      # Historical identifiers survive deletion of the source records.
       t.references :actor, null: false
       t.references :school, null: false
       t.bigint :cohort_id, null: false
+      t.bigint :actor_reference_id
+      t.bigint :cohort_reference_id
       t.string :export_kind, null: false
       t.integer :row_count, null: false
       t.string :request_id, null: false
@@ -19,9 +22,8 @@ class AddObserverMembershipAndAccessAudits < ActiveRecord::Migration[8.1]
       t.check_constraint "row_count >= 0", name: "school_access_audits_nonnegative_row_count"
     end
     add_foreign_key :school_access_audits, :schools, validate: false
-    add_foreign_key :school_access_audits, :users, column: :actor_id, validate: false
-    add_foreign_key :school_access_audits, :cohorts, column: %i[school_id cohort_id], primary_key: %i[school_id id],
-      validate: false, name: "fk_school_access_audits_cohort_school"
+    add_foreign_key :school_access_audits, :users, column: :actor_reference_id, validate: false, on_delete: :nullify
+    add_foreign_key :school_access_audits, :cohorts, column: :cohort_reference_id, validate: false, on_delete: :nullify
   end
 
   def down

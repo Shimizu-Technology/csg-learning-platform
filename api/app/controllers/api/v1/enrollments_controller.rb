@@ -294,7 +294,7 @@ module Api
         if current_school_observer?
           return {
             id: enrollment.id, cohort_id: enrollment.cohort_id, status: enrollment.status,
-            user: { id: enrollment.user_id, full_name: enrollment.user.full_name, email: enrollment.user.email }
+            user: { id: enrollment.user_id, full_name: enrollment.user.full_name }
           }
         end
 
