@@ -258,6 +258,9 @@ class CurriculumCopyForCohort
 
       blockers = blockers_for(cohort, @source)
       raise Blocked.new(*blockers.first) if blockers.any?
+      if @scoped
+        AuthoringContentClone.deny_managed_video_references!(content_block_scope.where(id: @block_ids).select(:s3_video_key, :metadata))
+      end
       raise MediaChanged if content_block_scope.where(id: @block_ids).where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).any? { |key| !verified[key] }
 
       stage!(:locked)
@@ -325,6 +328,7 @@ class CurriculumCopyForCohort
         .merge(module_scope)
         .where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).sort
     end
+    keys.reject! { |key| S3ObjectCleanup.managed_key?(key) } if @scoped
     keys.to_h do |key|
       problem = S3ObjectCleanup.verify_attachment(key)
       raise Blocked.new("media_missing", "A hosted video in this curriculum #{problem}, so it can't be copied. Replace that video, then try again.") if problem

@@ -96,7 +96,7 @@ class LessonBlockEditor
         require_current_version!
         # Authoring changes are serialized by the lesson lock, so these block
         # rows can't change type or media under us before they're locked.
-        @existing = @lesson.content_blocks.reload.includes(knowledge_check: :attempts).index_by(&:id)
+        @existing = lesson_blocks.reload.includes(knowledge_check: :attempts).index_by(&:id)
         validate_block_list!
         guarded = guarded_block_ids
         # A day change counts learner work across the whole lesson.
@@ -167,8 +167,18 @@ class LessonBlockEditor
     raise Invalid.new("removed_block_ids must be block ids")
   end
 
+  def lesson_blocks
+    return @lesson.content_blocks unless @scoped
+
+    @context.scope(@lesson.content_blocks).where(curriculum_id: @lesson.curriculum_id)
+  end
+
   def verify_new_video_keys!
-    existing_blocks = @lesson.content_blocks.select(:id, :s3_video_key, :metadata).index_by(&:id)
+    existing_blocks = lesson_blocks.select(:id, :s3_video_key, :metadata).index_by(&:id)
+    if @scoped
+      referenced_ids = block_payloads.filter_map { |payload| payload[:id].presence&.to_i } + removed_ids
+      raise ActiveRecord::RecordNotFound if (referenced_ids - existing_blocks.keys).any?
+    end
     keys = block_payloads.filter_map do |payload|
       key = payload[:s3_video_key].presence if payload.key?(:s3_video_key)
       next if key.nil?
@@ -187,10 +197,7 @@ class LessonBlockEditor
         key.to_s if key && !existing_versions.include?(key)
       end
     end
-    if @scoped && (keys + new_version_keys).any? { |key| S3ObjectCleanup.managed_key?(key) }
-      # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
-      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
-    end
+    S3ObjectCleanup.deny_school_video_attachment!(*keys, *new_version_keys) if @scoped
 
     keys += block_payloads.flat_map do |payload|
       Array(payload.dig(:metadata, :video_versions)).filter_map { |item| item[:s3_video_key].presence if item.is_a?(Hash) }
@@ -324,6 +331,7 @@ class LessonBlockEditor
   end
 
   def assign_block_fields(block, payload, position:)
+    old_version_keys = block.video_version_keys if @scoped && payload[:metadata].is_a?(Hash) && payload[:metadata].key?(:video_versions)
     attributes = payload.slice(*TEXT_FIELDS).transform_values { |value| value.is_a?(String) ? value : value&.to_s }
     block.assign_attributes(attributes)
     block.position = position
@@ -337,7 +345,7 @@ class LessonBlockEditor
     if payload.key?(:rubric_id)
       rubric_id = payload[:rubric_id].presence
       block.rubric_id = if @scoped && rubric_id
-        @context.scope(Rubric).where(curriculum_id: @lesson.curriculum_id).find(rubric_id).id
+        @context.scope(Rubric).where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(rubric_id).id
       else
         rubric_id
       end
@@ -351,6 +359,7 @@ class LessonBlockEditor
       editable = payload[:metadata].slice(:video_versions, :video_versions_duration_seconds, :final_project)
       block.metadata = block.metadata.to_h.merge(editable.stringify_keys) if editable.present?
     end
+    S3ObjectCleanup.deny_school_video_attachment!(*(block.video_version_keys - old_version_keys)) if old_version_keys
     assign_video_key(block, payload) if payload.key?(:s3_video_key)
     if section_input.key?(:video_segments)
       raise Invalid.new("Recording sections need a video or recording block") unless VIDEO_TYPES.include?(block.block_type)
@@ -385,6 +394,7 @@ class LessonBlockEditor
     key = payload[:s3_video_key].presence
     return if key == block.s3_video_key
 
+    S3ObjectCleanup.deny_school_video_attachment!(key)
     block.s3_video_key = key
     if key
       content_type = payload[:s3_video_content_type].to_s.strip
@@ -425,7 +435,7 @@ class LessonBlockEditor
 
     objective_id = check_payload[:learning_objective_id].presence
     if @scoped && objective_id
-      objective_id = @context.scope(LearningObjective).where(curriculum_id: @lesson.curriculum_id).find(objective_id).id
+      objective_id = @context.scope(LearningObjective).where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(objective_id).id
     end
     check ||= block.build_knowledge_check
     check.assign_attributes(
@@ -474,17 +484,22 @@ class LessonBlockEditor
     end
 
     @lesson.objective_alignments.destroy_all
-    objective_scope = @scoped ? @context.scope(LearningObjective).where(curriculum_id: @lesson.curriculum_id) : LearningObjective
+    objective_scope = @scoped ? @context.scope(LearningObjective).where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE") : LearningObjective
     requested.each_with_index do |alignment, position|
-      objective = objective_scope.find(alignment.fetch(:learning_objective_id))
+      objective_id = @scoped ? alignment[:learning_objective_id] : alignment.fetch(:learning_objective_id)
+      objective = objective_scope.find(objective_id)
       block_id = if alignment[:block_client_id].present?
-        @client_ids.fetch(alignment[:block_client_id].to_s) { raise Invalid.new("An objective points at a block that isn't in this save") }
+        @client_ids.fetch(alignment[:block_client_id].to_s) do
+          raise ActiveRecord::RecordNotFound if @scoped
+
+          raise Invalid.new("An objective points at a block that isn't in this save")
+        end
       else
         alignment[:content_block_id].presence&.to_i
       end
       @lesson.objective_alignments.create!(
         learning_objective: objective,
-        content_block: block_id ? @lesson.content_blocks.find(block_id) : nil,
+        content_block: block_id ? lesson_blocks.find(block_id) : nil,
         position: position
       )
     end

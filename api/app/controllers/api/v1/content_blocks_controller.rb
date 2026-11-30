@@ -6,7 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update ]
+      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update, :generic_video_presign, :video_presign ]
       before_action :require_staff!, except: [ :video_stream, :video_progress ]
       before_action :require_student!, only: [ :video_progress ]
       include LessonEditAuthorization
@@ -63,11 +63,14 @@ module Api
 
         ApplicationRecord.transaction do
           # Storage is checked before the lesson or block is locked.
-          verified_key = verify_new_video_key!(block_params[:s3_video_key], current: @content_block.s3_video_key)
+          key = block_params[:s3_video_key]
+          managed_in_school = SchoolContext.enabled? && S3ObjectCleanup.managed_key?(key)
+          verified_key = verify_new_video_key!(key, current: @content_block.s3_video_key) unless managed_in_school
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
           @content_block.lesson.with_authoring_lock do
-            @content_block.reload
+            @content_block.reload(lock: managed_in_school && "FOR NO KEY UPDATE")
             old_s3_key = @content_block.s3_video_key
+            S3ObjectCleanup.deny_school_video_attachment!(key) if managed_in_school && key != old_s3_key
             @content_block.assign_attributes(block_params)
             @content_block.confirm_watch_reset = confirm_watch_reset?
             @content_block.verified_s3_video_key = verified_key
@@ -168,6 +171,8 @@ module Api
           return
         end
 
+        return if !SchoolContext.enabled? && !video_storage_configured?
+
         version = if params[:version_id].present?
           @content_block.video_versions.find { |item| item["id"] == params[:version_id] }
         else
@@ -184,10 +189,7 @@ module Api
           raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
         end
 
-        unless S3Service.configured?
-          render json: { error: "S3 not configured" }, status: :service_unavailable
-          return
-        end
+        return if SchoolContext.enabled? && !video_storage_configured?
 
         expiry = video_stream_expiry_for(@learning_read_enrollment)
         return unless expiry
@@ -468,16 +470,20 @@ module Api
         key = key.presence
         return nil if key.nil? || key == current
 
-        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(key)
-          # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
-          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
-        end
+        S3ObjectCleanup.deny_school_video_attachment!(key)
 
         problem = S3ObjectCleanup.verify_attachment(key)
         return key unless problem
 
         render json: { errors: [ "S3 video key #{problem}" ] }, status: :unprocessable_entity
         raise ActiveRecord::Rollback
+      end
+
+      def video_storage_configured?
+        return true if S3Service.configured?
+
+        render json: { error: "S3 not configured" }, status: :service_unavailable
+        false
       end
 
       def stamp_s3_video_upload_metadata(block)

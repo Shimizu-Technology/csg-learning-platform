@@ -48,7 +48,7 @@ function FirstLoadProbe() {
   const { user } = useAuthContext()
   const [lessonTitle, setLessonTitle] = useState<string>('')
   const [dashboardReady, setDashboardReady] = useState<string>('')
-  const [rawLesson, setRawLesson] = useState<string>('')
+  const [submission, setSubmission] = useState<string>('')
 
   useEffect(() => {
     if (!user) return
@@ -60,20 +60,20 @@ function FirstLoadProbe() {
       }
     })
     void api.getLesson(42).then((res) => {
-      setRawLesson(JSON.stringify(res))
       if (res.data?.lesson?.title) {
         setLessonTitle(`${res.data.lesson.title}${res.fromCache ? ' (cached)' : ''}`)
       } else {
         setLessonTitle('lesson-missing')
       }
     })
+    void api.getSubmission(43).then((res) => setSubmission(JSON.stringify(res)))
   }, [user])
 
   return (
     <div>
       <p data-testid="dashboard">{dashboardReady}</p>
       <p data-testid="lesson">{lessonTitle}</p>
-      <p data-testid="raw">{rawLesson}</p>
+      <p data-testid="submission">{submission}</p>
     </div>
   )
 }
@@ -138,29 +138,19 @@ describe('AuthProvider + api.ts post-deploy CSG offline fallback upgrade', () =>
 
     expect(container.querySelector('[data-testid="dashboard"]')?.textContent).toBe('dashboard-from-cache')
     expect(container.querySelector('[data-testid="lesson"]')?.textContent).toBe('Offline Loops Lesson (cached)')
+    expect(localStorage.getItem('csg-api-cache-role:clerk:csg-upgrade-user')).toBe('student')
   })
 
-  it('scrubs pre-upgrade staff lesson solutions on sign-in after demotion so 503 never serves answer keys', async () => {
+  it('purges a cached grading response before the first 503 fallback for the new CSG role', async () => {
     vi.useFakeTimers()
     authState.clerkUserId = 'csg-demoted-user'
-    const savedAt = Date.now()
-    localStorage.setItem(
-      'csg-api-cache:clerk:csg-demoted-user:/api/v1/lessons/42',
-      JSON.stringify({
-        data: {
-          lesson: {
-            id: 42,
-            title: 'Staff Loops Lesson',
-            updated_at: '2026-11-29T10:00:00.000000Z',
-            content_blocks: [
-              { id: 1, block_type: 'exercise', solution: 'UPGRADE_SECRET_SOLUTION' },
-              { id: 2, block_type: 'checkpoint', knowledge_check: { id: 5, correct_option: 0, explanation: 'UPGRADE_SECRET_KEY' } },
-            ],
-          },
-        },
-        savedAt,
-      }),
-    )
+    const cacheKey = 'csg-api-cache:clerk:csg-demoted-user:/api/v1/submissions/43'
+    const roleKey = 'csg-api-cache-role:clerk:csg-demoted-user'
+    localStorage.setItem(roleKey, 'instructor')
+    localStorage.setItem(cacheKey, JSON.stringify({
+      data: { submission: { id: 43, solution: 'STAFF_GRADING_SOLUTION' } },
+      savedAt: Date.now(),
+    }))
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -197,9 +187,10 @@ describe('AuthProvider + api.ts post-deploy CSG offline fallback upgrade', () =>
       await vi.runAllTimersAsync()
     })
 
-    expect(container.querySelector('[data-testid="lesson"]')?.textContent).toBe('lesson-missing')
-    expect(container.textContent).not.toContain('UPGRADE_SECRET_SOLUTION')
-    expect(container.textContent).not.toContain('UPGRADE_SECRET_KEY')
-    expect(localStorage.getItem('csg-api-cache:clerk:csg-demoted-user:/api/v1/lessons/42')).toBeNull()
+    const submission = JSON.parse(container.querySelector('[data-testid="submission"]')!.textContent!)
+    expect(submission).toMatchObject({ data: null, status: 503 })
+    expect(submission.fromCache).toBeUndefined()
+    expect(localStorage.getItem(cacheKey)).toBeNull()
+    expect(localStorage.getItem(roleKey)).toBe('student')
   })
 })

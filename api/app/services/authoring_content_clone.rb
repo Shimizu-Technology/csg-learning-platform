@@ -11,6 +11,24 @@ class AuthoringContentClone
     @maps = {}
   end
 
+  def self.incomplete_tree_ownership?(source:, module_ids:, lesson_ids:, block_ids:)
+    school_id = source.school_id
+    curriculum_id = source.id
+    mismatch = "school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?"
+    CurriculumModule.where(id: module_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      Lesson.where(id: lesson_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      ContentBlock.where(id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      KnowledgeCheck.where(content_block_id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      ExerciseCheckPolicy.where(content_block_id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
+      ObjectiveAlignment.where(lesson_id: lesson_ids).where(mismatch, school_id, curriculum_id).exists?
+  end
+
+  def self.deny_managed_video_references!(blocks)
+    blocks.each do |block|
+      S3ObjectCleanup.deny_school_video_attachment!(block.s3_video_key, *block.video_version_keys)
+    end
+  end
+
   def call
     if @scoped
       raise SchoolContext::Denied unless @context&.owns?(@source) && (@destination.nil? || @context.owns?(@destination))
@@ -25,6 +43,7 @@ class AuthoringContentClone
         block_ids: raw_block_ids,
         cross_curriculum: @destination.nil? || @destination.id != @source.id
       )
+      self.class.deny_managed_video_references!(ContentBlock.where(id: raw_block_ids).select(:s3_video_key, :metadata))
       module_ids = raw_module_ids
       lesson_ids = raw_lesson_ids
       block_ids = raw_block_ids
@@ -143,13 +162,7 @@ class AuthoringContentClone
   def verify_complete_source_ownership!(module_ids:, lesson_ids:, block_ids:, cross_curriculum:)
     school_id = @source.school_id
     curriculum_id = @source.id
-    incomplete =
-      CurriculumModule.where(id: module_ids).where("school_id IS DISTINCT FROM ?", school_id).exists? ||
-      Lesson.where(id: lesson_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists? ||
-      ContentBlock.where(id: block_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists? ||
-      KnowledgeCheck.where(content_block_id: block_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists? ||
-      ExerciseCheckPolicy.where(content_block_id: block_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists? ||
-      ObjectiveAlignment.where(lesson_id: lesson_ids).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, curriculum_id).exists?
+    incomplete = self.class.incomplete_tree_ownership?(source: @source, module_ids: module_ids, lesson_ids: lesson_ids, block_ids: block_ids)
 
     if !incomplete && cross_curriculum
       if @module_id

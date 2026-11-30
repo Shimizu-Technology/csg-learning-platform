@@ -55,9 +55,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     )
     @video_block = @lesson.content_blocks.create!(
       block_type: :video, position: 2, title: "Intro Video",
-      s3_video_key: "content_videos/#{SecureRandom.uuid}/intro.mp4",
-      s3_video_content_type: "video/mp4", s3_video_size: 1024,
-      s3_video_uploaded_by: @admin, s3_video_uploaded_at: Time.current
+      video_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     )
     @lesson.objective_alignments.create!(learning_objective: @objective, content_block: @exercise_block, position: 0)
     @lesson.objective_alignments.create!(learning_objective: @inactive_objective, content_block: nil, position: 1)
@@ -80,9 +78,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     )
     @foreign_block = @foreign_lesson.content_blocks.create!(
       block_type: :exercise, position: 0, title: "Foreign Ex",
-      body: "Foreign prompt", solution: "SECRET_FOREIGN_SOLUTION",
-      s3_video_key: "content_videos/#{SecureRandom.uuid}/foreign.mp4",
-      s3_video_uploaded_by: @foreign_admin, s3_video_uploaded_at: Time.current
+      body: "Foreign prompt", solution: "SECRET_FOREIGN_SOLUTION"
     )
     @foreign_cohort = Cohort.create!(name: "Actualize Cohort 1", curriculum: @foreign_curriculum, school_id: @other.id, start_date: Date.current - 5, status: :active)
   end
@@ -459,6 +455,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
   end
 
   test "content blocks CRUD and video endpoints enforce school isolation and deny learners staff routes" do
+    attach_legacy_video
     # Staff CRUD same-school
     get "/api/v1/lessons/#{@lesson.id}/content_blocks", headers: auth(@instructor, "csg")
     assert_response :ok
@@ -499,11 +496,13 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     with_stubbed_s3 do
       post "/api/v1/video_presign", params: { filename: "clip.mp4", content_type: "video/mp4" }, headers: auth(@instructor, "csg"), as: :json
       assert_response :ok
+      assert_equal "no-store", response.headers["Cache-Control"]
       post "/api/v1/video_presign", params: { filename: "clip.mp4", content_type: "video/mp4" }, headers: auth(@dual_role, "csg"), as: :json
       assert_response :forbidden
 
       post "/api/v1/content_blocks/#{@video_block.id}/video_presign", params: { filename: "v.mp4", content_type: "video/mp4" }, headers: auth(@instructor, "csg"), as: :json
       assert_response :ok
+      assert_equal "no-store", response.headers["Cache-Control"]
       post "/api/v1/content_blocks/#{@foreign_block.id}/video_presign", params: { filename: "v.mp4", content_type: "video/mp4" }, headers: auth(@admin, "csg"), as: :json
       assert_response :not_found
 
@@ -652,11 +651,17 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
 
-    # Objective alignments
-    put "/api/v1/lessons/#{@lesson.id}/objective_alignments",
-      params: { alignments: [ { learning_objective_id: @foreign_objective.id } ] },
-      headers: auth(@instructor, "csg"), as: :json
-    assert_response :unprocessable_entity
+    # Standalone alignments give the same miss for an absent, foreign-school,
+    # or different-curriculum objective.
+    other_course = Curriculum.create!(name: "Other CSG course", school_id: @csg.id)
+    other_objective = other_course.learning_objectives.create!(code: "OTHER", title: "Other", success_criteria: "Pass")
+    [ @foreign_objective.id, other_objective.id, 999_999_999 ].each do |id|
+      put "/api/v1/lessons/#{@lesson.id}/objective_alignments",
+        params: { alignments: [ { learning_objective_id: id } ] },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :not_found
+      assert_equal({ "status" => 404, "error" => "Not Found" }, response.parsed_body.slice("status", "error"))
+    end
 
     put "/api/v1/lessons/#{@lesson.id}/objective_alignments",
       params: { alignments: [ { learning_objective_id: @objective.id, content_block_id: @exercise_block.id } ] },
@@ -712,6 +717,80 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     assert_response :no_content
     delete "/api/v1/rubrics/#{@foreign_rubric.id}", headers: auth(@admin, "csg")
     assert_response :not_found
+  end
+
+  test "block editor returns the same 404 for missing and unowned references, and changes no rows" do
+    unowned = @lesson.content_blocks.create!(block_type: :text, title: "Legacy block", position: 6)
+    ContentBlock.where(id: unowned.id).update_all(school_id: nil, curriculum_id: nil)
+    original = @lesson.reload.attributes
+    original_alignments = @lesson.objective_alignments.order(:id).pluck(:id)
+    blocks = @lesson.content_blocks.where.not(id: unowned.id).order(:position).map do |block|
+      { id: block.id, block_type: block.block_type, title: block.title }
+    end
+    [ unowned.id, @foreign_block.id, 999_999_999 ].each do |id|
+      put "/api/v1/lessons/#{@lesson.id}/block_editor", params: {
+        lesson: { base_updated_at: @lesson.updated_at.iso8601(6), title: "Changed", blocks: blocks, removed_block_ids: [ id ] }
+      }, headers: auth(@instructor, "csg"), as: :json
+      assert_response :not_found
+      assert_equal({ "status" => 404, "error" => "Not Found" }, response.parsed_body.slice("status", "error"))
+
+      put "/api/v1/lessons/#{@lesson.id}/block_editor", params: {
+        lesson: {
+          base_updated_at: @lesson.updated_at.iso8601(6), title: "Changed", blocks: blocks,
+          alignments: [ { learning_objective_id: @objective.id, content_block_id: id } ]
+        }
+      }, headers: auth(@instructor, "csg"), as: :json
+      assert_response :not_found
+      assert_equal({ "status" => 404, "error" => "Not Found" }, response.parsed_body.slice("status", "error"))
+    end
+    assert_equal original, @lesson.reload.attributes
+    assert_equal original_alignments, @lesson.objective_alignments.order(:id).pluck(:id)
+    assert unowned.reload.persisted?
+  end
+
+  test "content block update checks for a new managed reference against the locked block" do
+    key = attach_legacy_video
+    path = "/api/v1/content_blocks/#{@video_block.id}"
+    patch path, params: { s3_video_key: key, title: "Retitled" }, headers: auth(@admin, "csg"), as: :json
+    assert_response :ok
+
+    block_id = @video_block.id
+    original_lock = Lesson.instance_method(:with_authoring_lock)
+    Lesson.define_method(:with_authoring_lock) do |&action|
+      original_lock.bind_call(self) do
+        # Simulate a replacement committing after the request's initial lookup.
+        ContentBlock.where(id: block_id).update_all(s3_video_key: nil)
+        action.call
+      end
+    end
+    patch path, params: { s3_video_key: key, title: "Must not save" }, headers: auth(@admin, "csg"), as: :json
+    assert_response :forbidden
+    assert_equal "school_action_unavailable", response.parsed_body["code"]
+    assert_equal "Retitled", @video_block.reload.title
+  ensure
+    Lesson.define_method(:with_authoring_lock, original_lock) if original_lock
+  end
+
+  test "school-scoped copy paths refuse to create managed video references" do
+    key = attach_legacy_video
+    Cohort.create!(name: "Shares the course", curriculum: @curriculum, school_id: @csg.id, start_date: Date.current, status: :active)
+    requests = [
+      [ "/api/v1/lessons/#{@lesson.id}/duplicate", {} ],
+      [ "/api/v1/curricula/#{@curriculum.id}/clone", { name: "Hosted", client_request_id: "hosted-clone" } ],
+      [ "/api/v1/modules/#{@module.id}/clone", { name: "Hosted", curriculum_id: @curriculum.id, position: 0, client_request_id: "hosted-module" } ],
+      [ "/api/v1/cohorts/#{@cohort.id}/curriculum_copy", { source_curriculum_id: @curriculum.id } ]
+    ]
+    with_stubbed_s3 do
+      assert_no_difference [ "Curriculum.count", "Lesson.count", "ContentBlock.count", "CurriculumCopy.count", "AuthoringClone.count" ] do
+        requests.each do |path, params|
+          post path, params: params, headers: auth(@admin, "csg"), as: :json
+          assert_response :forbidden, path
+          assert_equal "school_action_unavailable", response.parsed_body["code"], path
+        end
+      end
+    end
+    assert_equal key, @video_block.reload.s3_video_key
+    assert_equal @curriculum.id, @cohort.reload.curriculum_id
   end
 
   test "curriculum copy repoints tagged cohort, enrollments, schedules, windows, and redirects atomically" do
@@ -1068,6 +1147,8 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @foreign_cohort.id, view: "student" }, headers: auth(@admin, "csg")
     assert_response :not_found
+    get "/api/v1/lessons/#{@lesson.id}", params: { view: "student" }, headers: auth(@admin, "csg")
+    assert_response :not_found
 
     # Flag-off never sets Cache-Control: no-store even on staff authoring endpoints
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
@@ -1108,6 +1189,21 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
         headers: auth(@admin, "csg"), as: :json
     end
     assert_response :unprocessable_entity
+  end
+
+  test "lesson duplication rejects incomplete ownership before changing the source or creating rows" do
+    KnowledgeCheck.where(id: @check.id).update_all(school_id: nil, curriculum_id: nil)
+    source = @lesson.reload.attributes
+    checks = @check.reload.attributes
+    block_ids = @lesson.content_blocks.order(:id).ids
+    assert_no_difference [ "Lesson.count", "ContentBlock.count", "KnowledgeCheck.count", "ExerciseCheckPolicy.count", "ObjectiveAlignment.count" ] do
+      post "/api/v1/lessons/#{@lesson.id}/duplicate", headers: auth(@admin, "csg"), as: :json
+      assert_response :unprocessable_entity
+      assert_includes response.parsed_body.fetch("error"), "ownership is incomplete"
+    end
+    assert_equal source, @lesson.reload.attributes
+    assert_equal checks, @check.reload.attributes
+    assert_equal block_ids, @lesson.content_blocks.order(:id).ids
   end
 
   test "flag-off course package import rejects non-CSG schools and keeps lookup in legacy namespace only" do
@@ -1269,6 +1365,15 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def attach_legacy_video
+    key = "content_videos/00000000-0000-4000-8000-000000000001/intro.mp4"
+    @video_block.update!(
+      video_url: nil, s3_video_key: key, s3_video_content_type: "video/mp4", s3_video_size: 1024,
+      s3_video_uploaded_by: @admin, s3_video_uploaded_at: Time.current
+    )
+    key
+  end
 
   def auth(user, slug)
     { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => slug }

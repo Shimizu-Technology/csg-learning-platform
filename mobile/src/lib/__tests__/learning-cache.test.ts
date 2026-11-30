@@ -1,7 +1,6 @@
 import { dehydrate, hydrate } from '@tanstack/react-query';
-import { learningKeys } from '../learning';
-import { createServerStateClient, shouldPersistServerQuery } from '../server-state';
-import { withoutPrivateNotifications, withoutStaffAuthoringPayloads, createLearningPersister, createRetryableInitializer, learningCacheKey } from '../learning-cache';
+import { createServerStateClient, shouldPersistScopedServerQuery, shouldPersistServerQuery } from '../server-state';
+import { withoutPrivateNotifications, createLearningPersister, createRetryableInitializer, learningCacheKey } from '../learning-cache';
 import { activateUserStorage, beginUserStorageCleanup } from '../user-storage-lifecycle';
 
 const persistedClient = {
@@ -72,152 +71,101 @@ test('file review notifications never reach the offline cache', () => {
   expect(kept[1]).toBe(client.clientState.queries[1]);
 });
 
-describe('staff answer-key and demotion cache isolation on native', () => {
-  it('keeps legacy key for every CSG role, partitions non-CSG by school and role, and strips staff solutions/keys on persist, upgrade restore, and demotion 503 fallback', async () => {
-    const userId = 42;
-    activateUserStorage(userId);
+describe('learning cache role transitions', () => {
+  function cacheDatabase() {
     const rows = new Map<string, string>();
     const db = {
-      runAsync: jest.fn(async (sql: string, ...args: unknown[]) => {
-        if (sql.startsWith('INSERT OR REPLACE')) {
-          rows.set(String(args[0]), String(args[1]));
-        } else if (sql.startsWith('DELETE')) {
-          rows.delete(String(args[0]));
-        }
+      runAsync: jest.fn(async (sql: string, key: string, payload: string) => {
+        if (sql.startsWith('INSERT OR REPLACE')) rows.set(key, payload);
+        if (sql.startsWith('DELETE')) rows.delete(key);
       }),
-      getFirstAsync: jest.fn(async (_sql: string, ...args: unknown[]) => {
-        const payload = rows.get(String(args[0]));
+      getFirstAsync: jest.fn(async (_sql: string, key: string) => {
+        const payload = rows.get(key);
         return payload ? { payload } : null;
       }),
     } as unknown as Awaited<ReturnType<NonNullable<Parameters<typeof createLearningPersister>[3]>>>;
+    return { rows, loadDatabase: async () => db };
+  }
 
-    // Every CSG role retains the exact legacy SQLite key; non-CSG schools partition by school + role.
-    expect(learningCacheKey(userId, 'csg', 'admin')).toBe('learning-v1:user:42');
-    expect(learningCacheKey(userId, 'csg', 'instructor')).toBe('learning-v1:user:42');
-    expect(learningCacheKey(userId, 'csg', 'student')).toBe('learning-v1:user:42');
-    expect(learningCacheKey(userId, 'actualize', 'admin')).toBe('learning-v1:school:actualize:role:admin:user:42');
-    expect(learningCacheKey(userId, 'actualize', 'student')).toBe('learning-v1:school:actualize:role:student:user:42');
-    expect(learningCacheKey(userId, 'actualize', 'admin')).not.toBe(learningCacheKey(userId, 'actualize', 'student'));
+  const submissionKey = ['staff-grading', 'csg', 42, 100];
+  const grading = { submission: { id: 100, solution: 'STAFF_GRADING_SOLUTION' } };
+  const staffLesson = { lesson: { id: 101, content_blocks: [{ solution: 'STAFF_LESSON_SOLUTION' }] } };
 
-    const staffLesson = {
-      lesson: {
-        id: 101,
-        title: 'Loops',
-        content_blocks: [
-          { id: 1, block_type: 'exercise', solution: 'NATIVE_SECRET_SOLUTION' },
-          {
-            id: 2,
-            block_type: 'checkpoint',
-            knowledge_check: {
-              id: 5,
-              prompt: 'Pick one',
-              options: ['A', 'B'],
-              correct_option: 0,
-              explanation: 'NATIVE_SECRET_EXPLANATION',
-              learning_objective_id: 9,
-            },
-          },
-        ],
-      },
-    };
-
-    const lessonKey = learningKeys.lesson(userId, 101, 4, 'csg');
+  it('keeps every CSG role on the legacy key and preserves staff snapshot bytes', async () => {
+    const userId = 42;
+    activateUserStorage(userId);
+    const { rows, loadDatabase } = cacheDatabase();
+    for (const role of ['admin', 'instructor', 'student']) {
+      expect(learningCacheKey(userId, 'csg', role)).toBe('learning-v1:user:42');
+    }
+    const persister = createLearningPersister(userId, 'csg', 'instructor', loadDatabase);
     const staffClient = createServerStateClient();
-    staffClient.setQueryData(lessonKey, staffLesson);
-
-    // TanStack dehydration excludes staff-only lesson payloads
-    const dehydrated = dehydrate(staffClient, { shouldDehydrateQuery: shouldPersistServerQuery });
-    expect(dehydrated.queries).toEqual([]);
-
-    // Even if passed directly to the SQLite persister as admin, staff answers never reach SQLite
-    const adminPersister = createLearningPersister(userId, 'csg', 'admin', async () => db);
-    await adminPersister.persistClient({
-      buster: 'csg-learning-v1',
-      timestamp: Date.now(),
-      clientState: dehydrate(staffClient),
-    });
-    const adminStored = rows.get(learningCacheKey(userId, 'csg', 'admin')) || '';
-    expect(adminStored).not.toContain('NATIVE_SECRET_SOLUTION');
-    expect(adminStored).not.toContain('NATIVE_SECRET_EXPLANATION');
-
-    // Upgrade test: pre-upgrade CSG admin has a populated legacy row learning-v1:user:42
-    // containing both a safe legacy query and a staff lesson with answers.
-    const legacyAdminClient = createServerStateClient();
-    legacyAdminClient.setQueryData(['learning', userId, 'resources'], { resources: [{ id: 7, title: 'Syllabus' }] });
-    legacyAdminClient.setQueryData(['learning', userId, 'lesson', 101, 4], staffLesson);
-    rows.set(
-      'learning-v1:user:42',
-      JSON.stringify({
-        buster: 'csg-learning-v1',
-        timestamp: Date.now(),
-        clientState: dehydrate(legacyAdminClient),
-      }),
-    );
-
-    // CSG admin restores from the exact legacy row: safe snapshot survives and migrates, staff lesson is stripped
-    const upgradedAdminSnapshot = await adminPersister.restoreClient();
-    expect(upgradedAdminSnapshot).toBeDefined();
-    expect(upgradedAdminSnapshot?.clientState.queries.map((q) => q.queryKey)).toEqual([['learning', 'csg', userId, 'resources']]);
-    expect(JSON.stringify(upgradedAdminSnapshot)).toContain('Syllabus');
-    expect(JSON.stringify(upgradedAdminSnapshot)).not.toContain('NATIVE_SECRET_SOLUTION');
-    expect(JSON.stringify(upgradedAdminSnapshot)).not.toContain('NATIVE_SECRET_EXPLANATION');
-
-    // User is demoted to student in CSG: fresh QueryClient + student persister restores zero staff answers
-    const studentPersister = createLearningPersister(userId, 'csg', 'student', async () => db);
-    const restoredSnapshot = await studentPersister.restoreClient();
-    expect(JSON.stringify(restoredSnapshot)).not.toContain('NATIVE_SECRET_SOLUTION');
-    expect(JSON.stringify(restoredSnapshot)).not.toContain('NATIVE_SECRET_EXPLANATION');
-
-    const studentClient = createServerStateClient();
-    if (restoredSnapshot) hydrate(studentClient, restoredSnapshot.clientState);
-
-    // Refetch fails with 503 -> no cached staff lesson exists to fall back to
-    await expect(
-      studentClient.fetchQuery({
-        queryKey: lessonKey,
-        queryFn: async () => { throw new Error('503 Service Unavailable'); },
-        retry: false,
-        staleTime: 0,
-      }),
-    ).rejects.toThrow('503 Service Unavailable');
-    expect(studentClient.getQueryData(lessonKey)).toBeUndefined();
-
-    // Learner lesson payload WITH post-attempt feedback (no top-level staff keys) persists & restores cleanly
-    const learnerLesson = {
-      lesson: {
-        id: 102,
-        title: 'Functions',
-        content_blocks: [
-          {
-            id: 10,
-            block_type: 'checkpoint',
-            knowledge_check: {
-              id: 7,
-              prompt: 'Pick one',
-              options: ['A', 'B'],
-              attempt_count: 1,
-              latest_attempt: { id: 9, selected_option: 1, correct: false, correct_option: 0, explanation: 'Learner feedback' },
-            },
-          },
-        ],
-      },
+    staffClient.setQueryData(submissionKey, grading);
+    staffClient.setQueryData(['learning', 'csg', userId, 'lesson', 101], staffLesson);
+    const snapshot = {
+      ...persistedClient,
+      clientState: dehydrate(staffClient, { shouldDehydrateQuery: shouldPersistServerQuery }),
     };
-    const learnerLessonKey = learningKeys.lesson(userId, 102, 4, 'csg');
-    studentClient.setQueryData(learnerLessonKey, learnerLesson);
-    const learnerDehydrated = dehydrate(studentClient, { shouldDehydrateQuery: shouldPersistServerQuery });
-    expect(learnerDehydrated.queries.map((q) => q.queryKey)).toEqual([
-      ['learning', 'csg', userId, 'resources'],
-      learnerLessonKey,
-    ]);
-    const sanitized = withoutStaffAuthoringPayloads({
-      buster: 'csg-learning-v1',
-      timestamp: Date.now(),
-      clientState: learnerDehydrated,
-    });
-    expect(sanitized.clientState.queries).toHaveLength(2);
 
-    legacyAdminClient.clear();
+    // An installed app already wrote the legacy row before role metadata existed.
+    const bytes = JSON.stringify(snapshot);
+    rows.set('learning-v1:user:42', bytes);
+    await expect(persister.restoreClient()).resolves.toEqual(JSON.parse(bytes));
+    expect(rows.get('learning-role-v1:user:42')).toBe('instructor');
+    expect(rows.get('learning-v1:user:42')).toBe(bytes);
+    await persister.persistClient(snapshot);
+    expect(rows.get('learning-v1:user:42')).toBe(bytes);
+    staffClient.clear();
+  });
+
+  it('purges a legacy grading response before hydrating a demoted CSG session', async () => {
+    const userId = 42;
+    activateUserStorage(userId);
+    const { rows, loadDatabase } = cacheDatabase();
+    const staffPersister = createLearningPersister(userId, 'csg', 'instructor', loadDatabase);
+    await staffPersister.restoreClient();
+    const staffClient = createServerStateClient();
+    staffClient.setQueryData(submissionKey, grading);
+    const snapshot = { ...persistedClient, clientState: dehydrate(staffClient) };
+    await staffPersister.persistClient(snapshot);
+    expect(rows.get('learning-v1:user:42')).toContain('STAFF_GRADING_SOLUTION');
+
+    const studentPersister = createLearningPersister(userId, 'csg', 'student', loadDatabase);
+    const studentClient = createServerStateClient();
+    const restored = await studentPersister.restoreClient();
+    if (restored) hydrate(studentClient, restored.clientState);
+    await staffPersister.persistClient(snapshot); // A queued staff save arrives after the role changed.
+    expect(studentClient.getQueryData(submissionKey)).toBeUndefined();
+    expect(rows.has('learning-v1:user:42')).toBe(false);
+    expect(rows.get('learning-role-v1:user:42')).toBe('student');
     staffClient.clear();
     studentClient.clear();
+  });
+
+  it('partitions non-CSG by school and role and filters staff authoring payloads', async () => {
+    const userId = 42;
+    activateUserStorage(userId);
+    const { rows, loadDatabase } = cacheDatabase();
+    const adminKey = 'learning-v1:school:actualize:role:admin:user:42';
+    expect(learningCacheKey(userId, 'actualize', 'admin')).toBe(adminKey);
+    expect(learningCacheKey(userId, 'actualize', 'student')).toBe('learning-v1:school:actualize:role:student:user:42');
+
+    const client = createServerStateClient();
+    client.setQueryData(['learning', 'actualize', userId, 'lesson', 101], staffLesson);
+    client.setQueryData(['learning', 'actualize', userId, 'lesson', 102], {
+      lesson: { content_blocks: [{ knowledge_check: { latest_attempt: { correct_option: 0, explanation: 'Learner feedback' } } }] },
+    });
+    expect(dehydrate(client, { shouldDehydrateQuery: shouldPersistScopedServerQuery }).queries).toHaveLength(1);
+
+    const admin = createLearningPersister(userId, 'actualize', 'admin', loadDatabase);
+    const student = createLearningPersister(userId, 'actualize', 'student', loadDatabase);
+    const snapshot = { ...persistedClient, clientState: dehydrate(client) };
+    await admin.persistClient(snapshot);
+    expect(rows.get(adminKey)).not.toContain('STAFF_LESSON_SOLUTION');
+    expect(rows.get(adminKey)).toContain('Learner feedback');
+    await expect(student.restoreClient()).resolves.toBeUndefined();
+    rows.set(adminKey, JSON.stringify(snapshot));
+    expect((await admin.restoreClient())?.clientState.queries).toHaveLength(1);
+    client.clear();
   });
 });

@@ -133,14 +133,6 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
             clearPlaybackRate(previousUserId)
           }
         }
-        // Only this staff member's grading drafts stay, even when no earlier viewer is known
-        // (a fresh tab after someone else used this browser).
-        setGradingDraftViewer(res.data.user.id)
-        applicationUserIdRef.current = res.data.user.id
-        configureSchoolTime(res.data.school)
-        // Before the shell renders: this person's school name, logo and accent (or the build brand).
-        applySchoolBrand(res.data.school?.brand, res.data.user.clerk_id || clerkUserId)
-        setSchoolFeatures(res.data.school?.features || {})
         const schoolSlug = res.data.school?.slug || res.data.school?.brand?.slug || null
         const effectiveRole = res.data.user.role || 'student'
         const isNonCsgSchool = Boolean(schoolSlug && schoolSlug !== 'csg')
@@ -155,7 +147,18 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
           forgetViewerSummaries()
         }
         cacheScopeRef.current = nextScope
-        setApiCacheScope(nextScope)
+        const roleChanged = isNonCsgSchool
+          ? setApiCacheScope(nextScope)
+          : setApiCacheScope(nextScope, effectiveRole, Boolean(res.data.school?.id && res.data.school.slug))
+        if (roleChanged) forgetViewerSummaries()
+        // Only this staff member's grading drafts stay, even when no earlier viewer is known
+        // (a fresh tab after someone else used this browser).
+        setGradingDraftViewer(res.data.user.id)
+        applicationUserIdRef.current = res.data.user.id
+        configureSchoolTime(res.data.school)
+        // Before the shell renders: this person's school name, logo and accent (or the build brand).
+        applySchoolBrand(res.data.school?.brand, res.data.user.clerk_id || clerkUserId)
+        setSchoolFeatures(res.data.school?.features || {})
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)
         setUser(res.data.user)

@@ -635,7 +635,7 @@ describe('AuthProvider grading drafts', () => {
     root = createRoot(container)
     await act(async () => { root?.render(<AuthProvider><SyncTrigger /></AuthProvider>) })
 
-    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user')
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user', 'student', false)
     expect(apiModule.clearApiCache).not.toHaveBeenCalled()
 
     // 2. Switching to a non-CSG school as admin uses school+role key and does NOT delete the CSG learner key

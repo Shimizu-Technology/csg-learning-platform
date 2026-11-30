@@ -419,7 +419,7 @@ module Api
         return [ nil, nil, false ] if payload.blank?
 
         block = if payload[:id].present?
-          @lesson.content_blocks.where(block_type: %i[video recording]).find(payload[:id])
+          scoped_lesson_blocks(@lesson).where(block_type: %i[video recording]).find(payload[:id])
         else
           if payload[:video_url].blank? && payload[:s3_video_key].blank?
             raise ArgumentError, "Add a video before saving recording sections" if payload[:video_segments].present?
@@ -433,6 +433,7 @@ module Api
         old_s3_key = block.s3_video_key
         attributes = payload.slice(:title, :video_url)
         if payload.key?(:s3_video_key) && payload[:s3_video_key] != old_s3_key
+          S3ObjectCleanup.deny_school_video_attachment!(payload[:s3_video_key])
           attributes[:s3_video_key] = payload[:s3_video_key]
           attributes[:s3_video_content_type] = payload[:s3_video_key].present? ? @editor_video_content_type : nil
           attributes[:s3_video_size] = payload[:s3_video_key].present? ? @editor_video_size : nil
@@ -541,7 +542,9 @@ module Api
         return false unless payload.key?(:s3_video_key)
         return payload[:s3_video_key].present? if payload[:id].blank?
 
-        block = @lesson.content_blocks.where(block_type: %i[video recording]).find_by(id: payload[:id])
+        block = scoped_lesson_blocks(@lesson).where(block_type: %i[video recording]).find_by(id: payload[:id])
+        raise ActiveRecord::RecordNotFound if current_school_context && block.nil?
+
         block.nil? || block.s3_video_key != payload[:s3_video_key]
       end
 
@@ -550,7 +553,7 @@ module Api
         return false if payload.blank?
 
         block = if payload[:id].present?
-          @lesson.content_blocks.where(block_type: %i[exercise code_challenge]).find(payload[:id])
+          scoped_lesson_blocks(@lesson).where(block_type: %i[exercise code_challenge]).find(payload[:id])
         else
           return false if payload[:body].blank? && payload[:filename].blank?
 
@@ -560,7 +563,7 @@ module Api
         if current_school_context && attributes.key?(:rubric_id)
           rubric_id = attributes[:rubric_id].presence
           attributes = attributes.merge(
-            rubric_id: rubric_id ? rubric_scope.where(curriculum_id: @lesson.curriculum_id).find(rubric_id).id : nil
+            rubric_id: rubric_id ? rubric_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(rubric_id).id : nil
           )
         end
         block.update!(attributes)
@@ -572,9 +575,9 @@ module Api
         return [ nil, false ] if payload.blank?
 
         block = if payload[:content_block_id].present?
-          @lesson.content_blocks.where(block_type: :checkpoint).find(payload[:content_block_id])
+          scoped_lesson_blocks(@lesson).where(block_type: :checkpoint).find(payload[:content_block_id])
         else
-          @lesson.content_blocks.find { |candidate| candidate.checkpoint? && candidate.knowledge_check.present? }
+          scoped_lesson_blocks(@lesson).find { |candidate| candidate.checkpoint? && candidate.knowledge_check.present? }
         end
 
         unless ActiveModel::Type::Boolean.new.cast(payload[:enabled])
@@ -592,7 +595,7 @@ module Api
         block.update!(title: payload[:title].presence || "Quick check")
         objective_id = payload[:learning_objective_id].presence
         if current_school_context && objective_id
-          objective_id = learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).find(objective_id).id
+          objective_id = learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(objective_id).id
         end
         check = block.knowledge_check || block.build_knowledge_check
         check_created = check.new_record?
@@ -617,8 +620,11 @@ module Api
 
         @lesson.objective_alignments.destroy_all
         requested.each_with_index do |alignment, position|
-          objective_query = current_school_context ? learning_objective_scope.where(curriculum_id: @lesson.curriculum_id) : learning_objective_scope
-          objective = objective_query.find(alignment.fetch(:learning_objective_id))
+          objective = if current_school_context
+            learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(alignment[:learning_objective_id])
+          else
+            learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+          end
           content_block_id = alignment[:content_block_id].presence
           content_block = content_block_id && content_block_id.to_i != removed_check_block_id ? scoped_lesson_blocks(@lesson).find(content_block_id) : nil
           @lesson.objective_alignments.create!(
@@ -650,7 +656,7 @@ module Api
 
       def authorize_lesson_read!
         if current_school_staff?
-          authorize_student_preview_cohort! if student_preview_request? && params[:cohort_id].present?
+          authorize_student_preview_cohort! if student_preview_request?
           return
         end
 

@@ -149,9 +149,11 @@ class AuthoringCloneService
 
   def video_keys(curriculum_id)
     blocks = @scoped ? @context.scope(ContentBlock) : ContentBlock.all
-    blocks.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id })
+    keys = blocks.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id })
       .merge(module_scope)
       .where.not(s3_video_key: [ nil, "" ]).distinct.order(:s3_video_key).pluck(:s3_video_key)
+    # The scoped tree checks these references under its row locks before copying.
+    @scoped ? keys.reject { |key| S3ObjectCleanup.managed_key?(key) } : keys
   end
 
   def clone_cohort(source)

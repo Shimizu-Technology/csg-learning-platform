@@ -59,6 +59,7 @@ class LessonDuplicate
       # Sorted so two transactions verifying the same keys take their
       # advisory locks in the same order.
       verified = current_video_keys.to_h do |key|
+        S3ObjectCleanup.deny_school_video_attachment!(key)
         problem = S3ObjectCleanup.verify_attachment(key)
         raise ActiveRecord::RecordInvalid.new(invalid_lesson("A hosted video in this lesson #{problem}")) if problem
 
@@ -76,6 +77,15 @@ class LessonDuplicate
       module_scope.where(id: module_id).lock("FOR SHARE").pick(:id)
       lesson_scope.where(id: @lesson.id).lock("FOR SHARE").pick(:id)
       @lesson.reload
+      if @scoped
+        blocks = @lesson.content_blocks
+        if AuthoringContentClone.incomplete_tree_ownership?(
+          source: @lesson.curriculum_module.curriculum, module_ids: [ module_id ], lesson_ids: [ @lesson.id ], block_ids: blocks.ids
+        )
+          raise ActiveRecord::RecordInvalid.new(invalid_lesson("Source curriculum ownership is incomplete and cannot be cloned until backfill finishes"))
+        end
+        AuthoringContentClone.deny_managed_video_references!(blocks)
+      end
       # Never validate an unverified key here: that would take its advisory
       # lock while holding the lesson.
       raise MediaChanged if @lesson.content_blocks.any? { |block| block_video_keys(block).any? { |key| !verified[key] } }

@@ -76,12 +76,12 @@ export function createServerStateClient() {
 
 export function shouldPersistServerQuery(query: Query) {
   // SQLite JSON cannot preserve a pending query's Promise. Keep completed
-  // snapshots, including saved data after an offline refresh error, while
-  // never persisting staff-only authoring fields, solutions, or answer keys.
-  if (query.meta?.persist === false || query.state.status === 'pending' || query.state.data === undefined) {
-    return false;
-  }
-  if (isStaffAuthoringQueryKey(query.queryKey)) return false;
-  if (containsStaffOnlyAuthoringFields(query.state.data)) return false;
-  return true;
+  // snapshots, including saved data after an offline refresh error.
+  return query.meta?.persist !== false && query.state.status !== 'pending' && query.state.data !== undefined;
+}
+
+export function shouldPersistScopedServerQuery(query: Query) {
+  return shouldPersistServerQuery(query) &&
+    !isStaffAuthoringQueryKey(query.queryKey) &&
+    !containsStaffOnlyAuthoringFields(query.state.data);
 }

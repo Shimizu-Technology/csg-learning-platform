@@ -26,7 +26,11 @@ module Api
           @lesson.with_authoring_lock do
             @lesson.objective_alignments.destroy_all
             requested.each_with_index do |alignment, position|
-              objective = learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+              objective = if current_school_context
+                learning_objective_scope.where(curriculum_id: @lesson.curriculum_id).lock("FOR SHARE").find(alignment[:learning_objective_id])
+              else
+                learning_objective_scope.find(alignment.fetch(:learning_objective_id))
+              end
               content_block = alignment[:content_block_id].present? ? scoped_lesson_blocks(@lesson).find(alignment[:content_block_id]) : nil
               @lesson.objective_alignments.create!(
                 learning_objective: objective,
@@ -39,7 +43,11 @@ module Api
         end
 
         render json: { objectives: objective_json }
-      rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotFound, KeyError => error
+      rescue ActiveRecord::RecordNotFound => error
+        raise if current_school_context
+
+        render json: { errors: [ error.message ] }, status: :unprocessable_entity
+      rescue ActiveRecord::RecordInvalid, KeyError => error
         render json: { errors: [ error.message ] }, status: :unprocessable_entity
       end
 
