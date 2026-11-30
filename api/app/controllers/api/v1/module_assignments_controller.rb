@@ -11,6 +11,8 @@ module Api
       before_action :set_module_assignment, only: [ :show, :update, :destroy ]
       before_action :authorize_enrollment_cohort!
 
+      ALUMNI_DELETE_ERROR = "Alumni enrollments always include every curriculum module".freeze
+
       # GET /api/v1/enrollments/:enrollment_id/module_assignments
       def index
         assignments = @enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context).includes(:curriculum_module)
@@ -45,8 +47,9 @@ module Api
 
       # PATCH /api/v1/module_assignments/:id
       def update
-        with_school_teaching_write(@module_assignment.enrollment) do
-          enrollment = @module_assignment.enrollment
+        enrollment = @module_assignment.enrollment
+        with_school_teaching_write(enrollment) do
+          set_module_assignment if current_school_context
           permitted = normalized_assignment_params(enrollment)
           if current_school_context && permitted.key?(:module_id)
             permitted = permitted.merge(module_id: resolved_module_id(enrollment, permitted[:module_id]))
@@ -61,12 +64,16 @@ module Api
 
       # DELETE /api/v1/module_assignments/:id
       def destroy
-        if @module_assignment.enrollment.cohort.alumni?
-          render json: { errors: [ "Alumni enrollments always include every curriculum module" ] }, status: :unprocessable_entity
-          return
+        enrollment = @module_assignment.enrollment
+        if !current_school_context && enrollment.cohort.alumni?
+          return render json: { errors: [ ALUMNI_DELETE_ERROR ] }, status: :unprocessable_entity
         end
 
-        with_school_teaching_write(@module_assignment.enrollment) do
+        with_school_teaching_write(enrollment) do
+          if current_school_context && enrollment.cohort.alumni?
+            next render json: { errors: [ ALUMNI_DELETE_ERROR ] }, status: :unprocessable_entity
+          end
+
           @module_assignment.destroy
           head :no_content
         end
