@@ -18,14 +18,14 @@ describe('sign-in invitation help', () => {
     expect(screen.getByText('First time here?')).toBeTruthy();
     expect(screen.getByText(/with Google or a password/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Ask for a new invitation' })).toBeTruthy();
-    expect(screen.getByText(/Trouble signing in\? Email codeschoolofguam@gmail\.com/)).toBeTruthy();
+    expect(screen.getByText(/Trouble signing in\? Email support@shimizu-technology\.com/)).toBeTruthy();
   });
 
   it('keeps the support email contact visible on the email and password step', () => {
     const screen = render(<SignIn />);
 
     fireEvent.press(screen.getByText('Use email and password'));
-    expect(screen.getByText(/Trouble signing in\? Email codeschoolofguam@gmail\.com/)).toBeTruthy();
+    expect(screen.getByText(/Trouble signing in\? Email support@shimizu-technology\.com/)).toBeTruthy();
   });
 
   it('shows the help address in the panel when no email app opens', async () => {
@@ -34,6 +34,6 @@ describe('sign-in invitation help', () => {
 
     fireEvent.press(screen.getByRole('button', { name: 'Ask for a new invitation' }));
 
-    await waitFor(() => expect(screen.getByText('No email app opened. Email codeschoolofguam@gmail.com and ask for a new invitation.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('No email app opened. Email support@shimizu-technology.com and ask for a new invitation.')).toBeTruthy());
   });
 });

@@ -1,3 +1,4 @@
+import { AddToCalendar } from '../../components/shared/AddToCalendar'
 import { resolveTimeZone, timeZoneDescriptionWithLabel } from '../../lib/schoolTime'
 import { useMeetingDestination } from '../../lib/useMeetingDestination'
 import { useCallback, useEffect, useState } from 'react'
@@ -257,9 +258,14 @@ export function PrivateMeetings() {
                           <p className="mt-1 text-sm text-ink-secondary">{meetingDurationMinutes(booking)} minutes with {booking.instructor_name}</p>
                         </div>
                       </div>
+                      {!meetingOver && <AddToCalendar event={{
+                        kind: 'meeting', id: booking.id, title: `1:1 meeting with ${booking.instructor_name}`,
+                        startsAt: booking.starts_at, endsAt: booking.ends_at,
+                        path: `/meetings?cohort_id=${cohort.id}&booking_id=${booking.id}`,
+                      }} />}
                       {meetingOver ? null : booking.zoom_url ? (
-                        <AnchorButton variant="primary" href={sanitizeUrl(booking.zoom_url)} target="_blank" rel="noopener noreferrer"><Video className="h-4 w-4" aria-hidden="true" />Join on Zoom<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /></AnchorButton>
-                      ) : <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning-ink">Your Zoom link is being prepared. It will appear here before the meeting.</p>}
+                        <AnchorButton variant="primary" href={sanitizeUrl(booking.zoom_url)} target="_blank" rel="noopener noreferrer"><Video className="h-4 w-4" aria-hidden="true" />Join meeting<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" /></AnchorButton>
+                      ) : <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning-ink">Your meeting link is being prepared. It will appear here before the meeting.</p>}
                       <div className="flex flex-wrap gap-2 pt-1">
                         {canReschedule && <Button variant="secondary" disabled={busyId !== null} onClick={() => setChangingBookingId(changing ? null : booking.id)}>{changing ? 'Keep current time' : 'Reschedule'}</Button>}
                         {beforeCutoff && <Button variant="danger" disabled={busyId !== null} onClick={() => void cancelBooking(booking, cohort.max_student_changes, cohort.timezone, bookingEnabled)}>Cancel meeting</Button>}

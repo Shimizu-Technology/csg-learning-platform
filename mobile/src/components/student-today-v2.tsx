@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
 import {
@@ -37,7 +38,7 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 
 export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: StudentDashboard; githubApp: boolean; refresh: () => void }) {
   const router = useRouter();
-  const { api, enrollments, user } = useSession();
+  const { api, enrollments, user, school } = useSession();
   const { colors: c } = useTheme();
   const styles = useStyles();
   const today = dashboard.student_today!;
@@ -454,7 +455,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
         </LearningCard>
       )}
 
-      {nextSession && (
+      {nextSession && (<>
         <LearningCard
           onPress={
             nextSession.meeting_url
@@ -477,7 +478,8 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
             {nextSession.meeting_url && <ArrowRight color={c.text.muted} size={18} />}
           </View>
         </LearningCard>
-      )}
+        <LiveClassCalendar session={nextSession} schoolSlug={school?.slug} path={dashboard.cohort?.id ? `/dashboard?cohort_id=${dashboard.cohort.id}` : '/dashboard'} />
+      </>)}
 
       {thisWeek && thisWeek.total > 0 && (
         <LearningCard onPress={() => router.push('/learn' as Href)} label="Open this week in Learn">

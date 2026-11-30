@@ -70,7 +70,7 @@ class CreateGithubWebhookDeliveriesTest < ActiveSupport::TestCase
         ActiveRecord::Base.connection.column_exists?(:submissions, :github_repository_id) &&
         ActiveRecord::Base.connection.column_exists?(:github_check_runs, :check_suite_id)
     ensure
-      ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+      ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
       [ GithubWebhookDelivery, Submission, GithubCheckRun ].each(&:reset_column_information)
     end
   end

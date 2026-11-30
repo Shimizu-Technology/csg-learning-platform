@@ -1,6 +1,5 @@
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { RecordLink } from '../../components/shared/RecordLink'
-import { brand } from '../../lib/brand'
 import { UnsavedChangesGuard, useUnsavedChangesGuard } from '../../components/shared/UnsavedChangesGuard'
 import { NotificationInbox } from '../../components/shared/NotificationInbox'
 import { UpdatesTabs } from '../../components/shared/UpdatesTabs'
@@ -12,6 +11,7 @@ import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Bell, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, Eye, Megaphone, PenLine, Pin, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { browserPushEnabled, disablePushNotifications, enablePushNotifications, pushConfigurationHint, pushSupported } from '../../lib/pushNotifications'
+import { useSchoolBrand } from '../../lib/schoolBrand'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { useToast } from '../../contexts/ToastContext'
@@ -162,7 +162,9 @@ function AnnouncementFeed() {
     : { returnTo: `/announcements${feedSearch(location.search)}`, returnLabel: 'Updates' }
   const back = useBackLink(fallback)
   const [searchParams, setSearchParams] = useSearchParams()
-  const { user } = useAuthContext()
+  const { user, schools, schoolSlug } = useAuthContext()
+  const brand = useSchoolBrand()
+  const schoolName = (schools?.length ?? 0) > 1 ? schools?.find((school) => school.slug === schoolSlug)?.name ?? brand.schoolName : undefined
   const { selectedCohortId } = useCohortContext()
   const isStaff = Boolean(user?.is_staff)
   const manageMode = isStaff && searchParams.get('scope') === 'manage'
@@ -504,6 +506,7 @@ function AnnouncementFeed() {
         {selected ? (editing && selected.can_edit ? <>
           <Link to={back.to} state={location.state} className="inline-flex min-h-11 items-center gap-2 font-semibold text-ink" onClick={(event) => { event.preventDefault(); setEditing(false) }}><ChevronLeft size={18} />Back to the update</Link>
           <UpdateComposer
+            schoolName={schoolName}
             form={editForm}
             setForm={setEditForm}
             cohorts={cohorts}
@@ -556,6 +559,7 @@ function AnnouncementFeed() {
 
       {manageMode && !selectedId && (
         <UpdateComposer
+          schoolName={schoolName}
           form={form}
           setForm={setForm}
           cohorts={cohorts}

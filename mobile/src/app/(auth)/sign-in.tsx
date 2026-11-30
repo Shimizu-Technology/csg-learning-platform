@@ -1,5 +1,4 @@
-import { brand } from '../../lib/brand'
-import { SUPPORT_EMAIL } from '@/lib/config';
+import { platformBrand } from '@/lib/platform-brand';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
@@ -20,6 +19,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -31,17 +31,14 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CsgMark } from '@/components/csg-mark';
-
 import { fonts } from '@/constants/csg-theme';
 import { authErrorMessage, isAuthCancellation } from '@/lib/auth-errors';
 
 WebBrowser.maybeCompleteAuthSession();
 
-/** Same help address the web sign-up page uses for invitation problems. */
-const INVITATION_HELP_EMAIL = SUPPORT_EMAIL;
-const INVITATION_HELP_MAILTO = `mailto:${INVITATION_HELP_EMAIL}?subject=${encodeURIComponent(`${brand.productName} invitation`)}`;
-const SIGN_IN_HELP_MAILTO = `mailto:${INVITATION_HELP_EMAIL}?subject=${encodeURIComponent(`${brand.productName} sign-in help`)}`;
+const INVITATION_HELP_EMAIL = platformBrand.supportEmail;
+const INVITATION_HELP_MAILTO = `mailto:${INVITATION_HELP_EMAIL}?subject=${encodeURIComponent(`${platformBrand.productName} invitation`)}`;
+const SIGN_IN_HELP_MAILTO = `mailto:${INVITATION_HELP_EMAIL}?subject=${encodeURIComponent(`${platformBrand.productName} sign-in help`)}`;
 
 const OAUTH_REDIRECT_URL = AuthSession.makeRedirectUri({
   scheme: 'csgconnect',
@@ -87,7 +84,7 @@ export default function SignIn() {
     }
     if (step === 'reset-code') return `We sent a password reset code to ${emailValue}.`;
     if (step === 'new-password') return 'Use at least eight characters for your new password.';
-    return `Use the email address for your ${brand.schoolShortName} account.`;
+    return 'Use the email address for your school account.';
   }, [emailValue, step, verificationStrategy]);
 
   function clearError() {
@@ -121,7 +118,7 @@ export default function SignIn() {
     } else if (strategies.includes('totp')) {
       setVerificationStrategy('totp');
     } else {
-      throw new Error(`This account needs an authentication method that is not available in the mobile app. Try Google sign-in or contact ${brand.schoolShortName} support.`);
+      throw new Error('This account needs an authentication method that is not available in the mobile app. Try Google sign-in or contact support.');
     }
 
     setCode('');
@@ -170,7 +167,7 @@ export default function SignIn() {
       } else if (signIn.status === 'needs_second_factor' || signIn.status === 'needs_client_trust') {
         await prepareSecondFactor();
       } else {
-        setMessage(`This account needs an additional sign-in step. Try Google sign-in or contact ${brand.schoolShortName} support.`);
+        setMessage('This account needs an additional sign-in step. Try Google sign-in or contact support.');
       }
     } catch (error) {
       setMessage(authErrorMessage(error, 'We could not sign you in. Check your email and password, then try again.'));
@@ -289,11 +286,8 @@ export default function SignIn() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.brandRow}>
-            <View style={styles.mark}><CsgMark width={25} height={36} /></View>
-            <View>
-              <Text style={styles.eyebrow}>{brand.schoolName.toUpperCase()}</Text>
-              <Text style={styles.brandName}>{brand.productName}</Text>
-            </View>
+            <Image source={require('../../../assets/brand/hafa-class/icon.png')} style={styles.mark} accessible={false} />
+            <Text style={styles.brandName}>{platformBrand.productName}</Text>
           </View>
 
           <View style={styles.hero}>
@@ -337,8 +331,8 @@ export default function SignIn() {
                 <View style={styles.invite} testID="invitation-help">
                   <View style={styles.inviteHeading}><MailOpen color={c.text.strong} size={18} /><Text style={styles.inviteTitle}>First time here?</Text></View>
                   <Text style={styles.inviteCopy}>Open your invitation email on this phone and tap <Text style={styles.inviteStrong}>Accept invitation</Text>. Finish creating your account on the web (with Google or a password), then come back and sign in here the same way.</Text>
-                  <Text style={styles.inviteCopy}>Can’t find it? Check spam or promotions for an email from {brand.schoolName}, or ask us for a new one.</Text>
-                  <Pressable accessibilityRole="button" accessibilityHint={`Opens your email app to ask ${brand.schoolName} for a new invitation`} onPress={() => { setInviteFallback(false); void Linking.openURL(INVITATION_HELP_MAILTO).catch(() => setInviteFallback(true)); }} style={({ pressed }) => [styles.inviteButton, pressed && styles.pressed]}>
+                  <Text style={styles.inviteCopy}>Can’t find it? Check spam or promotions for your school’s invitation, or ask us for help getting a new one.</Text>
+                  <Pressable accessibilityRole="button" accessibilityHint="Opens your email app to ask for a new invitation" onPress={() => { setInviteFallback(false); void Linking.openURL(INVITATION_HELP_MAILTO).catch(() => setInviteFallback(true)); }} style={({ pressed }) => [styles.inviteButton, pressed && styles.pressed]}>
                     <Mail color={c.text.strong} size={17} />
                     <Text style={styles.inviteButtonText}>Ask for a new invitation</Text>
                   </Pressable>
@@ -434,7 +428,7 @@ export default function SignIn() {
 
           <View style={styles.footer}>
             <LockKeyhole color={c.text.muted} size={13} />
-            <Text style={styles.footerText}>Access is limited to {brand.schoolShortName} students and staff.</Text>
+            <Text style={styles.footerText}>Access is limited to invited students and staff.</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -458,8 +452,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   gridHorizontal: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border.subtle },
   content: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 16 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 13 },
-  mark: { width: 46, height: 46, borderRadius: 15, backgroundColor: c.brand.tile, alignItems: 'center', justifyContent: 'center', shadowColor: c.brand.tile, shadowOpacity: 0.28, shadowRadius: 14, shadowOffset: { width: 0, height: 7 } },
-  eyebrow: { color: c.text.body, fontFamily: fonts.bold, fontSize: 12, letterSpacing: 1.8 },
+  mark: { width: 46, height: 46, borderRadius: 15 },
   brandName: { color: c.text.strong, fontFamily: fonts.extraBold, fontSize: 22, letterSpacing: -0.7, marginTop: 1 },
   hero: { marginTop: 34, marginBottom: 26 },
   accessPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, borderRadius: 15, paddingHorizontal: 10, backgroundColor: c.status.success.bg, borderWidth: 1, borderColor: c.status.success.border },

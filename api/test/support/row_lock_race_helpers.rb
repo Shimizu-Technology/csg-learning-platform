@@ -8,7 +8,7 @@ module RowLockRaceHelpers
   def in_thread(&block)
     backend = Queue.new
     thread = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         worker = Thread.current
         # PgBouncer can hand each transaction a different backend, and lend a
         # backend to another client between transactions, so a PID alone can't
@@ -47,8 +47,9 @@ module RowLockRaceHelpers
       # Only a lock the other request's own transaction is waiting for counts;
       # before its first BEGIN there is nothing to match.
       if (vxid = thread[:vxid])
-        connection = ActiveRecord::Base.connection
-        waiting = ActiveRecord::Base.uncached { connection.select_value("SELECT count(*) FROM pg_locks WHERE NOT granted AND virtualtransaction = #{connection.quote(vxid)}") }
+        waiting = ActiveRecord::Base.with_connection do |connection|
+          ActiveRecord::Base.uncached { connection.select_value("SELECT count(*) FROM pg_locks WHERE NOT granted AND virtualtransaction = #{connection.quote(vxid)}") }
+        end
         return if waiting.to_i.positive?
       end
       if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
