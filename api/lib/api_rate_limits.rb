@@ -29,6 +29,17 @@ module ApiRateLimits
     count.to_i > policy[:to]
   end
 
+  def self.exceeded_authenticated_window(user_id:, controller:, action:)
+    AUTHENTICATED.each do |name, policy|
+      next unless applies?(name, controller, action)
+
+      cache_key = "rate-limit:authenticated-api:#{name}:#{user_id}"
+      count = STORE.increment(cache_key, 1, expires_in: policy[:within])
+      return policy[:within] if count.to_i > policy[:to]
+    end
+    nil
+  end
+
   def self.applies?(name, controller, action)
     case name
     when :all then true

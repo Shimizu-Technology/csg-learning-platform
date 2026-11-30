@@ -1,6 +1,8 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
+import { ApiError } from '@/lib/api';
+import { SCHOOL_ACTION_UNAVAILABLE_CODE, SCHOOL_ACTION_UNAVAILABLE_MESSAGE } from '@/lib/school-context';
 import { CommunityStandardsGate } from '../community-standards-gate';
 
 jest.mock('lucide-react-native', () => {
@@ -51,5 +53,20 @@ describe('CommunityStandardsGate', () => {
 
     expect(openUrl).toHaveBeenNthCalledWith(1, policy.terms_url);
     expect(openUrl).toHaveBeenNthCalledWith(2, policy.privacy_url);
+  });
+
+  it('shows the unavailable message without looping when non-CSG acceptance returns 403 school_action_unavailable', async () => {
+    const onAccept = jest.fn().mockRejectedValue(
+      new ApiError(SCHOOL_ACTION_UNAVAILABLE_MESSAGE, 403, SCHOOL_ACTION_UNAVAILABLE_CODE),
+    );
+    const screen = render(<CommunityStandardsGate policy={policy} onAccept={onAccept} />);
+
+    fireEvent.press(screen.getByRole('checkbox'));
+    fireEvent.press(screen.getByRole('button', { name: 'Agree and continue' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(screen.getByText(SCHOOL_ACTION_UNAVAILABLE_MESSAGE)).toBeTruthy();
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Agree and continue' }).props.accessibilityState.disabled).toBe(false);
   });
 });
