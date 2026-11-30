@@ -5,7 +5,7 @@ class OfficeHour < ApplicationRecord
   learner_work_owned_by :cohort
 
   DEFAULT_TIMEZONE = Rails.application.config.x.school.time_zone
-  attribute :timezone, :string, default: -> { Rails.application.config.x.school.time_zone }
+  attribute :timezone, :string, default: nil
 
   enum :recurrence, { once: 0, weekly: 1 }, prefix: true
   enum :event_kind, { office_hours: 0, live_class: 1 }, prefix: true
@@ -118,7 +118,7 @@ class OfficeHour < ApplicationRecord
   end
 
   def set_default_timezone
-    self.timezone = DEFAULT_TIMEZONE if timezone.blank?
+    self.timezone = LearningCalendar.time_zone(school_id: school_id || cohort&.school_id) if timezone.blank?
   end
 
   def ends_after_starts

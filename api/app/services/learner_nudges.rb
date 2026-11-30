@@ -68,8 +68,8 @@ class LearnerNudges
 
   Candidate = Data.define(:enrollment, :kind, :threshold, :key, :essential, :event_at, :title, :body, :path, :priority)
 
-  def self.quiet_hours?(now)
-    hour = now.in_time_zone(LearningCalendar.time_zone).hour
+  def self.quiet_hours?(now, school_id: nil)
+    hour = now.in_time_zone(LearningCalendar.time_zone(school_id: school_id)).hour
     hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR
   end
 
@@ -79,19 +79,20 @@ class LearnerNudges
     !cohort.alumni? && FeatureSwitches.for(cohort: cohort, school: school)["learner_nudges"] == true
   end
 
-  def self.preview(now)
-    new.preview(now: now)
+  def self.preview(now, school_id: nil)
+    new(school_id: school_id).preview(now: now)
   end
 
-  def initialize(logger: Rails.logger, batch_size: BATCH_SIZE, time_budget: TIME_BUDGET, clock: -> { Time.current })
+  def initialize(logger: Rails.logger, batch_size: BATCH_SIZE, time_budget: TIME_BUDGET, clock: -> { Time.current }, school_id: nil)
+    @school_id = school_id
     @logger, @batch_size, @time_budget, @clock = logger, batch_size, time_budget, clock
   end
 
   # Dry run: what the next real run would send now, with no writes.
   def preview(now: Time.current)
-    school = FeatureSwitches.school(read_only: true)
+    school = school_features
     return { would_claim: 0, enabled: false } unless school["learner_nudges"] == true
-    return { would_claim: 0, quiet_hours: true } if self.class.quiet_hours?(now)
+    return { would_claim: 0, quiet_hours: true } if self.class.quiet_hours?(now, school_id: @school_id)
 
     @started = monotonic
     metrics = { failed: 0 }
@@ -99,7 +100,7 @@ class LearnerNudges
     scope = eligible_enrollments(now)
     planned = Set.new
     each_batch(scope, metrics, start: 0, boundary: scope.maximum(:id).to_i, live: false) do |batch|
-      selected = select_daily(choose(batch, now, school, metrics), LearningCalendar.today(at: now), planned)
+      selected = select_daily(choose(batch, now, school, metrics), LearningCalendar.today(at: now, school_id: @school_id), planned)
       count += selected.size
       planned.merge(selected.map { |candidate| candidate.enrollment.user_id })
       true
@@ -112,10 +113,11 @@ class LearnerNudges
   # email_failed, push_requeued and push_expired (the outbox), and
   # resume_after and sweep_boundary (the last checked enrollment and the
   # highest id in the sweep, retained across ticks until the sweep finishes).
-  def call(now:, metrics: {})
+  def call(now:, metrics: {}, school_id: @school_id)
+    @school_id = school_id
     %i[claimed sent failed email_failed push_requeued push_expired].each { |key| metrics[key] ||= 0 }
-    school = FeatureSwitches.school(read_only: true)
-    if self.class.quiet_hours?(now)
+    school = school_features
+    if self.class.quiet_hours?(now, school_id: @school_id)
       metrics[:quiet_hours] = true
       metrics.merge!(scan_checkpoint.symbolize_keys)
       return metrics
@@ -147,7 +149,7 @@ class LearnerNudges
   # threshold gets evaluated independently by the regular enrollment scan.
   def current_candidate(nudge, now:)
     LearnerNudge.uncached do
-      school = FeatureSwitches.school(read_only: true)
+      school = school_features
       next unless school["learner_nudges"]
 
       enrollment = eligible_enrollments(now).includes(:user, :cohort).find_by(id: nudge.enrollment_id)
@@ -155,7 +157,7 @@ class LearnerNudges
 
       candidates = if nudge.kind == "access_ending"
         access_ending(enrollment, now)
-      elsif optional_for?(enrollment)
+      elsif optional_for?(enrollment, school_date(now))
         case nudge.kind
         when "support_ending" then support_ending(enrollment, now)
         when "due_soon" then due_soon(enrollment, LearnerProgress.new(enrollment, now: now, school_features: school), now)
@@ -171,9 +173,14 @@ class LearnerNudges
 
   # Running cohorts, plus completed ones: their learners keep access until
   # it expires, so the essential access notice still reaches them.
+  def school_features
+    @school_id ? FeatureSwitches.for_school_id(@school_id) : FeatureSwitches.school(read_only: true)
+  end
+
   def opted_in_cohorts(now)
-    Cohort.active(on: LearningCalendar.today(at: now)).or(Cohort.completed).where.not(cohort_type: :alumni)
+    scope = Cohort.active(on: LearningCalendar.today(at: now, school_id: @school_id)).or(Cohort.completed).where.not(cohort_type: :alumni)
       .where("cohorts.settings -> 'features' ->> 'learner_nudges' = 'true'")
+    @school_id ? scope.where(school_id: @school_id) : scope
   end
 
   def eligible_enrollments(now)
@@ -182,13 +189,14 @@ class LearnerNudges
   end
 
   def quiet_now?(metrics)
-    return false unless self.class.quiet_hours?(@clock.call)
+    return false unless self.class.quiet_hours?(@clock.call, school_id: @school_id)
 
     metrics[:quiet_hours] = true
   end
 
   def scan_checkpoint
-    result = ScheduledTaskRun.find_by(name: "learner_nudges")&.last_result || {}
+    key = ScheduledTaskRun.task_key("learner_nudges", school_id: @school_id)
+    result = ScheduledTaskRun.find_by(name: key)&.last_result || {}
     result.slice("resume_after", "sweep_boundary")
   end
 
@@ -221,7 +229,8 @@ class LearnerNudges
     return [] if batch.empty?
 
     candidates = batch.flat_map { |enrollment| evaluate(enrollment.id, metrics) { access_ending(enrollment, now) } }
-    optional = batch.select { |enrollment| optional_for?(enrollment) }
+    today = school_date(now)
+    optional = batch.select { |enrollment| optional_for?(enrollment, today) }
     projections = progress_for(optional, now, school, metrics)
     activity = activity_for(optional, metrics)
     candidates.concat(optional.flat_map do |enrollment|
@@ -240,8 +249,9 @@ class LearnerNudges
     by_user = candidates.group_by { |candidate| candidate.enrollment.user_id }
     optional_users = by_user.keys - planned.to_a
     reminded = LearnerNudge.uncached do
-      LearnerNudge.joins(:enrollment).where(enrollments: { user_id: optional_users }, school_date: today)
-        .distinct.pluck("enrollments.user_id").to_set
+      scope = LearnerNudge.joins(:enrollment).where(enrollments: { user_id: optional_users }, school_date: today)
+      scope = scope.where(school_id: @school_id) if @school_id
+      scope.distinct.pluck("enrollments.user_id").to_set
     end
     by_user.flat_map do |user_id, items|
       essential = items.select(&:essential)
@@ -252,8 +262,16 @@ class LearnerNudges
     end
   end
 
-  def optional_for?(enrollment)
-    enrollment.user.learner_nudges_enabled? && enrollment.cohort.active?
+  def school_date(now)
+    LearningCalendar.today(at: now, school_id: @school_id) if @school_id
+  end
+
+  def optional_for?(enrollment, today)
+    return false unless enrollment.user.learner_nudges_enabled?
+    return enrollment.cohort.active? unless @school_id
+
+    cohort = enrollment.cohort
+    cohort.status == "active" || (cohort.upcoming? && cohort.start_date && cohort.start_date <= today)
   end
 
   def evaluate(enrollment_id, metrics)
@@ -444,7 +462,7 @@ class LearnerNudges
       next if quiet_now?(metrics)
 
       now = @clock.call
-      today = LearningCalendar.today(at: now)
+      today = LearningCalendar.today(at: now, school_id: @school_id)
       selected = select_daily(chosen, today)
       next [] if selected.empty?
 
@@ -524,6 +542,7 @@ class LearnerNudges
 
   def recover_deliveries(now, metrics)
     pending = LearnerNudge.push_pending.or(LearnerNudge.where(email_status: "pending"))
+    pending = pending.where(school_id: @school_id) if @school_id
     due = pending.where(push_requested_at: ..(now - PUSH_GRACE)).order(:id).limit(@batch_size).to_a
     notifications = Notification.where(notifiable_type: "LearnerNudge", notifiable_id: due.map(&:id)).pluck(:notifiable_id, :id).to_h
     due.each do |nudge|

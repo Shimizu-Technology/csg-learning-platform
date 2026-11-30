@@ -15,7 +15,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
-import { formatShortDate, formatShortDateTime, formatViewerDateTime } from '../../lib/format'
+import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { WeeklyPlanCard } from '../../components/student/WeeklyPlan'
 import { markdownExcerpt } from '../../lib/plainText'
@@ -402,7 +402,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
           <div className="rounded-xl border border-line bg-surface-sunken p-4">
             <p className="text-xs font-semibold text-ink-muted">{data.office_hours[0].optional_check_in ? TERMS.optionalCheckIn : 'Next session'}</p>
             <p className="mt-1 text-base font-semibold text-ink">{data.office_hours[0].title}</p>
-            <p className="mt-0.5 text-sm tabular-nums text-ink-secondary">{formatShortDateTime(data.office_hours[0].starts_at, 'TBD', data.office_hours[0].timezone)}</p>
+            <p className="mt-0.5 text-sm tabular-nums text-ink-secondary">{formatViewerDateTime(data.office_hours[0].starts_at, 'TBD', data.office_hours[0].timezone)}</p>
             {data.office_hours[0].description && <p className="mt-2 text-sm text-ink-secondary">{data.office_hours[0].description}</p>}
             <AnchorButton
               href={sanitizeUrl(data.office_hours[0].meeting_url)}
@@ -425,7 +425,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
                   className="pressable rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
                 >
                   <p className="text-sm font-medium text-ink">{session.title}</p>
-                  <p className="mt-0.5 text-xs tabular-nums text-ink-muted"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone) : formatShortDateTime(session.starts_at, 'TBD', session.timezone)} /></p>
+                  <p className="mt-0.5 text-xs tabular-nums text-ink-muted"><ViewerTimeText value={formatViewerDateTime(session.starts_at, 'TBD', session.timezone)} /></p>
                 </a>
               ))}
             </div>

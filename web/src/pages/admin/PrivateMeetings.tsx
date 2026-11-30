@@ -1,5 +1,5 @@
 import { useBackLink } from '../../lib/recordOrigin'
-import { schoolWallTimeToIso, timeZoneDescriptionWithLabel } from '../../lib/schoolTime'
+import { preservesLegacyViewerTime, resolveClassTimeZone, resolveViewerZone, schoolWallTimeToIso, timeZoneDescriptionWithLabel } from '../../lib/schoolTime'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { forwardReturnState } from '../../lib/navigationContext'
 import { cohortStudentPath, directMessagePath } from '../../lib/routes'
@@ -7,7 +7,7 @@ import { useMeetingDestination } from '../../lib/useMeetingDestination'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, CheckCircle2, ChevronDown, Clock3, ExternalLink, Link2, MessageSquareText, Plus, RefreshCw, Trash2, UserRound, Users, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
-import { formatMeetingTime, isPastLearnerCutoff, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
+import { formatViewerMeetingTime, isPastLearnerCutoff, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -174,6 +174,9 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
   const activeBookings = selected ? selected.bookings.filter((booking) => (studentFilter || !['canceled', 'cancelled'].includes(booking.status) || booking.id === destination.bookingId)).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at)) : []
   const upcomingBookings = activeBookings.filter((booking) => Date.parse(booking.ends_at) > now)
   const pastBookings = activeBookings.filter((booking) => Date.parse(booking.ends_at) <= now).reverse()
+  const classZone = resolveClassTimeZone(selected?.timezone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  const zoneDescription = preservesLegacyViewerTime(classZone, viewerZone) ? 'Times are entered and shown in' : 'Enter times in'
   const weekGroups = selected ? partitionMeetingWeeks(selected.start_date, selected.weeks, now, selected.timezone) : { current: [], past: [] }
 
   const renderWeek = (week: number) => {
@@ -194,10 +197,10 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
           return (
             <div key={slot.id} className="flex min-h-12 items-center justify-between gap-2 rounded-xl bg-surface-sunken py-1.5 pl-3 pr-1">
               <div className="min-w-0">
-                <p className={`text-sm font-medium tabular-nums ${past || closedToLearners ? 'text-ink-muted' : 'text-ink'}`}>{formatMeetingTime(slot.starts_at, selected.timezone)}</p>
+                <p className={`text-sm font-medium tabular-nums ${past || closedToLearners ? 'text-ink-muted' : 'text-ink'}`}>{formatViewerMeetingTime(slot.starts_at, selected.timezone)}</p>
                 <p className="text-xs text-ink-muted">{!slot.available ? 'Booked' : past ? 'Past — not booked' : closedToLearners ? `Past the ${selected.reschedule_cutoff_hours}-hour learner cutoff — learners can't book it; you can still move a booking here` : 'Open to learners'}</p>
               </div>
-              <IconButton label={`Remove ${formatMeetingTime(slot.starts_at, selected.timezone)}`} size="sm" disabled={!slot.available || busy !== null} onClick={() => void deleteSlot(slot.id)}><Trash2 className="h-4 w-4" /></IconButton>
+              <IconButton label={`Remove ${formatViewerMeetingTime(slot.starts_at, selected.timezone)}`} size="sm" disabled={!slot.available || busy !== null} onClick={() => void deleteSlot(slot.id)}><Trash2 className="h-4 w-4" /></IconButton>
             </div>
           )
         })}</div>
@@ -217,7 +220,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
             <Avatar name={booking.student_name || 'Student'} size="sm" />
             <div className="min-w-0">
               <h3 className="truncate font-semibold text-ink" title={booking.student_name || 'Student'}>{booking.student_id ? <Link className="inline-flex min-h-11 items-center underline underline-offset-4" state={{ returnTo: `/admin/meetings?cohort_id=${booking.cohort_id}&booking_id=${booking.id}&week=${booking.week_number}`, returnLabel: 'Meetings' }} to={`${cohortStudentPath(booking.cohort_id, booking.student_id)}?return_to=${encodeURIComponent(`/admin/meetings?cohort_id=${booking.cohort_id}&booking_id=${booking.id}&week=${booking.week_number}`)}`}>{booking.student_name || 'Student'}</Link> : booking.student_name || 'Student'}</h3>
-              <p className="mt-0.5 text-sm tabular-nums text-ink-secondary"><RecordLink record={{ type: 'private_meeting', id: booking.id }} variant="plain" touchTarget returnLabel="Meetings" className="font-normal text-ink-secondary" aria-label={`Meeting details: ${booking.student_name || 'Student'}, week ${booking.week_number}`}>Week {booking.week_number} · {formatMeetingTime(booking.starts_at, selected.timezone)}</RecordLink></p>
+              <p className="mt-0.5 text-sm tabular-nums text-ink-secondary"><RecordLink record={{ type: 'private_meeting', id: booking.id }} variant="plain" touchTarget returnLabel="Meetings" className="font-normal text-ink-secondary" aria-label={`Meeting details: ${booking.student_name || 'Student'}, week ${booking.week_number}`}>Week {booking.week_number} · {formatViewerMeetingTime(booking.starts_at, selected.timezone)}</RecordLink></p>
             </div>
           </div>
           {isPast
@@ -230,7 +233,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
             <Button variant={booking.zoom_url ? 'secondary' : 'primary'} disabled={busy !== null} onClick={() => void saveZoom(booking)}>{busy === `booking-${booking.id}` ? 'Saving...' : 'Save link'}</Button>
             {booking.zoom_url && <AnchorButton href={sanitizeUrl(booking.zoom_url)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${booking.student_name}'s Zoom link`} className="w-11 px-0"><ExternalLink className="h-4 w-4" /></AnchorButton>}
           </div>
-          {moveOptions.length > 0 && <div className="mt-3 flex flex-wrap items-end gap-2"><label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Move to another time<select value={moveDrafts[booking.id] || ''} onChange={(event) => setMoveDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full"><option value="">Choose available time</option>{moveOptions.map((slot) => <option key={slot.id} value={slot.id}>{formatMeetingTime(slot.starts_at, selected.timezone)}</option>)}</select></label><Button variant="secondary" disabled={busy !== null || !moveDrafts[booking.id]} onClick={() => void moveBooking(booking)}>Move</Button></div>}
+          {moveOptions.length > 0 && <div className="mt-3 flex flex-wrap items-end gap-2"><label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Move to another time<select value={moveDrafts[booking.id] || ''} onChange={(event) => setMoveDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full"><option value="">Choose available time</option>{moveOptions.map((slot) => <option key={slot.id} value={slot.id}>{formatViewerMeetingTime(slot.starts_at, selected.timezone)}</option>)}</select></label><Button variant="secondary" disabled={busy !== null || !moveDrafts[booking.id]} onClick={() => void moveBooking(booking)}>Move</Button></div>}
           <div className="mt-3 border-t border-line pt-3"><Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void cancelBooking(booking)}>Cancel meeting</Button></div>
         </>}
       </article>
@@ -240,7 +243,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
   return (
     <div className={cohortId ? "space-y-5 border-t border-line pt-6" : "app-page-wide space-y-8"}>
       {!cohortId && !back.fallback && <Link to={back.to} className="app-link mb-4 inline-flex min-h-11 items-center">{back.label}</Link>}
-      {cohortId ? <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold text-ink">Meetings</h2><Link className="app-link inline-flex min-h-11 items-center text-sm" to={`/admin/meetings?cohort_id=${cohortId}`}>School-wide meetings</Link></div> : <PageHeader eyebrow="Student coaching" title="Meetings" description={`Publish the hours you can teach, then manage each student's weekly one-to-one session. Times are entered and shown in ${timeZoneDescriptionWithLabel(selected?.timezone)}.`} actions={<Button variant="secondary" onClick={() => { setLoading(true); void load() }}><RefreshCw className="h-4 w-4" />Refresh</Button>} />}
+      {cohortId ? <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold text-ink">Meetings</h2><Link className="app-link inline-flex min-h-11 items-center text-sm" to={`/admin/meetings?cohort_id=${cohortId}`}>School-wide meetings</Link></div> : <PageHeader eyebrow="Student coaching" title="Meetings" description={`Publish the hours you can teach, then manage each student's weekly one-to-one session. ${zoneDescription} ${timeZoneDescriptionWithLabel(classZone)}.`} actions={<Button variant="secondary" onClick={() => { setLoading(true); void load() }}><RefreshCw className="h-4 w-4" />Refresh</Button>} />}
       {destination.cohortId && !selected && <p role="alert" className="text-ink-secondary">This cohort doesn't have meetings.</p>}
       {destination.bookingId && selected && !selected.bookings.some((booking) => booking.id === destination.bookingId) && <p role="alert" className="text-ink-secondary">This booking is no longer available in this cohort.</p>}
       {error && <p role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">{error}</p>}

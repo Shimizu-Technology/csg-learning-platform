@@ -49,6 +49,32 @@ class ScheduledTickTest < ActiveSupport::TestCase
     Rails.application.config.x.school.time_zone = previous
   end
 
+  test "active Chicago and CSG unlocks use independent school dates across both 2027 DST changes" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    chicago = School.create!(name: "Chicago unlocks", slug: "chicago-unlocks", time_zone: "America/Chicago")
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: Rails.application.config.x.school.time_zone)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ csg.slug, chicago.slug ].join(",")
+    unlock = ScheduledTick::TASKS.find { |task| task.name == "daily_unlocks" }
+    probe = unlock.with(call: ->(now, last_date, _metrics, school) { @calls << [ now, last_date, school.id ] })
+    chicago_key = ScheduledTaskRun.task_key(unlock.name, school_id: chicago.id)
+
+    [ [ Time.utc(2027, 3, 14, 12), 23.hours ], [ Time.utc(2027, 11, 7, 13), 25.hours ] ].each do |instant, interval|
+      assert tick(instant - interval, [ probe ])
+      assert tick(instant - 1.second, [ probe ])
+      chicago_calls = @calls.count { |call| call.last == chicago.id }
+      assert_equal (instant - 1.day).to_date, ScheduledTaskRun.find_by!(name: chicago_key).last_school_date
+      assert tick(instant, [ probe ])
+      assert tick(instant + 1.hour, [ probe ])
+      assert_equal chicago_calls + 1, @calls.count { |call| call.last == chicago.id }
+      assert_equal [ instant, (instant - 1.day).to_date, chicago.id ], @calls.select { |call| call.last == chicago.id }.last
+      assert_equal instant.to_date, ScheduledTaskRun.find_by!(name: chicago_key).last_school_date
+    end
+    assert ScheduledTaskRun.exists?(name: ScheduledTaskRun.task_key(unlock.name, school_id: csg.id))
+    assert_not ScheduledTaskRun.exists?(name: unlock.name)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
   test "hourly work is checkpointed once per slot and missed slots coalesce" do
     now = Time.utc(2026, 11, 17, 1)
     assert tick(now, [ @hourly ])

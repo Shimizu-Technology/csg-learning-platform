@@ -3,18 +3,10 @@ api/README.md:
   count: 2
   signature: 24456e1982ae48a19519701782c02a53b950ce2ebcca3142dfda05af8110ecb9
   reason: Documents the deployment compatibility default and legacy activity filter.
-api/app/models/learner_extension.rb:
-  count: 1
-  signature: 727cb1ef13e8cfe08a3e19d4352562186dab83b2a6cbdcb88dc0f8ef78d7ac42
-  reason: Phase B after #414 for final extension boundaries.
 api/app/models/school.rb:
   count: 3
   signature: 2bd2e8ee7f35f765b3d78c2b8302edce32dffbba37f3afd3a2c93dab0de68afd
   reason: Canonical CSG identity and example of a valid IANA identifier.
-api/app/services/attention_projection.rb:
-  count: 1
-  signature: 1e76fa719f04281ea321f428d249b7a14c19602ff3ddb4d9f0593a7cbe17dbc7
-  reason: Phase B after #414 for learner attention calendar starts.
 api/app/services/cohort_release_communications.rb:
   count: 2
   signature: 3d5f90807c27b5d7f52613bb63345aa2401b1c9d333341f258a70b4f9495a102
@@ -24,17 +16,9 @@ api/app/services/csg_school_bootstrap.rb:
   signature: 203102396399deac3f889ed6fda6b5340d70d15fbb8ac42689e7e35aa85b4472
   reason: Bootstraps and validates the permanent CSG school record.
 api/app/services/learner_nudges.rb:
-  count: 2
-  signature: 05fbb57005b0a7464aec0be909f23c5927fed3e996317877fc37a64053ff49c8
-  reason: Legacy CSG copy and deployment clock for quiet hours pending Phase B after #414.
-api/app/services/private_meeting_scheduler.rb:
-  count: 2
-  signature: c4c3e0d6c422eea0cf4c65c482ab864cd2c215f01d5aeacdac4d2afe6e2898a4
-  reason: Phase B after #414 for booking notification dates and labels.
-api/app/services/weekly_plan_projection.rb:
   count: 1
-  signature: 743753ee76bad2001b2687364fc44380fe7f3b229c084b7e20dd674f1d8da833
-  reason: Phase B after #414 for the owning school week boundaries.
+  signature: 0c5ae985986c9b081131f66cf1969d05ab0728076b67078999ba8045a855c738
+  reason: Legacy CSG reminder copy.
 api/db/migrate/20260604000300_create_office_hours.rb:
   count: 1
   signature: 647a343c020d2e8f9ba1ee6cfcdf061e79f511929cac5eeeafa24481e86b1f19
@@ -396,8 +380,8 @@ web/src/lib/format.ts:
   signature: e284e69cda671958aa10c17ef9b850b70dd47e3da00e88218f1e7acd03fe1107
   reason: ChST display label for an explicit Guam zone.
 web/src/lib/privateMeetings.test.ts:
-  count: 5
-  signature: 7e3f84427ff9e937a6d96a1a869864489277d0b68ad8f2726dda30e80574d9af
+  count: 4
+  signature: d886a67758db56d76deb719d1cbd7f017cdf81fd047ba96ecdeeb70c9ddfeaab
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 web/src/lib/scheduledUpdates.test.ts:
   count: 7

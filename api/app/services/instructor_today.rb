@@ -59,7 +59,7 @@ class InstructorToday
     business_days = cohort&.review_sla_business_days
     return {} unless business_days
 
-    sla = @review_slas[cohort.school_id] ||= ReviewSla.new(holidays: SchoolSetting.current.review_sla_holidays, school_id: cohort.school_id)
+    sla = @review_slas[cohort.school_id] ||= ReviewSla.new(holidays: SchoolSetting.for_school_id(cohort.school_id)&.review_sla_holidays || [], school_id: cohort.school_id)
     target = sla.call(submitted_at: submission.created_at, business_days: business_days, now: @now)
     target[:overdue] ? { overdue: true, expected_review_by: target[:expected_by] } : {}
   end

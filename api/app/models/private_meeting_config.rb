@@ -3,11 +3,13 @@ class PrivateMeetingConfig < ApplicationRecord
   learner_work_owned_by :cohort
 
   # Existing rows retain their saved zone when the school default changes.
-  attribute :timezone, :string, default: -> { Rails.application.config.x.school.time_zone }
+  attribute :timezone, :string, default: nil
 
   belongs_to :cohort
   belongs_to :instructor, class_name: "User"
   has_many :private_meeting_slots, dependent: :restrict_with_error
+
+  before_validation :set_default_timezone, on: :create
 
   validates :cohort_id, uniqueness: true
   validates :instructor, presence: true
@@ -23,6 +25,10 @@ class PrivateMeetingConfig < ApplicationRecord
   end
 
   private
+
+  def set_default_timezone
+    self.timezone = LearningCalendar.time_zone(school_id: school_id || cohort&.school_id) if timezone.blank?
+  end
 
   def instructor_is_staff
     return unless instructor

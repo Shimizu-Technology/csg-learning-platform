@@ -149,8 +149,8 @@ class MyWork
   def review_target(submission, status)
     return {} unless status == "waiting" && @cohort.review_sla_business_days.present?
 
-    setting = @scoped ? SchoolSetting.for_context(@context) : SchoolSetting.current
-    @review_sla ||= ReviewSla.new(holidays: setting&.review_sla_holidays || [])
+    setting = @scoped ? SchoolSetting.for_school_id(@cohort.school_id) : SchoolSetting.current
+    @review_sla ||= ReviewSla.new(holidays: setting&.review_sla_holidays || [], school_id: @cohort.school_id)
     target = @review_sla.call(submitted_at: submission.created_at, business_days: @cohort.review_sla_business_days)
     { expected_review_on: target[:expected_on], expected_review_by: target[:expected_by] }
   end

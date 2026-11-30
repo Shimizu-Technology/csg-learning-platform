@@ -110,13 +110,13 @@ it('renders slots, bookings, and confirmations in the cohort timezone over oppos
   const chicagoCohort = { ...cohort, timezone: 'America/Chicago', slots: [chicagoSlot], bookings: [] };
   const screen = show(chicagoCohort);
   await settle();
-  expect(screen.getByText(/All times are Central Time \(CT\)\./)).toBeTruthy();
+  expect(screen.getByText(/Class time is Central Time \(CT\)\./)).toBeTruthy();
   expect(screen.queryByText(/CT time \(CT\)/)).toBeNull();
-  expect(screen.getByLabelText(/Choose Week 2, Sat, Dec 12, 12:00 PM – 1:00 PM CST/)).toBeTruthy();
+  expect(screen.getByLabelText(/Choose Week 2, Sun, Dec 13, 4:00 AM your time · Sat, Dec 12, 12:00 PM class time \(CT\) · 60 min/)).toBeTruthy();
   screen.unmount();
 
   const confirmation = render(<MeetingConfirmation action={{ kind: 'book', cohort: chicagoCohort, week: 2, slot: chicagoSlot }} busy={false} disabled={false} onDismiss={jest.fn()} onConfirm={jest.fn()} />);
-  expect(confirmation.getByText(/Sat, Dec 12, 12:00 PM – 1:00 PM CST/)).toBeTruthy();
+  expect(confirmation.getByText(/Sun, Dec 13, 4:00 AM your time · Sat, Dec 12, 12:00 PM class time \(CT\) · 60 min/)).toBeTruthy();
   confirmation.unmount();
 
   configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CST' });

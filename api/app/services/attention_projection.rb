@@ -101,7 +101,7 @@ class AttentionProjection
     pending = @context ? @pending_user_ids.include?(user.id) : user.invite_pending?
     invite_state = @context ? (pending ? "not_sent" : "accepted") : user.invite_state(now: @now)
     joined = enrollment.joined_at.present? && !pending
-    learning_start = [ enrollment.joined_at, enrollment.enrolled_at, enrollment.cohort.start_date&.in_time_zone(LearningCalendar::TIMEZONE) ].compact.max
+    learning_start = [ enrollment.joined_at, enrollment.enrolled_at, enrollment.cohort.start_date&.in_time_zone(LearningCalendar.time_zone(school_id: enrollment.school_id)) ].compact.max
     inactive = joined && unfinished.positive? && [ last_activity, learning_start ].compact.max <= @now - INACTIVE_AFTER
     context = "cohort_id=#{enrollment.cohort_id}&student_id=#{user.id}&enrollment_id=#{enrollment.id}"
     workspace = "/admin/cohorts/#{enrollment.cohort_id}/students/#{user.id}"

@@ -516,7 +516,7 @@ function NextSession({ session }: { session: NonNullable<StudentToday['next_sess
   return (
     <section className="app-surface p-5" aria-labelledby="today-session" data-region="next-session">
       <h2 id="today-session" className="text-base font-semibold text-ink">{session.optional_check_in ? TERMS.optionalCheckIn : session.event_kind === 'live_class' ? 'Next live class' : 'Office hours'}</h2>
-      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime) : legacyTime()} /></p>
+      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime)} /></p>
       <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">{session.title}</p>
       {session.description && <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{session.description}</p>}
       {url && <AnchorButton href={url} target="_blank" rel="noopener noreferrer" variant="primary" className="mt-3">Join<ExternalLink className="h-4 w-4" aria-hidden="true" /></AnchorButton>}

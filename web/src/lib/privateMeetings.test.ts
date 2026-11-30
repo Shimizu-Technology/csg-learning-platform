@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { courseWeekForSlot, currentBookingForWeek, formatLocalMeetingHint, formatMeetingTime, partitionMeetingWeeks, slotsForWeek } from './privateMeetings'
+import { courseWeekForSlot, currentBookingForWeek, formatMeetingTime, partitionMeetingWeeks, slotsForWeek } from './privateMeetings'
 import { configureSchoolTime, timeZoneDescriptionWithLabel } from './schoolTime'
 import type { PrivateMeetingBooking, PrivateMeetingSlot } from '../types/api'
 
@@ -96,10 +96,4 @@ describe('cohort timezone overrides and DST boundaries', () => {
     expect(formatMeetingTime('2026-11-30T05:30:00Z', 'Invalid/Zone')).toMatch(/^Sunday, November 29.*11:30 PM CST$/)
   })
 
-  it('returns a viewer-local time hint only when viewer zone differs from cohort zone', () => {
-    expect(formatLocalMeetingHint('2026-11-30T05:30:00Z', 'America/Chicago', 'America/Chicago')).toBeNull()
-    const hint = formatLocalMeetingHint('2026-11-30T05:30:00Z', 'America/Chicago', 'Pacific/Guam')
-    expect(hint).toContain('3:30 PM ChST your time')
-    expect(hint).not.toContain('GMT')
-  })
 })

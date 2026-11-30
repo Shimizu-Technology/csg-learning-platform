@@ -227,7 +227,7 @@ export default function TodayScreen() {
           const meetingCohort = hasUpcomingMeeting ? meetingsQuery.data?.cohorts.find((cohort) => cohort.id === dashboard.cohort?.id) : undefined;
           const booking = meetingCohort?.bookings.filter((item) => item.status === 'confirmed' && Date.parse(item.ends_at) > now)
             .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0];
-          const scheduledTime = booking ? formatCourseDateTime(booking.starts_at, { weekday: true, fallback: '', timeZone: meetingCohort?.timezone }) : '';
+          const scheduledTime = booking ? formatViewerDateTime(booking.starts_at, { weekday: true, fallback: '', timeZone: meetingCohort?.timezone }) : '';
           const title = hasUpcomingMeeting ? 'Your scheduled meeting' : 'Book your weekly meeting';
           const copy = hasUpcomingMeeting ? scheduledTime || 'View, join, or cancel your upcoming one-to-one meeting.' : 'Choose a time for your weekly one-to-one meeting.';
           const hint = hasUpcomingMeeting ? 'View your scheduled meeting in the app' : 'Choose your weekly meeting in the app';
@@ -261,7 +261,7 @@ function MetricCard({ icon: Icon, value, label, tone, large = false, onPress }: 
   const { colors: c, statusTones } = useTheme(); const color = tone === 'warning' ? c.status.warning.fg : tone === 'success' ? c.status.success.fg : statusTones.pending.text; const Container = onPress ? Pressable : View; return <Container accessibilityRole={onPress ? 'link' : undefined} {...(onPress ? { onPress } : {})} style={[styles.metricCard, large && styles.metricCardLarge]}><Icon color={color} size={18} /><Text style={styles.metricNumber}>{value}</Text><Text style={styles.metricCardLabel}>{label}</Text></Container>; }
 function firstName(value: string) { return value.trim().split(/\s+/)[0] || 'there'; }
 function dayPart() { const hour = new Date().getHours(); return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'; }
-function formatOfficeHours(value: { starts_at?: string; start_time?: string; location?: string | null; event_kind?: string; timezone?: string }) { const raw = value.starts_at || value.start_time; if (!raw) return value.location || 'Schedule available in your cohort'; const legacy = (zone?: string) => formatCourseDateTime(raw, { weekday: true, fallback: raw, timeZone: zone }); return `${value.event_kind === 'live_class' ? formatViewerDateTime(raw, { timeZone: value.timezone, fallback: raw }, legacy) : legacy()}${value.location ? ` · ${value.location}` : ''}`; }
+function formatOfficeHours(value: { starts_at?: string; start_time?: string; location?: string | null; event_kind?: string; timezone?: string }) { const raw = value.starts_at || value.start_time; if (!raw) return value.location || 'Schedule available in your cohort'; const legacy = (zone?: string) => formatCourseDateTime(raw, { weekday: true, fallback: raw, timeZone: zone }); return `${formatViewerDateTime(raw, { timeZone: value.timezone, fallback: raw }, legacy)}${value.location ? ` · ${value.location}` : ''}`; }
 
 const useStyles = makeStyles(({ colors: c, radius, shadow }) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.surface.page },

@@ -471,7 +471,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
               <Text style={styles.heroKicker}>Next live class</Text>
               <Text style={styles.rowTitle}>{nextSession.title || 'Live class'}</Text>
               <Text style={styles.meta}>
-                {nextSession.event_kind === 'live_class' ? formatViewerDateTime(nextSession.starts_at, { timeZone: nextSession.timezone }, zone => formatCourseDateTime(nextSession.starts_at, { weekday: true, fallback: nextSession.starts_at, timeZone: zone })) : formatCourseDateTime(nextSession.starts_at, { weekday: true, fallback: nextSession.starts_at })}
+                {formatViewerDateTime(nextSession.starts_at, { timeZone: nextSession.timezone }, zone => formatCourseDateTime(nextSession.starts_at, { weekday: true, fallback: nextSession.starts_at, timeZone: zone }))}
               </Text>
             </View>
             {nextSession.meeting_url && <ArrowRight color={c.text.muted} size={18} />}

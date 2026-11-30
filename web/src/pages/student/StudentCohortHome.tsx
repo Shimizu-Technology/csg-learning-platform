@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowRight, BookOpen, CalendarDays, Megaphone, MessageSquareText, Users } from 'lucide-react'
 import { api } from '../../lib/api'
-import { formatShortDateTime, formatViewerDateTime } from '../../lib/format'
+import { formatViewerDateTime } from '../../lib/format'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { ProgressBar } from '../../components/shared/ProgressBar'
@@ -80,7 +80,7 @@ export function StudentCohortHome() {
     <div className="grid gap-5 lg:grid-cols-2">
       <section className="app-surface p-5 sm:p-6">
         <div className="flex items-center gap-2"><CalendarDays className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" /><h2 className="text-lg font-bold text-ink">Coming up</h2></div>
-        <div className="mt-4 space-y-2">{home.upcoming_events.length ? home.upcoming_events.map((event) => <div key={event.id} className="rounded-xl border border-line p-3"><p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{event.title}</p><p className="mt-1 text-xs tabular-nums text-ink-secondary"><ViewerTimeText value={event.event_kind === 'live_class' ? formatViewerDateTime(event.starts_at, 'Not scheduled', event.timezone) : formatShortDateTime(event.starts_at, 'Not scheduled', event.timezone)} /></p></div>) : <p className="text-sm text-ink-secondary">No sessions scheduled yet.</p>}</div>
+        <div className="mt-4 space-y-2">{home.upcoming_events.length ? home.upcoming_events.map((event) => <div key={event.id} className="rounded-xl border border-line p-3"><p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{event.title}</p><p className="mt-1 text-xs tabular-nums text-ink-secondary"><ViewerTimeText value={formatViewerDateTime(event.starts_at, 'Not scheduled', event.timezone)} /></p></div>) : <p className="text-sm text-ink-secondary">No sessions scheduled yet.</p>}</div>
       </section>
       <section className="app-surface p-5 sm:p-6">
         <div className="flex items-center gap-2"><Megaphone className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" /><h2 className="text-lg font-bold text-ink">Latest updates</h2></div>
