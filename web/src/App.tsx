@@ -215,6 +215,11 @@ function AppRoutes() {
   )
 }
 
+function SchoolRoutes() {
+  const { schoolSlug } = useAuthContext()
+  return <CohortProvider key={schoolSlug ?? 'legacy'}><AppRoutes /></CohortProvider>
+}
+
 // Data router enables navigation blockers, including browser Back/Forward. LeaveGuardProvider owns
 // the router's one blocker; unsaved editors register with it through useLeaveGuard.
 const makeRouter = () => createBrowserRouter([{
@@ -225,7 +230,7 @@ const makeRouter = () => createBrowserRouter([{
       <ToastProvider>
         <ConfirmProvider>
           <UploadProvider>
-            <CohortProvider><AppRoutes /></CohortProvider>
+            <SchoolRoutes />
           </UploadProvider>
         </ConfirmProvider>
       </ToastProvider>

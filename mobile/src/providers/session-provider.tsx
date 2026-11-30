@@ -189,7 +189,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   const runRefresh = useCallback(async (
     initialOverrideSelection?: ActiveSchool | null,
-    initialRetryFlags: { retriedWithoutHeader?: boolean; retriedStoredSchool?: boolean; rejectedSchoolAccess?: boolean } = {},
+    switchingSchool = false,
   ) => {
     const executeRefresh = async (
       overrideSelection?: ActiveSchool | null,
@@ -259,18 +259,29 @@ export function SessionProvider({ children }: PropsWithChildren) {
     // Session validation after the first successful load is background work.
     // Keeping the existing user mounted prevents token refreshes and foreground
     // revalidation from tearing down the active navigation stack.
-    setLoading(userIdRef.current === null || overrideSelection !== undefined);
+    setLoading(!switchingSchool && (userIdRef.current === null || overrideSelection !== undefined));
 
     const selection: ActiveSchool | null = overrideSelection !== undefined
       ? overrideSelection
       : activeSchoolRef.current;
 
     const sentHeaderSlug = headerSlugForActiveSchool(selection);
-    api.setSchoolSlug?.(sentHeaderSlug);
+    if (!switchingSchool) api.setSchoolSlug?.(sentHeaderSlug);
 
     try {
-      const result = await api.session();
-      if (!isCurrentRefresh()) return;
+      // Validate a Profile switch with a request-local selector. Existing
+      // screens keep their session, header and offline state until it succeeds.
+      const result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+      if (!isCurrentRefresh()) {
+        if (switchingSchool) throw new Error('The session changed. Choose a school again.');
+        return;
+      }
+      if (switchingSchool) {
+        if (result.school?.slug !== sentHeaderSlug) throw new Error('This school is no longer available.');
+        clearIncomingLink();
+        void clearHeldNotifications();
+        void api.clearCohortFilesZips?.();
+      }
       const hasExplicitSessionSchools = Array.isArray(result.schools) || Array.isArray(result.available_schools);
       const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
       const isLegacyFlagOffSession = !hasExplicitSessionSchools
@@ -301,6 +312,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       setSchoolScope(resolvedScope);
       setSchoolSelectionRequired(false);
       setSchoolActionUnavailable(false);
+      userIdRef.current = result.user.id;
       setUser(result.user);
       setEnrollments(result.enrollments || []);
       setSessionSubject(refreshSubject);
@@ -329,6 +341,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);
     } catch (requestError) {
+      if (switchingSchool) throw requestError;
       if (!isCurrentRefresh()) return;
 
       // If a stored/explicit school selector is stale (e.g. membership revoked),
@@ -472,6 +485,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           setSchoolScope(expectedScope);
           setSchoolSelectionRequired(false);
           setSchoolActionUnavailable(false);
+          userIdRef.current = cachedUser.id;
           setUser(cachedUser);
           setEnrollments(cachedSession?.enrollments || []);
           setSessionSubject(refreshSubject);
@@ -499,7 +513,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     }
     };
 
-    await executeRefresh(initialOverrideSelection, initialRetryFlags);
+    await executeRefresh(initialOverrideSelection);
   }, [api, auth.demo, auth.signedIn, auth.subject]);
 
   const refresh = useCallback(async () => {
@@ -512,9 +526,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
   ) => {
     const normalized = normalizeSchoolSlug(slug);
     if (!normalized) return;
-    clearIncomingLink();
-    void clearHeldNotifications();
-    void api.clearCohortFilesZips?.();
     const nextSelection: ActiveSchool = {
       id: options?.id ?? null,
       slug: normalized,
@@ -522,6 +533,14 @@ export function SessionProvider({ children }: PropsWithChildren) {
       shortName: options?.shortName ?? null,
       explicit: true,
     };
+    if (userIdRef.current !== null && auth.signedIn && authSubjectRef.current === auth.subject) {
+      await runRefresh(nextSelection, true);
+      return;
+    }
+
+    clearIncomingLink();
+    void clearHeldNotifications();
+    void api.clearCohortFilesZips?.();
     activeSchoolRef.current = nextSelection;
     confirmedBrandRef.current = false;
     resetSchoolBrand();
@@ -540,7 +559,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       await saveStoredActiveSchool(auth.subject, nextSelection);
     }
     await runRefresh(nextSelection);
-  }, [api, auth.subject, runRefresh]);
+  }, [api, auth.signedIn, auth.subject, runRefresh]);
 
   useEffect(() => {
     if (!auth.loaded) return undefined;

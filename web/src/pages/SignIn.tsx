@@ -83,7 +83,7 @@ function RedirectIfSignedIn({ children }: { children: ReactNode }) {
 function AccessDeniedCard() {
   const { signOut } = useClerk()
   const { user } = useUser()
-  const { sessionError, sessionErrorCode, syncSession } = useAuthContext()
+  const { sessionError, sessionErrorCode, syncSession, signOut: signOutSession } = useAuthContext()
   const [signingOut, setSigningOut] = useState(false)
   const [checking, setChecking] = useState(false)
   const email = user?.primaryEmailAddress?.emailAddress
@@ -107,7 +107,8 @@ function AccessDeniedCard() {
   const handleSignOut = async () => {
     setSigningOut(true)
     try {
-      await signOutViewer(signOut)
+      if (signOutSession) await signOutSession()
+      else await signOutViewer(signOut)
     } finally {
       setSigningOut(false)
     }

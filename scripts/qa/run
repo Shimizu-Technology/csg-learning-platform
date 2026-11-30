@@ -21,7 +21,27 @@ def command(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def identity(pid, ready=True):
+def database_env(env, database):
+    url = f'postgresql://localhost/{database}'
+    if not re.fullmatch(r'csg_qa_[a-z0-9_]+', database):
+        raise RuntimeError('Invalid QA database name')
+    if any(env.get(key) != url for key in ('DATABASE_URL', 'PRIMARY_DATABASE_URL')):
+        raise RuntimeError('Both database URLs must match the owned local QA database')
+    print(f'DATABASE_URL={url}\nPRIMARY_DATABASE_URL={url}', flush=True)
+    return env
+
+
+def identity(pid, ready=True, use_proc=True):
+    # Linux start ticks are stable even if WSL corrects its wall clock.
+    if use_proc and Path('/proc/self/stat').exists():
+        try:
+            proc = Path(f'/proc/{pid}')
+            fields = (proc / 'stat').read_text().rsplit(') ', 1)[1].split()
+            if fields[0] == 'Z':
+                raise FileNotFoundError
+            return f'proc:{fields[19]}' + (':' + (proc / 'cmdline').read_bytes().hex() if ready else '')
+        except FileNotFoundError:
+            raise subprocess.CalledProcessError(1, ['proc', str(pid)]) from None
     fields = 'lstart=,command=' if ready else 'lstart='
     return subprocess.check_output(['ps', '-p', str(pid), '-o', fields], text=True).strip()
 
@@ -46,7 +66,7 @@ def stop(clean):
     for process in state['processes']:
         pid = process['pid']
         try:
-            current = identity(pid, ready=process.get('ready', True))
+            current = identity(pid, ready=process.get('ready', True), use_proc=process['identity'].startswith('proc:'))
         except subprocess.CalledProcessError:
             continue
         if current != process['identity']:
@@ -64,7 +84,10 @@ def stop(clean):
     save(state)
     if clean:
         if state.get('created'):
-            command(['dropdb', '--if-exists', '-h', 'localhost', state['database']])
+            database = state['database']
+            url = f'postgresql://localhost/{database}'
+            env = dict(os.environ, DATABASE_URL=url, PRIMARY_DATABASE_URL=url)
+            command(['dropdb', '--if-exists', '-h', 'localhost', database], env=database_env(env, database))
         FILE.unlink()
     print('Owned servers stopped' + (' and database dropped' if clean else '; database retained'))
 
@@ -86,19 +109,29 @@ def start():
         state['web_port'] = port()
     save(state)
     # Do not inherit provider credentials, Rails URLs, or frontend analytics keys.
-    env = {key: value for key, value in os.environ.items() if not key.startswith(('CLERK_', 'STRIPE_', 'AWS_', 'RESEND_', 'GITHUB_', 'VITE_', 'DATABASE_', 'RAILS_'))}
-    env.update(CLERK_PRIMARY_ENVIRONMENT='development', CLERK_DEVELOPMENT_ISSUER='https://test.clerk.invalid', RAILS_ENV='test', DATABASE_URL=f'postgresql://localhost/{database}', PARALLEL_WORKERS='1', QA_API_PORT=str(state['api_port']), QA_WEB_PORT=str(state['web_port']))
+    env = {key: value for key, value in os.environ.items() if not key.startswith(('CLERK_', 'STRIPE_', 'AWS_', 'RESEND_', 'GITHUB_', 'VITE_', 'DATABASE_', 'PRIMARY_DATABASE_', 'RAILS_'))}
+    env.update(CLERK_PRIMARY_ENVIRONMENT='development', CLERK_DEVELOPMENT_ISSUER='https://test.clerk.invalid', RAILS_ENV='test', DATABASE_URL=f'postgresql://localhost/{database}', PRIMARY_DATABASE_URL=f'postgresql://localhost/{database}', PARALLEL_WORKERS='1', QA_API_PORT=str(state['api_port']), QA_WEB_PORT=str(state['web_port']))
     demo = bool(env.get('QA_DEMO_SCHOOL'))
+    switcher = env.get('QA_SCHOOL_SWITCHER')
+    if switcher in ('on', 'off'):
+        env.pop('ACTIVE_SCHOOL_SLUGS', None)
     try:
-        command(['createdb', '-h', 'localhost', database])
+        command(['createdb', '-h', 'localhost', database], env=database_env(env, database))
         state['created'] = True
         save(state)
         with (STATE / 'schema.log').open('w') as log:
-            command(['bundle', 'exec', 'rails', 'db:schema:load'], cwd=ROOT / 'api', env=env, stdout=log, stderr=log)
+            command(['bundle', 'exec', 'rails', 'db:schema:load'], cwd=ROOT / 'api', env=database_env(env, database), stdout=log, stderr=log)
         with (STATE / 'seed.log').open('w') as log:
-            command(['bundle', 'exec', 'ruby', '../scripts/qa/seed.rb'], cwd=ROOT / 'api', env=env, stdout=log, stderr=log)
+            command(['bundle', 'exec', 'ruby', '../scripts/qa/seed.rb'], cwd=ROOT / 'api', env=database_env(env, database), stdout=log, stderr=log)
+        if switcher == 'on':
+            env['ACTIVE_SCHOOL_SLUGS'] = 'csg,pacific-demo'
+            with (STATE / 'school-switcher-seed.log').open('w') as log:
+                command(['bundle', 'exec', 'ruby', '../scripts/qa/school-switcher-fixtures.rb'], cwd=ROOT / 'api',
+                        env=database_env(env, database), stdout=log, stderr=log)
         for name, args, cwd in [('api', ['bundle', 'exec', 'ruby', '../scripts/qa/server.rb'], ROOT / 'api'), ('web', ['node', 'scripts/qa/vite.mjs'], ROOT)]:
             with (STATE / f'{name}.log').open('w') as log:
+                if name == 'api':
+                    database_env(env, database)
                 process = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=log, start_new_session=True)
             # The start signature survives Bundler exec; capture the full command
             # only once the server is ready and has finished re-executing.
