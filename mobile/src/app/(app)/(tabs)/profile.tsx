@@ -4,7 +4,7 @@ import { CsgMark } from '@/components/csg-mark';
 import { SchoolPicker, type SchoolPickerProps } from '@/components/school-picker';
 import { brand } from '../../../lib/brand';
 import { useSchoolBrand } from '@/lib/school-brand';
-import { resolveSchoolScope } from '@/lib/school-context';
+import { parseSelectableSchools, resolveSchoolScope } from '@/lib/school-context';
 import { haptic } from '@/lib/haptics';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -65,6 +65,12 @@ export default function ProfileScreen() {
       setPendingSchoolSlug(null);
     }
   };
+  const schoolChoices = useQuery({
+    queryKey: ['school-picker-activity', user?.id, schoolScope],
+    queryFn: async () => parseSelectableSchools((await api.mySchools()).schools),
+    enabled: showSchoolPicker && availableSchools.length > 1 && Boolean(user),
+    staleTime: 0,
+  });
   const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0, schoolScope), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
   const { selectedCohortId, selectedCohort } = useCohort();
   // Same cached dashboard as Today: it says whether this course uses GitHub and offers private meetings.
@@ -448,7 +454,7 @@ export default function ProfileScreen() {
       {availableSchools.length > 1 ? (
         <Modal visible={showSchoolPicker} animationType="slide" onRequestClose={closeSchoolPicker}>
           <SchoolPicker
-            schools={availableSchools}
+            schools={schoolChoices.data?.length ? schoolChoices.data : availableSchools}
             activeSlug={school?.slug ?? schoolScope}
             loading={pendingSchoolSlug !== null}
             pendingSlug={pendingSchoolSlug}

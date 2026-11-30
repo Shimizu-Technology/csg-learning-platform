@@ -66,6 +66,8 @@ export interface SelectableSchool {
   logo_url?: string | null;
   accent_color?: string | null;
   role?: string | null;
+  unread_notification_count?: number;
+  unread_dm_count?: number;
 }
 
 export interface SchoolIdentityLike {
@@ -294,6 +296,8 @@ export function parseSelectableSchools(value: unknown): SelectableSchool[] {
       short_name: rawShortName ? rawShortName.trim() || null : null,
       logo_url: rawLogoUrl ? rawLogoUrl.trim() || null : null,
       accent_color: rawAccentColor ? rawAccentColor.trim().toLowerCase() || null : null,
+      ...(typeof record.unread_notification_count === 'number' ? { unread_notification_count: record.unread_notification_count } : {}),
+      ...(typeof record.unread_dm_count === 'number' ? { unread_dm_count: record.unread_dm_count } : {}),
       role: typeof record.role === 'string' ? record.role.trim() || null : null,
     });
   }

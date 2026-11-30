@@ -1,14 +1,13 @@
 /// <reference lib="dom" />
 import { useSyncExternalStore } from 'react'
-import { brand, publicBrand, surfaceForPath } from './brand'
+import { brand, hostPublicBrand, surfaceForPath } from './brand'
 import { schoolPalette } from './schoolPalette'
 import type { components } from '../types/api.generated'
 
 /**
  * The signed-in app's school brand (Hafa Class W3-A). The session's
  * `school.brand` replaces the build brand in place when the API resolves one
- * school for this person; otherwise the build brand (CSG's) stays. Public,
- * sign-in and legal pages keep `publicBrand`. Colour tokens apply on the app
+ * school for this person; otherwise the host brand stays. Colour tokens apply on the app
  * surface only (index.css `data-school-brand`).
  *
  * index.html may use a matching hint in the boot shell. Once React starts,
@@ -94,7 +93,7 @@ function assign(school: BrandFields | null, doc = currentDocument(), awaitingSes
       actionColor: school.action_color && ACCENT.test(school.action_color) ? school.action_color : null,
     })
   } else {
-    Object.assign(brand, publicBrand, { source: 'deployment', accentColor: null, actionColor: null, platformName: '', platformByline: '' })
+    Object.assign(brand, hostPublicBrand, { source: 'deployment', accentColor: null, actionColor: null, platformName: '', platformByline: '' })
   }
   if (doc) applyColors(doc)
   notify()

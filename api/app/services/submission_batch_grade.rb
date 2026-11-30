@@ -82,39 +82,44 @@ class SubmissionBatchGrade
     nil
   end
 
-  def initialize(viewer:, grade:, feedback:, items:, request_started_at:, school_features: FeatureSwitches.school(read_only: true))
+  def initialize(viewer:, grade:, feedback:, items:, request_started_at:, school_features: nil, context: SchoolContext.current)
     @viewer = viewer
     @grade = grade
     @feedback = Submission.blank_feedback?(feedback) ? nil : feedback
     @items = items
     @request_started_at = request_started_at
-    @school_features = school_features
-    @scope = StaffCohortScope.new(viewer)
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(viewer)
+    @school_features = school_features || (@scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true))
+    @scope = StaffCohortScope.new(viewer, context: @context)
     @skipped = {}
   end
 
   def call
+    raise SchoolContext::Denied if @scoped && !@context&.staff?
+
     writers = []
     graded = []
     ApplicationRecord.uncached do
+      preflight_school_batch! if @scoped
       candidates = read_candidates
       next if candidates.empty?
 
       Submission.transaction do
-        scales = Curriculum.where(id: candidates.values.map { |row| row[:curriculum_id] }.uniq.sort).order(:id)
+        scales = curriculum_scope.where(id: candidates.values.map { |row| row[:curriculum_id] }.uniq.sort).order(:id)
           .lock("FOR SHARE").pluck(:id, :grading_scale).to_h
-        enrollments = Enrollment.includes(:cohort).where(id: candidates.values.map { |row| row[:enrollment_id] }.uniq.sort)
+        enrollments = enrollment_scope.includes(:cohort).where(id: candidates.values.map { |row| row[:enrollment_id] }.uniq.sort)
           .order(:id).lock("FOR NO KEY UPDATE").index_by(&:id)
         # Lock only the current content blocks of scoped candidates (never client-supplied ids)
         # in canonical order (Curriculum -> Enrollment -> ContentBlock -> Submission) so an authoring
         # edit (FOR NO KEY UPDATE / FOR UPDATE) cannot commit between the version check and grading.
         block_ids = candidates.values.map { |row| row[:current_content_block_id] }.compact.uniq.sort
-        blocks = ContentBlock.includes(lesson: { curriculum_module: :curriculum })
+        blocks = content_block_scope.includes(lesson: { curriculum_module: :curriculum })
           .where(id: block_ids).order(:id).lock("FOR SHARE").index_by(&:id)
-        submissions = Submission
+        submissions = submission_scope
           .includes(:user, :submission_grade_suggestion, enrollment: :cohort)
           .where(id: candidates.keys.sort).order(:id).lock("FOR NO KEY UPDATE").to_a
-        latest_ids = Submission.latest_attempt_ids_for(submissions)
+        latest_ids = Submission.latest_attempt_ids_for(submissions, scope: submission_scope)
         found = submissions.index_by(&:id)
 
         candidates.keys.sort.each do |id|
@@ -125,7 +130,7 @@ class SubmissionBatchGrade
           # The locked enrollment and content block carry the guard state just checked.
           submission.enrollment = enrollments.fetch(submission.enrollment_id)
           submission.association(:content_block).target = blocks.fetch(submission.content_block_id)
-          writer = SubmissionGradeWriter.new(submission: submission, grader: @viewer, school_features: @school_features).prepare(@grade)
+          writer = SubmissionGradeWriter.new(submission: submission, grader: @viewer, school_features: @school_features, context: @context).prepare(@grade)
           writer.record!(grade: @grade, feedback: @feedback, grading_scale: scales.fetch(candidates.fetch(id)[:curriculum_id]),
             evaluate_completion: false)
           writers << writer
@@ -153,14 +158,36 @@ class SubmissionBatchGrade
 
   private
 
+  def submission_scope = @scoped ? @context.scope(Submission) : Submission.all
+  def enrollment_scope = @scoped ? Enrollment.for_school(context: @context) : Enrollment.all
+  def curriculum_scope = @scoped ? @context.scope(Curriculum) : Curriculum.all
+  def content_block_scope = @scoped ? @context.scope(ContentBlock) : ContentBlock.all
+
+  # Reject a mixed-school (or unowned/missing) batch atomically before locking,
+  # grading, or notifying anyone. Foreign and nonexistent IDs answer alike (404).
+  def preflight_school_batch!
+    requested_submission_ids = @items.map(&:submission_id).uniq
+    owned_submission_count = submission_scope
+      .where(id: requested_submission_ids)
+      .where(enrollment_id: enrollment_scope.select(:id))
+      .where(content_block_id: content_block_scope.select(:id))
+      .count
+    raise ActiveRecord::RecordNotFound unless owned_submission_count == requested_submission_ids.size
+
+    requested_block_ids = @items.map(&:content_block_id).uniq
+    owned_block_count = content_block_scope.where(id: requested_block_ids).count
+    raise ActiveRecord::RecordNotFound unless owned_block_count == requested_block_ids.size
+  end
+
   # Metadata for the items the viewer may grade (read without the query cache,
   # like everything here, so ids moved by a cohort copy are seen). Everything
   # is checked again under the locks.
   def read_candidates
     by_id = @items.index_by(&:submission_id)
-    rows = Submission.joins(:enrollment, content_block: { lesson: :curriculum_module })
+    rows = submission_scope.joins(:enrollment, content_block: { lesson: :curriculum_module })
       .where(id: by_id.keys)
-      .pluck("submissions.id", "submissions.enrollment_id", "enrollments.cohort_id", "modules.curriculum_id", "submissions.content_block_id")
+    rows = rows.where(enrollment_id: enrollment_scope.select(:id), content_block_id: content_block_scope.select(:id)) if @scoped
+    rows = rows.pluck("submissions.id", "submissions.enrollment_id", "enrollments.cohort_id", "modules.curriculum_id", "submissions.content_block_id")
     candidates = rows.select { |_, _, cohort_id, _, _| @scope.visible?(cohort_id) }.to_h do |id, enrollment_id, _, curriculum_id, current_block_id|
       item = by_id.fetch(id)
       [ id, { enrollment_id: enrollment_id, curriculum_id: curriculum_id, current_content_block_id: current_block_id,
@@ -174,6 +201,7 @@ class SubmissionBatchGrade
   def skip_reason(submission, candidate, scales, enrollments, blocks, latest_ids)
     enrollment = enrollments[submission.enrollment_id]
     return "not_found" unless enrollment && submission.enrollment_id == candidate[:enrollment_id] && @scope.visible?(enrollment.cohort_id)
+    return "not_found" if @scoped && (submission.user_id != enrollment.user_id || submission.curriculum_id != enrollment.curriculum_id)
 
     stale = enrollment.stale_learning_write(request_started_at: @request_started_at)
     return stale.code == "content_moved" ? "content_moved" : "learning_state_reset" if stale

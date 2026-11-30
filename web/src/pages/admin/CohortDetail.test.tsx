@@ -108,6 +108,9 @@ it('assigns a module mid-cohort without pinning its legacy start date', async ()
   expect(state.updateCohort).not.toHaveBeenCalled()
 })
 it.each(['upcoming', 'completed', 'archived'])('explains %s catalog and attention consequences before staging', async status => {
+  // "Upcoming" is offered only while the start date is after today's school date, so pin today before the fixture's 2026-12-01 start.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-15T00:00:00Z'))
   await render(); await act(async () => button(status[0].toUpperCase() + status.slice(1)).click())
   const options = state.confirm.mock.calls[0][0]
   expect(options.description).toContain('catalog and checkout')

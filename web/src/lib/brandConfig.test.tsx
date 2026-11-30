@@ -110,8 +110,7 @@ it('validates URLs, trims values and escapes each output context', () => {
   expect(renderBrandTemplate('<loc>%%siteUrl%%</loc>', createBrand({ VITE_SCHOOL_SITE_URL: 'https://example.org/?a=1&b=2' }), 'xml')).toContain('&amp;')
   expect(() => renderBrandTemplate('%%appUrl%%', { ...custom, appUrl: 'https://example.org/\n/evil' }, '_redirects')).toThrow()
 })
-it('preserves the original single-quoted service worker fallback snippet', () => {
+it('keeps CSG Learn as the service worker fallback name on CSG hosts', () => {
   const worker = renderBrandTemplate(readFileSync(resolve(__dirname, '../../brand-public/sw.js'), 'utf8'), createBrand(), 'js')
-  expect(worker).toContain("data = { title: 'CSG Learn', body: event.data.text() };")
-  expect(worker).toContain("const title = data.title || 'CSG Learn';")
+  expect(worker).toContain("const PUSH_NAME = neutral ? 'Hafa Class' : 'CSG Learn';")
 })

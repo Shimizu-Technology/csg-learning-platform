@@ -397,6 +397,34 @@ html {
   -webkit-tap-highlight-color: transparent;
 }
 
+html[data-public-brand="hafa-class"][data-surface="public"] {
+  --csg-primary: #254d70;
+  --csg-primary-hover: #1e405e;
+  --csg-primary-pressed: #19334b;
+  --csg-primary-ink: #254d70;
+  --csg-primary-soft: #e7eff6;
+  --csg-primary-soft-line: #bacfe1;
+  --csg-primary-soft-ink: #1e405e;
+  --csg-brand-cream: #f4f7fa;
+  --csg-brand-cream-sunken: #e8eef4;
+  --csg-brand-line: #d5dfe9;
+  --csg-brand-line-strong: #b5c4d3;
+}
+
+html[data-public-brand="hafa-class"][data-surface="public"][data-theme="dark"] {
+  --csg-primary: #315e83;
+  --csg-primary-hover: #376b96;
+  --csg-primary-pressed: #254d70;
+  --csg-primary-ink: #a9cce9;
+  --csg-primary-soft: #192c3d;
+  --csg-primary-soft-line: #30546f;
+  --csg-primary-soft-ink: #c4def4;
+  --csg-brand-cream: #101820;
+  --csg-brand-cream-sunken: #19242e;
+  --csg-brand-line: #293847;
+  --csg-brand-line-strong: #405364;
+}
+
 /* Public and sign-in routes use the CSG site's cream page, including the
    overscroll area and the space behind notches. Set by index.html before the
    bundle loads and kept in sync on navigation (lib/brand.ts applySurface). */

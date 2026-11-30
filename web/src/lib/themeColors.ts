@@ -16,6 +16,8 @@ export const THEME_COLORS = {
   public: { light: '#faf7f0', dark: '#11100d' },
 } as const
 
+const HAFA_CLASS_PUBLIC_COLORS = { light: '#f4f7fa', dark: '#101820' } as const
+
 /** The resolved theme currently on <html>. */
 export function currentTheme(doc: Document = document): ResolvedTheme {
   return doc.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
@@ -34,6 +36,8 @@ export function ensureMeta(doc: Document, name: string) {
 /** Status-bar colour for the current surface (data-surface) and theme. */
 export function applyThemeColor(doc: Document = document) {
   const surface = doc.documentElement.dataset.surface === 'public' ? 'public' : 'app'
-  ensureMeta(doc, 'theme-color').content = THEME_COLORS[surface][currentTheme(doc)]
+  const colors = surface === 'public' && doc.documentElement.dataset.publicBrand === 'hafa-class'
+    ? HAFA_CLASS_PUBLIC_COLORS : THEME_COLORS[surface]
+  ensureMeta(doc, 'theme-color').content = colors[currentTheme(doc)]
 }
 

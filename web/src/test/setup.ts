@@ -45,3 +45,10 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
   HTMLDialogElement.prototype.close = function close() { this.open = false }
 }
+
+// Use a fixed device zone for signed-in screens while honoring explicit formatter zones.
+Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
+  construct(target, args, newTarget) {
+    return Reflect.construct(target, args.length ? args : [undefined, { timeZone: 'Pacific/Guam' }], newTarget)
+  },
+})

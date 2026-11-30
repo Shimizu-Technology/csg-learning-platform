@@ -61,27 +61,29 @@ class PresenceChannel < ApplicationCable::Channel
   def stream_presence(stream, admin_only: false, cohort_id: nil)
     authorized_until = nil
     stream_from(stream, coder: ActiveSupport::JSON) do |payload|
-      now = Time.current
-      authorized = authorized_until && now < authorized_until
-      unless authorized
-        authorized = presence_delivery_authorized?(admin_only: admin_only, cohort_id: cohort_id)
-        authorized_until = now + ACCESS_RECHECK_INTERVAL if authorized
-      end
+      next if @presence_access_revoked
 
-      unless authorized
-        stop_all_streams
-        close_unauthorized_connection!
-        next
+      now = Time.current
+      unless authorized_until && now < authorized_until
+        context = fresh_school_context
+        unless context && presence_delivery_authorized?(context, admin_only: admin_only, cohort_id: cohort_id)
+          @presence_access_revoked = true
+          stop_all_streams
+          if context
+            transmit({ event: "presence.access_revoked" })
+          else
+            close_unauthorized_connection!
+          end
+          next
+        end
+        authorized_until = now + ACCESS_RECHECK_INTERVAL
       end
 
       transmit(payload)
     end
   end
 
-  def presence_delivery_authorized?(admin_only: false, cohort_id: nil)
-    context = fresh_school_context
-    return false unless context
-
+  def presence_delivery_authorized?(context, admin_only: false, cohort_id: nil)
     user = User.find_by(id: current_user.id)
     return false unless user
 

@@ -8967,6 +8967,7 @@ export interface components {
             auto_copy_to_students?: boolean;
         };
         NotificationEntry: {
+            school_slug?: string;
             destination: components["schemas"]["RecordDestination"] | null;
             destination_path: null | string;
             target_available: boolean;
@@ -14626,6 +14627,8 @@ export interface components {
         };
         /** @description An active school membership the signed-in account can select or switch to. */
         SelectableSchool: {
+            unread_notification_count?: number;
+            unread_dm_count?: number;
             id: number;
             slug: string;
             name: string;

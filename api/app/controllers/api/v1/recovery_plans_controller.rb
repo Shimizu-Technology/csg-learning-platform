@@ -1,30 +1,42 @@
 module Api
   module V1
     class RecoveryPlansController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
       before_action :set_plan, only: [ :show, :update ]
 
       def index
-        scope = RecoveryPlan.includes(enrollment: [ :user, :cohort ], owner: [], created_by: [], check_ins: :author)
-          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).recent_first
+        scope = school_recovery_plans.includes(enrollment: [ :user, :cohort ], owner: [], created_by: [], check_ins: :author)
+          .joins(:enrollment).where(enrollments: { cohort_id: school_staff_scope.visible_cohorts.select(:id) }).recent_first
+        scope = scope.where(enrollments: { school_id: current_school_context.school_id }) if current_school_context
         scope = scope.where(enrollment_id: params[:enrollment_id]) if params[:enrollment_id].present?
         scope = scope.where(status: params[:status]) if params[:status].present?
         scope = scope.due if ActiveModel::Type::Boolean.new.cast(params[:due])
+        no_store_scoped_staff_response!
         render json: { recovery_plans: scope.limit(200).map { |plan| RecoveryPlanSerializer.as_json(plan) } }
       end
 
       def show
+        no_store_scoped_staff_response!
         render json: { recovery_plan: RecoveryPlanSerializer.as_json(@plan, include_check_ins: true) }
       end
 
       def create
-        enrollment = Enrollment.includes(:user, :cohort).find(create_params[:enrollment_id])
+        enrollment = school_enrollments.includes(:user, :cohort).find(create_params[:enrollment_id])
         return unless require_cohort_access!(enrollment.cohort, teacher: true)
         if enrollment.recovery_plans.status_active.exists?
           render json: { error: "This enrollment already has an active recovery plan" }, status: :conflict
           return
+        end
+
+        intervention_id = if current_school_context && create_params[:intervention_id].present?
+          school_interventions.find(create_params[:intervention_id]).id
+        else
+          create_params[:intervention_id]
         end
 
         plan = enrollment.recovery_plans.create!(
@@ -32,7 +44,7 @@ module Api
           status: :active,
           owner: owner_for(create_params[:owner_id]),
           created_by: current_user,
-          intervention_id: create_params[:intervention_id],
+          intervention_id: intervention_id,
           target_pace: create_params[:target_pace].to_s.strip,
           required_scope: create_params[:required_scope].to_s.strip,
           optional_scope: create_params[:optional_scope].to_s.strip.presence,
@@ -64,8 +76,10 @@ module Api
       private
 
       def set_plan
-        @plan = RecoveryPlan.includes(enrollment: [ :user, :cohort ], check_ins: :author)
-          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).find(params[:id])
+        scope = school_recovery_plans.includes(enrollment: [ :user, :cohort ], check_ins: :author)
+          .joins(:enrollment).where(enrollments: { cohort_id: school_staff_scope.visible_cohorts.select(:id) })
+        scope = scope.where(enrollments: { school_id: current_school_context.school_id }) if current_school_context
+        @plan = scope.find(params[:id])
       end
 
       def create_params
@@ -77,7 +91,7 @@ module Api
       end
 
       def owner_for(owner_id)
-        owner_id.present? ? User.find(owner_id) : current_user
+        owner_id.present? ? school_member_user(owner_id, active_only: true) : current_user
       end
     end
   end

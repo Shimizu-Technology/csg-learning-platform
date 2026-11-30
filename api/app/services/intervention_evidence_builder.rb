@@ -55,7 +55,9 @@ class InterventionEvidenceBuilder
   end
 
   def restart_evidence
-    restart = EnrollmentRestart.where(enrollment: enrollment).order(created_at: :desc).first
+    scope = EnrollmentRestart.where(enrollment: enrollment)
+    scope = scope.where(school_id: enrollment.school_id) if SchoolContext.enabled? && enrollment.school_id
+    restart = scope.order(created_at: :desc).first
     return {} unless restart
 
     {
@@ -66,12 +68,16 @@ class InterventionEvidenceBuilder
   end
 
   def enrollment_submissions
-    Submission.where(enrollment: enrollment, content_block_id: curriculum_block_ids)
+    scope = Submission.where(enrollment: enrollment, content_block_id: curriculum_block_ids)
+    scope = scope.where(school_id: enrollment.school_id) if SchoolContext.enabled? && enrollment.school_id
+    scope
   end
 
   def curriculum_block_ids
-    @curriculum_block_ids ||= ContentBlock.joins(lesson: :curriculum_module)
-      .where(modules: { curriculum_id: enrollment.cohort.curriculum_id })
-      .select(:id)
+    @curriculum_block_ids ||= begin
+      scope = ContentBlock.joins(lesson: :curriculum_module).where(modules: { curriculum_id: enrollment.cohort.curriculum_id })
+      scope = scope.where(school_id: enrollment.school_id, curriculum_id: enrollment.curriculum_id) if SchoolContext.enabled? && enrollment.school_id
+      scope.select(:id)
+    end
   end
 end

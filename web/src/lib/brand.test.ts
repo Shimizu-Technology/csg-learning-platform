@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { renderBrandTemplate } from '../../brand-build'
-import { createBrand } from './brand'
+import { createBrand, hafaClassBrand, neutralHostnames, publicBrand, publicBrandForHost } from './brand'
 import { describe, expect, it } from 'vitest'
 
 import { applySurface, hasInvitationTicket, invitationDestination, PRODUCT_NAME, SURFACE_THEME_COLORS, surfaceForPath } from './brand'
@@ -104,5 +105,40 @@ describe('index.html', () => {
 describe('first-load budget', () => {
   it('does not preload the display font (it delayed LCP on slow 3G)', () => {
     expect(indexHtml).not.toMatch(/rel\s*=\s*['"]?preload['"]?[\s\S]{0,200}newsreader|font\.rel = 'preload'/i)
+  })
+})
+
+describe('public host branding', () => {
+  it('keeps CSG, localhost, and unlisted hosts on the same deployment brand', () => {
+    for (const host of ['learn.codeschoolofguam.com', 'localhost', 'preview.example.com', 'class.shimizu-technology.com.example.com']) {
+      expect(publicBrandForHost(host)).toBe(publicBrand)
+    }
+    expect(publicBrandForHost('CLASS.SHIMIZU-TECHNOLOGY.COM')).toBe(hafaClassBrand)
+    expect(neutralHostnames('localhost, preview.example.com learn.codeschoolofguam.com https://invalid.test'))
+      .toEqual(['class.shimizu-technology.com', 'localhost', 'preview.example.com'])
+  })
+
+  it('preserves CSG school support and uses a routed address for platform privacy questions', () => {
+    expect(publicBrand.supportEmail).toBe('codeschoolofguam@gmail.com')
+    expect(publicBrand.privacyEmail).toBe('support@shimizu-technology.com')
+    expect(hafaClassBrand.privacyEmail).toBe(hafaClassBrand.supportEmail)
+    expect(createBrand({ VITE_PRIVACY_EMAIL: 'shimizutechnology@gmail.com' }).privacyEmail).toBe(publicBrand.privacyEmail)
+    expect(createBrand({ VITE_PRIVACY_EMAIL: 'privacy@example.com' }).privacyEmail).toBe('privacy@example.com')
+  })
+
+  it.each([
+    ['brand-public/manifest.json', '767bafaa5e8d4b3acffc83b84c97944db00a887a5e24e1770abd630d1cbbc474'],
+    ['brand-public/offline.html', '74ddb78b15ca420c710270299d7dca5e5814e11b9dea403029679c9bbcdde82c'],
+    ['public/favicon.ico', '06b2db6149ecc947916f34d798664769c47024077c9916575277685152ab7475'],
+    ['public/favicon-32x32.png', '02c1aa999c6926b192ab78be6487878d556f8fc8130839ec4d050cd54b97330a'],
+    ['public/favicon-16x16.png', 'b393972da1bc14fab1ba8d6306ba46d09a9d40d0b51491eb9a2a82857152a9cb'],
+    ['public/icon-180x180.png', 'eb7dde2a11b0799d47edb77ed5d6c0201de7d3fe65dd8e4d2f99e7494f651d9e'],
+    ['public/icon-192x192.png', '69614967ba68797aaa1495daf38d7183d74168a6be18386ddf014c164e439d09'],
+    ['public/icon-512x512.png', 'eedc183d09fb2880f1b8a0cd73c1c2c0ec88d5d007b6d9caef2e32199bad8f25'],
+  ])('keeps %s byte-identical to the CSG build at 66994c70', (filename, sha) => {
+    const file = readFileSync(resolve(__dirname, '../../', filename))
+    const content = filename.startsWith('brand-public/')
+      ? renderBrandTemplate(file.toString(), createBrand(), filename.endsWith('.json') ? 'json' : 'html') : file
+    expect(createHash('sha256').update(content).digest('hex')).toBe(sha)
   })
 })
