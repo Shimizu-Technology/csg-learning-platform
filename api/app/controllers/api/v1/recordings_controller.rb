@@ -1,6 +1,9 @@
 module Api
   module V1
     class RecordingsController < ApplicationController
+      include FileSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!, only: [ :create, :update, :destroy, :presign, :reorder, :lesson_options ]
@@ -11,12 +14,12 @@ module Api
 
       # GET /api/v1/cohorts/:cohort_id/recordings
       def index
-        recordings = @cohort.recordings.ordered.includes(:uploaded_by)
+        recordings = recordings_scope.ordered.includes(:uploaded_by)
 
-        if current_user.staff?
+        if current_school_staff?
           render json: { recordings: with_attached_lessons(recordings).map { |r| recording_json(r, staff: true) } }
         else
-          enrollment = current_user.enrollments.with_read_access.find_by(cohort: @cohort)
+          enrollment = learner_enrollments.with_read_access.find_by(cohort: @cohort)
           unless enrollment
             render_forbidden("Not enrolled in this cohort")
             return
@@ -24,7 +27,7 @@ module Api
 
           recordings = recordings.student_visible.select { |recording| enrollment.recording_available_for_read?(recording) }
 
-          progress_map = current_user.watch_progresses
+          progress_map = watch_progress_scope
             .where(recording_id: recordings.map(&:id))
             .index_by(&:recording_id)
 
@@ -56,10 +59,10 @@ module Api
           return
         end
 
-        progress = current_user.watch_progresses.find_by(recording: @recording) unless current_user.staff?
+        progress = watch_progress_scope.find_by(recording: @recording) unless current_school_staff?
 
         render json: {
-          recording: recording_json(@recording, staff: current_user.staff?, progress: progress)
+          recording: recording_json(@recording, staff: current_school_staff?, progress: progress)
         }
       end
 
@@ -78,6 +81,9 @@ module Api
         safe_name = filename.to_s.gsub(/[^a-zA-Z0-9._-]/, "_")
         s3_key = "recordings/cohort_#{@cohort.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}"
 
+        StorageGrant.issue!(context: current_school_context, actor: current_user, s3_key: s3_key,
+          purpose: "recording_upload", parent: @cohort, expires_at: Time.current + S3Service::PRESIGN_EXPIRY,
+          content_type: content_type, max_size: S3Service::MAX_UPLOAD_SIZE)
         presigned = S3Service.generate_presigned_post(s3_key, content_type)
 
         render json: {
@@ -106,6 +112,15 @@ module Api
         # record visible to students, so the same regex must hold here.
         content_type = validated_video_content_type(params[:content_type] || "video/mp4")
         return if content_type.nil?
+
+        if current_school_context
+          grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key].to_s,
+            purposes: %w[recording_upload recording_multipart_upload], parent: @cohort,
+            allow_states: %w[issued uploaded])
+          if grant.purpose == "recording_multipart_upload" && !grant.uploaded?
+            raise StorageGrant::Denied.new("Multipart upload must be completed before creating the recording", code: "storage_grant_incomplete")
+          end
+        end
 
         upload_error = validate_uploaded_object!(content_type)
         if upload_error
@@ -139,8 +154,9 @@ module Api
         # Use the same lock as curriculum copy, which remaps these attachments
         # while holding the cohort. Reload after locking so edits use its current curriculum.
         @recording = Cohort.transaction do
-          cohort = Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
-          recording = cohort.recordings.lock("FOR NO KEY UPDATE").find(@recording.id)
+          cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          recording_set = current_school_context ? current_school_context.scope(cohort.recordings) : cohort.recordings
+          recording = recording_set.lock("FOR NO KEY UPDATE").find(@recording.id)
           save_recording!(recording, permitted)
         end
         render json: { recording: recording_json(@recording, staff: true) }
@@ -177,7 +193,8 @@ module Api
         return unless expiry
 
         expires_at = expiry.seconds.from_now
-        url = S3Service.generate_presigned_url(@recording.s3_key, expires_in: expiry)
+        url = StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: @recording,
+          s3_key: @recording.s3_key, purpose: "recording_stream", expires_in: expiry)
         render json: { stream_url: url, expires_at: expires_at.iso8601 }
       end
 
@@ -195,8 +212,9 @@ module Api
           # Lock the cohort row to serialise concurrent reorders/creates so a
           # caller-supplied "full list" doesn't race a brand-new recording
           # being inserted at maximum(position)+1 and re-introduce duplicates.
-          locked_cohort = Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
-          existing_ids = locked_cohort.recordings.pluck(:id).to_set
+          locked_cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          locked_recordings = current_school_context ? current_school_context.scope(locked_cohort.recordings) : locked_cohort.recordings
+          existing_ids = locked_recordings.pluck(:id).to_set
 
           # Require the payload to cover the entire current set. A partial
           # list would only update the supplied rows to indices [0..N-1] and
@@ -215,42 +233,60 @@ module Api
           targets = ids.each_with_index.to_a
           placeholders = targets.map { "(?, ?)" }.join(", ")
           binds = targets.flat_map { |id, idx| [ id, idx ] }
-          sql = ActiveRecord::Base.sanitize_sql_array([
-            "UPDATE recordings AS r SET position = v.pos " \
-            "FROM (VALUES #{placeholders}) AS v(id, pos) " \
-            "WHERE r.id = v.id AND r.cohort_id = ?",
-            *binds, locked_cohort.id
-          ])
+          sql = if current_school_context
+            ActiveRecord::Base.sanitize_sql_array([
+              "UPDATE recordings AS r SET position = v.pos " \
+              "FROM (VALUES #{placeholders}) AS v(id, pos) " \
+              "WHERE r.id = v.id AND r.cohort_id = ? AND r.school_id = ?",
+              *binds, locked_cohort.id, current_school_context.school_id
+            ])
+          else
+            ActiveRecord::Base.sanitize_sql_array([
+              "UPDATE recordings AS r SET position = v.pos " \
+              "FROM (VALUES #{placeholders}) AS v(id, pos) " \
+              "WHERE r.id = v.id AND r.cohort_id = ?",
+              *binds, locked_cohort.id
+            ])
+          end
           ActiveRecord::Base.connection.exec_update(sql)
         end
         return if performed?
 
         render json: {
-          recordings: with_attached_lessons(@cohort.recordings.ordered.includes(:uploaded_by)).map { |r| recording_json(r, staff: true) }
+          recordings: with_attached_lessons(recordings_scope.ordered.includes(:uploaded_by)).map { |r| recording_json(r, staff: true) }
         }
       end
 
       private
 
+      def recordings_scope
+        current_school_context ? current_school_context.scope(@cohort.recordings) : @cohort.recordings
+      end
+
+      def watch_progress_scope
+        current_school_context ? current_school_context.scope(current_user.watch_progresses) : current_user.watch_progresses
+      end
+
       def set_cohort
-        @cohort = Cohort.find(params[:cohort_id])
+        @cohort = cohort_scope.find(params[:cohort_id])
       end
 
       def authorize_cohort_access!
-        require_cohort_access!(@cohort, teacher: current_user.staff?)
+        require_cohort_access!(@cohort, teacher: current_school_staff?)
       end
 
       def set_recording
-        @recording = @cohort.recordings.find(params[:id])
+        @recording = recordings_scope.find(params[:id])
       end
 
       def enrolled_in_cohort?
-        @recording_read_enrollment = current_user.enrollments.with_read_access.find_by(cohort: @cohort)
+        @recording_read_enrollment = learner_enrollments.with_read_access.find_by(cohort: @cohort)
         @recording_read_enrollment.present?
       end
 
       def recording_available_to_current_user?
-        current_user.can_teach_cohort?(@cohort) || (enrolled_in_cohort? && @recording_read_enrollment.recording_available_for_read?(@recording))
+        current_user.can_teach_cohort?(@cohort, context: current_school_context) ||
+          (enrolled_in_cohort? && @recording_read_enrollment.recording_available_for_read?(@recording))
       end
 
       def publish_immediately?
@@ -279,7 +315,7 @@ module Api
         if staff
           json[:s3_key] = recording.s3_key
           json[:uploaded_by] = recording.uploaded_by&.full_name
-          json[:lessons] = recording.lesson_recordings.map { |row| attached_lesson_json(row.lesson, @cohort) }
+          json[:lessons] = scoped_attached_lessons(recording).map { |row| attached_lesson_json(row.lesson, @cohort) }
         end
 
         if progress
@@ -322,8 +358,14 @@ module Api
 
       def create_recording(source_attributes)
         recording = Cohort.transaction do
-          cohort = Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          if current_school_context && source_attributes[:source_kind] == "uploaded"
+            StorageGrant.consume!(context: current_school_context, actor: current_user,
+              s3_key: source_attributes[:s3_key], purposes: %w[recording_upload recording_multipart_upload],
+              parent: cohort, allow_states: %w[issued uploaded])
+          end
           recording = cohort.recordings.build(
+            school_id: current_school_context&.school_id,
             title: params[:title],
             description: params[:description],
             duration_seconds: params[:duration_seconds],
@@ -347,7 +389,13 @@ module Api
         if lessons
           recording.lesson_recordings.delete_all
           lessons.each_with_index do |lesson, position|
-            recording.lesson_recordings.create!(lesson: lesson, position: position)
+            recording.lesson_recordings.create!(
+              school_id: current_school_context&.school_id,
+              cohort_id: (recording.cohort_id if current_school_context),
+              curriculum_id: (recording.cohort.curriculum_id if current_school_context),
+              lesson: lesson,
+              position: position
+            )
           end
         end
         recording
@@ -361,6 +409,12 @@ module Api
           # cohort lock already protects against moving to a curriculum copy.
           lessons = attachable_lessons(recording.cohort).where(id: ids).order(:id).lock("FOR SHARE").index_by(&:id)
           return lessons.values_at(*ids) if lessons.size == ids.size
+
+          if current_school_context
+            missing_ids = ids - lessons.keys
+            same_school_missing = current_school_context.scope(Lesson).where(id: missing_ids).count
+            raise ActiveRecord::RecordNotFound, "Lesson not found" if same_school_missing < missing_ids.size
+          end
         end
 
         recording.errors.add(:lesson_ids, "must identify active lessons in this cohort's curriculum")
@@ -368,11 +422,25 @@ module Api
       end
 
       def attachable_lessons(cohort)
-        Lesson.active.where(module_id: CurriculumModule.where(curriculum_id: cohort.curriculum_id).select(:id))
+        cohort.teaching_lessons(context: current_school_context).active
       end
 
       def with_attached_lessons(recordings)
         recordings.includes(lesson_recordings: { lesson: :curriculum_module })
+      end
+
+      def scoped_attached_lessons(recording)
+        rows = recording.lesson_recordings
+        return rows unless current_school_context
+
+        rows.select do |row|
+          current_school_context.owns?(row) &&
+            row.cohort_id == @cohort.id &&
+            row.curriculum_id == @cohort.curriculum_id &&
+            row.lesson &&
+            current_school_context.owns?(row.lesson) &&
+            row.lesson.curriculum_id == @cohort.curriculum_id
+        end
       end
 
       def attached_lesson_json(lesson, cohort)

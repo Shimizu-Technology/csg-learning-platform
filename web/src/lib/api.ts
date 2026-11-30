@@ -1791,7 +1791,7 @@ export const api = {
     fetchApi<null>('/api/v1/uploads/abandon', {
       method: 'DELETE', body: JSON.stringify({ s3_key: s3Key }),
     }),
-  initiateMultipartUpload: (data: { filename: string; content_type: string; file_size: number; cohort_id?: number; content_block_id?: number }, signal?: AbortSignal) =>
+  initiateMultipartUpload: (data: { filename: string; content_type: string; file_size: number; cohort_id?: number; content_block_id?: number; lesson_id?: number }, signal?: AbortSignal) =>
     fetchApi<{ s3_key: string; upload_id: string }>('/api/v1/uploads/multipart/initiate', {
       method: 'POST', body: JSON.stringify(data), signal,
     }),

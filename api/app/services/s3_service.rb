@@ -33,12 +33,10 @@ class S3Service
       presigner.presigned_url(:get_object, **options)
     end
 
-    def create_multipart_upload(key, content_type)
-      s3_client.create_multipart_upload(
-        bucket: bucket_name,
-        key: key,
-        content_type: content_type
-      ).upload_id
+    def create_multipart_upload(key, content_type, metadata: nil)
+      options = { bucket: bucket_name, key: key, content_type: content_type }
+      options[:metadata] = metadata if metadata
+      s3_client.create_multipart_upload(**options).upload_id
     end
 
     def generate_presigned_upload_part_url(key, upload_id, part_number, expires_in: MULTIPART_PRESIGN_EXPIRY)
@@ -104,6 +102,7 @@ class S3Service
         content_type: resp.content_type,
         content_length: resp.content_length,
         etag: resp.etag,
+        metadata: resp.metadata,
         last_modified: resp.last_modified
       }
     rescue Aws::S3::Errors::NotFound, Aws::S3::Errors::NoSuchKey

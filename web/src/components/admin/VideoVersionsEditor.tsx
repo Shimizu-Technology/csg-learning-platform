@@ -4,8 +4,8 @@ import { videoVersions, type VideoVersion } from '../../lib/videoVersions'
 import { isSupportedVideoFile, VIDEO_FILE_ACCEPT } from '../../lib/videoUploadValidation'
 import { Button } from '../ui/Button'
 
-export function VideoVersionsEditor({ metadata, anchorDuration, onChange, onAppendVersion }: {
-  metadata: Record<string, unknown>; anchorDuration?: number | null; onChange: (metadata: Record<string, unknown>) => void; onAppendVersion: (version: VideoVersion) => boolean
+export function VideoVersionsEditor({ lessonId, metadata, anchorDuration, onChange, onAppendVersion }: {
+  lessonId: number; metadata: Record<string, unknown>; anchorDuration?: number | null; onChange: (metadata: Record<string, unknown>) => void; onAppendVersion: (version: VideoVersion) => boolean
 }) {
   const { startVideoUpload, cancelUpload } = useUpload()
   const versions = videoVersions(metadata)
@@ -17,7 +17,7 @@ export function VideoVersionsEditor({ metadata, anchorDuration, onChange, onAppe
     if (!isSupportedVideoFile(file) || file.size > 5 * 1024 ** 3) { setError('Choose a video smaller than 5 GB.'); return }
     setUploading(true)
     setError('')
-    const { result, uploadId } = startVideoUpload(file, { deferPersistence: true })
+    const { result, uploadId } = startVideoUpload(file, { lessonId, deferPersistence: true })
     const uploaded = await result
     setUploading(false)
     if (!uploaded) { setError('Upload failed. Please try again.'); return }

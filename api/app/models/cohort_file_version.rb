@@ -3,11 +3,15 @@
 # stored objects until the file is deleted. Version 1 is archived here the
 # first time a new version is started, so history always includes it.
 class CohortFileVersion < ApplicationRecord
+  attr_readonly :school_id
+
+  belongs_to :school, optional: true
   belongs_to :cohort_file
   belongs_to :uploaded_by, class_name: "User", optional: true
 
   scope :ready, -> { where(ready: true) }
 
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   before_validation :normalize_note
   before_save :record_ready_date
   before_destroy :queue_stored_objects
@@ -56,6 +60,10 @@ class CohortFileVersion < ApplicationRecord
 
   private
 
+  def derive_school_ownership
+    self.school_id ||= cohort_file.school_id if cohort_file&.school_id && (new_record? || school_id)
+  end
+
   def normalize_note
     self.note = note.to_s.squish.presence
   end
@@ -71,13 +79,15 @@ class CohortFileVersion < ApplicationRecord
   def queue_stored_objects
     return if destroyed_by_association
 
-    PendingS3Deletion.enqueue_all!([ upload_key, s3_key ], reason: "cohort_file_version_destroyed")
+    keys = [ upload_key, s3_key ].compact_blank.uniq
+    S3ObjectGrant.abort_file_uploads!(keys)
+    PendingS3Deletion.enqueue_all!(keys, reason: "cohort_file_version_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 
   def delete_stored_objects
     return if destroyed_by_association
 
-    PendingS3Deletion.attempt_now!([ upload_key, s3_key ])
+    PendingS3Deletion.attempt_now!([ upload_key, s3_key ], school_id: (school_id if SchoolContext.enabled?))
   end
 
   def allowed_file_type

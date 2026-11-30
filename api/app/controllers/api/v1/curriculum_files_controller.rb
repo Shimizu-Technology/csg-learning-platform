@@ -10,6 +10,9 @@ module Api
     # Curriculum.lock_for_content!) before the template row, so archiving or
     # deleting the curriculum waits for them.
     class CurriculumFilesController < ApplicationController
+      include FileSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_curriculum
@@ -21,7 +24,7 @@ module Api
       class NotEditable < StandardError; end
 
       def index
-        files = @curriculum.curriculum_files.ready.includes(:uploaded_by, :doc_updated_by).order(:folder, :title, :id).to_a
+        files = curriculum_files_scope.ready.includes(:uploaded_by, :doc_updated_by).order(:folder, :title, :id).to_a
         render json: {
           files: files.map { |file| file.template_json(can_manage: can_manage?) },
           folders: files.map(&:folder).uniq.sort,
@@ -44,10 +47,11 @@ module Api
             status: :unprocessable_entity
           return
         end
-        CurriculumFile.purge_expired_pending!(@curriculum.curriculum_files)
+        CurriculumFile.purge_expired_pending!(curriculum_files_scope)
 
         token = SecureRandom.uuid
         file = @curriculum.curriculum_files.new(template_attributes.merge(
+          school_id: current_school_context&.school_id,
           kind: "file", uploaded_by: current_user,
           title: params[:title].presence || File.basename(filename, File.extname(filename)),
           filename: filename, content_type: content_type, file_size: params[:file_size],
@@ -55,7 +59,12 @@ module Api
           upload_key: "curriculum_file_uploads/curriculum_#{@curriculum.id}/#{token}/#{filename}",
           upload_expires_at: Time.current + S3Service::PRESIGN_EXPIRY
         ))
-        with_content_lock { file.save! }
+        with_content_lock do
+          file.save!
+          StorageGrant.issue!(context: current_school_context, actor: current_user, s3_key: file.upload_key,
+            purpose: "curriculum_file_upload", parent: file, expires_at: file.upload_expires_at,
+            content_type: file.content_type, max_size: file.file_size)
+        end
         post = S3Service.generate_presigned_post(file.upload_key, file.content_type, max_size: file.file_size)
         render json: { file: file.template_json(can_manage: true), upload_url: post.url, fields: post.fields }, status: :created
       rescue ActiveRecord::RecordInvalid => error
@@ -73,10 +82,16 @@ module Api
       def complete
         return storage_unavailable unless S3Service.configured?
 
-        file = @curriculum.curriculum_files.find(params[:id])
-        return render json: { file: file.template_json(can_manage: true) } if file.ready?
+        file = curriculum_files_scope.find(params[:id])
+        if file.ready?
+          StorageGrant.consume!(context: current_school_context, actor: current_user, s3_key: file.upload_key,
+            purposes: "curriculum_file_upload", parent: file, allow_completed: true)
+          return render json: { file: file.template_json(can_manage: true) }
+        end
         return render json: { error: "Upload expired; start a new upload" }, status: :unprocessable_entity if file.upload_expires_at <= Time.current
 
+        StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: file.upload_key,
+          purposes: "curriculum_file_upload", parent: file)
         metadata = S3Service.object_metadata(file.upload_key)
         unless metadata && metadata[:content_type] == file.content_type && metadata[:content_length] == file.file_size
           render json: { error: "Uploaded file is missing or does not match its declared size and type" }, status: :unprocessable_entity
@@ -90,21 +105,21 @@ module Api
         S3Service.copy_object(file.upload_key, file.s3_key, etag: metadata.fetch(:etag))
         published = begin
           with_content_lock do
-            locked = CurriculumFile.lock.find_by(id: file.id)
+            locked = curriculum_files_scope.lock.find_by(id: file.id)
             next nil unless locked
 
+            StorageGrant.consume!(context: current_school_context, actor: current_user, s3_key: locked.upload_key,
+              purposes: "curriculum_file_upload", parent: locked, allow_completed: locked.ready?)
             locked.update!(ready: true) unless locked.ready?
             locked
           end
-        rescue NotEditable
-          # Archived or deleted while the copy ran. A deletion already drained
-          # this upload's queued keys, so the new copy is removed here (it is
-          # kept while a pending row still names it).
-          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned")
+        rescue NotEditable, StorageGrant::Denied
+          # Archived, deleted, or grant invalidated while the copy ran.
+          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned", school_id: current_school_context&.school_id)
           raise
         end
         unless published
-          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned")
+          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned", school_id: current_school_context&.school_id)
           return render json: { error: "This upload was removed; start a new upload" }, status: :not_found
         end
         delete_staging_upload(published)
@@ -120,6 +135,7 @@ module Api
       def create_link
         url = params[:external_url].to_s.strip
         file = @curriculum.curriculum_files.new(template_attributes.merge(
+          school_id: current_school_context&.school_id,
           kind: "link", uploaded_by: current_user, external_url: url, ready: true,
           title: params[:title].presence || link_title(url)
         ))
@@ -138,6 +154,7 @@ module Api
         end
 
         file = @curriculum.curriculum_files.new(template_attributes.merge(
+          school_id: current_school_context&.school_id,
           kind: "doc", uploaded_by: current_user, title: params[:title].presence || "Untitled doc",
           doc_content: params[:doc_content].to_s, doc_updated_at: Time.current, doc_updated_by: current_user, ready: true
         ))
@@ -168,7 +185,7 @@ module Api
         file = nil
         conflict = false
         with_content_lock do
-          file = @curriculum.curriculum_files.lock.find(params[:id])
+          file = curriculum_files_scope.lock.find(params[:id])
           content_change = file.doc? && (!params[:doc_content].nil? || (changes["title"].present? && changes["title"].squish != file.title))
           next conflict = true if content_change && !doc_version_matches?(file)
 
@@ -195,7 +212,7 @@ module Api
       # removed after it commits (CurriculumFile#queue_stored_objects).
       def destroy
         with_content_lock do
-          file = @curriculum.curriculum_files.lock.find(params[:id])
+          file = curriculum_files_scope.lock.find(params[:id])
           if ActiveModel::Type::Boolean.new.cast(params[:pending_only]) && file.ready?
             render json: { error: "This file was already published" }, status: :unprocessable_entity
             next
@@ -208,7 +225,7 @@ module Api
       end
 
       def doc
-        file = @curriculum.curriculum_files.ready.find(params[:id])
+        file = curriculum_files_scope.ready.find(params[:id])
         return render json: { error: "Only Learn Docs have this" }, status: :unprocessable_entity unless file.doc?
 
         response.headers["Cache-Control"] = "no-store"
@@ -222,7 +239,8 @@ module Api
         return if performed?
 
         response.headers["Cache-Control"] = "no-store"
-        url = S3Service.generate_presigned_url(file.s3_key, expires_in: CohortFile::DOWNLOAD_EXPIRY,
+        url = StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: file,
+          s3_key: file.s3_key, purpose: "curriculum_file_read", expires_in: CohortFile::DOWNLOAD_EXPIRY,
           response_content_disposition: "attachment; filename=\"#{file.filename}\"")
         render json: { url: url, expires_in: CohortFile::DOWNLOAD_EXPIRY, filename: file.filename }
       rescue Aws::S3::Errors::ServiceError => error
@@ -245,10 +263,13 @@ module Api
         return storage_unavailable if (inline || text) && !S3Service.configured?
 
         if inline
-          body[:url] = S3Service.generate_presigned_url(file.s3_key, expires_in: CohortFile::DOWNLOAD_EXPIRY,
+          body[:url] = StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: file,
+            s3_key: file.s3_key, purpose: "curriculum_file_read", expires_in: CohortFile::DOWNLOAD_EXPIRY,
             response_content_disposition: "inline; filename=\"#{file.filename}\"", response_content_type: file.content_type)
           body[:expires_in] = CohortFile::DOWNLOAD_EXPIRY
         elsif text
+          StorageGrant.authorize_read!(context: current_school_context, actor: current_user, record: file,
+            s3_key: file.s3_key, purpose: "curriculum_file_read")
           bytes = S3Service.read_prefix(file.s3_key, bytes: CohortFile::TEXT_PREVIEW_BYTES)
           return render json: { error: "This file is missing from storage" }, status: :not_found if bytes.nil?
 
@@ -268,18 +289,22 @@ module Api
 
       private
 
+      def curriculum_files_scope
+        current_school_context ? current_school_context.scope(@curriculum.curriculum_files) : @curriculum.curriculum_files
+      end
+
       def set_curriculum
-        @curriculum = Curriculum.find(params[:curricula_id])
+        @curriculum = curriculum_scope.find(params[:curricula_id])
       end
 
       # Admins, and instructors teaching a cohort on this curriculum.
       def authorize_curriculum!
-        allowed = current_user.admin? || (current_user.instructor? && current_user.accessible_cohorts.exists?(curriculum_id: @curriculum.id))
+        allowed = current_school_admin? || (current_school_instructor? && current_user.accessible_cohorts(context: current_school_context).exists?(curriculum_id: @curriculum.id))
         render_forbidden("No access to this curriculum's template files") unless allowed
       end
 
       def can_manage?
-        current_user.admin? && !@curriculum.archived?
+        current_school_admin? && !@curriculum.archived?
       end
 
       def require_editable_curriculum!
@@ -293,8 +318,9 @@ module Api
       # The curriculum FOR SHARE (still there and not archived), then the block.
       def with_content_lock
         CurriculumFile.transaction do
+          require_active_school_membership!
           Curriculum.lock_for_content!(@curriculum.id)
-          raise NotEditable if Curriculum.where(id: @curriculum.id, status: Curriculum.statuses.fetch("archived")).exists?
+          raise NotEditable if curriculum_scope.where(id: @curriculum.id, status: Curriculum.statuses.fetch("archived")).exists?
 
           yield
         end
@@ -312,7 +338,7 @@ module Api
       end
 
       def stored_template
-        file = @curriculum.curriculum_files.ready.find(params[:id])
+        file = curriculum_files_scope.ready.find(params[:id])
         return file if file.stored_file?
 
         render json: { error: file.doc? ? "Learn Docs open in the app" : "Links open on their own site" }, status: :unprocessable_entity
@@ -339,7 +365,11 @@ module Api
       end
 
       def delete_staging_upload(file)
-        return if S3Service.delete_object(file.upload_key)
+        if SchoolContext.enabled? && file.school_id
+          return if StorageGrant.deletion_allowed_for_school?(file.upload_key, school_id: file.school_id) && S3Service.delete_object(file.upload_key)
+        elsif S3Service.delete_object(file.upload_key)
+          return
+        end
 
         Rails.logger.warn("[CurriculumFiles] staging_cleanup_failed file_id=#{file.id}")
       end

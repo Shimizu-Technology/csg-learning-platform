@@ -116,11 +116,11 @@ export function VideoUploadField({
       file,
       contentBlockId
         ? { contentBlockId, deferPersistence, linkTo: uploadLinkTo, linkLabel: contextLabel }
-        : { deferPersistence, linkTo: uploadLinkTo, linkLabel: contextLabel }
+        : { lessonId: lessonId ?? undefined, deferPersistence, linkTo: uploadLinkTo, linkLabel: contextLabel }
     )
     setUploadId(newId)
     onUploadStarted?.(newId)
-  }, [contentBlockId, contextLabel, deferPersistence, uploadLinkTo, startVideoUpload, onUploadStarted])
+  }, [contentBlockId, lessonId, contextLabel, deferPersistence, uploadLinkTo, startVideoUpload, onUploadStarted])
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()

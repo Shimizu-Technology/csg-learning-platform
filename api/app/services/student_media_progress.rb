@@ -6,14 +6,20 @@ class StudentMediaProgress
     @progress = progress
   end
 
-  def self.lesson_video_blocks(progress)
-    progress.lessons.flat_map(&:content_blocks).select { |block| %w[video recording].include?(block.block_type) && block.s3_video_key.present? }
+  def self.lesson_video_blocks(progress, context: nil)
+    blocks = progress.lessons.flat_map(&:content_blocks).select { |block| %w[video recording].include?(block.block_type) && block.s3_video_key.present? }
+    return blocks unless context
+
+    curriculum_id = progress.enrollment.curriculum_id
+    blocks.select { |block| context.owns?(block) && block.curriculum_id == curriculum_id }
   end
 
-  def call
+  def call(context: nil)
     recordings = Recording.student_visible.where(cohort_id: @enrollment.cohort_id)
-    videos = self.class.lesson_video_blocks(@progress)
-    completed_recordings = WatchProgress.where(user_id: @enrollment.user_id, recording_id: recordings.select(:id), completed: true).count
+    recordings = context.scope(recordings) if context
+    videos = self.class.lesson_video_blocks(@progress, context: context)
+    watch_scope = context ? context.scope(WatchProgress) : WatchProgress
+    completed_recordings = watch_scope.where(user_id: @enrollment.user_id, recording_id: recordings.select(:id), completed: true).count
     {
       recordings_completed: completed_recordings,
       recordings_total: recordings.count,

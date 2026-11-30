@@ -5,17 +5,27 @@
 # CohortFile; links and docs need no storage. A template marked
 # `auto_copy_to_students` also lands in each learner's own folder.
 class CurriculumFile < ApplicationRecord
+  attr_readonly :school_id
+
+  belongs_to :school, optional: true
   belongs_to :curriculum
   belongs_to :uploaded_by, class_name: "User", optional: true
   belongs_to :doc_updated_by, class_name: "User", optional: true
-  # Cohort copies keep their content when a template goes (the foreign key nulls the link).
+  # Cohort copies keep their content when a template goes (nullified in before_destroy).
   has_many :cohort_imports, class_name: "CohortFile", foreign_key: :source_curriculum_file_id, inverse_of: :source_curriculum_file
 
   scope :ready, -> { where(ready: true) }
 
   include CabinetItem
-  # Locks the row, then queues both stored keys in the deleting transaction;
-  # the objects are removed after it commits (see CohortFile).
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
+
+  validate if: -> { SchoolContext.enabled? && school_id && will_save_change_to_doc_updated_by_id? && doc_updated_by_id } do
+    unless SchoolMembership.exists?(school_id: school_id, user_id: doc_updated_by_id)
+      errors.add(:doc_updated_by, "must belong to this school")
+    end
+  end
+  # Locks the row, clears cohort_files template links without nullifying school_id,
+  # and queues both stored keys in the deleting transaction.
   before_destroy :queue_stored_objects, prepend: true
   after_destroy_commit :delete_stored_objects
 
@@ -74,13 +84,21 @@ class CurriculumFile < ApplicationRecord
 
   private
 
+  def derive_school_ownership
+    self.school_id ||= curriculum.school_id if curriculum&.school_id && (new_record? || school_id)
+  end
+
   def queue_stored_objects
     locked = self.class.lock.find_by(id: id)
+    cleared = { source_curriculum_file_id: nil }
+    cleared[:curriculum_id] = nil if CohortFile.column_names.include?("curriculum_id")
+    CohortFile.where(source_curriculum_file_id: id).update_all(cleared)
     @stored_keys_to_delete = (locked || self).stored_keys
-    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "curriculum_file_destroyed")
+    S3ObjectGrant.abort_file_uploads!(@stored_keys_to_delete)
+    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "curriculum_file_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 
   def delete_stored_objects
-    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete))
+    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete), school_id: (school_id if SchoolContext.enabled?))
   end
 end

@@ -404,7 +404,7 @@ Returns one normalized `items` list. Students receive published recordings acros
 | `PATCH` | `/api/v1/content_blocks/:id/video_progress` | Authorized lesson viewer | Saves authoritative lesson-video progress |
 | `POST` | `/api/v1/content_blocks/:id/video_presign` | Staff | Presigns a normal upload for an existing lesson video block |
 | `POST` | `/api/v1/video_presign` | Staff | Presigns a normal upload before a lesson video block exists |
-| `POST` | `/api/v1/uploads/multipart/initiate` | Staff | Starts a large recording or lesson-video upload using `cohort_id` or `content_block_id` |
+| `POST` | `/api/v1/uploads/multipart/initiate` | Staff | Starts a large recording with `cohort_id` or an existing block upload with `content_block_id`. With school scoping active, a new lesson video without a saved block requires `lesson_id`. |
 | `POST` | `/api/v1/uploads/multipart/part_url` | Staff | Presigns one validated multipart upload part |
 | `POST` | `/api/v1/uploads/multipart/complete` | Staff | Completes a multipart upload from ordered part ETags |
 | `DELETE` | `/api/v1/uploads/multipart/abort` | Staff | Aborts an unfinished multipart upload |
