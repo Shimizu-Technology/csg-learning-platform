@@ -29,14 +29,21 @@ for (const width of [1280, 390]) {
   test(`observer role on a ${width}px viewport`, async ({ page }) => {
     await page.setViewportSize({ width, height: width > 400 ? 800 : 844 })
     const calls: string[] = []
+    let failSchoolSwitch = true
+    let observerSession = true
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
       if (url.origin !== 'http://127.0.0.1:4189') return route.abort()
       const path = url.pathname
       if (!path.startsWith('/api/v1/')) return route.continue()
-      calls.push(`${route.request().method()} ${path}`)
+      if (observerSession) calls.push(`${route.request().method()} ${path}`)
       if (path === '/api/v1/sessions') {
         const second = route.request().headers()['x-school-slug'] === 'actualize'
+        if (second && failSchoolSwitch) {
+          failSchoolSwitch = false
+          return route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } })
+        }
+        if (second) observerSession = false
         const school = schools[second ? 1 : 0]
         return route.fulfill({ json: {
           user: { id: 51, clerk_id: 'observer-fixture', first_name: 'Demo', full_name: 'Demo Reviewer', role: school.role, is_staff: second },
@@ -97,11 +104,14 @@ for (const width of [1280, 390]) {
     await expect(page.getByRole('heading', { name: 'View only' })).toBeVisible()
     await expect(page.getByRole('button', { name: /try again|retry/i })).toHaveCount(0)
     expect(calls.filter((call) => /\/lessons\/(98|99)$/.test(call)).length).toBeLessThanOrEqual(2)
-    expect(calls.filter((call) => call.startsWith('POST') && !call.endsWith('/sessions'))).toEqual([])
     expect(calls.filter((call) => call.endsWith('/settings'))).toEqual([])
 
     await page.getByRole('combobox', { name: 'Switch school' }).selectOption('actualize')
+    await expect(page.getByRole('alert')).toHaveText(/couldn’t switch schools/i)
+    await expect(page).toHaveURL(/lessons\/98/)
+    await page.getByRole('button', { name: 'Try again' }).click()
     await expect(page.getByRole('combobox', { name: 'Switch school' })).toHaveCount(0)
     await expect(page.getByText("This page isn't available with observer access.")).toHaveCount(0)
+    expect(calls.filter((call) => !/^(GET|HEAD) /.test(call) && call !== 'POST /api/v1/sessions')).toEqual([])
   })
 }

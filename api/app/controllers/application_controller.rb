@@ -129,10 +129,7 @@ class ApplicationController < ActionController::API
   end
 
   def observer_grade_csv_enabled?(cohort)
-    setting = current_school_setting
-    return cohort.settings&.dig("features", "grade_progress_csv") == true unless setting
-
-    FeatureSwitches.enabled?(:grade_progress_csv, cohort: cohort, school: FeatureSwitches.for_setting(setting))
+    FeatureSwitches.enabled?(:grade_progress_csv, cohort: cohort, school: FeatureSwitches.for_setting(current_school_setting))
   end
 
   def record_observer_access!(cohort, kind:, row_count:)

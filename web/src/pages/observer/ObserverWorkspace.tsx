@@ -45,6 +45,8 @@ function externalLink(value: string | undefined) {
 
 export function ObserverWorkspace() {
   const { schoolSlug, schools, selectSchool, signOut } = useAuthContext()
+  const [failedSchoolSlug, setFailedSchoolSlug] = useState<string | null>(null)
+  const [switchingSchool, setSwitchingSchool] = useState(false)
   const brand = useSchoolBrand()
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
@@ -55,6 +57,22 @@ export function ObserverWorkspace() {
   const tab = path === back ? query.get('tab') : null
   const tabPaths = { overview: '', learning: '', students: '/roster', files: '/files', schedule: '/schedule', recordings: '/recordings' }
   const view = tab ? (Object.hasOwn(tabPaths, tab) ? `${path}${tabPaths[tab as keyof typeof tabPaths]}` : `${path}/unavailable`) : path
+
+  async function switchSchool(slug: string) {
+    setFailedSchoolSlug(null)
+    setSwitchingSchool(true)
+    try {
+      if (await selectSchool?.(slug)) {
+        void navigate('/dashboard')
+      } else {
+        setFailedSchoolSlug(slug)
+      }
+    } catch {
+      setFailedSchoolSlug(slug)
+    } finally {
+      setSwitchingSchool(false)
+    }
+  }
 
   return (
     <div className="min-h-svh bg-surface-page text-ink">
@@ -67,9 +85,8 @@ export function ObserverWorkspace() {
           <div className="flex flex-wrap items-center gap-x-3">
             <span className="inline-flex items-center gap-2 text-sm text-ink-secondary"><Eye size={16} aria-hidden /> View only</span>
             {schools && schools.length > 1 && (
-              <select aria-label="Switch school" value={schoolSlug ?? ''} onChange={async (event) => {
-                if (await selectSchool?.(event.target.value)) void navigate('/dashboard')
-              }}
+              <select aria-label="Switch school" value={schoolSlug ?? ''} disabled={switchingSchool}
+                onChange={(event) => void switchSchool(event.target.value)}
                 className="min-h-11 max-w-44 rounded-xl border border-line bg-surface-raised px-2 text-sm">
                 {schools.map((school) => <option value={school.slug} key={school.slug}>{school.name}</option>)}
               </select>
@@ -79,6 +96,10 @@ export function ObserverWorkspace() {
         </div>
       </header>
       <main className="mx-auto max-w-5xl space-y-5 px-4 py-7 sm:px-8 sm:py-10">
+        {failedSchoolSlug && <div role="alert" className={card}>
+          <p>Couldn’t switch schools.</p>
+          <button type="button" className={linkStyle} onClick={() => void switchSchool(failedSchoolSlug)}>Try again</button>
+        </div>}
         <ObserverPage key={`${schoolSlug}:${view}:${cohortId ?? ''}`} path={view} back={back} cohortId={cohortId} />
       </main>
     </div>

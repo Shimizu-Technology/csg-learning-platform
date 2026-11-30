@@ -69,6 +69,7 @@ class PushNotificationJob < ApplicationJob
       ].compact
       settle_nudge_push(notifiable) if not_started.empty?
     when PrivateMeetingBookingEvent, Enrollment
+      notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
     when Submission
@@ -84,16 +85,19 @@ class PushNotificationJob < ApplicationJob
           SchoolRecipients.eligible?(school: school_id, user: notifiable.user)
 
         notifications = notifications.where(school_id: school_id, user_id: notifiable.user_id)
+      else
+        notifications = eligible_school_notifications(notifiable, notifications)
       end
       deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
     when HelpRequest
+      notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
     when Intervention
       return unless notifiable.owner_valid?
 
-      notifications = notifications.where(user_id: notifiable.owner_id)
+      notifications = eligible_school_notifications(notifiable, notifications).where(user_id: notifiable.owner_id)
       deliver(WebPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase
@@ -113,6 +117,16 @@ class PushNotificationJob < ApplicationJob
   end
 
   private
+
+  def eligible_school_notifications(record, notifications)
+    return notifications unless SchoolContext.enabled?
+
+    school_id = record.school_id
+    return notifications.none unless school_id
+
+    recipients = SchoolRecipients.school_wide(school: school_id, all_members: true)
+    notifications.where(school_id: school_id, user_id: recipients.select(:id))
+  end
 
   def deliver_message_push(service, attempted_attribute, message, notifications)
     deliver_claimed_push(service, :message_created, attempted_attribute, message, notifications)

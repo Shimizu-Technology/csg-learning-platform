@@ -227,7 +227,12 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     assert_equal [ @learner.id ], roster.pluck("id")
     refute roster.first.key?("email")
     assert_equal @learner.id, read("/enrollments/#{@enrollment.id}").dig("enrollment", "user", "id")
-    assert_equal @mod.id, read("/progress/student/#{@learner.id}?cohort_id=#{@cohort.id}").fetch("modules").first.fetch("id")
+    @draft.content_blocks.create!(block_type: :exercise, position: 0, title: "Draft exercise", submission_type: :text_submission)
+    progress = read("/progress/student/#{@learner.id}?cohort_id=#{@cohort.id}")
+    assert_equal 1, progress.dig("overall", "total")
+    assert_equal @mod.id, progress.dig("modules", 0, "id")
+    assert_equal 100.0, progress.dig("modules", 0, "progress_percentage")
+    assert_equal [ @lesson.id ], progress.dig("modules", 0, "lessons").pluck("id")
     assert_equal [ @lesson.id ], read("/modules/#{@mod.id}").dig("module", "lessons").pluck("id")
     assert_equal @lesson.id, read("/lessons/#{@lesson.id}").dig("lesson", "id")
     get "/api/v1/cohorts", headers: headers_for(@observer, @foreign_school.slug)
@@ -320,7 +325,31 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     assert audits.all? { |audit| audit.request_id.present? && audit.created_at.present? }
   end
 
+  test "observer video streams select the requested version and reject unknown versions before signing" do
+    original_key = "content_videos/#{SecureRandom.uuid}/lesson.mp4"
+    first_key = "content_videos/#{SecureRandom.uuid}/first.mp4"
+    second_key = "content_videos/#{SecureRandom.uuid}/second.mp4"
+    @block.update_columns(s3_video_key: original_key, metadata: {
+      "video_versions" => [
+        { "id" => "first", "s3_video_key" => first_key },
+        { "id" => "second", "s3_video_key" => second_key }
+      ]
+    })
+    path = "/content_blocks/#{@block.id}/video_stream?cohort_id=#{@cohort.id}"
+    with_fake_storage do |signed_keys|
+      read(path)
+      read("#{path}&version_id=second")
+      assert_no_difference("SchoolAccessAudit.count") do
+        get "/api/v1#{path}&version_id=unknown", headers: @headers
+        assert_response :not_found
+      end
+      assert_equal [ first_key, second_key ], signed_keys
+    end
+  end
+
   test "grade progress CSV audits data rows before sending" do
+    setting = SchoolSetting.find_or_create_by!(id: 1) { |row| row.school_id = @school.id }
+    setting.update!(features: setting.features.merge("grade_progress_csv" => true))
     @cohort.update!(settings: @cohort.settings.merge("features" => { "grade_progress_csv" => true }))
     assert_difference("SchoolAccessAudit.count", 1) do
       get "/api/v1/cohorts/#{@cohort.id}/grade_progress.csv", headers: @headers
@@ -331,6 +360,18 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     assert_equal response.body.lines.length - 2, audit.row_count
     assert_match(/Total rows: #{audit.row_count}/, response.body)
     assert_raises(ActiveRecord::ReadOnlyRecord) { audit.destroy! }
+  end
+
+  test "cohort CSV opt in cannot override a disabled school switch for observers" do
+    setting = SchoolSetting.find_or_create_by!(id: 1) { |row| row.school_id = @school.id }
+    setting.update!(features: setting.features.merge("grade_progress_csv" => false))
+    @cohort.update!(settings: @cohort.settings.merge("features" => { "grade_progress_csv" => true }))
+
+    assert_no_difference("SchoolAccessAudit.count") do
+      get "/api/v1/cohorts/#{@cohort.id}/grade_progress.csv", headers: @headers
+      assert_response :forbidden
+      assert_equal "feature_disabled", body["code"]
+    end
   end
 
   private
@@ -358,8 +399,12 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     configured = S3Service.method(:configured?)
     presign = S3Service.method(:generate_presigned_url)
     S3Service.define_singleton_method(:configured?) { true }
-    S3Service.define_singleton_method(:generate_presigned_url) { |_key, **| "https://example.test/mock-download" }
-    yield
+    signed_keys = []
+    S3Service.define_singleton_method(:generate_presigned_url) do |key, **|
+      signed_keys << key
+      "https://example.test/mock-download"
+    end
+    yield signed_keys
   ensure
     S3Service.define_singleton_method(:configured?, configured)
     S3Service.define_singleton_method(:generate_presigned_url, presign)

@@ -352,17 +352,15 @@ module Api
         enrollment = enrollments.order(:id).first!
         projection = LearnerProgress.new(enrollment, school_features: scoped_school_features)
         modules = enrollment.cohort.teaching_modules(context: current_school_context).order(:position)
+        visible = ->(lesson) { current_school_context.owns?(lesson) && lesson.published? && !lesson.archived? }
         render json: {
-          overall: projection.overall,
+          overall: projection.overall(&visible),
           modules: modules.map do |mod|
-            progress = projection.module_progress(mod)
+            progress = projection.module_progress(mod, &visible)
             {
               id: mod.id, name: mod.name, progress_percentage: progress.progress_percentage,
-              lessons: progress.lessons.filter_map do |entry|
-                lesson = entry.lesson
-                next unless current_school_context.owns?(lesson) && lesson.published? && !lesson.archived?
-
-                { id: lesson.id, title: lesson.title, status: entry.status, completed: entry.completed }
+              lessons: progress.lessons.map do |entry|
+                { id: entry.lesson.id, title: entry.lesson.title, status: entry.status, completed: entry.completed }
               end
             }
           end

@@ -135,9 +135,13 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   const learner = path.match(/^cohorts\/\d+\/roster\/(\d+)$/)?.[1];
   const file = path.match(/^cohorts\/\d+\/files\/(\d+)$/)?.[1];
   if (lesson) {
-    return <Read<{ lesson: { title: string; content_blocks: { id: number; title?: string; body?: string; video_url?: string; has_s3_video?: boolean }[] } }> endpoint={`/lessons/${lesson}${query}`} back={back}>
+    return <Read<{ lesson: { title: string; content_blocks: { id: number; title?: string; body?: string; video_url?: string; has_s3_video?: boolean; knowledge_check?: { prompt: string; options: string[] } }[] } }> endpoint={`/lessons/${lesson}${query}`} back={back}>
       {({ lesson: item }) => <Page title={item.title} back={back}>{item.content_blocks.map((block) => <View key={block.id}>
         {block.title && <Heading>{block.title}</Heading>}{block.body && <Body>{block.body}</Body>}
+        {block.knowledge_check && <>
+          <Body>{block.knowledge_check.prompt}</Body>
+          {block.knowledge_check.options.map((option, index) => <Body key={index}>{option}</Body>)}
+        </>}
         {(block.has_s3_video || block.video_url) && <OpenExternal label="Watch video" back={back} load={async () => block.has_s3_video
           ? (await api.request<{ stream_url: string }>(`/api/v1/content_blocks/${block.id}/video_stream${query}`)).stream_url
           : block.video_url} />}
@@ -187,15 +191,14 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
         item.grade_progress_csv_available ? <Action label="Download grades CSV" back={back} run={async () => {
           if (!await Sharing.isAvailableAsync()) throw new Error('Sharing unavailable');
           const csv = await api.gradeProgressCsv(item.id);
+          for (const entry of Paths.cache.list()) {
+            if (entry instanceof Directory && entry.name.startsWith('observer-export-')) entry.delete();
+          }
           const directory = new Directory(Paths.cache, `observer-export-${Date.now()}-${Math.random().toString(36).slice(2)}`);
           directory.create();
-          try {
-            const file = new File(directory, `cohort-${item.id}-grades.csv`);
-            file.write(csv);
-            await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', UTI: 'public.comma-separated-values-text' });
-          } finally {
-            directory.delete();
-          }
+          const file = new File(directory, `cohort-${item.id}-grades.csv`);
+          file.write(csv);
+          await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', UTI: 'public.comma-separated-values-text' });
         }} /> : null
       }</Read>}
       <Read<{ submissions: Submission[]; meta?: { has_prev_page: boolean; has_next_page: boolean } }> key={endpoint} endpoint={endpoint} back={back}>

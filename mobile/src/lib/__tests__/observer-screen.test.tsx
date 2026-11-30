@@ -1,13 +1,20 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Directory, Paths } from 'expo-file-system';
 import ObserverScreen from '../../app/(app)/observer/[...view]';
 
 const mockRequest = jest.fn();
 const mockPush = jest.fn();
+const mockGradeProgressCsv = jest.fn();
+const mockListCache = jest.fn();
+const mockCreateDirectory = jest.fn();
+const mockDeleteDirectory = jest.fn();
+const mockWriteFile = jest.fn();
+const mockShare = jest.fn();
 const mockSession = {
   user: { role: 'observer' },
   availableSchools: [{ slug: 'csg' }, { slug: 'actualize' }],
   schoolScope: 'csg',
-  api: { request: mockRequest },
+  api: { request: mockRequest, gradeProgressCsv: mockGradeProgressCsv },
 };
 let mockView: string[];
 jest.mock('expo-router', () => ({
@@ -16,8 +23,24 @@ jest.mock('expo-router', () => ({
 }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => mockSession }));
 jest.mock('@/lib/school-brand', () => ({ useSchoolBrand: () => ({ schoolName: 'Bay Lab School' }) }));
-jest.mock('expo-file-system', () => ({}));
-jest.mock('expo-sharing', () => ({}));
+jest.mock('expo-file-system', () => {
+  class Directory {
+    name: string;
+    constructor(_parent: unknown, name: string) { this.name = name; }
+    create() { mockCreateDirectory(this.name); }
+    delete() { mockDeleteDirectory(this.name); }
+  }
+  class File {
+    uri: string;
+    constructor(directory: Directory, name: string) { this.uri = `${directory.name}/${name}`; }
+    write(csv: string) { mockWriteFile(csv); }
+  }
+  return { Directory, File, Paths: { cache: { list: () => mockListCache() } } };
+});
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: async () => true,
+  shareAsync: (uri: string) => mockShare(uri),
+}));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: React.PropsWithChildren) => children }));
 jest.mock('@/lib/api', () => ({
   ApiError: class extends Error {
@@ -52,7 +75,7 @@ const fixtures: Record<string, unknown> = {
   '/api/v1/cohorts/11': { cohort },
   '/api/v1/cohorts/11/enrollments': { enrollments: [{ id: 1, user: { id: 2, full_name: 'Demo Learner' }, status: 'active' }] },
   '/api/v1/grading_queue?filter=all&cohort_id=11&page=1': { submissions: [{ id: 49, user_name: 'Demo Learner', content_block_title: 'Build a page', grade: 'A' }] },
-  '/api/v1/lessons/71?cohort_id=11': { lesson: { title: 'First exercise', content_blocks: [{ id: 91, body: 'Start with a heading.' }] } },
+  '/api/v1/lessons/71?cohort_id=11': { lesson: { title: 'First exercise', content_blocks: [{ id: 91, body: 'Start with a heading.', knowledge_check: { prompt: 'Which element is a heading?', options: ['h1', 'p'] } }] } },
   '/api/v1/cohorts/11/files': { class_files: [{ id: 81, title: 'Course handout', kind: 'doc' }] },
   '/api/v1/cohorts/11/office_hours': { upcoming: [{ office_hour_id: 36, title: 'Live class', starts_at: '2026-12-02T06:00:00Z', timezone: 'Pacific/Guam' }] },
   '/api/v1/staff/private_meetings?cohort_id=11': { cohorts: [{ bookings: [] }] },
@@ -82,6 +105,33 @@ it.each([
   expect(await screen.findByText(content, { exact: false })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /add|edit|save|upload|join|submit/i })).toBeNull();
   expect(mockRequest.mock.calls.every(([, options]) => options.method === undefined)).toBe(true);
+});
+
+it('shows checkpoint prompts and options without an answer control', async () => {
+  mockView = ['lessons', '71'];
+  render(<ObserverScreen />);
+  expect(await screen.findByText('Which element is a heading?')).toBeTruthy();
+  expect(screen.getByText('h1')).toBeTruthy();
+  expect(screen.getByText('p')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /h1|submit answer/i })).toBeNull();
+});
+
+it('cleans up an older grade export and keeps the current shared file', async () => {
+  mockView = ['cohorts', '11', 'grading'];
+  mockRequest.mockResolvedValueOnce({ cohort: { ...cohort, grade_progress_csv_available: true } });
+  mockListCache.mockReturnValue([
+    new Directory(Paths.cache, 'observer-export-previous'),
+    new Directory(Paths.cache, 'unrelated-cache'),
+  ]);
+  mockGradeProgressCsv.mockResolvedValue('Grade\nA');
+  render(<ObserverScreen />);
+
+  fireEvent.press(await screen.findByRole('button', { name: 'Download grades CSV' }));
+  await waitFor(() => expect(mockShare).toHaveBeenCalledWith(expect.stringMatching(/^observer-export-.*\/cohort-11-grades\.csv$/)));
+  expect(mockGradeProgressCsv).toHaveBeenCalledWith(11);
+  expect(mockWriteFile).toHaveBeenCalledWith('Grade\nA');
+  expect(mockCreateDirectory).toHaveBeenCalledTimes(1);
+  expect(mockDeleteDirectory.mock.calls).toEqual([['observer-export-previous']]);
 });
 
 it.each(['cohorts/11/settings', 'lessons/99', 'lessons/98'])('offers a neutral recovery for %s', async (path) => {

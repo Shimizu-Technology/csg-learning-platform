@@ -107,7 +107,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # Dropped tables would otherwise linger in memoized FK and column caches.
   def reset_cache
     ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
-    [ School, SchoolMembership, User ].each(&:reset_column_information)
+    [ School, SchoolMembership, SchoolSetting, User ].each(&:reset_column_information)
     User.instance_variable_set(:@user_foreign_key_references, nil)
   end
 end
