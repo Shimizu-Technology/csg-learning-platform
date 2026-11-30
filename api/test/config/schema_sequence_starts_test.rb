@@ -1,12 +1,9 @@
 require "test_helper"
 
 # CI and fresh databases load db/schema.rb, which cannot record a sequence
-# start on its own. These fail if schema load lets a generated school take ID 1.
+# start on its own. Schools and school settings both reserve ID 1.
 class SchemaSequenceStartsTest < ActiveSupport::TestCase
   test "the loaded schema reserves school ID 1" do
-    start = ActiveRecord::Base.connection.select_value(SchemaSequenceStarts::SCHOOLS_SEQUENCE)
-
-    assert_equal 2, start
     assert_operator School.create!(name: "Synthetic", slug: "synthetic", time_zone: "UTC").id, :>=, 2
   end
 
@@ -14,7 +11,10 @@ class SchemaSequenceStartsTest < ActiveSupport::TestCase
     stream = StringIO.new
     ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection_pool, stream)
 
-    assert_includes stream.string, %(execute "ALTER SEQUENCE schools_id_seq START WITH 2 RESTART WITH 2")
-    assert_includes Rails.root.join("db/schema.rb").read, %(execute "ALTER SEQUENCE schools_id_seq START WITH 2 RESTART WITH 2")
+    %w[schools_id_seq school_settings_id_seq].each do |sequence|
+      statement = %(execute "ALTER SEQUENCE #{sequence} START WITH 2 RESTART WITH 2")
+      assert_includes stream.string, statement
+      assert_includes Rails.root.join("db/schema.rb").read, statement
+    end
   end
 end

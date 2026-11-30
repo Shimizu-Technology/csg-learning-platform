@@ -43,6 +43,10 @@ api/test/channels/school_realtime_isolation_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/config/migration_database_process_test.rb:
+  count: 2
+  signature: 4b901eeeab1e00a9437d71ebc05b75734ec15c9f5768ef3bd9ba40d8c3138767
+  reason: Disposable legacy CSG identity and second-school migration fixtures.
 api/test/config/school_time_test.rb:
   count: 5
   signature: de0647542aed4b69b3c843c8014b269809f1443433b5990a7c39f0b29479a3ad
@@ -187,6 +191,10 @@ api/test/integration/school_teaching_spine_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/self_paced_course_access_test.rb:
+  count: 1
+  signature: b737bb0338f931cc5bc0141c45d8ab83ec95681cc08b7c6a5e0d811b945de3bd
+  reason: Canonical CSG school fixture for the public catalog boundary.
 api/test/integration/small_class_mode_test.rb:
   count: 1
   signature: e4a96320cf4be84540258ba2cc1d3f79323331cf87883ae77c590515463aad25
@@ -227,6 +235,10 @@ api/test/models/office_hour_test.rb:
   count: 2
   signature: 0578615a02bc8488a1b173bca88f2a91602036b96471ad70db3f41624311d258
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/models/school_setting_test.rb:
+  count: 1
+  signature: b737bb0338f931cc5bc0141c45d8ab83ec95681cc08b7c6a5e0d811b945de3bd
+  reason: Canonical CSG school fixture for settings uniqueness.
 api/test/models/school_test.rb:
   count: 5
   signature: 8a0d7fbf02c8a5a277212a7e0dab22c4349e89f59ef5f4020bf75db37c554c90
@@ -290,6 +302,10 @@ api/test/services/weekly_plan_projection_test.rb:
 api/test/support/model_coverage.rb:
   count: 1
   signature: 5dcc20baf2f4d6c9838af78af266dba96a40bcd5aa364242790b0abb32659b42
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/tasks/school_provisioning_test.rb:
+  count: 1
+  signature: 7cf4ff7c42c57d7fcdd25e00ea96f8457e1dd9ee2a91e860d46c82149e29922b
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 mobile/jest.setup.js:
   count: 1
