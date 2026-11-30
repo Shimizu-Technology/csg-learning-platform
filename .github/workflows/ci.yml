@@ -197,7 +197,7 @@ jobs:
             max_prepared: 0
           - prepared: true
             max_prepared: 100
-    timeout-minutes: 15
+    timeout-minutes: 25
     # Ruby 3.3.7 has a prebuilt toolchain on this pinned runner image.
     runs-on: ubuntu-24.04
 

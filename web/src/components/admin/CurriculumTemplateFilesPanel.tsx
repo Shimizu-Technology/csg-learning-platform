@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { trackUpload } from '../../lib/uploadActivity'
 import { Check, Download, Eye, EyeOff, FileText, FolderOpen, Link2, Loader2, NotebookPen, Pencil, RefreshCw, Repeat, Trash2, Upload, X } from 'lucide-react'
 import type { components } from '../../types/api.generated'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -199,7 +200,7 @@ function TemplateAddForm({ curriculumId, mode, presets, storage, defaultFolder, 
     setError(problems.join(' '))
     setQueue((current) => [...current, ...picked.filter((file) => !cohortFileProblem(file)).map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, status: 'ready' as const, progress: 0, error: '' }))])
   }
-  const uploadAll = async () => {
+  const uploadAll = trackUpload(async () => {
     setSaving(true)
     let failed = 0
     for (const item of queue.filter((entry) => entry.status === 'ready' || entry.status === 'failed')) {
@@ -218,7 +219,7 @@ function TemplateAddForm({ curriculumId, mode, presets, storage, defaultFolder, 
       } catch (cause) {
         failed += 1
         update(item.key, { status: 'failed', error: cause instanceof Error ? cause.message : 'Upload failed.' })
-        if (pendingId) void api.deleteCurriculumFile(curriculumId, pendingId, { pendingOnly: true })
+        if (pendingId) await api.deleteCurriculumFile(curriculumId, pendingId, { pendingOnly: true }).catch(() => undefined)
       }
     }
     setSaving(false)
@@ -226,7 +227,7 @@ function TemplateAddForm({ curriculumId, mode, presets, storage, defaultFolder, 
       toast.success('Template files uploaded')
       onDone()
     }
-  }
+  })
   const save = async () => {
     if (mode === 'link') {
       const problem = linkUrlProblem(url)

@@ -377,7 +377,10 @@ export class CsgApi {
   staffPrivateMeetings = (params?: { cohort_id?: number; student_id?: number }, signal?: AbortSignal) => this.request<components['schemas']['StaffPrivateMeetingsResponse']>(`/api/v1/staff/private_meetings${queryString(params || {})}`, { signal });
   updateStaffPrivateMeeting = (bookingId: number, input: { slot_id?: number; zoom_url?: string | null; status?: 'canceled' }) => this.request<{ booking: components['schemas']['StaffPrivateMeetingBooking'] }>(`/api/v1/staff/private_meetings/${bookingId}`, { method: 'PATCH', body: JSON.stringify(input) });
 
-  session = () => this.request<components['schemas']['SessionResponse'] & { available_schools?: SelectableSchool[] }>('/api/v1/sessions', { method: 'POST' });
+  session = (schoolSlug?: string) => this.request<components['schemas']['SessionResponse'] & { available_schools?: SelectableSchool[] }>('/api/v1/sessions', {
+    method: 'POST',
+    headers: schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug } : undefined,
+  });
   schoolIdentity = () => this.request<components['schemas']['SchoolIdentityResponse']>('/api/v1/school_identity');
   mySchools = () => this.request<components['schemas']['MySchoolsResponse']>('/api/v1/my_schools');
   schools = () => this.request<components['schemas']['SchoolsResponse']>('/api/v1/schools');

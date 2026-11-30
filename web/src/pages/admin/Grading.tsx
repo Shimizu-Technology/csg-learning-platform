@@ -32,7 +32,7 @@ import {
   recordPath,
   submissionPath,
 } from '../../lib/routes'
-import { submissionWhereLabel } from '../../lib/submissionQueue'
+import { submissionBlockLabel, submissionWhereLabel } from '../../lib/submissionQueue'
 import { useGradingQueue } from '../../lib/useGradingQueue'
 import {
   queueContextLabel,
@@ -195,7 +195,11 @@ export function Grading() {
   const current: ReviewRecord | null = loaded?.id === selectedId ? { ...queueItem, ...loaded } : queueItem
   const currentIsLatest = Boolean(current && (current.latest_submission_id == null || current.latest_submission_id === current.id))
   const reviewCohortId = current?.cohort_id ?? cohortId
-  const reviewCohortName = current?.cohort_name || (reviewCohortId ? cohorts.find((cohort) => cohort.id === reviewCohortId)?.name : null) || null
+  const reviewCohortLabel = current?.cohort_name?.trim() || cohorts.find((cohort) => cohort.id === reviewCohortId)?.name.trim()
+  const reviewLessonLabel = current?.lesson_title?.trim()
+  const reviewStudentLabel = current?.user_name?.trim()
+  const reviewBlockLabel = submissionBlockLabel(reviewLessonLabel, current?.content_block_title)
+  const reviewModuleLabel = current?.module_name?.trim()
   const related = useRecordRelated('submission', selectedId)
   const hasSuggestions = queue.some((item) => Boolean(item.grade_suggestion)) || urlState.suggestion_outcome !== 'all'
   const filtered = Boolean(filters.moduleId || filters.studentId || filters.lessonId || urlState.suggestion_outcome !== 'all')
@@ -655,7 +659,7 @@ export function Grading() {
           )}
         </section>
 
-        {/* Review: a wide area with the record header, the work, and a pinned grade bar. */}
+        {/* Review: a wide area with the record header, the work, and the grade composer. */}
         <section
           ref={reviewTop}
           aria-label="Review"
@@ -679,9 +683,9 @@ export function Grading() {
                 }}
                 headingLevel={2}
                 breadcrumb={[
-                  ...(reviewCohortName && reviewCohortId ? [{ label: reviewCohortName, to: cohortPath(reviewCohortId) }] : []),
-                  { label: current.user_name, to: reviewCohortId ? cohortStudentPath(reviewCohortId, current.user_id) : null },
-                  { label: current.lesson_title, to: current.lesson_id ? recordPath({ type: 'lesson', id: current.lesson_id, cohortId: reviewCohortId }, { viewer, returnTo: here }) : null },
+                  ...(reviewCohortLabel && reviewCohortId ? [{ label: reviewCohortLabel, to: cohortPath(reviewCohortId) }] : []),
+                  ...(reviewStudentLabel ? [{ label: reviewStudentLabel, to: reviewCohortId ? cohortStudentPath(reviewCohortId, current.user_id) : null }] : []),
+                  ...(reviewLessonLabel ? [{ label: reviewLessonLabel, to: current.lesson_id ? recordPath({ type: 'lesson', id: current.lesson_id, cohortId: reviewCohortId }, { viewer, returnTo: here }) : null }] : []),
                 ]}
                 type={<span className="tabular-nums">Submission #{current.id} · attempt {current.num_submissions}</span>}
                 title={current.lesson_title}
@@ -692,12 +696,11 @@ export function Grading() {
                   : <SubmissionStatus grade={current.grade} />}
                 context={<>
                   {/* Phones hide the breadcrumb, so the cohort leads the context line there. */}
-                  {reviewCohortName && reviewCohortId && <span className="inline-flex items-center gap-1.5 sm:hidden"><RecordLink record={{ type: 'cohort', id: reviewCohortId }} variant="plain" touchTarget onClick={guardLeave} className="font-normal text-ink-muted">{reviewCohortName}</RecordLink><span aria-hidden="true">·</span></span>}
-                  <RecordLink record={{ type: 'student', id: current.user_id, cohortId: reviewCohortId }} variant="plain" touchTarget onClick={guardLeave}>{current.user_name}</RecordLink>
-                  {current.content_block_title && current.content_block_title !== current.lesson_title && <><span aria-hidden="true">·</span><span>{current.content_block_title}</span></>}
+                  {reviewCohortLabel && reviewCohortId && <span className="inline-flex items-center gap-1.5 sm:hidden"><RecordLink record={{ type: 'cohort', id: reviewCohortId }} variant="plain" touchTarget onClick={guardLeave} className="font-normal text-ink-muted">{reviewCohortLabel}</RecordLink><span aria-hidden="true">·</span></span>}
+                  {reviewStudentLabel && <><RecordLink record={{ type: 'student', id: current.user_id, cohortId: reviewCohortId }} variant="plain" touchTarget onClick={guardLeave}>{reviewStudentLabel}</RecordLink><span aria-hidden="true">·</span></>}
+                  {reviewBlockLabel && <><span>{reviewBlockLabel}</span><span aria-hidden="true">·</span></>}
                   {/* Phones reach the module grid from Related; the context line stays short there. */}
-                  {current.module_id && reviewCohortId && <span className="hidden items-center gap-1.5 sm:inline-flex"><span aria-hidden="true">·</span><Link to={cohortModuleGradingPath(reviewCohortId, current.module_id)} state={inboxOrigin} onClick={(event) => guardLeave(event, cohortModuleGradingPath(reviewCohortId, current.module_id), inboxOrigin)} className="inline-flex items-center gap-1 font-semibold text-ink-secondary hover:text-ink hover:underline"><Table2 className="h-3.5 w-3.5" aria-hidden="true" />{current.module_name} grid</Link></span>}
-                  <span aria-hidden="true">·</span>
+                  {reviewModuleLabel && current.module_id && reviewCohortId && <span className="hidden items-center gap-1.5 sm:inline-flex"><Link to={cohortModuleGradingPath(reviewCohortId, current.module_id)} state={inboxOrigin} onClick={(event) => guardLeave(event, cohortModuleGradingPath(reviewCohortId, current.module_id), inboxOrigin)} className="inline-flex items-center gap-1 font-semibold text-ink-secondary hover:text-ink hover:underline"><Table2 className="h-3.5 w-3.5" aria-hidden="true" />{reviewModuleLabel} grid</Link><span aria-hidden="true">·</span></span>}
                   <span className="tabular-nums">submitted {formatShortDateTime(current.created_at)}</span>
                 </>}
                 copyPath={`/admin/submissions/${current.id}`}
@@ -734,6 +737,7 @@ export function Grading() {
                       submissionId={selectedId}
                       showHeader={false}
                       showRecordLink={false}
+                      footerOffset="inline"
                       taskOpen
                       active={!showContext}
                       navigationContext={{
@@ -780,6 +784,7 @@ export function Grading() {
                 key={`${cohortId}:${selectedId}`}
                 ref={panel}
                 submissionId={selectedId}
+                footerOffset="inline"
                 taskOpen
                 navigationContext={{ cohortId, returnTo: here, queue: queueFilter, queueCohortId: cohortId }}
                 onLoaded={setLoaded}
