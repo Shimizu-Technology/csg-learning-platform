@@ -27,7 +27,7 @@ class EnrollmentRestartConcurrencyTest < ActiveSupport::TestCase
       ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_stat_activity")
       threads = 2.times.map do
         Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             started << true
             request = ActionDispatch::Integration::Session.new(Rails.application)
             request.post "/api/v1/enrollments/#{enrollment.id}/restart", params: { confirmation: student.email, restart_version: nil }, headers: { "Authorization" => "Bearer test_token" }, as: :json

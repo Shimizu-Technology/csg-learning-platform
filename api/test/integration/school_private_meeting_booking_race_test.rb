@@ -67,7 +67,7 @@ class SchoolPrivateMeetingBookingRaceTest < ActionDispatch::IntegrationTest
 
     [ [ @student_a, @enrollment_a ], [ @student_b, @enrollment_b ] ].each do |student, enrollment|
       @threads << Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           ready << true
           go.pop
           begin

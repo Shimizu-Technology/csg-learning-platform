@@ -28,7 +28,7 @@ class CohortContentDefaultsConcurrencyTest < ActiveSupport::TestCase
       # before the worker backends connect. The holder pins its backend here.
       ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_stat_activity")
       worker = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           started << true
           fulfillment.fulfill!(session)
         end
@@ -76,7 +76,7 @@ class CohortContentDefaultsConcurrencyTest < ActiveSupport::TestCase
       # before the worker backends connect. The holder pins its backend here.
       ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_stat_activity")
       worker = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           started << true
           unlock = ActionDispatch::Integration::Session.new(Rails.application)
           unlock.patch "/api/v1/cohorts/#{cohort.id}/module_access", params: { module_id: mod.id, unlocked: true }, headers: headers, as: :json

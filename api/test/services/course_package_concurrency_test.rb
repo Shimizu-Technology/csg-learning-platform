@@ -19,7 +19,7 @@ class CoursePackageConcurrencyTest < ActiveSupport::TestCase
     release_editor = Queue.new
     importer_started = Queue.new
     editor = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         ContentBlock.transaction do
           block = ContentBlock.lock.find(block_id)
           block.update!(body: "Concurrent staff correction")
@@ -35,7 +35,7 @@ class CoursePackageConcurrencyTest < ActiveSupport::TestCase
       super(curriculum)
     end
     worker = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         begin
           importer.call
         rescue CoursePackageImporter::InvalidPackage => error
@@ -92,7 +92,7 @@ class CoursePackageConcurrencyTest < ActiveSupport::TestCase
     importer_waiting = Queue.new
 
     learner_thread = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         Progress.transaction do
           progress = Progress.create!(
             user: @learner,
@@ -114,7 +114,7 @@ class CoursePackageConcurrencyTest < ActiveSupport::TestCase
       super(curriculum)
     end
     worker = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         begin
           importer.call
         rescue CoursePackageImporter::InvalidPackage => error
