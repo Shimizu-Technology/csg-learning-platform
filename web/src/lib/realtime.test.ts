@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './api'
-import { isMessageTypingEvent, subscribeToStaffPresence, subscribeToUserMessages } from './realtime'
+import { isMessageTypingEvent, resetRealtimeConnection, subscribeToStaffPresence, subscribeToUserMessages } from './realtime'
 
 class FakeWebSocket {
   static readonly OPEN = 1
@@ -26,6 +26,10 @@ class FakeWebSocket {
     this.sent.push(value)
   }
 
+  frame(payload: object) {
+    this.emit('message', { data: JSON.stringify(payload) } as MessageEvent)
+  }
+
   close() {
     this.readyState = 3
   }
@@ -35,20 +39,31 @@ class FakeWebSocket {
   }
 }
 
+const userIdentifier = JSON.stringify({ channel: 'UserMessagesChannel' })
+const presenceIdentifier = JSON.stringify({ channel: 'PresenceChannel' })
+const tokenResponse = (token: string) => ({ data: { token, expires_in: 90 }, error: null })
+
+beforeEach(() => {
+  vi.spyOn(api, 'createCableToken').mockResolvedValue(tokenResponse('test-token'))
+  vi.stubGlobal('WebSocket', FakeWebSocket)
+})
+
 afterEach(() => {
+  resetRealtimeConnection()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   FakeWebSocket.instances = []
 })
 
 describe('message realtime subscription', () => {
   it('performs a typing action over the subscribed Action Cable socket', async () => {
-    vi.spyOn(api, 'createCableToken').mockResolvedValue({ data: { token: 'test-token', expires_in: 300 }, error: null })
-    vi.stubGlobal('WebSocket', FakeWebSocket)
 
     const subscription = await subscribeToUserMessages(() => undefined)
     const socket = FakeWebSocket.instances[0]
-    socket.emit('open')
+    socket.frame({ type: 'welcome' })
 
+    socket.frame({ type: 'confirm_subscription', identifier: userIdentifier })
     expect(subscription.perform('typing', { target_type: 'channel', target_id: 4, active: true })).toBe(true)
     expect(socket.sent.map((value) => JSON.parse(value))).toEqual([
       { command: 'subscribe', identifier: JSON.stringify({ channel: 'UserMessagesChannel' }) },
@@ -83,13 +98,11 @@ describe('message realtime subscription', () => {
 
 describe('staff presence subscription', () => {
   it('keeps the PresenceChannel identifier and passes the unchanged payload through', async () => {
-    vi.spyOn(api, 'createCableToken').mockResolvedValue({ data: { token: 'test-token', expires_in: 300 }, error: null })
-    vi.stubGlobal('WebSocket', FakeWebSocket)
     const received: unknown[] = []
 
     await subscribeToStaffPresence((event) => received.push(event))
     const socket = FakeWebSocket.instances[0]
-    socket.emit('open')
+    socket.frame({ type: 'welcome' })
     const identifier = JSON.stringify({ channel: 'PresenceChannel' })
     expect(socket.sent.map((value) => JSON.parse(value))).toEqual([{ command: 'subscribe', identifier }])
 
@@ -101,45 +114,148 @@ describe('staff presence subscription', () => {
   })
 })
 
-describe('server-initiated disconnect', () => {
-  it('reconnects with a fresh token and resubscribes after the server closes for re-authorization', async () => {
+describe('shared Action Cable connection', () => {
+  it('shares one server subscription and keeps it until the last listener leaves', async () => {
+    const firstMessage = vi.fn()
+    const secondMessage = vi.fn()
+    const firstStatus = vi.fn()
+    const secondStatus = vi.fn()
+    const [first, second] = await Promise.all([
+      subscribeToUserMessages(firstMessage, firstStatus),
+      subscribeToUserMessages(secondMessage, secondStatus),
+    ])
+    expect(api.createCableToken).toHaveBeenCalledTimes(1)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    const [socket] = FakeWebSocket.instances
+    socket.frame({ type: 'welcome' })
+    expect(socket.sent.map((value) => JSON.parse(value))).toEqual([{ command: 'subscribe', identifier: userIdentifier }])
+
+    socket.frame({ type: 'confirm_subscription', identifier: userIdentifier })
+    expect(firstStatus).toHaveBeenCalledWith('connected')
+    expect(secondStatus).toHaveBeenCalledWith('connected')
+    const laterStatus = vi.fn()
+    const later = await subscribeToUserMessages(vi.fn(), laterStatus)
+    expect(laterStatus).toHaveBeenCalledWith('connected')
+    later()
+
+    socket.frame({ identifier: userIdentifier, message: { event: 'created' } })
+    expect(firstMessage).toHaveBeenCalledWith({ event: 'created' })
+    expect(secondMessage).toHaveBeenCalledWith({ event: 'created' })
+    first()
+    first()
+    expect(socket.sent).toHaveLength(1)
+    socket.frame({ identifier: userIdentifier, message: { event: 'updated' } })
+    expect(firstMessage).toHaveBeenCalledTimes(1)
+    expect(secondMessage).toHaveBeenLastCalledWith({ event: 'updated' })
+
+    second()
+    expect(JSON.parse(socket.sent[1])).toEqual({ command: 'unsubscribe', identifier: userIdentifier })
+    expect(socket.readyState).toBe(3)
+  })
+
+  it('multiplexes different identifiers and routes each event to its listeners', async () => {
+    const onUserMessage = vi.fn()
+    const onPresence = vi.fn()
+    const user = await subscribeToUserMessages(onUserMessage)
+    const [socket] = FakeWebSocket.instances
+    socket.frame({ type: 'welcome' })
+    const presence = await subscribeToStaffPresence(onPresence)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(socket.sent.map((value) => JSON.parse(value))).toEqual([
+      { command: 'subscribe', identifier: userIdentifier },
+      { command: 'subscribe', identifier: presenceIdentifier },
+    ])
+    const message = { event: 'presence.updated', user_id: 5, last_seen_at: '2026-11-15T09:30:00.000Z' }
+    socket.frame({ identifier: presenceIdentifier, message })
+    expect(onPresence).toHaveBeenCalledWith(message)
+    expect(onUserMessage).not.toHaveBeenCalled()
+    user()
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN)
+    presence()
+    expect(socket.readyState).toBe(3)
+  })
+
+  it('gets a fresh token and restores every active identifier after a reconnectable disconnect', async () => {
     vi.useFakeTimers()
-    try {
-      const tokens = vi.spyOn(api, 'createCableToken')
-        .mockResolvedValueOnce({ data: { token: 'first-token', expires_in: 90 }, error: null })
-        .mockResolvedValueOnce({ data: { token: 'second-token', expires_in: 90 }, error: null })
-      vi.stubGlobal('WebSocket', FakeWebSocket)
-      const statuses: string[] = []
-      const received: unknown[] = []
-      const identifier = JSON.stringify({ channel: 'PresenceChannel' })
+    vi.mocked(api.createCableToken)
+      .mockResolvedValueOnce(tokenResponse('first-token'))
+      .mockResolvedValueOnce(tokenResponse('second-token'))
+    const statuses = [vi.fn(), vi.fn(), vi.fn()]
+    await subscribeToUserMessages(vi.fn(), statuses[0])
+    await subscribeToUserMessages(vi.fn(), statuses[1])
+    await subscribeToStaffPresence(vi.fn(), statuses[2])
 
-      await subscribeToStaffPresence((event) => received.push(event), (status) => statuses.push(status))
-      const first = FakeWebSocket.instances[0]
-      first.emit('open')
-      first.emit('message', { data: JSON.stringify({ type: 'confirm_subscription', identifier }) } as MessageEvent)
-
-      // What Action Cable sends for remote_connections(...).disconnect(reconnect: true).
-      first.emit('message', { data: JSON.stringify({ type: 'disconnect', reason: 'remote', reconnect: true }) } as MessageEvent)
-      first.emit('close')
-      expect(FakeWebSocket.instances).toHaveLength(1)
-
-      await vi.advanceTimersByTimeAsync(1000)
-
-      expect(tokens).toHaveBeenCalledTimes(2)
-      expect(FakeWebSocket.instances).toHaveLength(2)
-      const second = FakeWebSocket.instances[1]
-      expect(second.url).toContain('token=second-token')
-      second.emit('open')
-      expect(second.sent.map((value) => JSON.parse(value))).toEqual([{ command: 'subscribe', identifier }])
-      second.emit('message', { data: JSON.stringify({ type: 'confirm_subscription', identifier }) } as MessageEvent)
-
-      const event = { event: 'presence.updated', user_id: 7, last_seen_at: '2026-11-16T09:30:00.000Z' }
-      second.emit('message', { data: JSON.stringify({ identifier, message: event }) } as MessageEvent)
-
-      expect(statuses).toEqual(['connected', 'disconnected', 'connected'])
-      expect(received).toEqual([event])
-    } finally {
-      vi.useRealTimers()
+    const [first] = FakeWebSocket.instances
+    const confirm = (socket: FakeWebSocket) => {
+      socket.frame({ type: 'welcome' })
+      for (const identifier of [userIdentifier, presenceIdentifier]) {
+        socket.frame({ type: 'confirm_subscription', identifier })
+      }
     }
+    confirm(first)
+    first.frame({ type: 'disconnect', reason: 'remote', reconnect: true })
+    first.emit('close')
+    expect(FakeWebSocket.instances).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(api.createCableToken).toHaveBeenCalledTimes(2)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    const second = FakeWebSocket.instances[1]
+    expect(second.url).toContain('token=second-token')
+    confirm(second)
+    expect(second.sent.map((value) => JSON.parse(value))).toEqual([
+      { command: 'subscribe', identifier: userIdentifier },
+      { command: 'subscribe', identifier: presenceIdentifier },
+    ])
+    for (const status of statuses) expect(status.mock.calls).toEqual([['connected'], ['disconnected'], ['connected']])
+  })
+
+  it('honors a terminal disconnect even if other listeners join', async () => {
+    vi.useFakeTimers()
+    const status = vi.fn()
+    await subscribeToUserMessages(vi.fn(), status)
+    const [socket] = FakeWebSocket.instances
+    socket.frame({ type: 'disconnect', reason: 'unauthorized', reconnect: false })
+    socket.emit('close')
+    expect(socket.readyState).toBe(3)
+    expect(status).toHaveBeenCalledWith('disconnected')
+    await subscribeToStaffPresence(vi.fn())
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(api.createCableToken).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['welcome', 'ping'])('reconnects on a missing %s', async (missing) => {
+    vi.useFakeTimers()
+    await subscribeToUserMessages(vi.fn())
+    const [socket] = FakeWebSocket.instances
+    if (missing === 'ping') {
+      socket.frame({ type: 'welcome' })
+      await vi.advanceTimersByTimeAsync(8000)
+      socket.frame({ type: 'ping' })
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN)
+      await vi.advanceTimersByTimeAsync(2000)
+    } else {
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    expect(socket.readyState).toBe(3)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+  })
+
+  it('discards an in-flight token and old listeners when the session resets', async () => {
+    let resolveToken!: (result: ReturnType<typeof tokenResponse>) => void
+    vi.mocked(api.createCableToken).mockReturnValueOnce(new Promise((resolve) => { resolveToken = resolve }))
+    const old = await subscribeToUserMessages(vi.fn())
+    resetRealtimeConnection()
+    const current = await subscribeToUserMessages(vi.fn())
+    const [socket] = FakeWebSocket.instances
+
+    resolveToken(tokenResponse('stale'))
+    await Promise.resolve()
+    old()
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN)
+    current()
   })
 })
