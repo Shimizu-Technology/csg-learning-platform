@@ -21,9 +21,9 @@ function incomingTarget(path: string): IncomingTarget {
     const url = new URL(value, brand.appUrl);
     if (url.origin !== new URL(brand.appUrl).origin || value.startsWith('//')) return unavailable;
     const rawSchool = url.searchParams.get('school_slug');
-    const schoolSlug = normalizeSchoolSlug(rawSchool);
-    if (rawSchool !== null && !schoolSlug) return unavailable;
-    if (schoolSlug) {
+    // Defer school validation until the session reveals whether selection is enabled.
+    const schoolSlug = normalizeSchoolSlug(rawSchool) ?? rawSchool;
+    if (rawSchool !== null) {
       url.searchParams.delete('school_slug');
       value = url.pathname + url.search + url.hash;
     }

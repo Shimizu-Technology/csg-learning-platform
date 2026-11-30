@@ -26,7 +26,9 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
   const [failedLocation, setFailedLocation] = useState<string | null>(null)
   const switching = useRef(false)
   const canSwitch = !!requestedSchool && !!schools?.some((school) => school.slug === requestedSchool)
-  const destinationMatches = requestedSchool === schoolSlug
+  // Flag-off sessions have no resolved school or selectable memberships.
+  const legacySession = !!user && !schoolSlug && !schoolSelectionRequired && !schools?.length
+  const destinationMatches = requestedSchool === schoolSlug || legacySession
   useEffect(() => {
     if (!isSignedIn || isLoading || accessDenied || !requestedSchool) return
     if (destinationMatches) {
