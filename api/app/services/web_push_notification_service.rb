@@ -80,6 +80,11 @@ class WebPushNotificationService
   end
 
   def announcement_published(announcement, notifications)
+    if SchoolContext.enabled? && announcement.school_id.nil?
+      return false
+    end
+
+    scoped = matching_notifications_for(announcement, notifications)
     payload = {
       title: announcement.title,
       body: "#{announcement.author&.full_name || SchoolBrand.current.name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
@@ -89,11 +94,16 @@ class WebPushNotificationService
       tag: "announcement-#{announcement.id}"
     }.to_json
 
-    deliver_to_notifications(notifications, payload)
+    deliver_to_notifications(scoped, payload)
   end
 
   def message_created(message, notifications)
-    each_notification(notifications) do |notification|
+    if SchoolContext.enabled?
+      destination = message.destination
+      return false if message.school_id.nil? || destination.nil? || destination.school_id != message.school_id
+    end
+
+    each_notification(matching_notifications_for(message, notifications)) do |notification|
       destination_path = notification.destination_path
       payload = {
         title: notification.title,
@@ -376,6 +386,21 @@ class WebPushNotificationService
     else
       Rails.logger.warn("[WebPush] failed for subscription #{subscription.id}: #{outcome.class} #{outcome.message}")
       subscription.mark_failed!
+    end
+  end
+
+  def matching_notifications_for(record, notifications)
+    if notifications.is_a?(ActiveRecord::Relation)
+      scope = notifications.where(notifiable: record)
+      scope = scope.where(school_id: record.school_id) if SchoolContext.enabled? && record.respond_to?(:school_id)
+      scope
+    else
+      Array.wrap(notifications).select do |notification|
+        next false unless notification.notifiable_type == record.class.name && notification.notifiable_id == record.id
+        next true unless SchoolContext.enabled? && record.respond_to?(:school_id)
+
+        record.school_id.present? && notification.school_id == record.school_id
+      end
     end
   end
 end

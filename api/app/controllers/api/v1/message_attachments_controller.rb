@@ -1,6 +1,8 @@
 module Api
   module V1
     class MessageAttachmentsController < ApplicationController
+      self.school_access = :required
+
       MAX_MESSAGE_UPLOAD_SIZE = 25.megabytes
       ALLOWED_IMAGE_TYPES = %w[image/jpeg image/png image/webp image/gif].freeze
       ALLOWED_FILE_TYPES = %w[application/pdf text/plain application/zip application/x-zip-compressed].freeze
@@ -11,6 +13,12 @@ module Api
 
       # POST /api/v1/message_attachments/presign
       def presign
+        if SchoolContext.enabled?
+          # TODO(#411): Issue a StorageGrant.issue!(..., expires_at:) bound to the
+          # channel or direct conversation once PR #411 merges and its API settles.
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
         unless S3Service.configured?
           render json: { error: "S3 uploads are not configured" }, status: :service_unavailable
           return
@@ -19,7 +27,7 @@ module Api
         destination = upload_destination
         return if performed?
 
-        unless destination.can_post?(current_user)
+        unless destination.can_post?(current_user, context: current_school_context)
           render_forbidden("Cannot upload to this conversation")
           return
         end
@@ -46,9 +54,11 @@ module Api
 
       def upload_destination
         if params[:channel_id].present?
-          Channel.find(params[:channel_id])
+          scope = SchoolContext.enabled? ? current_school_context.scope(Channel) : Channel
+          scope.find(params[:channel_id])
         elsif params[:direct_conversation_id].present?
-          DirectConversation.find(params[:direct_conversation_id])
+          scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation
+          scope.find(params[:direct_conversation_id])
         else
           render json: { error: "channel_id or direct_conversation_id is required" }, status: :unprocessable_entity
           nil

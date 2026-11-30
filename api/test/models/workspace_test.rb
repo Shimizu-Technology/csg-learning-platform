@@ -65,7 +65,7 @@ class WorkspaceTest < ActiveSupport::TestCase
     support = workspace_user("support", :instructor)
     csg.school_memberships.create!(user: support, role: :instructor, state: :active)
     curriculum = Curriculum.create!(name: "Directory curriculum", school_id: csg.id)
-    cohort = Cohort.create!(curriculum: curriculum, name: "Cohort directory", start_date: Date.current, status: :active)
+    cohort = Cohort.create!(curriculum: curriculum, school_id: csg.id, name: "Cohort directory", start_date: Date.current, status: :active)
     community = Workspace.create!(name: "Community directory", slug: "community-directory", workspace_type: :community)
     peer_course = Cohort.create!(curriculum: curriculum, school_id: csg.id, name: "Peer directory", start_date: Date.current, status: :active,
       course_delivery: "self_paced", settings: { "features" => { "self_paced_peer_space" => true } })

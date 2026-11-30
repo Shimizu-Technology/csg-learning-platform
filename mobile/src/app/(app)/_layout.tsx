@@ -35,6 +35,7 @@ export default function AppLayout() {
     schoolSelectionRequired,
     schoolActionUnavailable,
     refresh,
+    requestSchoolSelection,
     selectSchool,
     signOut,
   } = useSession();
@@ -90,6 +91,7 @@ export default function AppLayout() {
           message={error || SCHOOL_ACTION_UNAVAILABLE_MESSAGE}
           retry={() => void refresh()}
         />
+        <Button accessibilityRole="button" onPress={requestSchoolSelection} variant="secondary" label="Switch school" />
         <Button accessibilityRole="button" onPress={() => void signOut()} style={styles.signOut} variant="quiet" label="Use a different account" textStyle={styles.signOutText} />
       </View>
     );

@@ -1,4 +1,6 @@
 class MessageAttachment < ApplicationRecord
+  attr_readonly :school_id
+
   belongs_to :message
   belongs_to :uploaded_by, class_name: "User"
 

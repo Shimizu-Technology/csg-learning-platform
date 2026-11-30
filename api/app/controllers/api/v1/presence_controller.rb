@@ -1,6 +1,8 @@
 module Api
   module V1
     class PresenceController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 

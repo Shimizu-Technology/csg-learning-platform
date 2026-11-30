@@ -14,7 +14,10 @@ class ExpoPushNotificationService
   DELIVERY_DEADLINE = 10
 
   def self.announcement_published(announcement, notifications)
-    new.deliver_notifications(notifications) do |notification|
+    return false if SchoolContext.enabled? && announcement.school_id.nil?
+
+    scoped = matching_notifications_for(announcement, notifications)
+    new.deliver_notifications(scoped) do |notification|
       {
         title: announcement.title,
         body: "#{announcement.author&.full_name || SchoolBrand.current.name} · #{MarkdownExcerpt.call(announcement.body, max_length: 150)}".truncate(180),
@@ -26,7 +29,13 @@ class ExpoPushNotificationService
   end
 
   def self.message_created(message, notifications)
-    new.deliver_notifications(notifications) do |notification|
+    if SchoolContext.enabled?
+      destination = message.destination
+      return false if message.school_id.nil? || destination.nil? || destination.school_id != message.school_id
+    end
+
+    scoped = matching_notifications_for(message, notifications)
+    new.deliver_notifications(scoped) do |notification|
       path = message.direct_message? ? "/conversation/dm/#{message.direct_conversation_id}" : "/conversation/channel/#{message.channel_id}"
       {
         title: notification.title,
@@ -44,14 +53,30 @@ class ExpoPushNotificationService
     end
   end
 
+  def self.matching_notifications_for(record, notifications)
+    if notifications.is_a?(ActiveRecord::Relation)
+      scope = notifications.where(notifiable: record)
+      scope = scope.where(school_id: record.school_id) if SchoolContext.enabled? && record.respond_to?(:school_id)
+      scope
+    else
+      Array.wrap(notifications).select do |notification|
+        next false unless notification.notifiable_type == record.class.name && notification.notifiable_id == record.id
+        next true unless SchoolContext.enabled? && record.respond_to?(:school_id)
+
+        record.school_id.present? && notification.school_id == record.school_id
+      end
+    end
+  end
+
   def self.submission_changed(submission, notifications)
     new.deliver_notifications(notifications) do |notification|
-      destination_path = notification.destination_path
-      path = notification.user.staff? ? mobile_staff_submission_path(submission, notification) : "/lesson/#{submission.content_block.lesson_id}"
+      staff = notification.staff_recipient?
+      destination_path = notification.destination_path(staff_viewer: staff)
+      path = staff ? mobile_staff_submission_path(submission, notification) : "/lesson/#{submission.content_block.lesson_id}"
       {
         title: notification.title,
         body: MarkdownExcerpt.call(notification.body),
-        data: { destination: notification.destination(destination_path), path: path, destination_path: notification.user.staff? ? path : mobile_learning_path(destination_path) },
+        data: { destination: notification.destination(destination_path), path: path, destination_path: staff ? path : mobile_learning_path(destination_path) },
         sound: "default",
         channelId: "learning"
       }
@@ -60,12 +85,13 @@ class ExpoPushNotificationService
 
   def self.help_request_changed(help_request, notifications)
     new.deliver_notifications(notifications) do |notification|
-      destination_path = notification.destination_path
-      path = notification.user.staff? ? "/staff/support/#{help_request.id}" : mobile_help_path(help_request)
+      staff = notification.staff_recipient?
+      destination_path = notification.destination_path(staff_viewer: staff)
+      path = staff ? "/staff/support/#{help_request.id}" : mobile_help_path(help_request)
       {
         title: notification.title,
         body: notification.body,
-        data: { destination: notification.destination(destination_path), path: path, destination_path: notification.user.staff? ? path : mobile_learning_path(destination_path) },
+        data: { destination: notification.destination(destination_path), path: path, destination_path: staff ? path : mobile_learning_path(destination_path) },
         sound: "default",
         channelId: "learning"
       }

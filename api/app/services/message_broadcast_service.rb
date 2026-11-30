@@ -26,11 +26,17 @@ class MessageBroadcastService
     end
 
     def broadcast_to_recipients(event, message, skip_user_ids:, raise_on_failure:, &block)
+      if SchoolContext.enabled?
+        school_id = message.school_id
+        return if school_id.nil? || message.destination&.school_id != school_id
+      end
+
       failures = []
       skipped_recipients = skip_user_ids.to_set
       shared = build_shared_context(message)
+      recipient_scope = SchoolContext.enabled? ? message.destination.recipients(context: nil) : message.destination.recipients
 
-      message.destination.recipients.find_in_batches(batch_size: 500) do |batch|
+      recipient_scope.find_in_batches(batch_size: 500) do |batch|
         recipients = batch.reject { |user| skipped_recipients.include?(user.id) }
         next if recipients.empty?
 
@@ -39,7 +45,12 @@ class MessageBroadcastService
           begin
             # The event is sent before its durable recipient checkpoint. This is
             # at-least-once delivery, so consumers must deduplicate retried events.
-            UserMessagesChannel.broadcast_to(user, payload_for_user(event, message, user, shared:, batch: batch_context))
+            payload = payload_for_user(event, message, user, shared:, batch: batch_context)
+            if SchoolContext.enabled?
+              UserMessagesChannel.broadcast_to_user(user, payload, school_id: shared[:school_id])
+            else
+              UserMessagesChannel.broadcast_to(user, payload)
+            end
           rescue StandardError => e
             log_failure(e, user)
             failures << e
@@ -66,18 +77,26 @@ class MessageBroadcastService
       reply_count = if message.association(:replies).loaded?
         message.replies.count { |reply| reply.deleted_at.nil? }
       else
-        message.replies.visible.count
+        replies = message.replies.visible
+        replies = replies.where(school_id: message.school_id) if SchoolContext.enabled? && message.school_id.present?
+        replies.count
       end
+
+      scoped = SchoolContext.enabled?
+      school_id = scoped ? message.school_id : nil
 
       if message.channel
         channel = message.channel
         workspace = channel.workspace
         cohort = channel.cohort
-        school_features = FeatureSwitches.school
+        school_features = scoped ? FeatureSwitches.for_school_id(school_id) : FeatureSwitches.school
         peer_space_channel = Channel.self_paced_peer_space_enabled?(cohort, school: school_features)
-        latest_message = channel.messages.visible.includes(:author, :message_attachments).order(created_at: :desc, id: :desc).first
+        latest_scope = channel.messages.visible
+        latest_scope = latest_scope.where(school_id: school_id) if scoped
+        latest_message = latest_scope.includes(:author, :message_attachments).order(created_at: :desc, id: :desc).first
 
         {
+          school_id: school_id,
           reply_count: reply_count,
           channel: channel,
           workspace: workspace,
@@ -87,8 +106,11 @@ class MessageBroadcastService
         }
       else
         conversation = message.direct_conversation
-        latest_message = conversation.messages.visible.includes(:author, :message_attachments).order(created_at: :desc, id: :desc).first
+        latest_scope = conversation.messages.visible
+        latest_scope = latest_scope.where(school_id: school_id) if scoped
+        latest_message = latest_scope.includes(:author, :message_attachments).order(created_at: :desc, id: :desc).first
         {
+          school_id: school_id,
           reply_count: reply_count,
           latest_message: latest_message
         }
@@ -99,28 +121,48 @@ class MessageBroadcastService
       recipient_ids = recipients.map(&:id)
       author_ids = [ message.author_id, shared[:latest_message]&.author_id ].compact.uniq
       blocked_pairs = blocked_pairs_for(author_ids, recipient_ids)
+      school_id = shared[:school_id]
+      school_roles = if SchoolContext.enabled? && school_id
+        dm_user_ids = message.direct_conversation ? message.direct_conversation.users.pluck(:id) : []
+        SchoolRecipients.roles_by_user_id(school: school_id, user_ids: (recipient_ids + author_ids + dm_user_ids).uniq)
+      end
+
+      recipient_contexts = if school_id && message.source_type == "Intervention"
+        SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).includes(:school)
+          .index_by(&:user_id).transform_values { |membership| SchoolContext.from_membership(membership) }
+      end
 
       if shared[:channel]
         channel = shared[:channel]
+        read_states_scope = ChannelReadState.where(channel_id: channel.id, user_id: recipient_ids)
+        read_states_scope = read_states_scope.where(school_id: school_id) if SchoolContext.enabled? && school_id
+        muted_scope = MessagePreference.where(user_id: recipient_ids, target: channel, muted: true)
+        muted_scope = muted_scope.where(school_id: school_id) if SchoolContext.enabled? && school_id
         context = {
           blocked_pairs: blocked_pairs,
-          read_states: ChannelReadState.where(channel_id: channel.id, user_id: recipient_ids).index_by(&:user_id),
-          muted_user_ids: MessagePreference.where(user_id: recipient_ids, target: channel, muted: true).pluck(:user_id).to_set,
-          unread_counts: channel_unread_counts(channel, recipient_ids)
+          school_roles: school_roles,
+          recipient_contexts: recipient_contexts,
+          read_states: read_states_scope.index_by(&:user_id),
+          muted_user_ids: muted_scope.pluck(:user_id).to_set,
+          unread_counts: channel_unread_counts(channel, recipient_ids, school_id: school_id)
         }
         if shared[:peer_space_channel]
           cohort = shared[:cohort]
-          enrollments_by_user = cohort.enrollments.with_read_access.where(user_id: recipient_ids).index_by(&:user_id)
+          enrollments_scope = cohort.enrollments.with_read_access.where(user_id: recipient_ids)
+          enrollments_scope = enrollments_scope.where(school_id: school_id) if SchoolContext.enabled? && school_id
+          enrollments_by_user = enrollments_scope.index_by(&:user_id)
           enrollments_by_user.each_value { |enrollment| enrollment.association(:cohort).target = cohort }
+          assignments_scope = cohort.cohort_instructor_assignments.where(user_id: recipient_ids)
+          assignments_scope = assignments_scope.where(school_id: school_id) if SchoolContext.enabled? && school_id
           context[:posting] = {
             now: Time.current,
             enrollments_by_user: enrollments_by_user,
-            assigned_instructor_ids: cohort.cohort_instructor_assignments.where(user_id: recipient_ids).pluck(:user_id).to_set
+            assigned_instructor_ids: assignments_scope.pluck(:user_id).to_set
           }
         end
         context
       else
-        { blocked_pairs: blocked_pairs }
+        { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts }
       end
     end
 
@@ -138,17 +180,28 @@ class MessageBroadcastService
       pairs
     end
 
-    def channel_unread_counts(channel, recipient_ids)
+    def channel_unread_counts(channel, recipient_ids, school_id: nil)
       return {} if recipient_ids.empty?
 
-      join_read_states = ApplicationRecord.sanitize_sql_array([
-        "LEFT JOIN channel_read_states message_read_states ON message_read_states.channel_id = ? AND message_read_states.user_id = users.id",
-        channel.id
-      ])
-      join_messages = ApplicationRecord.sanitize_sql_array([
-        "INNER JOIN messages ON messages.channel_id = ? AND messages.deleted_at IS NULL AND messages.author_id <> users.id",
-        channel.id
-      ])
+      if SchoolContext.enabled? && school_id
+        join_read_states = ApplicationRecord.sanitize_sql_array([
+          "LEFT JOIN channel_read_states message_read_states ON message_read_states.channel_id = ? AND message_read_states.user_id = users.id AND message_read_states.school_id = ?",
+          channel.id, school_id
+        ])
+        join_messages = ApplicationRecord.sanitize_sql_array([
+          "INNER JOIN messages ON messages.channel_id = ? AND messages.school_id = ? AND messages.deleted_at IS NULL AND messages.author_id <> users.id",
+          channel.id, school_id
+        ])
+      else
+        join_read_states = ApplicationRecord.sanitize_sql_array([
+          "LEFT JOIN channel_read_states message_read_states ON message_read_states.channel_id = ? AND message_read_states.user_id = users.id",
+          channel.id
+        ])
+        join_messages = ApplicationRecord.sanitize_sql_array([
+          "INNER JOIN messages ON messages.channel_id = ? AND messages.deleted_at IS NULL AND messages.author_id <> users.id",
+          channel.id
+        ])
+      end
 
       User.where(id: recipient_ids)
         .joins(join_read_states)
@@ -172,9 +225,12 @@ class MessageBroadcastService
           message,
           current_user: user,
           stream_url: true,
-          read_receipts: read_receipts_for(message, user),
+          read_receipts: read_receipts_for(message, user, school_id: shared[:school_id]),
           blocked: message_blocked,
-          reply_count: shared[:reply_count]
+          reply_count: shared[:reply_count],
+          school_roles: batch[:school_roles],
+          school_id: shared[:school_id],
+          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current
         ),
         channel: shared[:channel] && channel_json(shared[:channel], user, shared:, batch:),
         direct_conversation: message.direct_conversation && direct_conversation_json(message.direct_conversation, user, shared:, batch:)
@@ -208,7 +264,7 @@ class MessageBroadcastService
       }
 
       if shared[:peer_space_channel]
-        posting = channel_posting_state(channel, user, shared[:workspace], batch[:posting])
+        posting = channel_posting_state(channel, user, shared[:workspace], batch[:posting], school_roles: batch[:school_roles], school_id: shared[:school_id])
         payload[:can_post] = posting[:can_post]
         payload[:post_disabled_reason] = posting[:post_disabled_reason]
       end
@@ -216,25 +272,35 @@ class MessageBroadcastService
       payload
     end
 
-    def channel_posting_state(channel, user, workspace, posting_context)
+    def channel_posting_state(channel, user, workspace, posting_context, school_roles: nil, school_id: nil)
       enrollment = posting_context[:enrollments_by_user][user.id]
       active_enrollment = if enrollment&.status == "active" && (enrollment.access_expires_at.nil? || enrollment.access_expires_at > posting_context[:now])
         enrollment
       end
-      visible = channel_visible_for_peer_space_user?(channel, user, workspace, enrollment, active_enrollment, posting_context[:assigned_instructor_ids])
-      can_post = channel.can_post?(user, visible: visible, enrollment: active_enrollment)
+      visible = channel_visible_for_peer_space_user?(channel, user, workspace, enrollment, active_enrollment, posting_context[:assigned_instructor_ids], school_roles: school_roles)
+      user_context = if SchoolContext.enabled? && school_id && school_roles&.key?(user.id)
+        SchoolContext.new(user_id: user.id, school_id: school_id, school_slug: "", membership_id: 0, state: "active", role: school_roles[user.id])
+      end
+      can_post = if SchoolContext.enabled?
+        channel.can_post?(user, visible: visible, enrollment: active_enrollment, context: user_context)
+      else
+        channel.can_post?(user, visible: visible, enrollment: active_enrollment)
+      end
       {
         can_post: can_post,
-        post_disabled_reason: can_post ? nil : channel.post_disabled_reason(user, visible: visible, enrollment: active_enrollment)
+        post_disabled_reason: can_post ? nil : (SchoolContext.enabled? ? channel.post_disabled_reason(user, visible: visible, enrollment: active_enrollment, context: user_context) : channel.post_disabled_reason(user, visible: visible, enrollment: active_enrollment))
       }
     end
 
-    def channel_visible_for_peer_space_user?(channel, user, workspace, read_enrollment, active_enrollment, assigned_instructor_ids)
+    def channel_visible_for_peer_space_user?(channel, user, workspace, read_enrollment, active_enrollment, assigned_instructor_ids, school_roles: nil)
       return false unless user && !user.archived? && workspace.active?
 
-      if user.admin?
+      role = SchoolContext.enabled? ? school_roles&.[](user.id) : user.role
+      return false unless role
+
+      if role == "admin"
         true
-      elsif user.instructor?
+      elsif role == "instructor"
         assigned_instructor_ids.include?(user.id)
       else
         return false if channel.staff_only?
@@ -245,7 +311,9 @@ class MessageBroadcastService
     end
 
     def direct_conversation_json(conversation, user, shared:, batch:)
-      member = conversation.direct_conversation_members.find_by(user: user)
+      member_scope = conversation.direct_conversation_members
+      member_scope = member_scope.where(school_id: shared[:school_id]) if SchoolContext.enabled? && shared[:school_id]
+      member = member_scope.find_by(user: user)
       latest_message = shared[:latest_message]
       latest_blocked = latest_message && user.id != latest_message.author_id && batch[:blocked_pairs].include?([ user.id, latest_message.author_id ])
 
@@ -258,51 +326,59 @@ class MessageBroadcastService
         cohort_name: conversation.cohort&.name,
         title: conversation.title_for(user),
         status: conversation.status,
-        muted: muted?(user, conversation),
-        unread_count: direct_unread_count(conversation, user, member),
+        muted: muted?(user, conversation, school_id: shared[:school_id]),
+        unread_count: direct_unread_count(conversation, user, member, school_id: shared[:school_id]),
         last_read_at: member&.last_read_at,
         last_read_message_id: member&.last_read_message_id,
         latest_message: MessageJson.latest(latest_message, current_user: user, blocked: latest_blocked),
-        users: conversation.users.map { |member_user| user_json(member_user) },
+        users: conversation.users.map { |member_user| user_json(member_user, school_roles: batch[:school_roles]) },
         created_at: conversation.created_at,
         updated_at: conversation.updated_at
       }
     end
 
-    def direct_unread_count(conversation, user, member)
+    def direct_unread_count(conversation, user, member, school_id: nil)
       messages = conversation.messages.visible.where.not(author_id: user.id)
+      messages = messages.where(school_id: school_id) if SchoolContext.enabled? && school_id
       messages = MessageReadCursor.after(messages, member)
       messages.count
     end
 
-    def muted?(user, target)
-      MessagePreference.exists?(user: user, target: target, muted: true)
+    def muted?(user, target, school_id: nil)
+      scope = MessagePreference.where(user: user, target: target, muted: true)
+      scope = scope.where(school_id: school_id) if SchoolContext.enabled? && school_id
+      scope.exists?
     end
 
-    def user_json(user)
+    def user_json(user, school_roles: nil)
+      role = SchoolContext.enabled? ? (school_roles&.[](user.id) || "student") : user.role
       {
         id: user.id,
         full_name: user.full_name,
-        role: user.role,
+        role: role,
         avatar_url: user.avatar_url,
-        is_staff: user.staff?,
-        is_admin: user.admin?
+        is_staff: %w[admin instructor].include?(role),
+        is_admin: role == "admin"
       }
     end
 
-    def read_receipts_for(message, user)
+    def read_receipts_for(message, user, school_id: nil)
       return nil unless message.author_id == user.id
 
       readers =
         if message.channel
-          member_ids = message.channel.recipients.reorder(nil).where.not(id: message.author_id).select(:id)
-          ChannelReadState.includes(:user)
-            .where(channel: message.channel, user_id: member_ids)
-            .to_a
+          member_ids = (SchoolContext.enabled? ? message.channel.recipients(context: nil) : message.channel.recipients)
+            .reorder(nil).where.not(id: message.author_id).select(:id)
+          states = ChannelReadState.includes(:user).where(channel: message.channel, user_id: member_ids)
+          states = states.where(school_id: school_id) if SchoolContext.enabled? && school_id
+          states.to_a
         else
-          message.direct_conversation.direct_conversation_members.includes(:user)
-            .where.not(user_id: message.author_id)
-            .to_a
+          members = message.direct_conversation.direct_conversation_members.includes(:user).where.not(user_id: message.author_id)
+          if SchoolContext.enabled? && school_id
+            active_ids = SchoolRecipients.internal(school: school_id, users: message.direct_conversation.users).reorder(nil).select(:id)
+            members = members.where(school_id: school_id, user_id: active_ids)
+          end
+          members.to_a
         end
       readers.select! { |reader| MessageReadCursor.seen?(reader, message) }
 

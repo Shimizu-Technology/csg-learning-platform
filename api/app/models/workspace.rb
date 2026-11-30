@@ -1,6 +1,8 @@
 require "securerandom"
 
 class Workspace < ApplicationRecord
+  attr_readonly :school_id
+
   enum :workspace_type, { cohort: 0, community: 1 }
   enum :status, { active: 0, archived: 1 }
 
@@ -44,7 +46,7 @@ class Workspace < ApplicationRecord
     cohort_scope = visible.where(cohort_id: context.accessible_cohorts(user).select(:id))
     community_scope = visible.community
     unless context.admin?
-      community_scope = community_scope.where(id: user.workspace_memberships.select(:workspace_id))
+      community_scope = community_scope.where(id: context.scope(user.workspace_memberships).select(:workspace_id))
     end
     cohort_scope.or(community_scope).includes(:cohort)
   end
@@ -55,7 +57,7 @@ class Workspace < ApplicationRecord
     if SchoolContext.enabled?
       return false unless context&.for_user?(user) && context.owns?(self)
       return context.can_access_cohort?(user, cohort) if cohort?
-      return context.admin? || workspace_memberships.exists?(user_id: user.id)
+      return context.admin? || context.scope(workspace_memberships).exists?(user_id: user.id)
     end
 
     return user.can_access_cohort?(cohort) if cohort?
@@ -75,16 +77,22 @@ class Workspace < ApplicationRecord
     community? ? user.admin? : user.can_teach_cohort?(cohort)
   end
 
-  def paused_for?(user)
+  def paused_for?(user, context: SchoolContext.current)
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self)
+
+      return cohort? && context.student? && context.enrollments_for(user).with_read_access.where(status: :paused).exists?(cohort_id: cohort_id)
+    end
+
     cohort? && SchoolContext.role_for(user) == "student" && user.enrollments.with_read_access.where(status: :paused).exists?(cohort_id: cohort_id)
   end
 
-  def available_users_for(current_user)
-    scope = available_users_scope(current_user).where.not(id: current_user.id)
-    return scope unless paused_for?(current_user)
+  def available_users_for(current_user, context: SchoolContext.current)
+    scope = available_users_scope(current_user, context: context).where.not(id: current_user.id)
+    return scope unless paused_for?(current_user, context: context)
 
     if SchoolContext.enabled?
-      scope.where(id: SchoolContext.current.memberships.active.where(role: %w[instructor admin]).select(:user_id))
+      SchoolRecipients.internal(school: effective_school_id(context), users: scope, roles: SchoolRecipients::STAFF_ROLES)
     else
       LegacyCsgMembership.with_role(scope, %i[instructor admin])
     end
@@ -93,11 +101,25 @@ class Workspace < ApplicationRecord
   # People this user can open a direct conversation with now: the available
   # people, minus anyone they block or who blocks them. The direct-message
   # directory and learner pages' message actions (StaffContact) both read it.
-  def messageable_users_for(current_user)
-    available_users_for(current_user).where.not(id: current_user.blocked_relationship_user_ids)
+  def messageable_users_for(current_user, context: SchoolContext.current)
+    available_users_for(current_user, context: context).where.not(id: current_user.blocked_relationship_user_ids)
   end
 
-  def recipient_users
+  def recipient_users(context: SchoolContext.current, school_features: nil)
+    if SchoolContext.enabled?
+      sid = effective_school_id(context)
+      return User.none unless sid
+
+      resolved_features = school_features || FeatureSwitches.for_school_id(sid)
+      if cohort&.self_paced? && Channel.self_paced_peer_space_enabled?(cohort, school: resolved_features)
+        return SchoolRecipients.cohort(school: sid, cohort: cohort)
+          .or(SchoolRecipients.cohort_staff(school: sid, cohort: cohort))
+          .distinct.order(:first_name, :last_name, :email)
+      end
+
+      return available_users_scope(nil, context: context)
+    end
+
     if cohort&.self_paced? && Channel.self_paced_peer_space_enabled?(cohort)
       student_ids = cohort.enrollments.active.select(:user_id)
       return User.not_archived.where(id: student_ids)
@@ -110,10 +132,16 @@ class Workspace < ApplicationRecord
   end
 
   def ensure_default_channels!
+    brand_name = if SchoolContext.enabled? && school_id.present? && school_id != School::CSG_ID
+      SchoolBranding.for_school(School.find_by(id: school_id)).name
+    else
+      SchoolBrand.current.name
+    end
+
     default_name, default_description =
       if cohort?
         if cohort&.alumni?
-          [ "Alumni Chat", "Ongoing discussion and support for #{SchoolBrand.current.name} alumni." ]
+          [ "Alumni Chat", "Ongoing discussion and support for #{brand_name} alumni." ]
         else
           [ "Class Chat", "General class discussion for this cohort." ]
         end
@@ -122,6 +150,7 @@ class Workspace < ApplicationRecord
       end
 
     channels.find_or_create_by!(name: default_name) do |channel|
+      channel.school_id = school_id if SchoolContext.enabled? && school_id.present?
       channel.cohort_id = cohort_id
       channel.description = default_description
       channel.visibility = :cohort
@@ -130,26 +159,45 @@ class Workspace < ApplicationRecord
     end
   end
 
-  def self.find_or_create_for_cohort!(cohort)
-    cohort.workspace || begin
-      workspace = nil
+  def self.find_or_create_for_cohort!(cohort, context: nil)
+    sid = nil
+    if SchoolContext.enabled?
+      context_sid = SchoolRecipients.school_id_for(context)
+      if context_sid
+        raise SchoolContext::Denied unless cohort.school_id == context_sid
 
-      transaction do
-        workspace = create!(
-          cohort: cohort,
-          name: cohort.name,
-          slug: "#{cohort.name.to_s.parameterize.presence || 'workspace'}-#{cohort.id}",
-          workspace_type: :cohort,
-          status: cohort.archived? ? :archived : :active,
-          description: "Workspace for #{cohort.name}"
-        )
-        workspace.ensure_default_channels!
+        sid = context_sid
+      elsif cohort.school_id.present?
+        sid = cohort.school_id
       end
-
-      workspace
-    rescue ActiveRecord::RecordNotUnique
-      cohort.reload.workspace || raise
     end
+
+    existing = cohort.workspace
+    if existing
+      raise SchoolContext::Denied if SchoolContext.enabled? && sid && existing.school_id != sid
+
+      return existing
+    end
+
+    workspace = nil
+
+    transaction do
+      attributes = {
+        cohort: cohort,
+        name: cohort.name,
+        slug: "#{cohort.name.to_s.parameterize.presence || 'workspace'}-#{cohort.id}",
+        workspace_type: :cohort,
+        status: cohort.archived? ? :archived : :active,
+        description: "Workspace for #{cohort.name}"
+      }
+      attributes[:school_id] = sid if SchoolContext.enabled? && sid
+      workspace = create!(attributes)
+      workspace.ensure_default_channels!
+    end
+
+    workspace
+  rescue ActiveRecord::RecordNotUnique
+    cohort.reload.workspace || raise
   end
 
   def self.build_community_slug(name, attempt: 0)
@@ -159,7 +207,17 @@ class Workspace < ApplicationRecord
     "#{base}-#{attempt + 1}-#{SecureRandom.hex(2)}"
   end
 
-  def listed_members
+  def listed_members(context: SchoolContext.current)
+    if SchoolContext.enabled?
+      sid = effective_school_id(context)
+      return User.none unless sid
+
+      return SchoolRecipients.cohort(school: sid, cohort: cohort).order(:first_name, :last_name, :email) if cohort?
+
+      memberships = school_id.present? ? workspace_memberships.where(school_id: sid) : workspace_memberships
+      return SchoolRecipients.internal(school: sid, users: memberships.select(:user_id)).order(:first_name, :last_name, :email)
+    end
+
     if cohort?
       User.not_archived.where(id: cohort.enrollments.active.select(:user_id)).order(:first_name, :last_name, :email)
     else
@@ -169,17 +227,20 @@ class Workspace < ApplicationRecord
 
   private
 
-  def directory_admins
-    people = User.not_archived
-    return LegacyCsgMembership.staff_recipients(people, roles: :admin) unless SchoolContext.enabled?
+  def effective_school_id(context)
+    context_sid = SchoolRecipients.school_id_for(context)
+    return nil if school_id.present? && context_sid.present? && school_id != context_sid
 
-    context = SchoolContext.current
-    return people.none unless context
-
-    people.where(id: context.memberships.active.admin.select(:user_id))
+    school_id || context_sid
   end
 
-  def available_users_scope(current_user)
+  def directory_admins
+    LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
+  end
+
+  def available_users_scope(current_user, context: SchoolContext.current)
+    return scoped_available_users_scope(current_user, context) if SchoolContext.enabled?
+
     scope =
       if cohort&.self_paced?
         if cohort.support_instructor_id.present?
@@ -201,6 +262,32 @@ class Workspace < ApplicationRecord
           .or(User.not_archived.where(id: cohort.cohort_instructor_assignments.select(:user_id)))
       else
         User.not_archived.where(id: workspace_memberships.select(:user_id)).or(directory_admins)
+      end
+
+    scope = scope.where.not(id: current_user.id) if current_user
+    scope.distinct.order(:first_name, :last_name, :email)
+  end
+
+  def scoped_available_users_scope(current_user, context)
+    sid = effective_school_id(context)
+    return User.none unless sid
+
+    scope =
+      if cohort&.self_paced?
+        if cohort.support_instructor_id.present?
+          SchoolRecipients.cohort_staff(school: sid, cohort: cohort).where(id: cohort.support_instructor_id)
+        else
+          first_instructor = SchoolRecipients.internal(school: sid, users: cohort.instructors, roles: SchoolRecipients::STAFF_ROLES).order(:id).first
+          first_instructor ? User.where(id: first_instructor.id) : User.none
+        end
+      elsif cohort_id.present?
+        include_paused = current_user.present? && current_user.can_teach_cohort?(cohort, context: context)
+        SchoolRecipients.cohort(school: sid, cohort: cohort, include_paused: include_paused)
+          .or(SchoolRecipients.cohort_staff(school: sid, cohort: cohort))
+      else
+        memberships = school_id.present? ? workspace_memberships.where(school_id: sid) : workspace_memberships
+        SchoolRecipients.internal(school: sid, users: memberships.select(:user_id))
+          .or(SchoolRecipients.admins(school: sid))
       end
 
     scope = scope.where.not(id: current_user.id) if current_user

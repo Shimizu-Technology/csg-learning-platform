@@ -1,6 +1,8 @@
 module Api
   module V1
     class AnnouncementsController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!, only: [ :create, :update, :destroy ]
@@ -10,9 +12,15 @@ module Api
       # GET /api/v1/announcements
       def index
         audience_scope = apply_audience_filters(base_announcements_scope)
-        unless current_user.staff?
-          enabled_ids = current_user.accessible_cohorts.select { |cohort| FeatureSwitches.for(cohort: cohort)["announcements"] }.map(&:id)
-          audience_scope = audience_scope.where(cohort_id: enabled_ids + (FeatureSwitches.for(cohort: announcement_context_cohort)["announcements"] ? [ nil ] : []))
+        unless current_school_staff?
+          if SchoolContext.enabled?
+            school_features = FeatureSwitches.for_setting(current_school_setting)
+            enabled_ids = current_user.accessible_cohorts.select { |cohort| FeatureSwitches.for(cohort: cohort, school: school_features)["announcements"] }.map(&:id)
+            audience_scope = audience_scope.where(cohort_id: enabled_ids + (FeatureSwitches.for(cohort: announcement_context_cohort, school: school_features)["announcements"] ? [ nil ] : []))
+          else
+            enabled_ids = current_user.accessible_cohorts.select { |cohort| FeatureSwitches.for(cohort: cohort)["announcements"] }.map(&:id)
+            audience_scope = audience_scope.where(cohort_id: enabled_ids + (FeatureSwitches.for(cohort: announcement_context_cohort)["announcements"] ? [ nil ] : []))
+          end
         end
         announcements = apply_sort(apply_read_filter(audience_scope)).order(id: :desc)
         total_count = announcements.count
@@ -20,7 +28,7 @@ module Api
           .offset((page_param - 1) * per_page_param)
           .limit(per_page_param)
           .to_a
-        unread_projection = AnnouncementUnreadProjection.new(current_user, audience_scope)
+        unread_projection = AnnouncementUnreadProjection.new(current_user, audience_scope, context: current_school_context)
         notification_index = unread_projection.notifications
           .where(notifiable_id: paged_announcements.map(&:id))
           .index_by(&:notifiable_id)
@@ -42,25 +50,16 @@ module Api
           return
         end
 
-        notification = current_user.notifications.find_by(notifiable: @announcement)
+        notification_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
+        notification = notification_scope.find_by(notifiable: @announcement)
         notification&.mark_read!
         render json: { announcement: announcement_json(@announcement, notification, read_summary: read_summary(@announcement)) }
       end
 
       # POST /api/v1/announcements
-      #
-      # A new update is either posted (status "published", the default) or
-      # saved as a draft. Drafts notify nobody. A client may send
-      # `client_request_id` (8-64 letters, digits, "-" or "_"); a retry or a
-      # second click with the same id returns the update the first request
-      # made instead of posting, and notifying everyone, twice.
-      #
-      # A draft with `scheduled_for` (ISO 8601 with a UTC offset) is a
-      # scheduled update: the hourly tick posts it at the first run at or
-      # after that time (ScheduledAnnouncementPublisher). Until then it is a
-      # draft, seen only by its author and admins.
       def create
         announcement = Announcement.new(announcement_params)
+        announcement.school_id = current_school_context.school_id if SchoolContext.enabled?
         announcement.author = current_user
         announcement.client_request_id = client_request_id
         unless announcement.draft? || announcement.published?
@@ -109,21 +108,6 @@ module Api
       end
 
       # PATCH /api/v1/announcements/:id
-      #
-      # The author or an admin edits a draft, posts it (status "published"),
-      # or edits a posted update's title and body. Every check runs again
-      # under the row lock, against the row as it is now: another request
-      # (an admin moving a draft to another cohort, say) may have changed it
-      # since this request loaded it. Posting notifies the audience once: the
-      # lock makes a double click or retry see the update already posted.
-      # Each fan-out batch takes the same lock, so edits and archive operations
-      # serialize with inserts; push runs only after fan-out settles.
-      # Edits after posting notify nobody again; the audience is fixed.
-      #
-      # On a draft, `scheduled_for` schedules it, moves its time, or (null)
-      # cancels the schedule so it is an ordinary draft again. Posting a
-      # scheduled draft now clears its schedule. Once the tick has posted it,
-      # a schedule change is refused (422): the update has gone out.
       def update
         return if schedule_invalid?
 
@@ -134,14 +118,19 @@ module Api
           # act on (their assignment went, or it moved to a cohort they don't
           # teach) is the same 404 as a missing id. Everything else keeps 403.
           next :not_found if hidden_draft?(@announcement)
-          next :not_editor unless @announcement.editable_by?(current_user)
+          next :not_editor unless @announcement.editable_by?(current_user, context: current_school_context)
           next :cannot_manage unless can_manage?(@announcement)
 
           never_posted = @announcement.draft? || @announcement.published_at.nil?
           # The tick may have posted it while this request waited for the lock.
           next :already_posted if params.key?(:scheduled_for) && !@announcement.draft?
 
-          @announcement.assign_attributes(announcement_params)
+          permitted = announcement_params
+          if SchoolContext.enabled? && permitted[:cohort_id].present? && !current_school_context&.cohorts&.exists?(id: permitted[:cohort_id])
+            next :cohort_not_found
+          end
+
+          @announcement.assign_attributes(permitted)
           # The audience it would have after this request.
           next :cannot_manage unless can_manage?(@announcement)
 
@@ -162,7 +151,8 @@ module Api
             announce(@announcement)
           elsif copy_changed
             # Notifications already sent show the current words; nobody is told again.
-            Notification.where(notifiable: @announcement).update_all(title: @announcement.title, body: @announcement.body, updated_at: Time.current)
+            notification_scope = SchoolContext.enabled? ? current_school_context.scope(Notification) : Notification
+            notification_scope.where(notifiable: @announcement).update_all(title: @announcement.title, body: @announcement.body, updated_at: Time.current)
           end
           :saved
         end
@@ -170,6 +160,7 @@ module Api
         case outcome
         when :saved then render json: { announcement: announcement_json(@announcement) }
         when :not_found then render_not_found
+        when :cohort_not_found then render json: { error: "Cohort not found" }, status: :not_found
         when :not_editor then render_forbidden("Only the author or an admin can change this update")
         when :cannot_manage then render_forbidden("Cannot manage this announcement")
         when :already_posted then render json: { errors: [ "This update has already been posted, so its schedule can't change" ] }, status: :unprocessable_entity
@@ -178,9 +169,6 @@ module Api
       end
 
       # DELETE /api/v1/announcements/:id
-      #
-      # Archives a posted update. A draft was never sent, so deleting it
-      # removes it; the response carries its last state.
       def destroy
         # Under the row lock, so a draft being posted at the same moment is
         # archived after it posts rather than deleted, and the checks see the
@@ -198,7 +186,7 @@ module Api
           elsif !@announcement.draft?
             @announcement.update!(status: :archived, archived_at: Time.current)
             nil
-          elsif @announcement.editable_by?(current_user)
+          elsif @announcement.editable_by?(current_user, context: current_school_context)
             @announcement.destroy!
             nil
           else
@@ -214,6 +202,13 @@ module Api
       private
 
       def authorize_announcement_management!
+        if SchoolContext.enabled? && action_name == "create" && announcement_params[:cohort_id].present?
+          unless current_school_context.cohorts.exists?(id: announcement_params[:cohort_id])
+            render json: { error: "Cohort not found" }, status: :not_found
+            return
+          end
+        end
+
         announcement = @announcement || Announcement.new(announcement_params)
         return if can_manage?(announcement)
         return if action_name == "destroy" && own_refused_draft?(announcement)
@@ -224,48 +219,67 @@ module Api
       # Can post to this audience: admins anywhere, instructors in the
       # cohorts they teach (StaffCohortScope).
       def can_manage?(announcement)
+        if SchoolContext.enabled?
+          return false unless current_school_context&.for_user?(current_user) && current_school_context.staff?
+          return true if staff_scope.admin?
+
+          return announcement.cohort? && announcement.cohort_id.present? && staff_scope.visible?(announcement.cohort_id)
+        end
+
         return false unless current_user.staff? && !current_user.archived?
         return true if staff_scope.admin?
 
         announcement.cohort? && announcement.cohort_id.present? && staff_scope.visible?(announcement.cohort_id)
       end
 
-      # A draft or scheduled update that active staff can't act on: its cohort
-      # isn't one they teach (StaffCohortScope), or it isn't theirs. Show,
-      # edit, post, reschedule, cancel and delete answer it with the same 404
-      # as a missing id. Posted updates and every learner read keep 403 (the
-      # course-access contract the clients show as "access ended").
       def hidden_draft?(announcement)
-        announcement.draft? && current_user.staff? && !current_user.archived? && !can_manage_view?(announcement)
+        active_staff = SchoolContext.enabled? ? current_school_staff? : (current_user.staff? && !current_user.archived?)
+        announcement.draft? && active_staff && !can_manage_view?(announcement)
       end
 
-      # Management detail: posted and archived updates for their audience's
-      # staff; drafts only for their author and admins.
       def own_refused_draft?(announcement)
-        current_user.staff? && !current_user.archived? && announcement.draft? && announcement.schedule_failure.present? && announcement.author_id == current_user.id
+        active_staff = SchoolContext.enabled? ? current_school_staff? : (current_user.staff? && !current_user.archived?)
+        active_staff && announcement.draft? && announcement.schedule_failure.present? && announcement.author_id == current_user.id
       end
 
       def can_manage_view?(announcement)
         return true if own_refused_draft?(announcement)
 
-        can_manage?(announcement) && (!announcement.draft? || announcement.editable_by?(current_user))
+        can_manage?(announcement) && (!announcement.draft? || announcement.editable_by?(current_user, context: current_school_context))
       end
 
       def can_edit?(announcement)
-        announcement.editable_by?(current_user) && can_manage?(announcement)
+        announcement.editable_by?(current_user, context: current_school_context) && can_manage?(announcement)
       end
 
-      # Archiving a posted update stays with its audience's staff (the
-      # documented decision): any instructor on the cohort, not only the author.
       def can_archive?(announcement)
         announcement.published? && can_manage?(announcement)
       end
 
       def staff_scope
-        @staff_scope ||= StaffCohortScope.new(current_user)
+        @staff_scope ||= StaffCohortScope.new(current_user, context: current_school_context)
       end
 
       def refresh_management_authorization!
+        if SchoolContext.enabled?
+          slug = current_school_context&.school_slug
+          refreshed = User.uncached do
+            @current_user = User.find(current_user.id)
+            SchoolContext.resolve(user: @current_user, selector: slug) if slug.present?
+          rescue SchoolContext::Denied
+            nil
+          end
+          SchoolContext::Request.context = refreshed
+          assignments = User.uncached do
+            refreshed ? refreshed.assignments_for(@current_user).includes(:cohort).to_a : []
+          end
+          @staff_scope = StaffCohortScope.new(@current_user, context: refreshed, taught_cohort_ids: assignments.map(&:cohort_id))
+          if (assignment = assignments.find { |item| item.cohort_id == @announcement.cohort_id })
+            @announcement.cohort = assignment.cohort
+          end
+          return
+        end
+
         # Both the identity's role/archive state and its cohort assignments
         # may have changed since the before_action. Read both afresh in one
         # statement, bypassing the early check's query and association caches.
@@ -286,12 +300,9 @@ module Api
         NotificationDeliveryService.announcement_published(announcement, push: announcement.push_requested_at.present?)
       end
 
-      # A draft someone may not see is "not found", exactly as a missing id
-      # is, so the response doesn't reveal it exists: another author's draft
-      # for anyone, and for staff any draft or scheduled update in a cohort
-      # they can't act on.
       def set_announcement
-        @announcement = Announcement.drafts_visible_to(current_user).find_by(id: params[:id])
+        base = SchoolContext.enabled? ? current_school_context.scope(Announcement) : Announcement.legacy_csg
+        @announcement = base.drafts_visible_to(current_user, context: current_school_context).find_by(id: params[:id])
         @announcement = nil if @announcement && hidden_draft?(@announcement)
         render_not_found unless @announcement
       end
@@ -310,13 +321,10 @@ module Api
       def replayed_announcement
         return unless client_request_id
 
-        Announcement.find_by(author_id: current_user.id, client_request_id: client_request_id)
+        scope = SchoolContext.enabled? ? current_school_context.scope(Announcement) : Announcement.legacy_csg
+        scope.find_by(author_id: current_user.id, client_request_id: client_request_id)
       end
 
-      # The requested send time: nil when absent, null or "" (cancels a
-      # schedule on update), a Time when valid, or :invalid. It must carry a
-      # UTC offset, so "9:00" can't silently mean the server's zone. Any other
-      # value (false, [], {}, a number) is invalid rather than a cancel.
       def schedule_param
         return @schedule_param if defined?(@schedule_param)
 
@@ -341,8 +349,6 @@ module Api
         true
       end
 
-      # Applies `scheduled_for` (or its removal) and records who scheduled it;
-      # the tick checks that person can still post there when it posts.
       def schedule(announcement)
         if schedule_param
           announcement.scheduled_for = schedule_param
@@ -353,18 +359,14 @@ module Api
         end
       end
 
-      # Staff who manage a posted update see how many of the people it was
-      # sent to have read it (L-5.1): two counts in one query, never a list of
-      # who. Admins see it for every update; instructors for their cohorts'.
       def read_summary(announcement)
         return nil if announcement.draft? || !can_manage_view?(announcement)
 
-        notified, read = Notification.where(notifiable: announcement).pick(Arel.sql("COUNT(*)"), Arel.sql("COUNT(read_at)"))
+        scope = SchoolContext.enabled? ? current_school_context.scope(Notification) : Notification
+        notified, read = scope.where(notifiable: announcement).pick(Arel.sql("COUNT(*)"), Arel.sql("COUNT(read_at)"))
         { notified: notified.to_i, read: read.to_i }
       end
 
-      # No published_at: posting time is when the update is posted, or the
-      # tick posts a scheduled draft (`scheduled_for`, handled by `schedule`).
       def announcement_params
         permitted = params.permit(:title, :body, :audience, :cohort_id, :status, :pinned)
         permitted[:cohort_id] = nil if permitted.key?(:audience) && permitted[:audience] != "cohort"
@@ -380,12 +382,28 @@ module Api
       end
 
       def base_announcements_scope
-        scope = if current_user.staff? && params[:scope] == "manage"
-          managed = current_user.admin? ? Announcement.all : Announcement.where(audience: :cohort, cohort_id: current_user.cohort_instructor_assignments.select(:cohort_id))
-          managed = managed.or(Announcement.draft.where(author_id: current_user.id).where.not(schedule_failure: nil)) unless current_user.admin?
-          managed.drafts_visible_to(current_user)
+        scope = if current_school_staff? && params[:scope] == "manage"
+          if SchoolContext.enabled?
+            base = current_school_context.scope(Announcement)
+            managed = if current_school_admin?
+              base
+            else
+              base.where(audience: :cohort, cohort_id: current_school_context.assignments_for(current_user).select(:cohort_id))
+                .or(base.draft.where(author_id: current_user.id).where.not(schedule_failure: nil))
+            end
+            managed.drafts_visible_to(current_user, context: current_school_context)
+          else
+            base = Announcement.legacy_csg
+            managed = if current_user.admin?
+              base
+            else
+              base.where(audience: :cohort, cohort_id: current_user.cohort_instructor_assignments.select(:cohort_id))
+                .or(base.draft.where(author_id: current_user.id).where.not(schedule_failure: nil))
+            end
+            managed.drafts_visible_to(current_user)
+          end
         else
-          Announcement.visible_for(current_user)
+          Announcement.visible_for(current_user, context: current_school_context)
         end
 
         scope.includes(:cohort, :author, :edited_by)
@@ -395,9 +413,7 @@ module Api
         scoped = scope
         scoped = scoped.where(audience: params[:audience]) if Announcement.audiences.key?(params[:audience].to_s)
 
-        if current_user.staff? && params[:scope] == "manage"
-          # Drafts and Scheduled are separate lists: a scheduled update is a
-          # draft with a send time.
+        if current_school_staff? && params[:scope] == "manage"
           case params[:status].to_s
           when "scheduled" then scoped = scoped.scheduled
           when "draft" then scoped = scoped.unscheduled_drafts
@@ -408,12 +424,13 @@ module Api
         end
 
         if params[:cohort_id].present?
+          cohort_filter = SchoolContext.enabled? ? current_school_context.cohorts.where(id: params[:cohort_id]).select(:id) : params[:cohort_id]
           if params[:scope] == "manage"
-            scoped = scoped.where(cohort_id: params[:cohort_id])
+            scoped = scoped.where(cohort_id: cohort_filter)
           else
             # Reader context includes school-wide notices; audience=cohort is
             # the explicit exact-cohort filter. Management stays exact.
-            scoped = scoped.where(cohort_id: params[:cohort_id]).or(scoped.where(audience: :global))
+            scoped = scoped.where(cohort_id: cohort_filter).or(scoped.where(audience: :global))
           end
         end
         scoped
@@ -422,7 +439,8 @@ module Api
       def apply_read_filter(scope)
         return scope unless %w[read unread].include?(params[:read].to_s)
 
-        unread_notification_ids = current_user.notifications.announcement.unread.select(:notifiable_id)
+        notification_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
+        unread_notification_ids = notification_scope.announcement.unread.select(:notifiable_id)
 
         if params[:read] == "read"
           scope.where.not(id: unread_notification_ids)
@@ -444,7 +462,6 @@ module Api
         when "updated_asc"
           scope.order(updated_at: :asc)
         when "scheduled_asc"
-          # Scheduled: the next to go out first.
           scope.order(scheduled_for: :asc, id: :asc)
         else
           scope.ordered
@@ -473,7 +490,7 @@ module Api
       end
 
       def can_view?(announcement)
-        Announcement.visible_for(current_user).where(id: announcement.id).exists?
+        Announcement.visible_for(current_user, context: current_school_context).where(id: announcement.id).exists?
       end
 
       def announcement_json(announcement, notification = nil, read_summary: nil)
@@ -505,7 +522,7 @@ module Api
           # Only while it waits: once posted, published_at says when it went out.
           scheduled_for: announcement.draft? ? announcement.scheduled_for : nil,
           scheduled_send_push: announcement.scheduled? && announcement.scheduled_send_push,
-          schedule_time_zone: Announcement.schedule_time_zone,
+          schedule_time_zone: Announcement.schedule_time_zone(context: current_school_context),
           schedule_failure: announcement.draft? ? announcement.schedule_failure : nil,
           read_summary: read_summary,
           created_at: announcement.created_at,

@@ -42,6 +42,7 @@ const DELIVERY_STATUS_META: Record<
   attempted: { label: 'Attempted (claim recorded)', tone: 'info' },
   skipped: { label: 'Skipped', tone: 'neutral' },
   pending: { label: 'Pending', tone: 'warning' },
+  unavailable: { label: 'Unavailable', tone: 'warning' },
 }
 
 const SCHEDULER_HEALTH_META: Record<
@@ -161,6 +162,8 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
   const config = data?.configuration
   const recipients = data?.recipients
   const schedulerHealth = data?.scheduler_health
+  const platformScheduler = schedulerHealth?.scope === 'platform'
+  const schedulerTitle = platformScheduler ? 'Platform scheduler health' : 'School-wide scheduler health'
 
   const statusBadge = (() => {
     if (!config) return null
@@ -556,14 +559,14 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
           </div>
 
           <div
-            aria-label="School-wide scheduler health"
+            aria-label={schedulerTitle}
             className="space-y-2 rounded-xl border border-line bg-surface-sunken p-4 text-sm"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Activity className="h-4 w-4 shrink-0 text-ink-secondary" aria-hidden="true" />
-                <h3 className="font-bold text-ink">School-wide scheduler health</h3>
-                <Badge tone="neutral">School-wide</Badge>
+                <h3 className="font-bold text-ink">{schedulerTitle}</h3>
+                <Badge tone="neutral">{platformScheduler ? 'Platform-wide' : 'School-wide'}</Badge>
               </div>
               <Badge
                 tone={SCHEDULER_HEALTH_META[schedulerHealth.status].tone}

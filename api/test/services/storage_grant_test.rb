@@ -151,7 +151,7 @@ class StorageGrantTest < ActiveSupport::TestCase
     end
   end
 
-  test "DriveNotificationDispatch isolates recipients to the owning school and defers safely under activation" do
+  test "DriveNotificationDispatch delivers only to staff in the owning school under activation" do
     file = @csg_cohort.cohort_files.create!(
       school_id: @csg.id, student: @student, uploaded_by: @student, kind: "link",
       title: "Student Link", external_url: "https://example.com/s", ready: true
@@ -163,9 +163,11 @@ class StorageGrantTest < ActiveSupport::TestCase
     assert_includes recipients, @peer.id
     refute_includes recipients, @other_admin.id
 
-    assert_no_difference "Notification.count" do
+    assert_difference "Notification.count", 2 do
       DriveNotificationDispatch.review_requested(file, actor: @student, context: student_context)
     end
+    assert_equal [ [ @admin.id, @csg.id ], [ @peer.id, @csg.id ] ].sort,
+      Notification.where(notifiable: file).pluck(:user_id, :school_id).sort
   end
 
   test "complete_multipart! runs S3 outside DB lock, reconciles NoSuchUpload and bounded post-expiry retries via HEAD only, and rejects mismatches" do

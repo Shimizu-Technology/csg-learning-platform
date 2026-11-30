@@ -1,0 +1,4260 @@
+{
+  "no_memberships": {
+    "http": [
+      {
+        "name": "community_policy_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "285",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "750",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"1757e05eccc79fec4ef05e1fa8aa5532\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcements\":[{\"id\":900001,\"title\":\"Parity Update\",\"body\":\"Body\",\"audience\":\"cohort\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":true,\"edited_at\":null,\"edited_by\":null,\"can_edit\":false,\"can_archive\":false,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}],\"unread_count\":1,\"meta\":{\"page\":1,\"per_page\":20,\"total_count\":1,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_index_stale_cohort",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "145",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"e522c0069808c4efbf99854ec7ab07ee\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcements\":[],\"unread_count\":0,\"meta\":{\"page\":1,\"per_page\":20,\"total_count\":0,\"total_pages\":0,\"has_next_page\":false,\"has_prev_page\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "640",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"d9f6a880c3a1024e4c5f0c5dd35436bb\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcement\":{\"id\":900001,\"title\":\"Parity Update\",\"body\":\"Body\",\"audience\":\"cohort\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":false,\"edited_at\":null,\"edited_by\":null,\"can_edit\":true,\"can_archive\":true,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":{\"notified\":1,\"read\":0},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "606",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"9a9ea51e88cc8476114e921339a42f79\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcement\":{\"id\":900002,\"title\":\"New Ann\",\"body\":\"Ann body\",\"audience\":\"global\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":null,\"cohort_name\":null,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":false,\"edited_at\":null,\"edited_by\":null,\"can_edit\":true,\"can_archive\":true,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Announcement": [
+            [
+              900001,
+              900001,
+              "Parity Update",
+              "cohort",
+              900001,
+              "published"
+            ],
+            [
+              900002,
+              900001,
+              "New Ann",
+              "global",
+              null,
+              "published"
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "announcements_create_stale_cohort_on_global",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "618",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"0d1c40d6b0a7904976f7e670ed91466b\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcement\":{\"id\":900003,\"title\":\"Global Stale Cohort\",\"body\":\"Ann body\",\"audience\":\"global\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":null,\"cohort_name\":null,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":false,\"edited_at\":null,\"edited_by\":null,\"can_edit\":true,\"can_archive\":true,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Announcement": [
+            [
+              900001,
+              900001,
+              "Parity Update",
+              "cohort",
+              900001,
+              "published"
+            ],
+            [
+              900002,
+              900001,
+              "New Ann",
+              "global",
+              null,
+              "published"
+            ],
+            [
+              900003,
+              900001,
+              "Global Stale Cohort",
+              "global",
+              null,
+              "published"
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "release_communications_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-length": "1394",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"131f19a01b6afe2d59f5fdd877b98305\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"release_communications\":{\"generated_at\":\"2026-11-29T10:00:00Z\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"configuration\":{\"school_time_zone\":\"Pacific/Guam\",\"school_time_zone_label\":\"ChST\",\"daily_unlock_hour\":7,\"catch_up_days\":3,\"channel\":\"email\",\"email_configured\":false,\"sender_identity\":null,\"sender_display_name\":\"CSG Learn\",\"sender_address\":null,\"frontend_origin\":\"http://localhost:5173\",\"course_delivery\":\"program\",\"lesson_release_mode\":\"scheduled_daily_unlock\",\"cohort_status\":\"active\",\"daily_unlocks_apply\":true,\"eligibility_reason\":\"Active learners receive one daily email digest at 07:00 ChST when lessons unlock (up to 3 school days of catch-up).\",\"grade_publication_separation_note\":\"Lesson release emails announce newly unlocked lessons only. Grades and instructor feedback are published separately when an instructor saves a grade in Learn.\"},\"recipients\":{\"total_enrollments\":1,\"eligible_active_count\":1,\"excluded\":{\"paused\":0,\"dropped\":0,\"completed\":0,\"expired\":0,\"invite_pending\":0,\"archived_user\":0,\"missing_email\":0,\"opted_out\":0,\"cohort_ineligible\":0}},\"upcoming_releases\":[],\"sample_preview\":null,\"recent_deliveries\":[],\"scheduler_health\":{\"scope\":\"school_wide\",\"task_name\":\"daily_unlocks\",\"status\":\"never_run\",\"last_run_at\":null,\"last_succeeded_at\":null,\"last_school_date\":null,\"error_class\":null,\"note\":\"No school-wide daily unlock tick has been recorded yet.\"}}}",
+        "writes": {}
+      },
+      {
+        "name": "student_communications_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "102",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"57d3317ad3ddc5fd0726774586f80321\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"communication\":{\"can_message\":true,\"channels\":[],\"messages\":[],\"channel_activity\":[],\"meetings\":[]}}",
+        "writes": {}
+      },
+      {
+        "name": "workspaces_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "336",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"9483b5d6ee3ae683ef21afc858a13007\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"workspaces\":[{\"id\":900001,\"name\":\"Parity Cohort\",\"slug\":\"parity-cohort-900001\",\"workspace_type\":\"cohort\",\"status\":\"active\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"description\":\"Workspace for Parity Cohort\",\"member_count\":1,\"can_manage\":false,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "workspaces_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "468",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"826d7fb650ad1e1a78728bbd750eae7e\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"workspace\":{\"id\":900001,\"name\":\"Parity Cohort\",\"slug\":\"parity-cohort-900001\",\"workspace_type\":\"cohort\",\"status\":\"active\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"description\":\"Workspace for Parity Cohort\",\"member_count\":1,\"can_manage\":false,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"members\":[{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"cohort_member\"}]}}",
+        "writes": {}
+      },
+      {
+        "name": "workspaces_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "729",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"2478a0afc1b71c1a6ebc3324f3e93b2c\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"workspace\":{\"id\":900002,\"name\":\"Club\",\"slug\":\"club\",\"workspace_type\":\"community\",\"status\":\"active\",\"cohort_id\":null,\"cohort_name\":null,\"description\":null,\"member_count\":3,\"can_manage\":true,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"members\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"manager\",\"email\":\"cp-admin@example.test\"},{\"id\":900004,\"full_name\":\"Fay Foreign\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"member\",\"email\":\"cp-foreign@example.test\"},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"member\",\"email\":\"cp-student@example.test\"}]}}",
+        "writes": {
+          "Workspace": [
+            [
+              900001,
+              "Parity Cohort",
+              "cohort",
+              900001
+            ],
+            [
+              900002,
+              "Club",
+              "community",
+              null
+            ]
+          ],
+          "WorkspaceMembership": [
+            [
+              900001,
+              900002,
+              900001,
+              "manager"
+            ],
+            [
+              900002,
+              900002,
+              900003,
+              "member"
+            ],
+            [
+              900003,
+              900002,
+              900004,
+              "member"
+            ]
+          ],
+          "Channel": [
+            [
+              900001,
+              900001,
+              "Class Chat",
+              "cohort"
+            ],
+            [
+              900002,
+              900002,
+              "General",
+              "cohort"
+            ]
+          ]
+        }
+      },
+      {
+        "name": "channels_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1024",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"ecaeead881702c9f193f43e2fe40f867\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channels\":[{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900001,\"body\":\"Welcome parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":900002,\"workspace_id\":900002,\"workspace_name\":\"Club\",\"workspace_type\":\"community\",\"cohort_id\":null,\"cohort_name\":null,\"name\":\"General\",\"description\":\"General discussion for this workspace.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "channels_index_stale_workspace",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1024",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"ecaeead881702c9f193f43e2fe40f867\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channels\":[{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900001,\"body\":\"Welcome parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":900002,\"workspace_id\":900002,\"workspace_name\":\"Club\",\"workspace_type\":\"community\",\"cohort_id\":null,\"cohort_name\":null,\"name\":\"General\",\"description\":\"General discussion for this workspace.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "channels_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1247",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"3441d3100968613d6b84b4ef7dcc90a3\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channel\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900001,\"body\":\"Welcome parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},\"messages\":[{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"read_receipts\":{\"count\":0,\"users\":[]}}],\"pinned_messages\":[],\"meta\":{\"oldest_message_id\":900001,\"newest_message_id\":900001,\"has_older\":false,\"has_newer\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "channels_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "432",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"44e3b9b8ab3aeb96546377fea3dd2b24\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channel\":{\"id\":900003,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Parity Channel\",\"description\":null,\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Channel": [
+            [
+              900001,
+              900001,
+              "Class Chat",
+              "cohort"
+            ],
+            [
+              900002,
+              900002,
+              "General",
+              "cohort"
+            ],
+            [
+              900003,
+              900001,
+              "Parity Channel",
+              "cohort"
+            ]
+          ]
+        }
+      },
+      {
+        "name": "direct_conversations_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "757",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"5d6b9ed60c17b5fdb0ecb0380a77fb55\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversations\":[{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Ada Admin\",\"status\":\"active\",\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900002,\"body\":\"DM parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"is_staff\":false,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_stale_cohort",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "27",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"872e92d3a371ac0a8b2ed0054d03bbb6\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversations\":[]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_stale_student",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "27",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"872e92d3a371ac0a8b2ed0054d03bbb6\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversations\":[]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_available_users",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "253",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"0e030006ffcfe149831803f4ab919211\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900002,\"full_name\":\"Tim Teacher\",\"role\":\"instructor\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":false}]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_available_users_stale_workspace",
+        "status": 404,
+        "headers": {
+          "content-length": "34",
+          "content-type": "application/json; charset=UTF-8",
+          "vary": "Origin"
+        },
+        "body": "{\"status\":404,\"error\":\"Not Found\"}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1406",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"fb78363886fe2f4eff6ac509a377ca38\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Ada Admin\",\"status\":\"active\",\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900002,\"body\":\"DM parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"is_staff\":false,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},\"messages\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"read_receipts\":{\"count\":0,\"users\":[]}}],\"pinned_messages\":[],\"meta\":{\"oldest_message_id\":900002,\"newest_message_id\":900002,\"has_older\":false,\"has_newer\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_create",
+        "status": 422,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-length": "47",
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"errors\":[\"Choose at least one other member\"]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_channel_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "524",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"15a97900d02ec56638b9103c83817beb\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900003,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Channel parity post\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "ChannelReadState": [
+            [
+              900001,
+              900001,
+              900003,
+              900003
+            ]
+          ],
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term",
+              null
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_dm_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "519",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"2d99f1b86a54578b82b0152066da6ff0\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900004,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity post\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "DirectConversationMember": [
+            [
+              900001,
+              900001,
+              900001,
+              null
+            ],
+            [
+              900002,
+              900001,
+              900003,
+              900004
+            ]
+          ],
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term",
+              null
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_destination",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "117",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"7c61a48ed2afb25e9bf44a206f9d2550\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message_id\":900001,\"thread_root_id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"workspace_id\":900001}",
+        "writes": {}
+      },
+      {
+        "name": "messages_thread",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "609",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"30e5720d3de8f4ae99ad7ffd5eaf1ebc\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"root_message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null},\"replies\":[],\"meta\":{\"oldest_message_id\":null,\"newest_message_id\":null,\"has_older\":false,\"has_newer\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "messages_search",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1196",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"894a825368be240eed1797423ddabb49\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"results\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"direct_conversation\",\"id\":900001,\"label\":\"Ada Admin\",\"workspace_id\":900001,\"cohort_id\":900001}},{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"channel\",\"id\":900001,\"label\":\"#Class Chat\",\"workspace_id\":900001,\"cohort_id\":900001}}]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_search_stale_workspace",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1196",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"894a825368be240eed1797423ddabb49\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"results\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"direct_conversation\",\"id\":900001,\"label\":\"Ada Admin\",\"workspace_id\":900001,\"cohort_id\":900001}},{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"channel\",\"id\":900001,\"label\":\"#Class Chat\",\"workspace_id\":900001,\"cohort_id\":900001}}]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_search_stale_channel",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1196",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"894a825368be240eed1797423ddabb49\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"results\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"direct_conversation\",\"id\":900001,\"label\":\"Ada Admin\",\"workspace_id\":900001,\"cohort_id\":900001}},{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"channel\",\"id\":900001,\"label\":\"#Class Chat\",\"workspace_id\":900001,\"cohort_id\":900001}}]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_update",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "549",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"982ae535b4b3f148963e9131686235f6\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term edited\",\"mention_user_ids\":[],\"edited_at\":\"2026-11-29T10:00:00.000Z\",\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term edited",
+              null
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_pin",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "573",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"61dd50c48a787b774bc9b7967a1fe48d\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term edited\",\"mention_user_ids\":[],\"edited_at\":\"2026-11-29T10:00:00.000Z\",\"deleted_at\":null,\"pinned_at\":\"2026-11-29T10:00:00.000Z\",\"pinned_by_id\":900001,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term edited",
+              900001
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_react",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "658",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"40e614a993b5996493bb6e6f1dd600d8\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term edited\",\"mention_user_ids\":[],\"edited_at\":\"2026-11-29T10:00:00.000Z\",\"deleted_at\":null,\"pinned_at\":\"2026-11-29T10:00:00.000Z\",\"pinned_by_id\":900001,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[{\"emoji\":\"🔥\",\"count\":1,\"reacted\":true,\"users\":[{\"id\":900003,\"full_name\":\"Sam Student\",\"avatar_url\":null}]}],\"reply_count\":0,\"sent_via_label\":null,\"source\":null}}",
+        "writes": {
+          "MessageReaction": [
+            [
+              900001,
+              900001,
+              900003,
+              "🔥"
+            ]
+          ]
+        }
+      },
+      {
+        "name": "channels_mark_read",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "616",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"75da61ac0a214a680775c6cc7dad50b0\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channel\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":\"2026-11-29T10:00:00.000Z\",\"last_read_message_id\":900003,\"latest_message\":{\"id\":900003,\"body\":\"Channel parity post\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900003,\"author_name\":\"Sam Student\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {}
+      },
+      {
+        "name": "dm_mark_read",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "780",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"e07bf24d275cb190f4e67ba35fa7afaf\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Ada Admin\",\"status\":\"active\",\"muted\":false,\"unread_count\":0,\"last_read_at\":\"2026-11-29T10:00:00.000Z\",\"last_read_message_id\":900004,\"latest_message\":{\"id\":900004,\"body\":\"DM parity post\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900003,\"author_name\":\"Sam Student\"},\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"is_staff\":false,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "message_preferences_update",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "72",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"98aee438a9dc8f1222d7f45075836b9c\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"preference\":{\"target_type\":\"Channel\",\"target_id\":900001,\"muted\":true}}",
+        "writes": {
+          "MessagePreference": [
+            [
+              900001,
+              900003,
+              "Channel",
+              900001,
+              true
+            ]
+          ]
+        }
+      },
+      {
+        "name": "notifications_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1860",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"0bc04f612987b3a3fd6727a18e438292\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"notifications\":[{\"id\":900008,\"notification_type\":\"announcement\",\"title\":\"Global Stale Cohort\",\"body\":\"Ann body\",\"path\":\"/announcements/900003\",\"destination_path\":\"/announcements/900003\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900003\",\"context\":{},\"anchor\":{}},\"target_available\":true,\"read_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900003}},{\"id\":900005,\"notification_type\":\"announcement\",\"title\":\"New Ann\",\"body\":\"Ann body\",\"path\":\"/announcements/900002\",\"destination_path\":\"/announcements/900002\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900002\",\"context\":{},\"anchor\":{}},\"target_available\":true,\"read_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900002}},{\"id\":900002,\"notification_type\":\"direct_message\",\"title\":\"DM\",\"body\":\"DM parity_term\",\"path\":\"/messages/dm/900001\",\"destination_path\":\"/messages/dm/900001\",\"destination\":{\"kind\":\"dm\",\"id\":\"900001\",\"context\":{},\"anchor\":{\"message_id\":900002}},\"target_available\":true,\"read_at\":\"2026-11-29T10:00:00.000Z\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Message\",\"id\":900002}},{\"id\":900001,\"notification_type\":\"announcement\",\"title\":\"Parity Update\",\"body\":\"Body\",\"path\":\"/announcements/900001\",\"destination_path\":\"/announcements/900001?cohort_id=900001\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900001\",\"context\":{\"cohort_id\":\"900001\"},\"anchor\":{}},\"target_available\":true,\"read_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900001}}],\"unread_count\":3,\"meta\":{\"page\":1,\"per_page\":50,\"total_count\":4,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "notifications_mark_read",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "504",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"78a284c12308d90a1227f495a2b4bd83\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"notification\":{\"id\":900001,\"notification_type\":\"announcement\",\"title\":\"Parity Update\",\"body\":\"Body\",\"path\":\"/announcements/900001\",\"destination_path\":\"/announcements/900001?cohort_id=900001\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900001\",\"context\":{\"cohort_id\":\"900001\"},\"anchor\":{}},\"target_available\":true,\"read_at\":\"2026-11-29T10:00:00.000Z\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900001}},\"unread_count\":2}",
+        "writes": {
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "presence_create",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "43",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"5087146f9ebb148c785d8e1ef4572a79\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"last_seen_at\":\"2026-11-29T10:00:00.000Z\"}",
+        "writes": {}
+      },
+      {
+        "name": "community_policy_accept",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "285",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
+        "writes": {}
+      },
+      {
+        "name": "push_subscriptions_config",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "211",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"644493298d934c15f2036ba4e49079c9\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"configured\":false,\"public_key\":null,\"missing\":[\"WEB_PUSH_PUBLIC_KEY\",\"WEB_PUSH_PRIVATE_KEY\",\"WEB_PUSH_SUBJECT\"],\"notifications_enabled\":true,\"web_push_notifications_enabled\":true,\"active_subscription_count\":0}",
+        "writes": {}
+      },
+      {
+        "name": "mobile_push_tokens_config",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "54",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"c180fd16da3c197d086e55531378e56b\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"notifications_enabled\":true,\"active_device_count\":0}",
+        "writes": {}
+      },
+      {
+        "name": "nudge_preferences_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "31",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"1e689d33b03cf659a84c95eb74897718\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"learner_nudges_enabled\":true}",
+        "writes": {}
+      },
+      {
+        "name": "agent_posting_tokens_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "content-length": "225",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"9b04e234d30d97c11d6ac0cc4b6f1d7e\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"agent_posting_tokens\":[{\"id\":900001,\"name\":\"Parity Bot\",\"scope\":\"messages:write\",\"status\":\"active\",\"token_hint\":\"csg_ap_...\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"last_used_at\":null,\"expires_at\":null,\"revoked_at\":null}]}",
+        "writes": {}
+      },
+      {
+        "name": "agent_messages_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "no-store",
+          "content-length": "194",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"043c2b8d2baefc751df10259274aefa4\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Authorization, Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900005,\"channel_id\":900001,\"direct_conversation_id\":null,\"thread_root_id\":null,\"body\":\"Agent parity post\",\"sent_via_label\":\"Parity Bot\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "ChannelReadState": [
+            [
+              900001,
+              900001,
+              900003,
+              900003
+            ],
+            [
+              900002,
+              900001,
+              900001,
+              900005
+            ]
+          ],
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term edited",
+              900001
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ],
+            [
+              900005,
+              900001,
+              null,
+              900001,
+              "Agent parity post",
+              null
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ],
+            [
+              900012,
+              900002,
+              900001,
+              "Message",
+              900005,
+              "message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "direct_conversations_create_success",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "640",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"47b2f6056377fcc6dec29bfb75999aba\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900002,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Tim Teacher\",\"status\":\"active\",\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900002,\"full_name\":\"Tim Teacher\",\"role\":\"instructor\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "DirectConversation": [
+            [
+              900001,
+              900001
+            ],
+            [
+              900002,
+              900001
+            ]
+          ],
+          "DirectConversationMember": [
+            [
+              900001,
+              900001,
+              900001,
+              null
+            ],
+            [
+              900002,
+              900001,
+              900003,
+              900004
+            ],
+            [
+              900003,
+              900002,
+              900001,
+              null
+            ],
+            [
+              900004,
+              900002,
+              900002,
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "cable_tokens_create",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "266",
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"keys\":[\"expires_in\",\"token\"],\"expires_in\":90,\"token_present\":true}",
+        "writes": {}
+      }
+    ],
+    "cable": {
+      "admin_stream": "presence:admins",
+      "cohort_stream": "presence:cohort:900001",
+      "channel_stream": "channel_messages:Z2lkOi8vYXBpL0NoYW5uZWwvOTAwMDAx",
+      "dm_stream": "direct_messages:Z2lkOi8vYXBpL0RpcmVjdENvbnZlcnNhdGlvbi85MDAwMDE",
+      "user_stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAz",
+      "presence_streams": [
+        "presence:cohort:900001",
+        "presence:admins"
+      ],
+      "broadcasts": [
+        {
+          "stream": "presence:admins",
+          "message": {
+            "event": "presence.updated",
+            "user_id": 900003,
+            "last_seen_at": "2026-11-29T10:00:00.000Z"
+          }
+        },
+        {
+          "stream": "presence:cohort:900001",
+          "message": {
+            "event": "presence.updated",
+            "user_id": 900003,
+            "last_seen_at": "2026-11-29T10:00:00.000Z"
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAx",
+          "message": {
+            "event": "created",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "message": {
+              "id": 900001,
+              "channel_id": 900001,
+              "direct_conversation_id": null,
+              "parent_message_id": null,
+              "body": "Welcome parity_term",
+              "mention_user_ids": [],
+              "edited_at": null,
+              "deleted_at": null,
+              "pinned_at": null,
+              "pinned_by_id": null,
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z",
+              "mine": true,
+              "blocked": false,
+              "author": {
+                "id": 900001,
+                "full_name": "Ada Admin",
+                "role": "admin",
+                "avatar_url": null
+              },
+              "attachments": [],
+              "reactions": [
+                {
+                  "emoji": "🔥",
+                  "count": 1,
+                  "reacted": false,
+                  "users": [
+                    {
+                      "id": 900003,
+                      "full_name": "Sam Student",
+                      "avatar_url": null
+                    }
+                  ]
+                }
+              ],
+              "reply_count": 0,
+              "sent_via_label": null,
+              "source": null,
+              "client_message_id": null,
+              "read_receipts": {
+                "count": 1,
+                "users": [
+                  {
+                    "id": 900003,
+                    "full_name": "Sam Student",
+                    "avatar_url": null
+                  }
+                ]
+              }
+            },
+            "channel": {
+              "id": 900001,
+              "workspace_id": 900001,
+              "workspace_name": "Parity Cohort",
+              "workspace_type": "cohort",
+              "cohort_id": 900001,
+              "cohort_name": "Parity Cohort",
+              "name": "Class Chat",
+              "description": "General class discussion for this cohort.",
+              "visibility": "cohort",
+              "status": "active",
+              "position": 0,
+              "muted": false,
+              "unread_count": 0,
+              "last_read_at": "2026-11-29T10:00:00.000Z",
+              "last_read_message_id": 900005,
+              "latest_message": {
+                "id": 900005,
+                "body": "Agent parity post",
+                "created_at": "2026-11-29T10:00:00.000Z",
+                "author_id": 900001,
+                "author_name": "Ada Admin"
+              },
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z"
+            },
+            "direct_conversation": null
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAx",
+          "message": {
+            "event": "typing",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "thread_root_id": null,
+            "active": true,
+            "user": {
+              "id": 900003,
+              "full_name": "Sam Student",
+              "avatar_url": null
+            }
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAy",
+          "message": {
+            "event": "created",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "message": {
+              "id": 900001,
+              "channel_id": 900001,
+              "direct_conversation_id": null,
+              "parent_message_id": null,
+              "body": "Welcome parity_term",
+              "mention_user_ids": [],
+              "edited_at": null,
+              "deleted_at": null,
+              "pinned_at": null,
+              "pinned_by_id": null,
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z",
+              "mine": false,
+              "blocked": false,
+              "author": {
+                "id": 900001,
+                "full_name": "Ada Admin",
+                "role": "admin",
+                "avatar_url": null
+              },
+              "attachments": [],
+              "reactions": [
+                {
+                  "emoji": "🔥",
+                  "count": 1,
+                  "reacted": false,
+                  "users": [
+                    {
+                      "id": 900003,
+                      "full_name": "Sam Student",
+                      "avatar_url": null
+                    }
+                  ]
+                }
+              ],
+              "reply_count": 0,
+              "sent_via_label": null,
+              "source": null
+            },
+            "channel": {
+              "id": 900001,
+              "workspace_id": 900001,
+              "workspace_name": "Parity Cohort",
+              "workspace_type": "cohort",
+              "cohort_id": 900001,
+              "cohort_name": "Parity Cohort",
+              "name": "Class Chat",
+              "description": "General class discussion for this cohort.",
+              "visibility": "cohort",
+              "status": "active",
+              "position": 0,
+              "muted": false,
+              "unread_count": 3,
+              "last_read_at": null,
+              "last_read_message_id": null,
+              "latest_message": {
+                "id": 900005,
+                "body": "Agent parity post",
+                "created_at": "2026-11-29T10:00:00.000Z",
+                "author_id": 900001,
+                "author_name": "Ada Admin"
+              },
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z"
+            },
+            "direct_conversation": null
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAy",
+          "message": {
+            "event": "typing",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "thread_root_id": null,
+            "active": true,
+            "user": {
+              "id": 900003,
+              "full_name": "Sam Student",
+              "avatar_url": null
+            }
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAz",
+          "message": {
+            "event": "created",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "message": {
+              "id": 900001,
+              "channel_id": 900001,
+              "direct_conversation_id": null,
+              "parent_message_id": null,
+              "body": "Welcome parity_term",
+              "mention_user_ids": [],
+              "edited_at": null,
+              "deleted_at": null,
+              "pinned_at": null,
+              "pinned_by_id": null,
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z",
+              "mine": false,
+              "blocked": false,
+              "author": {
+                "id": 900001,
+                "full_name": "Ada Admin",
+                "role": "admin",
+                "avatar_url": null
+              },
+              "attachments": [],
+              "reactions": [
+                {
+                  "emoji": "🔥",
+                  "count": 1,
+                  "reacted": true,
+                  "users": [
+                    {
+                      "id": 900003,
+                      "full_name": "Sam Student",
+                      "avatar_url": null
+                    }
+                  ]
+                }
+              ],
+              "reply_count": 0,
+              "sent_via_label": null,
+              "source": null
+            },
+            "channel": {
+              "id": 900001,
+              "workspace_id": 900001,
+              "workspace_name": "Parity Cohort",
+              "workspace_type": "cohort",
+              "cohort_id": 900001,
+              "cohort_name": "Parity Cohort",
+              "name": "Class Chat",
+              "description": "General class discussion for this cohort.",
+              "visibility": "cohort",
+              "status": "active",
+              "position": 0,
+              "muted": true,
+              "unread_count": 1,
+              "last_read_at": "2026-11-29T10:00:00.000Z",
+              "last_read_message_id": 900003,
+              "latest_message": {
+                "id": 900005,
+                "body": "Agent parity post",
+                "created_at": "2026-11-29T10:00:00.000Z",
+                "author_id": 900001,
+                "author_name": "Ada Admin"
+              },
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z"
+            },
+            "direct_conversation": null
+          }
+        }
+      ]
+    }
+  },
+  "csg_memberships": {
+    "http": [
+      {
+        "name": "community_policy_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "285",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "750",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"1757e05eccc79fec4ef05e1fa8aa5532\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcements\":[{\"id\":900001,\"title\":\"Parity Update\",\"body\":\"Body\",\"audience\":\"cohort\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":true,\"edited_at\":null,\"edited_by\":null,\"can_edit\":false,\"can_archive\":false,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}],\"unread_count\":1,\"meta\":{\"page\":1,\"per_page\":20,\"total_count\":1,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_index_stale_cohort",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "145",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"e522c0069808c4efbf99854ec7ab07ee\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcements\":[],\"unread_count\":0,\"meta\":{\"page\":1,\"per_page\":20,\"total_count\":0,\"total_pages\":0,\"has_next_page\":false,\"has_prev_page\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "640",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"d9f6a880c3a1024e4c5f0c5dd35436bb\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcement\":{\"id\":900001,\"title\":\"Parity Update\",\"body\":\"Body\",\"audience\":\"cohort\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":false,\"edited_at\":null,\"edited_by\":null,\"can_edit\":true,\"can_archive\":true,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":{\"notified\":1,\"read\":0},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {}
+      },
+      {
+        "name": "announcements_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "606",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"9a9ea51e88cc8476114e921339a42f79\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcement\":{\"id\":900002,\"title\":\"New Ann\",\"body\":\"Ann body\",\"audience\":\"global\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":null,\"cohort_name\":null,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":false,\"edited_at\":null,\"edited_by\":null,\"can_edit\":true,\"can_archive\":true,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Announcement": [
+            [
+              900001,
+              900001,
+              "Parity Update",
+              "cohort",
+              900001,
+              "published"
+            ],
+            [
+              900002,
+              900001,
+              "New Ann",
+              "global",
+              null,
+              "published"
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "announcements_create_stale_cohort_on_global",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "618",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"0d1c40d6b0a7904976f7e670ed91466b\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"announcement\":{\"id\":900003,\"title\":\"Global Stale Cohort\",\"body\":\"Ann body\",\"audience\":\"global\",\"status\":\"published\",\"pinned\":false,\"published_at\":\"2026-11-29T10:00:00.000Z\",\"archived_at\":null,\"cohort_id\":null,\"cohort_name\":null,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"email\":\"cp-admin@example.test\"},\"read_at\":null,\"unread\":false,\"edited_at\":null,\"edited_by\":null,\"can_edit\":true,\"can_archive\":true,\"scheduled_for\":null,\"scheduled_send_push\":false,\"schedule_time_zone\":\"Pacific/Guam\",\"schedule_failure\":null,\"read_summary\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Announcement": [
+            [
+              900001,
+              900001,
+              "Parity Update",
+              "cohort",
+              900001,
+              "published"
+            ],
+            [
+              900002,
+              900001,
+              "New Ann",
+              "global",
+              null,
+              "published"
+            ],
+            [
+              900003,
+              900001,
+              "Global Stale Cohort",
+              "global",
+              null,
+              "published"
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "release_communications_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-length": "1394",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"131f19a01b6afe2d59f5fdd877b98305\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"release_communications\":{\"generated_at\":\"2026-11-29T10:00:00Z\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"configuration\":{\"school_time_zone\":\"Pacific/Guam\",\"school_time_zone_label\":\"ChST\",\"daily_unlock_hour\":7,\"catch_up_days\":3,\"channel\":\"email\",\"email_configured\":false,\"sender_identity\":null,\"sender_display_name\":\"CSG Learn\",\"sender_address\":null,\"frontend_origin\":\"http://localhost:5173\",\"course_delivery\":\"program\",\"lesson_release_mode\":\"scheduled_daily_unlock\",\"cohort_status\":\"active\",\"daily_unlocks_apply\":true,\"eligibility_reason\":\"Active learners receive one daily email digest at 07:00 ChST when lessons unlock (up to 3 school days of catch-up).\",\"grade_publication_separation_note\":\"Lesson release emails announce newly unlocked lessons only. Grades and instructor feedback are published separately when an instructor saves a grade in Learn.\"},\"recipients\":{\"total_enrollments\":1,\"eligible_active_count\":1,\"excluded\":{\"paused\":0,\"dropped\":0,\"completed\":0,\"expired\":0,\"invite_pending\":0,\"archived_user\":0,\"missing_email\":0,\"opted_out\":0,\"cohort_ineligible\":0}},\"upcoming_releases\":[],\"sample_preview\":null,\"recent_deliveries\":[],\"scheduler_health\":{\"scope\":\"school_wide\",\"task_name\":\"daily_unlocks\",\"status\":\"never_run\",\"last_run_at\":null,\"last_succeeded_at\":null,\"last_school_date\":null,\"error_class\":null,\"note\":\"No school-wide daily unlock tick has been recorded yet.\"}}}",
+        "writes": {}
+      },
+      {
+        "name": "student_communications_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "102",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"57d3317ad3ddc5fd0726774586f80321\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"communication\":{\"can_message\":true,\"channels\":[],\"messages\":[],\"channel_activity\":[],\"meetings\":[]}}",
+        "writes": {}
+      },
+      {
+        "name": "workspaces_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "336",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"9483b5d6ee3ae683ef21afc858a13007\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"workspaces\":[{\"id\":900001,\"name\":\"Parity Cohort\",\"slug\":\"parity-cohort-900001\",\"workspace_type\":\"cohort\",\"status\":\"active\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"description\":\"Workspace for Parity Cohort\",\"member_count\":1,\"can_manage\":false,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "workspaces_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "468",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"826d7fb650ad1e1a78728bbd750eae7e\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"workspace\":{\"id\":900001,\"name\":\"Parity Cohort\",\"slug\":\"parity-cohort-900001\",\"workspace_type\":\"cohort\",\"status\":\"active\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"description\":\"Workspace for Parity Cohort\",\"member_count\":1,\"can_manage\":false,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"members\":[{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"cohort_member\"}]}}",
+        "writes": {}
+      },
+      {
+        "name": "workspaces_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "579",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"2239ff045c8d6902548daac4fbd80602\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"workspace\":{\"id\":900002,\"name\":\"Club\",\"slug\":\"club\",\"workspace_type\":\"community\",\"status\":\"active\",\"cohort_id\":null,\"cohort_name\":null,\"description\":null,\"member_count\":2,\"can_manage\":true,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"members\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"manager\",\"email\":\"cp-admin@example.test\"},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"membership_role\":\"member\",\"email\":\"cp-student@example.test\"}]}}",
+        "writes": {
+          "Workspace": [
+            [
+              900001,
+              "Parity Cohort",
+              "cohort",
+              900001
+            ],
+            [
+              900002,
+              "Club",
+              "community",
+              null
+            ]
+          ],
+          "WorkspaceMembership": [
+            [
+              900001,
+              900002,
+              900001,
+              "manager"
+            ],
+            [
+              900002,
+              900002,
+              900003,
+              "member"
+            ],
+            [
+              900003,
+              900002,
+              900004,
+              "member"
+            ]
+          ],
+          "Channel": [
+            [
+              900001,
+              900001,
+              "Class Chat",
+              "cohort"
+            ],
+            [
+              900002,
+              900002,
+              "General",
+              "cohort"
+            ]
+          ]
+        }
+      },
+      {
+        "name": "channels_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1024",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"ecaeead881702c9f193f43e2fe40f867\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channels\":[{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900001,\"body\":\"Welcome parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":900002,\"workspace_id\":900002,\"workspace_name\":\"Club\",\"workspace_type\":\"community\",\"cohort_id\":null,\"cohort_name\":null,\"name\":\"General\",\"description\":\"General discussion for this workspace.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "channels_index_stale_workspace",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1024",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"ecaeead881702c9f193f43e2fe40f867\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channels\":[{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900001,\"body\":\"Welcome parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":900002,\"workspace_id\":900002,\"workspace_name\":\"Club\",\"workspace_type\":\"community\",\"cohort_id\":null,\"cohort_name\":null,\"name\":\"General\",\"description\":\"General discussion for this workspace.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "channels_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1247",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"3441d3100968613d6b84b4ef7dcc90a3\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channel\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900001,\"body\":\"Welcome parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},\"messages\":[{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"read_receipts\":{\"count\":0,\"users\":[]}}],\"pinned_messages\":[],\"meta\":{\"oldest_message_id\":900001,\"newest_message_id\":900001,\"has_older\":false,\"has_newer\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "channels_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "432",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"44e3b9b8ab3aeb96546377fea3dd2b24\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channel\":{\"id\":900003,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Parity Channel\",\"description\":null,\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Channel": [
+            [
+              900001,
+              900001,
+              "Class Chat",
+              "cohort"
+            ],
+            [
+              900002,
+              900002,
+              "General",
+              "cohort"
+            ],
+            [
+              900003,
+              900001,
+              "Parity Channel",
+              "cohort"
+            ]
+          ]
+        }
+      },
+      {
+        "name": "direct_conversations_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "757",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"5d6b9ed60c17b5fdb0ecb0380a77fb55\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversations\":[{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Ada Admin\",\"status\":\"active\",\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900002,\"body\":\"DM parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"is_staff\":false,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_stale_cohort",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "27",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"872e92d3a371ac0a8b2ed0054d03bbb6\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversations\":[]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_stale_student",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "27",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"872e92d3a371ac0a8b2ed0054d03bbb6\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversations\":[]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_available_users",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "253",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"0e030006ffcfe149831803f4ab919211\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900002,\"full_name\":\"Tim Teacher\",\"role\":\"instructor\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":false}]}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_available_users_stale_workspace",
+        "status": 404,
+        "headers": {
+          "content-length": "34",
+          "content-type": "application/json; charset=UTF-8",
+          "vary": "Origin"
+        },
+        "body": "{\"status\":404,\"error\":\"Not Found\"}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1406",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"fb78363886fe2f4eff6ac509a377ca38\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Ada Admin\",\"status\":\"active\",\"muted\":false,\"unread_count\":1,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":{\"id\":900002,\"body\":\"DM parity_term\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900001,\"author_name\":\"Ada Admin\"},\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"is_staff\":false,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"},\"messages\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"read_receipts\":{\"count\":0,\"users\":[]}}],\"pinned_messages\":[],\"meta\":{\"oldest_message_id\":900002,\"newest_message_id\":900002,\"has_older\":false,\"has_newer\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "direct_conversations_create",
+        "status": 422,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-length": "47",
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"errors\":[\"Choose at least one other member\"]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_channel_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "524",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"15a97900d02ec56638b9103c83817beb\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900003,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Channel parity post\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "ChannelReadState": [
+            [
+              900001,
+              900001,
+              900003,
+              900003
+            ]
+          ],
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term",
+              null
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_dm_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "519",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"2d99f1b86a54578b82b0152066da6ff0\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900004,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity post\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "DirectConversationMember": [
+            [
+              900001,
+              900001,
+              900001,
+              null
+            ],
+            [
+              900002,
+              900001,
+              900003,
+              900004
+            ]
+          ],
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term",
+              null
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              null
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_destination",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "117",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"7c61a48ed2afb25e9bf44a206f9d2550\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message_id\":900001,\"thread_root_id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"workspace_id\":900001}",
+        "writes": {}
+      },
+      {
+        "name": "messages_thread",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "609",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"30e5720d3de8f4ae99ad7ffd5eaf1ebc\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"root_message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null},\"replies\":[],\"meta\":{\"oldest_message_id\":null,\"newest_message_id\":null,\"has_older\":false,\"has_newer\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "messages_search",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1196",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"894a825368be240eed1797423ddabb49\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"results\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"direct_conversation\",\"id\":900001,\"label\":\"Ada Admin\",\"workspace_id\":900001,\"cohort_id\":900001}},{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"channel\",\"id\":900001,\"label\":\"#Class Chat\",\"workspace_id\":900001,\"cohort_id\":900001}}]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_search_stale_workspace",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1196",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"894a825368be240eed1797423ddabb49\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"results\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"direct_conversation\",\"id\":900001,\"label\":\"Ada Admin\",\"workspace_id\":900001,\"cohort_id\":900001}},{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"channel\",\"id\":900001,\"label\":\"#Class Chat\",\"workspace_id\":900001,\"cohort_id\":900001}}]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_search_stale_channel",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1196",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"894a825368be240eed1797423ddabb49\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"results\":[{\"id\":900002,\"channel_id\":null,\"direct_conversation_id\":900001,\"parent_message_id\":null,\"body\":\"DM parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"direct_conversation\",\"id\":900001,\"label\":\"Ada Admin\",\"workspace_id\":900001,\"cohort_id\":900001}},{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term\",\"mention_user_ids\":[],\"edited_at\":null,\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"context\":{\"type\":\"channel\",\"id\":900001,\"label\":\"#Class Chat\",\"workspace_id\":900001,\"cohort_id\":900001}}]}",
+        "writes": {}
+      },
+      {
+        "name": "messages_update",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "549",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"982ae535b4b3f148963e9131686235f6\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term edited\",\"mention_user_ids\":[],\"edited_at\":\"2026-11-29T10:00:00.000Z\",\"deleted_at\":null,\"pinned_at\":null,\"pinned_by_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term edited",
+              null
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_pin",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "573",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"61dd50c48a787b774bc9b7967a1fe48d\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term edited\",\"mention_user_ids\":[],\"edited_at\":\"2026-11-29T10:00:00.000Z\",\"deleted_at\":null,\"pinned_at\":\"2026-11-29T10:00:00.000Z\",\"pinned_by_id\":900001,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":true,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[],\"reply_count\":0,\"sent_via_label\":null,\"source\":null,\"client_message_id\":null}}",
+        "writes": {
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term edited",
+              900001
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "messages_react",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "658",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"40e614a993b5996493bb6e6f1dd600d8\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900001,\"channel_id\":900001,\"direct_conversation_id\":null,\"parent_message_id\":null,\"body\":\"Welcome parity_term edited\",\"mention_user_ids\":[],\"edited_at\":\"2026-11-29T10:00:00.000Z\",\"deleted_at\":null,\"pinned_at\":\"2026-11-29T10:00:00.000Z\",\"pinned_by_id\":900001,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\",\"mine\":false,\"blocked\":false,\"author\":{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null},\"attachments\":[],\"reactions\":[{\"emoji\":\"🔥\",\"count\":1,\"reacted\":true,\"users\":[{\"id\":900003,\"full_name\":\"Sam Student\",\"avatar_url\":null}]}],\"reply_count\":0,\"sent_via_label\":null,\"source\":null}}",
+        "writes": {
+          "MessageReaction": [
+            [
+              900001,
+              900001,
+              900003,
+              "🔥"
+            ]
+          ]
+        }
+      },
+      {
+        "name": "channels_mark_read",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "616",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"75da61ac0a214a680775c6cc7dad50b0\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"channel\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"name\":\"Class Chat\",\"description\":\"General class discussion for this cohort.\",\"visibility\":\"cohort\",\"status\":\"active\",\"position\":0,\"muted\":false,\"unread_count\":0,\"last_read_at\":\"2026-11-29T10:00:00.000Z\",\"last_read_message_id\":900003,\"latest_message\":{\"id\":900003,\"body\":\"Channel parity post\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900003,\"author_name\":\"Sam Student\"},\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {}
+      },
+      {
+        "name": "dm_mark_read",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "780",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"e07bf24d275cb190f4e67ba35fa7afaf\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900001,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Ada Admin\",\"status\":\"active\",\"muted\":false,\"unread_count\":0,\"last_read_at\":\"2026-11-29T10:00:00.000Z\",\"last_read_message_id\":900004,\"latest_message\":{\"id\":900004,\"body\":\"DM parity post\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"author_id\":900003,\"author_name\":\"Sam Student\"},\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900003,\"full_name\":\"Sam Student\",\"role\":\"student\",\"avatar_url\":null,\"handle\":null,\"is_staff\":false,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              null
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "message_preferences_update",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "72",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"98aee438a9dc8f1222d7f45075836b9c\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"preference\":{\"target_type\":\"Channel\",\"target_id\":900001,\"muted\":true}}",
+        "writes": {
+          "MessagePreference": [
+            [
+              900001,
+              900003,
+              "Channel",
+              900001,
+              true
+            ]
+          ]
+        }
+      },
+      {
+        "name": "notifications_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "1860",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"0bc04f612987b3a3fd6727a18e438292\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"notifications\":[{\"id\":900008,\"notification_type\":\"announcement\",\"title\":\"Global Stale Cohort\",\"body\":\"Ann body\",\"path\":\"/announcements/900003\",\"destination_path\":\"/announcements/900003\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900003\",\"context\":{},\"anchor\":{}},\"target_available\":true,\"read_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900003}},{\"id\":900005,\"notification_type\":\"announcement\",\"title\":\"New Ann\",\"body\":\"Ann body\",\"path\":\"/announcements/900002\",\"destination_path\":\"/announcements/900002\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900002\",\"context\":{},\"anchor\":{}},\"target_available\":true,\"read_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900002}},{\"id\":900002,\"notification_type\":\"direct_message\",\"title\":\"DM\",\"body\":\"DM parity_term\",\"path\":\"/messages/dm/900001\",\"destination_path\":\"/messages/dm/900001\",\"destination\":{\"kind\":\"dm\",\"id\":\"900001\",\"context\":{},\"anchor\":{\"message_id\":900002}},\"target_available\":true,\"read_at\":\"2026-11-29T10:00:00.000Z\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Message\",\"id\":900002}},{\"id\":900001,\"notification_type\":\"announcement\",\"title\":\"Parity Update\",\"body\":\"Body\",\"path\":\"/announcements/900001\",\"destination_path\":\"/announcements/900001?cohort_id=900001\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900001\",\"context\":{\"cohort_id\":\"900001\"},\"anchor\":{}},\"target_available\":true,\"read_at\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900001}}],\"unread_count\":3,\"meta\":{\"page\":1,\"per_page\":50,\"total_count\":4,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+        "writes": {}
+      },
+      {
+        "name": "notifications_mark_read",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "504",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"78a284c12308d90a1227f495a2b4bd83\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"notification\":{\"id\":900001,\"notification_type\":\"announcement\",\"title\":\"Parity Update\",\"body\":\"Body\",\"path\":\"/announcements/900001\",\"destination_path\":\"/announcements/900001?cohort_id=900001\",\"destination\":{\"kind\":\"announcement\",\"id\":\"900001\",\"context\":{\"cohort_id\":\"900001\"},\"anchor\":{}},\"target_available\":true,\"read_at\":\"2026-11-29T10:00:00.000Z\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"actor\":{\"id\":900001,\"full_name\":\"Ada Admin\"},\"notifiable\":{\"type\":\"Announcement\",\"id\":900001}},\"unread_count\":2}",
+        "writes": {
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "presence_create",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "43",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"5087146f9ebb148c785d8e1ef4572a79\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"last_seen_at\":\"2026-11-29T10:00:00.000Z\"}",
+        "writes": {}
+      },
+      {
+        "name": "community_policy_accept",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "285",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"53968b9e79dca26669c99b7843c5b57a\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"community_policy\":{\"version\":\"2026-08-17\",\"accepted\":true,\"accepted_at\":\"2026-11-29T10:00:00.000Z\",\"privacy_url\":\"https://learn.codeschoolofguam.com/privacy\",\"terms_url\":\"https://learn.codeschoolofguam.com/terms\",\"deletion_url\":\"https://learn.codeschoolofguam.com/account-deletion\"}}",
+        "writes": {}
+      },
+      {
+        "name": "push_subscriptions_config",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "211",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"644493298d934c15f2036ba4e49079c9\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"configured\":false,\"public_key\":null,\"missing\":[\"WEB_PUSH_PUBLIC_KEY\",\"WEB_PUSH_PRIVATE_KEY\",\"WEB_PUSH_SUBJECT\"],\"notifications_enabled\":true,\"web_push_notifications_enabled\":true,\"active_subscription_count\":0}",
+        "writes": {}
+      },
+      {
+        "name": "mobile_push_tokens_config",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "54",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"c180fd16da3c197d086e55531378e56b\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"notifications_enabled\":true,\"active_device_count\":0}",
+        "writes": {}
+      },
+      {
+        "name": "nudge_preferences_show",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "31",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"1e689d33b03cf659a84c95eb74897718\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"learner_nudges_enabled\":true}",
+        "writes": {}
+      },
+      {
+        "name": "agent_posting_tokens_index",
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "content-length": "225",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"9b04e234d30d97c11d6ac0cc4b6f1d7e\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"agent_posting_tokens\":[{\"id\":900001,\"name\":\"Parity Bot\",\"scope\":\"messages:write\",\"status\":\"active\",\"token_hint\":\"csg_ap_...\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"last_used_at\":null,\"expires_at\":null,\"revoked_at\":null}]}",
+        "writes": {}
+      },
+      {
+        "name": "agent_messages_create",
+        "status": 201,
+        "headers": {
+          "cache-control": "no-store",
+          "content-length": "194",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"043c2b8d2baefc751df10259274aefa4\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Authorization, Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"message\":{\"id\":900005,\"channel_id\":900001,\"direct_conversation_id\":null,\"thread_root_id\":null,\"body\":\"Agent parity post\",\"sent_via_label\":\"Parity Bot\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "ChannelReadState": [
+            [
+              900001,
+              900001,
+              900003,
+              900003
+            ],
+            [
+              900002,
+              900001,
+              900001,
+              900005
+            ]
+          ],
+          "Message": [
+            [
+              900001,
+              900001,
+              null,
+              900001,
+              "Welcome parity_term edited",
+              900001
+            ],
+            [
+              900002,
+              null,
+              900001,
+              900001,
+              "DM parity_term",
+              null
+            ],
+            [
+              900003,
+              900001,
+              null,
+              900003,
+              "Channel parity post",
+              null
+            ],
+            [
+              900004,
+              null,
+              900001,
+              900003,
+              "DM parity post",
+              null
+            ],
+            [
+              900005,
+              900001,
+              null,
+              900001,
+              "Agent parity post",
+              null
+            ]
+          ],
+          "Notification": [
+            [
+              900001,
+              900003,
+              900001,
+              "Announcement",
+              900001,
+              "announcement",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900002,
+              900003,
+              900001,
+              "Message",
+              900002,
+              "direct_message",
+              "2026-11-29T10:00:00.000Z"
+            ],
+            [
+              900003,
+              900001,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900004,
+              900002,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900005,
+              900003,
+              900001,
+              "Announcement",
+              900002,
+              "announcement",
+              null
+            ],
+            [
+              900006,
+              900001,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900007,
+              900002,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900008,
+              900003,
+              900001,
+              "Announcement",
+              900003,
+              "announcement",
+              null
+            ],
+            [
+              900009,
+              900001,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900010,
+              900002,
+              900003,
+              "Message",
+              900003,
+              "message",
+              null
+            ],
+            [
+              900011,
+              900001,
+              900003,
+              "Message",
+              900004,
+              "direct_message",
+              null
+            ],
+            [
+              900012,
+              900002,
+              900001,
+              "Message",
+              900005,
+              "message",
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "direct_conversations_create_success",
+        "status": 201,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "640",
+          "content-type": "application/json; charset=utf-8",
+          "etag": "W/\"47b2f6056377fcc6dec29bfb75999aba\"",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"direct_conversation\":{\"id\":900002,\"workspace_id\":900001,\"workspace_name\":\"Parity Cohort\",\"workspace_type\":\"cohort\",\"cohort_id\":900001,\"cohort_name\":\"Parity Cohort\",\"title\":\"Tim Teacher\",\"status\":\"active\",\"muted\":false,\"unread_count\":0,\"last_read_at\":null,\"last_read_message_id\":null,\"latest_message\":null,\"users\":[{\"id\":900001,\"full_name\":\"Ada Admin\",\"role\":\"admin\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":true},{\"id\":900002,\"full_name\":\"Tim Teacher\",\"role\":\"instructor\",\"avatar_url\":null,\"handle\":null,\"is_staff\":true,\"is_admin\":false}],\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+        "writes": {
+          "DirectConversation": [
+            [
+              900001,
+              900001
+            ],
+            [
+              900002,
+              900001
+            ]
+          ],
+          "DirectConversationMember": [
+            [
+              900001,
+              900001,
+              900001,
+              null
+            ],
+            [
+              900002,
+              900001,
+              900003,
+              900004
+            ],
+            [
+              900003,
+              900002,
+              900001,
+              null
+            ],
+            [
+              900004,
+              900002,
+              900002,
+              null
+            ]
+          ]
+        }
+      },
+      {
+        "name": "cable_tokens_create",
+        "status": 200,
+        "headers": {
+          "cache-control": "max-age=0, private, must-revalidate",
+          "content-length": "266",
+          "content-type": "application/json; charset=utf-8",
+          "referrer-policy": "strict-origin-when-cross-origin",
+          "vary": "Accept, X-Requested-With, Origin",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "SAMEORIGIN",
+          "x-permitted-cross-domain-policies": "none",
+          "x-xss-protection": "0"
+        },
+        "body": "{\"keys\":[\"expires_in\",\"token\"],\"expires_in\":90,\"token_present\":true}",
+        "writes": {}
+      }
+    ],
+    "cable": {
+      "admin_stream": "presence:admins",
+      "cohort_stream": "presence:cohort:900001",
+      "channel_stream": "channel_messages:Z2lkOi8vYXBpL0NoYW5uZWwvOTAwMDAx",
+      "dm_stream": "direct_messages:Z2lkOi8vYXBpL0RpcmVjdENvbnZlcnNhdGlvbi85MDAwMDE",
+      "user_stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAz",
+      "presence_streams": [
+        "presence:cohort:900001",
+        "presence:admins"
+      ],
+      "broadcasts": [
+        {
+          "stream": "presence:admins",
+          "message": {
+            "event": "presence.updated",
+            "user_id": 900003,
+            "last_seen_at": "2026-11-29T10:00:00.000Z"
+          }
+        },
+        {
+          "stream": "presence:cohort:900001",
+          "message": {
+            "event": "presence.updated",
+            "user_id": 900003,
+            "last_seen_at": "2026-11-29T10:00:00.000Z"
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAx",
+          "message": {
+            "event": "created",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "message": {
+              "id": 900001,
+              "channel_id": 900001,
+              "direct_conversation_id": null,
+              "parent_message_id": null,
+              "body": "Welcome parity_term",
+              "mention_user_ids": [],
+              "edited_at": null,
+              "deleted_at": null,
+              "pinned_at": null,
+              "pinned_by_id": null,
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z",
+              "mine": true,
+              "blocked": false,
+              "author": {
+                "id": 900001,
+                "full_name": "Ada Admin",
+                "role": "admin",
+                "avatar_url": null
+              },
+              "attachments": [],
+              "reactions": [
+                {
+                  "emoji": "🔥",
+                  "count": 1,
+                  "reacted": false,
+                  "users": [
+                    {
+                      "id": 900003,
+                      "full_name": "Sam Student",
+                      "avatar_url": null
+                    }
+                  ]
+                }
+              ],
+              "reply_count": 0,
+              "sent_via_label": null,
+              "source": null,
+              "client_message_id": null,
+              "read_receipts": {
+                "count": 1,
+                "users": [
+                  {
+                    "id": 900003,
+                    "full_name": "Sam Student",
+                    "avatar_url": null
+                  }
+                ]
+              }
+            },
+            "channel": {
+              "id": 900001,
+              "workspace_id": 900001,
+              "workspace_name": "Parity Cohort",
+              "workspace_type": "cohort",
+              "cohort_id": 900001,
+              "cohort_name": "Parity Cohort",
+              "name": "Class Chat",
+              "description": "General class discussion for this cohort.",
+              "visibility": "cohort",
+              "status": "active",
+              "position": 0,
+              "muted": false,
+              "unread_count": 0,
+              "last_read_at": "2026-11-29T10:00:00.000Z",
+              "last_read_message_id": 900005,
+              "latest_message": {
+                "id": 900005,
+                "body": "Agent parity post",
+                "created_at": "2026-11-29T10:00:00.000Z",
+                "author_id": 900001,
+                "author_name": "Ada Admin"
+              },
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z"
+            },
+            "direct_conversation": null
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAx",
+          "message": {
+            "event": "typing",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "thread_root_id": null,
+            "active": true,
+            "user": {
+              "id": 900003,
+              "full_name": "Sam Student",
+              "avatar_url": null
+            }
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAy",
+          "message": {
+            "event": "created",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "message": {
+              "id": 900001,
+              "channel_id": 900001,
+              "direct_conversation_id": null,
+              "parent_message_id": null,
+              "body": "Welcome parity_term",
+              "mention_user_ids": [],
+              "edited_at": null,
+              "deleted_at": null,
+              "pinned_at": null,
+              "pinned_by_id": null,
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z",
+              "mine": false,
+              "blocked": false,
+              "author": {
+                "id": 900001,
+                "full_name": "Ada Admin",
+                "role": "admin",
+                "avatar_url": null
+              },
+              "attachments": [],
+              "reactions": [
+                {
+                  "emoji": "🔥",
+                  "count": 1,
+                  "reacted": false,
+                  "users": [
+                    {
+                      "id": 900003,
+                      "full_name": "Sam Student",
+                      "avatar_url": null
+                    }
+                  ]
+                }
+              ],
+              "reply_count": 0,
+              "sent_via_label": null,
+              "source": null
+            },
+            "channel": {
+              "id": 900001,
+              "workspace_id": 900001,
+              "workspace_name": "Parity Cohort",
+              "workspace_type": "cohort",
+              "cohort_id": 900001,
+              "cohort_name": "Parity Cohort",
+              "name": "Class Chat",
+              "description": "General class discussion for this cohort.",
+              "visibility": "cohort",
+              "status": "active",
+              "position": 0,
+              "muted": false,
+              "unread_count": 3,
+              "last_read_at": null,
+              "last_read_message_id": null,
+              "latest_message": {
+                "id": 900005,
+                "body": "Agent parity post",
+                "created_at": "2026-11-29T10:00:00.000Z",
+                "author_id": 900001,
+                "author_name": "Ada Admin"
+              },
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z"
+            },
+            "direct_conversation": null
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAy",
+          "message": {
+            "event": "typing",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "thread_root_id": null,
+            "active": true,
+            "user": {
+              "id": 900003,
+              "full_name": "Sam Student",
+              "avatar_url": null
+            }
+          }
+        },
+        {
+          "stream": "user_messages:Z2lkOi8vYXBpL1VzZXIvOTAwMDAz",
+          "message": {
+            "event": "created",
+            "channel_id": 900001,
+            "direct_conversation_id": null,
+            "message": {
+              "id": 900001,
+              "channel_id": 900001,
+              "direct_conversation_id": null,
+              "parent_message_id": null,
+              "body": "Welcome parity_term",
+              "mention_user_ids": [],
+              "edited_at": null,
+              "deleted_at": null,
+              "pinned_at": null,
+              "pinned_by_id": null,
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z",
+              "mine": false,
+              "blocked": false,
+              "author": {
+                "id": 900001,
+                "full_name": "Ada Admin",
+                "role": "admin",
+                "avatar_url": null
+              },
+              "attachments": [],
+              "reactions": [
+                {
+                  "emoji": "🔥",
+                  "count": 1,
+                  "reacted": true,
+                  "users": [
+                    {
+                      "id": 900003,
+                      "full_name": "Sam Student",
+                      "avatar_url": null
+                    }
+                  ]
+                }
+              ],
+              "reply_count": 0,
+              "sent_via_label": null,
+              "source": null
+            },
+            "channel": {
+              "id": 900001,
+              "workspace_id": 900001,
+              "workspace_name": "Parity Cohort",
+              "workspace_type": "cohort",
+              "cohort_id": 900001,
+              "cohort_name": "Parity Cohort",
+              "name": "Class Chat",
+              "description": "General class discussion for this cohort.",
+              "visibility": "cohort",
+              "status": "active",
+              "position": 0,
+              "muted": true,
+              "unread_count": 1,
+              "last_read_at": "2026-11-29T10:00:00.000Z",
+              "last_read_message_id": 900003,
+              "latest_message": {
+                "id": 900005,
+                "body": "Agent parity post",
+                "created_at": "2026-11-29T10:00:00.000Z",
+                "author_id": 900001,
+                "author_name": "Ada Admin"
+              },
+              "created_at": "2026-11-29T10:00:00.000Z",
+              "updated_at": "2026-11-29T10:00:00.000Z"
+            },
+            "direct_conversation": null
+          }
+        }
+      ]
+    }
+  }
+}

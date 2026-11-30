@@ -67,6 +67,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129220000 20261129220100 20261129220200
     20261129230000 20261129230100 20261129230200
     20261129231000 20261129231100 20261129231200
+    20261130022000 20261130022100 20261130022200
     20261130060000
   ].freeze
 
@@ -126,6 +127,56 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       db.exec("DROP TABLE teaching_spine_rollback_probe")
       assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
       assert_nil db.exec("SELECT to_regclass('idx_rubric_criteria_school_id_rubric_id_id')").getvalue(0, 0)
+    end
+  end
+
+  test "communications index rollback names dependent foreign keys before dropping indexes" do
+    version = "20261130022100"
+    assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+
+    with_probe_database do |db|
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "fk_channels_workspace_school"
+      assert_includes err, "newest-first"
+      assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
+      assert_equal "idx_workspaces_school_id_id",
+        db.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_nil db.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
+    end
+  end
+
+  test "communications index rollback reports duplicate retry keys across schools" do
+    version = "20261130022100"
+    assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{WAVE2_VERSIONS.last}")
+    assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
+    with_probe_database do |db|
+      db.exec(<<~SQL)
+        INSERT INTO users (id, email, clerk_id, created_at, updated_at)
+        VALUES (1, 'rollback@example.test', 'rollback_author', NOW(), NOW());
+
+        INSERT INTO announcements (school_id, author_id, client_request_id, audience, title, body, created_at, updated_at)
+        VALUES (1, 1, 'shared-retry-key', 1, 'CSG', 'Body', NOW(), NOW()),
+               (2, 1, 'shared-retry-key', 1, 'Other school', 'Body', NOW(), NOW());
+      SQL
+
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "duplicate (author_id, client_request_id) pairs exist across school scopes"
+      assert_equal "idx_announcements_school_id_author_client_request",
+        db.exec("SELECT to_regclass('idx_announcements_school_id_author_client_request')").getvalue(0, 0)
+
+      db.exec("UPDATE announcements SET client_request_id = 'other-school-retry-key' WHERE school_id = 2")
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_equal "index_announcements_on_author_and_client_request_id",
+        db.exec("SELECT to_regclass('index_announcements_on_author_and_client_request_id')").getvalue(0, 0)
     end
   end
 
@@ -215,6 +266,39 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_equal({ "is_nullable" => "YES", "column_default" => nil }, claim_column)
       placeholders = (1..WAVE2_VERSIONS.size).map { |i| "$#{i}" }.join(", ")
       assert_equal WAVE2_VERSIONS.size, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN (#{placeholders})", WAVE2_VERSIONS).ntuples
+    end
+  end
+
+  test "head comms writers tolerate the pre-deploy schema and a held lock rolls index deployment back" do
+    comms_versions = %w[20261130022000 20261130022100 20261130022200]
+    assert_migration_succeeds("db:schema:load")
+    (comms_versions + [ WAVE2_VERSIONS.last ]).reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    script = <<~RUBY
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      curriculum = Curriculum.create!(name: "Pre-comms schema")
+      cohort = Cohort.create!(name: "Pre-comms cohort", curriculum: curriculum, start_date: Date.current)
+      admin = User.create!(email: "precomms-admin@example.test", clerk_id: "precomms_admin", role: :admin)
+      workspace = cohort.reload.workspace
+      channel = workspace.channels.first
+      message = channel.messages.create!(author: admin, body: "Pre-deploy message")
+      ann = Announcement.create!(author: admin, title: "Pre-deploy", body: "Body", audience: :global, status: :published)
+      abort unless message.persisted? && ann.persisted? && !workspace.has_attribute?(:school_id) && !message.has_attribute?(:school_id)
+    RUBY
+    assert_migration_succeeds("runner", script)
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{comms_versions.first}")
+
+    with_probe_database do |lock|
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE messages IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{comms_versions[1]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ comms_versions[1] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
+      end
+      assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{comms_versions.join(',')}}" ]).ntuples
     end
   end
 

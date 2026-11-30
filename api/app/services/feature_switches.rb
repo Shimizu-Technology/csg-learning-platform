@@ -88,6 +88,10 @@ class FeatureSwitches
     DEFAULTS.merge((setting&.features || {}).slice(*KEYS))
   end
 
+  def self.for_school_id(school_id)
+    for_setting(SchoolSetting.for_school_id(school_id))
+  end
+
   def self.validate!(features)
     unless features.is_a?(Hash) && (features.keys - KEYS).empty? && features.values.all? { |v| [ true, false, nil ].include?(v) }
       raise ArgumentError, "Features must contain known switches with on, off, or inherit values"

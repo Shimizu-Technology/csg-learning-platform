@@ -1,6 +1,8 @@
 module Api
   module V1
     class ChannelsController < ApplicationController
+      self.school_access = :required
+
       include MessageWindowing
 
       before_action :authenticate_user!
@@ -11,14 +13,21 @@ module Api
 
       # GET /api/v1/channels
       def index
-        channels = Channel.visible_for(current_user).includes({ workspace: :cohort }, :cohort).ordered.to_a
-        read_states = current_user.channel_read_states.where(channel_id: channels.map(&:id)).index_by(&:channel_id)
+        channels = Channel.visible_for(current_user, context: current_school_context).includes({ workspace: :cohort }, :cohort).ordered.to_a
+        read_state_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.channel_read_states) : current_user.channel_read_states
+        read_states = read_state_scope.where(channel_id: channels.map(&:id)).index_by(&:channel_id)
         unread_counts = unread_counts_for(channels)
         latest_messages = latest_messages_for(channels)
         muted_ids = muted_target_ids("Channel", channels.map(&:id))
-        school = FeatureSwitches.school
-        has_peer_space = current_user.student? && channels.any? { |channel| Channel.self_paced_peer_space_enabled?(channel.cohort, school: school) }
-        active_enrollments = has_peer_space ? current_user.enrollments.active.includes(:cohort).index_by(&:cohort_id) : {}
+        school = SchoolContext.enabled? ? FeatureSwitches.for_setting(current_school_setting) : FeatureSwitches.school
+        student_viewer = SchoolContext.enabled? ? current_school_context.student? : current_user.student?
+        has_peer_space = student_viewer && channels.any? { |channel| Channel.self_paced_peer_space_enabled?(channel.cohort, school: school) }
+        active_enrollments = if has_peer_space
+          enrollment_scope = SchoolContext.enabled? ? current_school_context.enrollments_for(current_user) : current_user.enrollments
+          enrollment_scope.active.includes(:cohort).index_by(&:cohort_id)
+        else
+          {}
+        end
 
         render json: {
           channels: channels.map do |channel|
@@ -38,15 +47,16 @@ module Api
 
       # GET /api/v1/channels/:id
       def show
-        unless @channel.visible_to?(current_user)
+        unless @channel.visible_to?(current_user, context: current_school_context)
           render_forbidden("Channel is not visible")
           return
         end
 
-        message_scope = @channel.messages.visible
+        message_scope = (SchoolContext.enabled? ? current_school_context.scope(@channel.messages) : @channel.messages).visible
         messages = windowed_messages(message_scope)
-        pinned_messages = @channel.messages.pinned_recent.to_a
-        read_state = current_user.channel_read_states.find_by(channel: @channel)
+        pinned_messages = (SchoolContext.enabled? ? current_school_context.scope(@channel.messages) : @channel.messages).pinned_recent.to_a
+        read_state_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.channel_read_states) : current_user.channel_read_states
+        read_state = read_state_scope.find_by(channel: @channel)
         read_receipts = read_receipts_for(messages)
 
         render json: {
@@ -63,6 +73,7 @@ module Api
         return unless workspace
 
         channel = workspace.channels.new(channel_params.except(:cohort_id, :workspace_id))
+        channel.school_id = current_school_context.school_id if SchoolContext.enabled?
         channel.cohort_id = workspace.cohort_id
 
         if channel.save
@@ -89,14 +100,15 @@ module Api
 
       # PATCH /api/v1/channels/:id/read
       def mark_read
-        unless @channel.visible_to?(current_user)
+        unless @channel.visible_to?(current_user, context: current_school_context)
           render_forbidden("Channel is not visible")
           return
         end
 
-        last_message = @channel.messages.visible.order(created_at: :desc, id: :desc).first
+        channel_messages = SchoolContext.enabled? ? current_school_context.scope(@channel.messages) : @channel.messages
+        last_message = channel_messages.visible.order(created_at: :desc, id: :desc).first
         read_through = if params.key?(:message_id)
-          @channel.messages.visible.find_by(id: params[:message_id])
+          channel_messages.visible.find_by(id: params[:message_id])
         else
           last_message
         end
@@ -110,8 +122,9 @@ module Api
         previous_last_read_message_id = read_state.last_read_message_id
         read_state.mark_read!(read_through)
         if read_state.last_read_at
-          read_message_ids = MessageReadCursor.through(@channel.messages, read_state).select(:id)
-          current_user.notifications.message.where(path: "/messages/#{@channel.id}", notifiable_type: "Message", notifiable_id: read_message_ids)
+          read_message_ids = MessageReadCursor.through(channel_messages, read_state).select(:id)
+          notification_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
+          notification_scope.message.where(path: "/messages/#{@channel.id}", notifiable_type: "Message", notifiable_id: read_message_ids)
             .unread.update_all(read_at: Time.current, updated_at: Time.current)
         end
         if read_state.last_read_at && [ read_state.last_read_at, read_state.last_read_message_id ] != [ previous_last_read_at, previous_last_read_message_id ]
@@ -124,13 +137,14 @@ module Api
       private
 
       def authorize_channel_teacher!
-        return if @channel.workspace.channels_manageable_by?(current_user)
+        return if @channel.workspace.channels_manageable_by?(current_user, context: current_school_context)
 
         render_forbidden("Cannot manage this channel")
       end
 
       def set_channel
-        @channel = Channel.includes(workspace: :cohort).find(params[:id])
+        scope = SchoolContext.enabled? ? current_school_context.scope(Channel) : Channel
+        @channel = scope.includes(workspace: :cohort).find(params[:id])
       end
 
       def channel_params
@@ -141,12 +155,21 @@ module Api
         counts = channels.index_with { 0 }
         return counts if channels.empty?
 
-        join_sql = ApplicationRecord.sanitize_sql_array([
-          "LEFT JOIN channel_read_states message_read_states ON message_read_states.channel_id = messages.channel_id AND message_read_states.user_id = ?",
-          current_user.id
-        ])
+        if SchoolContext.enabled?
+          join_sql = ApplicationRecord.sanitize_sql_array([
+            "LEFT JOIN channel_read_states message_read_states ON message_read_states.channel_id = messages.channel_id AND message_read_states.user_id = ? AND message_read_states.school_id = ?",
+            current_user.id, current_school_context.school_id
+          ])
+          base = current_school_context.scope(Message).visible
+        else
+          join_sql = ApplicationRecord.sanitize_sql_array([
+            "LEFT JOIN channel_read_states message_read_states ON message_read_states.channel_id = messages.channel_id AND message_read_states.user_id = ?",
+            current_user.id
+          ])
+          base = Message.visible
+        end
 
-        Message.visible
+        base
           .where(channel_id: channels.map(&:id))
           .where.not(author_id: current_user.id)
           .joins(join_sql)
@@ -157,14 +180,15 @@ module Api
       end
 
       def unread_count_for(channel, read_state)
-        messages = channel.messages.visible
+        messages = (SchoolContext.enabled? ? current_school_context.scope(channel.messages) : channel.messages).visible
         messages = messages.where.not(author_id: current_user.id)
         messages = MessageReadCursor.after(messages, read_state)
         messages.count
       end
 
       def latest_messages_for(channels)
-        Message.visible
+        base = SchoolContext.enabled? ? current_school_context.scope(Message) : Message
+        base.visible
           .includes(:author, :message_attachments)
           .select("DISTINCT ON (messages.channel_id) messages.*")
           .where(channel_id: channels.map(&:id))
@@ -195,50 +219,57 @@ module Api
           updated_at: channel.updated_at
         }
         if Channel.self_paced_peer_space_enabled?(channel.cohort, school: school)
-          can_post = channel.can_post?(current_user, visible: visible, enrollment: enrollment)
+          can_post = channel.can_post?(current_user, visible: visible, enrollment: enrollment, context: current_school_context)
           payload[:can_post] = can_post
-          payload[:post_disabled_reason] = can_post ? nil : channel.post_disabled_reason(current_user, visible: visible, enrollment: enrollment)
+          payload[:post_disabled_reason] = can_post ? nil : channel.post_disabled_reason(current_user, visible: visible, enrollment: enrollment, context: current_school_context)
         end
         payload
       end
 
       def muted?(target)
-        MessagePreference.exists?(user: current_user, target: target, muted: true)
+        scope = SchoolContext.enabled? ? current_school_context.scope(MessagePreference) : MessagePreference
+        scope.exists?(user: current_user, target: target, muted: true)
       end
 
       def muted_target_ids(target_type, target_ids)
         return [] if target_ids.empty?
 
-        current_user.message_preferences
+        scope = SchoolContext.enabled? ? current_school_context.scope(current_user.message_preferences) : current_user.message_preferences
+        scope
           .where(target_type: target_type, target_id: target_ids, muted: true)
           .pluck(:target_id)
       end
 
       def find_or_create_read_state(channel)
-        current_user.channel_read_states.find_or_create_by!(channel: channel)
+        current_user.channel_read_states.find_or_create_by!(channel: channel) do |state|
+          state.school_id = current_school_context.school_id if SchoolContext.enabled?
+        end
       rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
         current_user.channel_read_states.find_by!(channel: channel)
       end
 
       def workspace_for_mutation!
         if channel_params[:workspace_id].present?
-          workspace = Workspace.find(channel_params[:workspace_id])
-          return workspace if workspace.channels_manageable_by?(current_user)
+          workspace_scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace
+          workspace = workspace_scope.find(channel_params[:workspace_id])
+          return workspace if workspace.channels_manageable_by?(current_user, context: current_school_context)
 
           render_forbidden("Workspace is not visible")
           return nil
         end
 
-        cohort = Cohort.find(channel_params[:cohort_id])
+        cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort
+        cohort = cohort_scope.find(channel_params[:cohort_id])
         return nil unless require_cohort_access!(cohort, teacher: true)
-        Workspace.find_or_create_for_cohort!(cohort)
+        Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
       end
 
       def read_receipts_for(messages)
         return {} if messages.empty?
 
-        member_ids = @channel.recipients.reorder(nil).pluck(:id)
-        states = ChannelReadState.includes(:user)
+        member_ids = @channel.recipients(context: current_school_context).reorder(nil).pluck(:id)
+        states_scope = SchoolContext.enabled? ? current_school_context.scope(ChannelReadState) : ChannelReadState
+        states = states_scope.includes(:user)
           .where(channel: @channel, user_id: member_ids)
           .where.not(last_read_at: nil)
           .to_a

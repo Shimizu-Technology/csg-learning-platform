@@ -3,6 +3,8 @@ module Api
     # A learner's choice about optional reminders (W9.3). Access-ending notices
     # are essential and are sent either way.
     class NudgePreferencesController < ApplicationController
+      self.school_access = :account
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 

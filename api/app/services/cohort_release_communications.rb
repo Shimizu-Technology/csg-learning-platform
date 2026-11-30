@@ -4,7 +4,7 @@ require "mail"
 # configuration, upcoming scheduled releases (sharing DailyUnlockNotifications'
 # assignment-aware rules), recipient eligibility breakdown, anonymous single-digest
 # sample preview, cohort claim history (indexed exact-key lookups), and separate
-# school-wide scheduler health without database migrations.
+# shared scheduler health without database migrations.
 class CohortReleaseCommunications
   MAX_UPCOMING_DATES = 5
   MAX_RECENT_DELIVERIES = 14
@@ -15,22 +15,27 @@ class CohortReleaseCommunications
   CLAIM_RECORDED_NOTE =
     "Digest claim recorded for delivery; per-cohort provider delivery confirmation is not stored.".freeze
 
-  def initialize(cohort:, now: Time.current)
+  def initialize(cohort:, now: Time.current, context: nil)
     @cohort = cohort
     @now = now
+    @context = context if SchoolContext.enabled?
+    @school = @context ? School.find_by(id: @context.school_id) : nil
+    @brand = @school ? SchoolBranding.for_school(@school) : nil
     @time_zone_name = LearningCalendar.time_zone
     @zone = ActiveSupport::TimeZone[@time_zone_name] || Time.find_zone!(@time_zone_name)
     @today = LearningCalendar.today(at: @now)
     @daily_unlock_hour = ScheduledTick.daily_unlock_hour
-    @school_features = FeatureSwitches.school(read_only: true)
+    @school_features = @context ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true)
   end
 
   def call
-    enrollments = @cohort.enrollments.includes(:user).to_a
+    enrollments_scope = @context ? Enrollment.for_school(context: @context).where(cohort_id: @cohort.id) : @cohort.enrollments
+    enrollments = enrollments_scope.includes(:user).to_a
     recipient_buckets = classify_recipients(enrollments)
     eligible_enrollments = recipient_buckets[:eligible]
     enrollment_ids = enrollments.map(&:id)
-    modules = @cohort.curriculum.modules.ordered.includes(lessons: :content_blocks).to_a
+    modules_scope = @context ? @cohort.teaching_modules(context: @context) : @cohort.curriculum.modules
+    modules = modules_scope.ordered.includes(lessons: :content_blocks).to_a
     cohort_lesson_ids = modules.flat_map { |mod| mod.lessons.map(&:id) }.uniq
 
     digest_rows, lesson_claim_rows = load_recent_attempt_rows(enrollment_ids, eligible_enrollments.map(&:id), cohort_lesson_ids)
@@ -106,6 +111,18 @@ class CohortReleaseCommunications
   end
 
   def parsed_sender
+    if @brand
+      raw = @brand.email_sender.presence
+      return { raw: nil, display_name: @brand.sender_display_name, address: nil } unless raw
+
+      parsed = Mail::Address.new(raw)
+      return {
+        raw: raw,
+        display_name: parsed.display_name.presence || @brand.sender_display_name,
+        address: parsed.address.presence
+      }
+    end
+
     raw = SchoolBrand.email_sender.presence
     return { raw: nil, display_name: SchoolBrand.current.sender_name || SchoolBrand.current.product_name, address: nil } unless raw
 
@@ -116,7 +133,8 @@ class CohortReleaseCommunications
       address: parsed.address.presence
     }
   rescue Mail::Field::ParseError
-    { raw: raw, display_name: SchoolBrand.current.sender_name || SchoolBrand.current.product_name, address: nil }
+    fallback_name = @brand ? @brand.sender_display_name : (SchoolBrand.current.sender_name || SchoolBrand.current.product_name)
+    { raw: raw, display_name: fallback_name, address: nil }
   end
 
   def build_configuration
@@ -127,7 +145,7 @@ class CohortReleaseCommunications
       daily_unlock_hour: @daily_unlock_hour,
       catch_up_days: DailyUnlockNotifications::CATCH_UP_DAYS,
       channel: "email",
-      email_configured: NotificationEmailService.configured?,
+      email_configured: NotificationEmailService.configured? && (!@brand || sender[:raw].present?),
       sender_identity: sender[:raw],
       sender_display_name: sender[:display_name],
       sender_address: sender[:address],
@@ -396,16 +414,22 @@ class CohortReleaseCommunications
     return nil unless release_date && lessons.present?
 
     count = lessons.size
+    from_sender = @brand ? @brand.email_sender.presence : SchoolBrand.email_sender.presence
+    footer = if @brand
+      "#{@brand.footer_names.join(' · ')} — #{@cohort.name}"
+    else
+      "#{SchoolBrand.current.product_name} · #{SchoolBrand.current.name} — #{@cohort.name}"
+    end
     {
       release_date: release_date,
       subject: NotificationEmailService.daily_unlock_subject,
-      from: SchoolBrand.email_sender.presence,
+      from: from_sender || ("Sender not configured" if @brand),
       headline: "#{count} new lesson#{count > 1 ? 's' : ''} unlocked!",
       intro: "Hey Student, new content is available in #{@cohort.name}:",
       lessons: lessons.map { |lesson| { id: lesson[:id], title: lesson[:title], deep_link: lesson[:deep_link] } },
       cta_label: "Open Learn",
       cta_url: NotificationEmailService.daily_unlock_cta_url(@cohort),
-      footer: "#{SchoolBrand.current.product_name} · #{SchoolBrand.current.name} — #{@cohort.name}"
+      footer: footer
     }
   end
 
@@ -444,8 +468,8 @@ class CohortReleaseCommunications
       }
     end
 
-    # Show skipped status for cohorts where daily unlock emails do not apply.
-    if !daily_unlocks_apply? && deliveries.empty? && task_run&.last_school_date.present?
+    # The shared checkpoint cannot attest to an activated cohort's delivery.
+    if !@context && !daily_unlocks_apply? && deliveries.empty? && task_run&.last_school_date.present?
       date_str = task_run.last_school_date.iso8601
       deliveries << {
         date: date_str,
@@ -461,15 +485,20 @@ class CohortReleaseCommunications
     # Show today as pending when remaining unclaimed eligible deliveries exist for today.
     today_release = upcoming_releases.find { |item| item[:is_today] }
     if daily_unlocks_apply? && today_release && today_release[:eligible_recipient_count].positive?
+      sender_unavailable = @brand && @brand.email_sender.blank?
       deliveries.unshift(
         {
           date: @today.iso8601,
           key: "daily_unlock_digest/cohort/#{@cohort.id}/#{@today.iso8601}",
-          status: "pending",
+          status: sender_unavailable ? "unavailable" : "pending",
           recipient_count: today_release[:eligible_recipient_count],
           lesson_claim_count: today_release[:lessons].size * today_release[:eligible_recipient_count],
           attempted_at: nil,
-          note: "Unclaimed deliveries scheduled for #{formatted_unlock_hour} #{time_zone_label(scheduled_time_on(@today))}."
+          note: if sender_unavailable
+            "Sender not configured for this school."
+                else
+            "Unclaimed deliveries scheduled for #{formatted_unlock_hour} #{time_zone_label(scheduled_time_on(@today))}."
+                end
         }
       )
     end
@@ -486,16 +515,18 @@ class CohortReleaseCommunications
   end
 
   def build_scheduler_health(task_run)
+    scope = @context ? "platform" : "school_wide"
+    label = @context ? "platform-wide" : "school-wide"
     if task_run.nil?
       return {
-        scope: "school_wide",
+        scope: scope,
         task_name: "daily_unlocks",
         status: "never_run",
         last_run_at: nil,
         last_succeeded_at: nil,
         last_school_date: nil,
         error_class: nil,
-        note: "No school-wide daily unlock tick has been recorded yet."
+        note: "No #{label} daily unlock tick has been recorded yet."
       }
     end
 
@@ -515,15 +546,15 @@ class CohortReleaseCommunications
     error_class = unresolved_error ? last_result["error"].presence : nil
     note = case status
     when "error"
-      "School-wide daily unlock tick reported #{error_class || 'an error'} across eligible cohorts. Check server logs to determine which cohort or recipient failed."
+      "#{label.capitalize} daily unlock tick reported #{error_class || 'an error'} across eligible cohorts. Check server logs to determine which cohort or recipient failed."
     when "skipped"
-      "Last school-wide daily unlock tick skipped execution."
+      "Last #{label} daily unlock tick skipped execution."
     else
-      "Last school-wide daily unlock tick completed cleanly across eligible cohorts."
+      "Last #{label} daily unlock tick completed cleanly across eligible cohorts."
     end
 
     {
-      scope: "school_wide",
+      scope: scope,
       task_name: "daily_unlocks",
       status: status,
       last_run_at: (task_run.last_attempted_at || task_run.last_succeeded_at)&.iso8601,

@@ -16,6 +16,12 @@ module MessageCreation
 
   def create_message_for(destination)
     attachments = Array(message_params[:attachments])
+    if SchoolContext.enabled? && attachments.any?
+      # TODO(#411): Verify (StorageGrant.verify!(..., purposes:)) and consume
+      # (StorageGrant.consume!(..., purposes:)) upload grants once PR #411 merges.
+      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+    end
+
     mention_user_ids = sanitized_mention_user_ids_for(destination)
     return if performed?
 
@@ -37,7 +43,7 @@ module MessageCreation
     end
 
     begin
-      attachments.each { |attachment| validate_uploaded_attachment!(attachment) }
+      attachments.each { |attachment| validate_uploaded_attachment!(attachment, destination: destination) }
     rescue ActiveRecord::RecordInvalid => e
       render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
       return
@@ -54,6 +60,7 @@ module MessageCreation
       delivery_tracking_requested: true,
       **message_creation_attributes
     )
+    message.school_id = current_school_context.school_id if SchoolContext.enabled?
     message.author = current_user
 
     begin
@@ -92,7 +99,8 @@ module MessageCreation
   end
 
   def render_existing_message(message, destination, attachments, mention_user_ids)
-    unless same_message_intent?(message, destination, attachments, mention_user_ids)
+    if (SchoolContext.enabled? && message.school_id != current_school_context.school_id) ||
+        !same_message_intent?(message, destination, attachments, mention_user_ids)
       render json: { errors: [ "Client message ID has already been used for a different message" ] }, status: :conflict
       return
     end
@@ -128,9 +136,6 @@ module MessageCreation
       [ message.source_type, message.source_id ] == requested_source_pair
   end
 
-  # { type:, id: } for a requested message source (L-1.8), nil for none, or
-  # :invalid. Whether the author may attach it is the model's validation.
-  # Agent posts don't permit these params, so they never carry a source.
   def requested_source
     type = message_params[:source_type].presence
     id = message_params[:source_id].presence
@@ -155,9 +160,6 @@ module MessageCreation
       "[MessagesController] delivery_deferred message_id=#{message.id} " \
       "error_class=#{error.class.name}"
     )
-    # Solid Queue owns durable recovery after the committed write. Inline
-    # clients with an idempotency key can safely retry; legacy clients are
-    # told the write was accepted because retrying would duplicate it.
     return true if ActiveJob::Base.queue_adapter_name == "solid_queue"
 
     if operation == :destroy || message.client_message_id.blank?
@@ -183,17 +185,19 @@ module MessageCreation
 
   def persist_files!(message, attachments)
     attachments.each do |attachment|
-      message.message_attachments.create!(
+      attributes = {
         uploaded_by: current_user,
         s3_key: attachment[:s3_key],
         filename: attachment[:filename],
         content_type: attachment[:content_type],
         byte_size: attachment[:byte_size]
-      )
+      }
+      attributes[:school_id] = current_school_context.school_id if SchoolContext.enabled?
+      message.message_attachments.create!(attributes)
     end
   end
 
-  def validate_uploaded_attachment!(attachment)
+  def validate_uploaded_attachment!(attachment, destination: nil)
     key = attachment[:s3_key].to_s
     unless key.start_with?(message_attachment_prefix)
       raise ActiveRecord::RecordInvalid.new(@message || Message.new.tap { |record| record.errors.add(:base, "Attachment path is not allowed") })
@@ -231,7 +235,9 @@ module MessageCreation
   end
 
   def find_or_create_read_state(channel)
-    current_user.channel_read_states.find_or_create_by!(channel: channel)
+    current_user.channel_read_states.find_or_create_by!(channel: channel) do |state|
+      state.school_id = current_school_context.school_id if SchoolContext.enabled?
+    end
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
     current_user.channel_read_states.find_by!(channel: channel)
   end
@@ -240,7 +246,8 @@ module MessageCreation
     raw_ids = requested_mention_user_ids
     return [] if raw_ids.empty?
 
-    allowed_ids = destination.recipients.reorder(nil).where(id: raw_ids).pluck(:id)
+    recipients = SchoolContext.enabled? ? destination.recipients(context: current_school_context) : destination.recipients
+    allowed_ids = recipients.reorder(nil).where(id: raw_ids).pluck(:id)
     allowed_ids.reject { |id| id == current_user.id }
   end
 

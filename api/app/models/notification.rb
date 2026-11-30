@@ -1,6 +1,8 @@
 class Notification < ApplicationRecord
   include ProviderEmailProvenance
 
+  attr_readonly :school_id
+
   enum :notification_type, {
     announcement: 0,
     message: 1,
@@ -28,14 +30,51 @@ class Notification < ApplicationRecord
   validates :notification_type, presence: true
   validates :title, presence: true
   validates :path, presence: true
+  validate :actor_belongs_to_school
 
   scope :recent, -> { order(created_at: :desc) }
   scope :unread, -> { where(read_at: nil) }
-  scope :visible_to, ->(user) {
+  scope :visible_to, lambda { |user, context: SchoolContext.current|
+    if SchoolContext.enabled?
+      next none unless context&.for_user?(user)
+
+      scope = where(school_id: context.school_id)
+      visible_message_ids = context.scope(Message).where(channel_id: Channel.visible_for(user, context: context).select(:id))
+        .or(context.scope(Message).where(direct_conversation_id: DirectConversation.visible_for(user, context: context).select(:id))).select(:id)
+      scope = scope.where.not(notifiable_type: "Message")
+        .or(scope.where(notifiable_type: "Message", notifiable_id: visible_message_ids))
+      visible_announcement_ids = Announcement.visible_for(user, context: context).select(:id)
+      refused_draft_ids = context.scope(Announcement).draft.where(author_id: user.id).where.not(schedule_failure: [ nil, "" ]).select(:id)
+      scope = scope.where.not(notifiable_type: "Announcement")
+        .or(scope.where(notifiable_type: "Announcement", notifiable_id: visible_announcement_ids))
+        .or(scope.where(notifiable_type: "Announcement", notifiable_id: refused_draft_ids, notification_type: :system, user_id: user.id))
+      blocked_actor_ids = user.blocked_relationship_user_ids
+      scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
+      owned_case_ids = if context.staff?
+        Intervention.joins(:enrollment).where(owner_id: user.id, enrollments: { school_id: context.school_id, cohort_id: context.accessible_cohorts(user).select(:id) }).select(:id)
+      else
+        Intervention.none.select(:id)
+      end
+      scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES) unless context.admin?
+      scope = if context.staff?
+        scope.where.not(notifiable_type: "CohortFile")
+          .or(scope.where(notifiable_type: "CohortFile", notifiable_id: CohortFile.where(cohort_id: context.accessible_cohorts(user).select(:id)).select(:id)))
+      else
+        readable_file = CohortFile.student_visible.where(student_id: [ nil, user.id ]).where("cohort_files.id = notifications.notifiable_id")
+          .where(Enrollment.for_school(context: context).with_read_access.where(user_id: user.id).where("enrollments.cohort_id = cohort_files.cohort_id")
+            .where("enrollments.status <> ? OR COALESCE(enrollments.paused_at, enrollments.read_cutoff_at) >= notifications.created_at",
+              Enrollment.statuses.fetch("paused")).arel.exists)
+        scope.where.not(notifiable_type: "CohortFile").or(scope.where(notifiable_type: "CohortFile").where(readable_file.arel.exists))
+      end
+      next scope.where.not(notifiable_type: "Intervention")
+        .or(scope.where(notifiable_type: "Intervention", notifiable_id: owned_case_ids))
+    end
+
     visible_message_ids = Message.where(channel_id: Channel.visible_for(user).select(:id))
       .or(Message.where(direct_conversation_id: DirectConversation.visible_for(user).select(:id))).select(:id)
     scope = where.not(notifiable_type: "Message")
       .or(where(notifiable_type: "Message", notifiable_id: visible_message_ids))
+    scope = scope.where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
     blocked_actor_ids = user.blocked_relationship_user_ids
     scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
     owned_case_ids = if user.staff?
@@ -70,9 +109,19 @@ class Notification < ApplicationRecord
     path
   end
 
-  def destination_path
-    return LearningDestination.submission(notifiable) if notifiable.is_a?(Submission) && !user.staff?
-    return LearningDestination.help_request(notifiable, open: true) if notifiable.is_a?(HelpRequest) && !user.staff?
+  def staff_recipient?
+    return user.staff? unless SchoolContext.enabled?
+    return false unless school_id
+
+    SchoolMembership.active.exists?(school_id: school_id, user_id: user_id, role: SchoolRecipients::STAFF_ROLES)
+  end
+
+  def destination_path(staff_viewer: nil)
+    if notifiable.is_a?(Submission) || notifiable.is_a?(HelpRequest)
+      staff = staff_viewer.nil? ? staff_recipient? : staff_viewer
+    end
+    return LearningDestination.submission(notifiable) if notifiable.is_a?(Submission) && !staff
+    return LearningDestination.help_request(notifiable, open: true) if notifiable.is_a?(HelpRequest) && !staff
     # Older staff rows stored the bare request path; every row opens it with its cohort and student.
     return NotificationDeliveryService.staff_help_request_path(notifiable) if notifiable.is_a?(HelpRequest)
     if notifiable.is_a?(PrivateMeetingBookingEvent)
@@ -109,5 +158,14 @@ class Notification < ApplicationRecord
 
   def mark_read!
     update!(read_at: Time.current) unless read?
+  end
+
+  private
+
+  def actor_belongs_to_school
+    return unless SchoolContext.enabled? && school_id.present? && actor_id.present?
+    return if SchoolMembership.exists?(school_id: school_id, user_id: actor_id)
+
+    errors.add(:actor, "must belong to the same school")
   end
 end

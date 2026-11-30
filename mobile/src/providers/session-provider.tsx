@@ -60,6 +60,7 @@ interface SessionValue {
   error: string | null;
   accessDenied: boolean;
   refresh: () => Promise<void>;
+  requestSchoolSelection: () => void;
   selectSchool: (slug: string, options?: { id?: number | null; name?: string | null; shortName?: string | null }) => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -92,6 +93,15 @@ async function allUserScopedProviderKeys(userId: number): Promise<string[]> {
     }
   }
   return Array.from(keys);
+}
+
+async function fetchSelectableSchools(api: CsgApi): Promise<SelectableSchool[]> {
+  try {
+    const response = await api.mySchools();
+    return parseSelectableSchools(response?.schools);
+  } catch {
+    return []; // The picker also supports manual school code entry.
+  }
 }
 
 export function SessionProvider({ children }: PropsWithChildren) {
@@ -382,16 +392,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         confirmedBrandRef.current = false;
         void clearStoredActiveSchool(refreshSubject);
 
-        let choices = requestError.schools ?? [];
-        if (choices.length === 0 && typeof api.mySchools === 'function') {
-          try {
-            const response = await api.mySchools();
-            if (!isCurrentRefresh()) return;
-            choices = parseSelectableSchools(response?.schools);
-          } catch {
-            // Fall back to manual school code entry.
-          }
-        }
+        const choices = requestError.schools?.length ? requestError.schools : await fetchSelectableSchools(api);
         if (!isCurrentRefresh()) return;
         setAvailableSchools(choices);
         setSchool(null);
@@ -407,6 +408,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
       }
 
       if (isSchoolActionUnavailable(requestError)) {
+        const choices = await fetchSelectableSchools(api);
+        if (!isCurrentRefresh()) return;
+        if (choices.length > 0) setAvailableSchools(choices);
         resetSchoolBrand();
         confirmedBrandRef.current = false;
         setSchoolSelectionRequired(false);
@@ -520,6 +524,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
     await runRefresh();
   }, [runRefresh]);
 
+  const requestSchoolSelection = useCallback(() => {
+    setSchoolActionUnavailable(false);
+    setSchoolSelectionRequired(true);
+  }, []);
+
   const selectSchool = useCallback(async (
     slug: string,
     options?: { id?: number | null; name?: string | null; shortName?: string | null },
@@ -632,6 +641,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     error,
     accessDenied,
     refresh,
+    requestSchoolSelection,
     selectSchool,
     signOut,
   }), [
@@ -647,6 +657,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     error,
     accessDenied,
     refresh,
+    requestSchoolSelection,
     selectSchool,
     signOut,
   ]);

@@ -88,10 +88,7 @@ module Api
       end
 
       def session_community_policy(user)
-        policy = CommunityPolicy.as_json(user)
-        return policy unless current_school_context && !current_school_context.csg?
-
-        policy.merge(accepted: false, accepted_at: nil)
+        CommunityPolicy.as_json(user, context: current_school_context)
       end
 
       def user_json(user)

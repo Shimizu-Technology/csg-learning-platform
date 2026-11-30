@@ -1,6 +1,8 @@
 module Api
   module V1
     class NotificationsController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_notification, only: [ :mark_read ]
@@ -55,7 +57,8 @@ module Api
       end
 
       def visible_notifications
-        current_user.notifications.visible_to(current_user)
+        base = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
+        base.visible_to(current_user, context: current_school_context)
       end
 
       def apply_index_filters(scope)
@@ -107,7 +110,7 @@ module Api
       end
 
       def notification_json(notification)
-        destination_path = notification.destination_path
+        destination_path = notification.destination_path(staff_viewer: current_school_staff?)
         {
           id: notification.id,
           notification_type: notification.notification_type,
