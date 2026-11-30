@@ -17,6 +17,8 @@ require Rails.root.join("db/migrate/20261130110000_add_site_url_to_schools").to_
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
+    # Prime Rails with the current schema before rolling it back.
+    assert_includes School.column_names, "site_url"
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [

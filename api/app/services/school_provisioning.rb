@@ -1,5 +1,6 @@
 class SchoolProvisioning
   class Refused < StandardError; end
+  class Conflict < Refused; end
 
   SCHOOL_FIELDS = %w[name short_name time_zone support_email accent_color logo_url site_url].freeze
   POLICY_FIELDS = { "POLICY_VERSION" => "version", "PRIVACY_URL" => "privacy_url",
@@ -70,8 +71,7 @@ class SchoolProvisioning
     policy = school.persisted? && SchoolCommunityPolicy.find_by(school: school)
     policy ||= SchoolCommunityPolicy.new(school: school)
     setting = school_setting(school)
-    user = User.find_by("LOWER(email) = ?", @email)
-    user ||= User.new(email: @email)
+    user = admin_account
     membership = school.persisted? && user.persisted? && school.school_memberships.find_by(user: user)
     membership ||= SchoolMembership.new(school: school, user: user, role: :admin, state: :pending)
 
@@ -100,6 +100,7 @@ class SchoolProvisioning
       policy.save! if policy.new_record? || policy.changed?
       setting.update!(school_id: school.id) if setting&.new_record?
       if user.new_record?
+        user.skip_legacy_csg_membership_on_create = true
         user.clerk_id = "pending_#{SecureRandom.uuid}"
         user.save!
       end
@@ -113,6 +114,20 @@ class SchoolProvisioning
       report[:admin_follow_up] = "After activation approval, arrange school-bound invitation delivery for the verified admin using SchoolInvitation."
     end
     report
+  end
+
+  def admin_account
+    matching_users = User.where("LOWER(email) = ?", @email)
+    matching_users = matching_users.lock if @apply
+    user = matching_users.first
+    return User.new(email: @email) unless user
+
+    raise Conflict, "ADMIN_EMAIL belongs to an archived account" if user.archived?
+    unless user.school_memberships.exists?
+      raise Conflict, "ADMIN_EMAIL belongs to an existing account without a school membership. Verify its legacy CSG access and backfill its membership before provisioning."
+    end
+
+    user
   end
 
   def school_setting(school)
@@ -130,10 +145,10 @@ class SchoolProvisioning
       next if optional && !@env.key?(name)
 
       raise Refused, "#{name} is required" unless optional || value
-      if name.end_with?("_URL") && value && !SchoolReadiness.https_url?(value)
+      if name.end_with?("_URL") && value && !School.safe_https_url?(value)
         raise Refused, "#{name} must be an absolute HTTPS URL without credentials"
       end
-      raise Refused, "Apply the site_url migration before setting SITE_URL" unless record.has_attribute?(field)
+      raise Refused, "Apply the site_url migration before setting SITE_URL" if field == "site_url" && !School.column_names.include?(field)
 
       record[field] = value
     end

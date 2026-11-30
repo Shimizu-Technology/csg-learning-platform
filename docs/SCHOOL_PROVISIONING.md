@@ -33,9 +33,9 @@ DRY_RUN=1 bin/rails schools:provision
 Review the JSON for existing rows, planned inserts or updates, and checklist
 results. The preview uses placeholders for generated IDs and the pending
 account identifier. No network requests are made. Verify any logo URL
-separately. If the admin already signs in through CSG, verify their CSG
-membership before provisioning. The legacy sign-in path treats accounts with
-a school membership but no CSG membership as outside CSG.
+separately. Archived accounts and existing accounts without a school
+membership are reported as conflicts. Verify an existing admin’s legacy CSG
+access and backfill their membership before provisioning if needed.
 
 ## Apply and verify
 

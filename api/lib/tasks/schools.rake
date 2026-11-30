@@ -36,6 +36,9 @@ namespace :schools do
   desc "Provision an inactive school (dry run unless APPLY=1 CONFIRM=provision-<slug>; DRY_RUN=1 wins)"
   task provision: :environment do
     puts JSON.pretty_generate(SchoolProvisioning.new(ENV).run)
+  rescue SchoolProvisioning::Conflict => error
+    puts JSON.generate(status: "refused", conflicts: [ error.message ])
+    abort "School provisioning refused; nothing written"
   rescue SchoolProvisioning::Refused, ActiveRecord::RecordInvalid => error
     puts JSON.generate(status: "refused", detail: error.message)
     abort "School provisioning refused; nothing written"

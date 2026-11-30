@@ -9,7 +9,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
-    @database = "csg_prov_#{SecureRandom.hex(8)}"
+    @database = "csg_prov3_#{SecureRandom.hex(8)}"
     url = URI.parse(ENV.fetch("MIGRATION_PROCESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/postgres"))
     raise "Migration process tests require local PostgreSQL" unless %w[postgres postgresql].include?(url.scheme) && %w[127.0.0.1 localhost].include?(url.host)
     url.path = "/postgres"
@@ -319,7 +319,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
   def assert_disposable_database!
     expected = @url + "?pgbouncer=TRUE"
-    unless @database.match?(/\Acsg_prov_[0-9a-f]{16}\z/) && URI.parse(@url).path == "/#{@database}" &&
+    unless @database.match?(/\Acsg_prov3_[0-9a-f]{16}\z/) && URI.parse(@url).path == "/#{@database}" &&
         @env.values_at("DATABASE_URL", "PRIMARY_DATABASE_URL") == [ expected, expected ]
       raise "Migration process test requires matching disposable database URLs"
     end

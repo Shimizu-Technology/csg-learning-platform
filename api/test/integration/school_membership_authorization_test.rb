@@ -90,21 +90,42 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     slug = "provision-session"
     email = "provision-session@example.test"
     site = "https://provision-session.example.test"
-    membership_report = SchoolProvisioning.new(
+    inputs = {
       "SLUG" => slug, "NAME" => "Synthetic School", "SHORT_NAME" => "Synthetic",
       "TIME_ZONE" => "America/Chicago", "SUPPORT_EMAIL" => "support@example.test", "ACCENT_COLOR" => "#0f766e",
       "SITE_URL" => site, "POLICY_VERSION" => "test-v1", "PRIVACY_URL" => "#{site}/privacy",
       "TERMS_URL" => "#{site}/terms", "DELETION_URL" => "#{site}/deletion",
-      "ADMIN_EMAIL" => email, "APPLY" => "1", "CONFIRM" => "provision-#{slug}"
-    ).run
-    assert_equal "applied", membership_report.fetch(:status)
+      "ADMIN_EMAIL" => email
+    }
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    assert @csg.school_memberships.exists?
+    rows = { school: School, policy: SchoolCommunityPolicy, admin_account: User, admin_membership: SchoolMembership }
+    plan = SchoolProvisioning.new(inputs).run
+    assert_equal rows.keys, plan.fetch(:writes).keys
+    assert_equal [ "insert" ], plan.fetch(:writes).values.pluck(:action).uniq
+    before = rows.transform_values(&:count)
+    report = SchoolProvisioning.new(inputs.merge("APPLY" => "1", "CONFIRM" => "provision-#{slug}")).run
+    assert_equal "applied", report.fetch(:status)
+    assert_equal plan.fetch(:writes), report.fetch(:writes)
+    assert_equal before.transform_values(&:succ), rows.transform_values(&:count)
 
     school = School.find_by!(slug: slug)
     membership = school.school_memberships.sole
     assert_predicate membership, :pending?
+    invitee = membership.user
+    assert_equal [ school.id ], invitee.school_memberships.pluck(:school_id)
+    refute invitee.csg_membership
+    refute LegacyCsgMembership.roster(User.where(id: invitee.id)).exists?
+    refute LegacyCsgMembership.authorize(invitee, accepting_invite: true)
+
     subject = "verified-provision-admin"
     @new_identities[subject] = { email: email, email_verified: true }
     headers = { "Authorization" => "Bearer #{subject}", SchoolContext::SELECTOR_HEADER => slug }
+    post "/api/v1/sessions", headers: headers.except(SchoolContext::SELECTOR_HEADER)
+    assert_response :forbidden
+    assert_equal "account_not_authorized", body.fetch("code")
+    assert_predicate invitee.reload, :invite_pending?
+
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,#{slug}"
     post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => SchoolInvitation.issue(membership))
     assert_response :ok

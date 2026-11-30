@@ -8,6 +8,10 @@
 # brand stays on the deployment settings (SchoolBrand), so its row leaves them
 # null. The school model provides identity; membership policy governs access.
 class School < ApplicationRecord
+  # Bootstrap and provisioning can run before optional columns are migrated.
+  # Insert only assigned values so stale schema metadata cannot add them.
+  self.partial_inserts = true
+
   CSG_ID = 1
   CSG_SLUG = "csg".freeze
   CSG_NAME = SchoolBrand::DEFAULT_NAME
@@ -28,7 +32,7 @@ class School < ApplicationRecord
   MIN_ACCENT_CONTRAST = 3.0
   ACTION_CONTRAST = 5.1
 
-  normalizes :short_name, :logo_url, :support_email, :email_sender_name, with: ->(value) { value.strip.presence }
+  normalizes :short_name, :logo_url, :site_url, :support_email, :email_sender_name, with: ->(value) { value.strip.presence }
   normalizes :accent_color, with: ->(value) { value.strip.downcase.presence }
 
   has_many :school_memberships, dependent: :restrict_with_error
@@ -43,6 +47,8 @@ class School < ApplicationRecord
   validates :short_name, length: { maximum: 60 }, allow_nil: true
   validates :logo_url, length: { maximum: 500 }, allow_nil: true
   validate :logo_url_is_safe
+  validates :site_url, length: { maximum: 500 }, allow_nil: true, if: -> { has_attribute?(:site_url) }
+  validate :site_url_is_safe
   validates :accent_color, format: { with: ACCENT_FORMAT, message: "must be a hex color such as #0f766e" }, allow_nil: true
   validate :accent_is_readable
   validates :support_email, length: { maximum: 254 }, format: { with: URI::MailTo::EMAIL_REGEXP, message: "must be an email address" }, allow_nil: true
@@ -67,6 +73,15 @@ class School < ApplicationRecord
 
     uri = URI.parse(value)
     uri.is_a?(URI::HTTPS) && uri.host.present? && uri.userinfo.nil?
+  rescue URI::InvalidURIError
+    false
+  end
+
+  def self.safe_https_url?(value)
+    return false if value.match?(/[[:space:][:cntrl:]]/)
+
+    uri = URI.parse(value)
+    uri.is_a?(URI::HTTPS) && uri.host.present? && uri.userinfo.nil? && !value.match?(%r{\Ahttps://[^/?#]*@}i)
   rescue URI::InvalidURIError
     false
   end
@@ -98,6 +113,13 @@ class School < ApplicationRecord
     return if logo_url.nil? || self.class.safe_logo_url?(logo_url)
 
     errors.add(:logo_url, "must be an https:// image URL with a host, or a path such as /logos/school.svg")
+  end
+
+  def site_url_is_safe
+    return unless has_attribute?(:site_url) && site_url
+    return if self.class.safe_https_url?(site_url)
+
+    errors.add(:site_url, "must be an absolute HTTPS URL without credentials")
   end
 
   def accent_is_readable

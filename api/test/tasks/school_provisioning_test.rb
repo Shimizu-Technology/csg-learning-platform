@@ -107,6 +107,20 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
     end
   end
 
+  test "archived accounts and existing accounts without memberships are listed as conflicts in both modes" do
+    csg = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    legacy = User.create!(email: "legacy-admin@example.test", clerk_id: "legacy_admin")
+    assert_empty legacy.school_memberships
+    archived = User.create!(email: INPUTS.fetch("ADMIN_EMAIL"), clerk_id: "archived_admin", archived_at: Time.current)
+    csg.school_memberships.create!(user: archived, role: :student, state: :revoked)
+
+    [ {}, APPLY ].each do |mode|
+      assert_provisioning_conflict(mode, "belongs to an archived account")
+      assert_provisioning_conflict(mode.merge("ADMIN_EMAIL" => legacy.email), "without a school membership")
+    end
+    assert LegacyCsgMembership.authorize(legacy)
+  end
+
   private
 
   def invoke(name, *args)
@@ -123,6 +137,21 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
     task.reenable
     output, = capture_io { assert_raises(SystemExit) { task.invoke } }
     assert_includes JSON.parse(output).fetch("detail"), message
+  ensure
+    ENV.replace(original)
+  end
+
+  def assert_provisioning_conflict(env, message)
+    original = ENV.to_h
+    ENV.update(env)
+    task = Rake::Task["schools:provision"]
+    task.reenable
+    before = counts
+    output, = capture_io { assert_raises(SystemExit) { task.invoke } }
+    report = JSON.parse(output)
+    assert_equal "refused", report.fetch("status")
+    assert_includes report.fetch("conflicts").sole, message
+    assert_equal before, counts
   ensure
     ENV.replace(original)
   end
