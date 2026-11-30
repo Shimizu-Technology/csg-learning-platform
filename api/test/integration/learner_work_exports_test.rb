@@ -15,7 +15,7 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
       user = User.find_by!(clerk_id: token)
       { "sub" => token, "email" => user.email, "iss" => "https://test.clerk.invalid" }
     end
-    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Etc/UTC")
     @actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
 
@@ -79,7 +79,7 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     rubric = @enrollment.cohort.curriculum.rubrics.create!(title: "Review",
       rubric_criteria_attributes: [ { title: "Clarity", description: "Staff solution recipe", position: 0 } ])
     @block.update!(rubric: rubric, solution: "Instructor answer key")
-    attempt = submit(@enrollment, @block, "puts :own_code", grade: :A, rubric_id: rubric.id, feedback: "Good approach", notes: "Internal comment",
+    attempt = submit(@enrollment, @block, "puts :own_code", grade: :A, rubric_id: rubric.id, feedback: "Good approach", notes: "My submission summary",
       repo_url: "https://github.com/example/own?token=SecretQuery", live_url: "https://user:SecretUserinfo@example.test")
     attempt.submission_criterion_results.create!(rubric_criterion: rubric.rubric_criteria.sole, rubric_id: rubric.id, rating: :meets, feedback: "Clear names")
     submit(@peer_enrollment, @block, "Sibling learner text")
@@ -98,6 +98,7 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
       assert_equal "puts :own_code", snapshot.fetch("text")
       assert_equal "A", snapshot.fetch("grade")
       assert_equal "Good approach", snapshot.fetch("feedback")
+      assert_equal "My submission summary", snapshot.fetch("notes")
       assert_equal({ "repository" => "https://github.com/example/own" }, snapshot.fetch("links"))
       assert_equal [ { "criterion" => "Clarity", "rating" => "meets", "feedback" => "Clear names" } ], snapshot.fetch("rubric_results")
       assert course.fetch("modules").sole.fetch("lessons").sole.fetch("completed")
@@ -195,6 +196,71 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "revoked school access clears an unclaimed request without a notification" do
+    with_storage do
+      post PATH, headers: auth
+      @csg.school_memberships.find_by!(user: @learner).update!(state: :revoked)
+      perform_enqueued_jobs(only: LearnerWorkExportJob)
+      assert_empty @archives
+      assert_equal LearnerWorkExport::CANCELLED_PATH, @learner.notifications.system.sole.path
+      get "/api/v1/notifications", headers: auth(@learner, "actualize")
+      refute_includes response.body, LearnerWorkExport::FAILED_TITLE
+    end
+  end
+
+  test "an unexpected archive error allows a new request" do
+    with_storage(upload_error: IOError.new("Local IO detail")) do
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth }
+      assert_empty @archives
+      notice = @learner.notifications.system.sole
+      assert_match(/could not be prepared/, notice.title)
+      refute_includes notice.body, "Local IO detail"
+      assert_enqueued_jobs 1, only: LearnerWorkExportJob do
+        post PATH, headers: auth
+        assert_response :accepted
+      end
+    end
+  end
+
+  test "recovery processes at most one old request per tick" do
+    with_storage do
+      post PATH, headers: auth
+      post PATH, headers: auth(@peer)
+      travel 16.minutes do
+        LearnerWorkExport.recover!(now: Time.current)
+        assert_equal 1, @archives.size
+        assert_equal 1, Notification.system.where("path LIKE ?", "#{LearnerWorkExport::PENDING_PREFIX}%").count
+      end
+    end
+  end
+
+  test "pruning still runs when recovery raises" do
+    now = Time.current
+    prune_called = false
+    LearnerWorkExport.stub(:recover!, ->(**) { raise IOError }) do
+      LearnerWorkExport.stub(:prune!, ->(now:) { prune_called = now }) do
+        assert_raises(IOError) { LearnerWorkExport.maintain!(now: now) }
+      end
+    end
+    assert_equal now, prune_called
+  end
+
+  test "access-ending reminders link to export for Actualize only" do
+    now = Time.current
+    [ @enrollment, @foreign ].each { |enrollment| enrollment.update!(access_expires_at: now + 2.days) }
+    csg = LearnerNudges.new.send(:access_ending, @enrollment, now).sole
+    actualize = LearnerNudges.new.send(:access_ending, @foreign, now).sole
+    assert_equal "/cohorts/#{@enrollment.cohort_id}", csg.path
+    assert_equal LearnerWorkExport::PROFILE_PATH, actualize.path
+    assert_equal "Download your work from Profile before access ends.", actualize.body
+
+    brand = SchoolBranding.for_school(@actualize)
+    html = NotificationEmailService.send(:learner_nudge_html, user: @learner, cohort: @foreign.cohort,
+      title: actualize.title, body: actualize.body, path: actualize.path, essential: true, school_brand: brand)
+    assert_includes html, "/profile?school_slug=actualize#download-my-work"
+    assert_includes html, ">Download my work</a>"
+  end
+
   private
 
   def create_user(name)
@@ -243,8 +309,12 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     [ JSON.parse(entries.fetch("manifest.json")), entries ]
   end
 
-  def with_storage(&block)
-    upload = ->(key, io, fingerprint:) { @archives[key] = { bytes: io.read, metadata: { "enrollments" => fingerprint } } }
+  def with_storage(upload_error: nil, &block)
+    upload = ->(key, io, fingerprint:) do
+      raise upload_error if upload_error
+
+      @archives[key] = { bytes: io.read, metadata: { "enrollments" => fingerprint } }
+    end
     presign = ->(key, expires_in:, **) { @signed << [ key, expires_in ]; SIGNED_URL }
     uploads = @uploads
     original_stream = S3Service.method(:stream_object)

@@ -402,11 +402,16 @@ class LearnerNudges
 
     cohort = enrollment.cohort
     zone = LearningCalendar.time_zone(school_id: cohort.school_id)
+    export_reminder = SchoolContext.enabled? && cohort.school_id.present? && cohort.school_id != School::CSG_ID
+    body = if export_reminder
+      "Download your work from Profile before access ends."
+    else
+      "After that you can't open its lessons or hand in work. Finish what you're working on and save anything you want to keep."
+    end
     [ Candidate.new(enrollment: enrollment, kind: "access_ending", threshold: threshold, essential: true, event_at: ends_at, priority: 0,
       key: "access_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
       title: "Your access to #{cohort.name} ends #{day_phrase(last_moment(ends_at), now, zone)}",
-      body: "After that you can't open its lessons or hand in work. You can download your work from Profile.",
-      path: LearnerWorkExport::PROFILE_PATH) ]
+      body: body, path: export_reminder ? LearnerWorkExport::PROFILE_PATH : "/cohorts/#{cohort.id}") ]
   end
 
   def before(type, at, now)

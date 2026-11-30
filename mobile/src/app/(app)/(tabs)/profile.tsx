@@ -15,7 +15,7 @@ import * as Application from 'expo-application';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { Activity, AtSign, Award, Bell, CalendarCheck, CalendarClock, Check, ChevronRight, FileText, GitBranch, GraduationCap, LogOut, Mail, Monitor, Moon, Receipt, RefreshCw, Save, Settings2, Share2, ShieldCheck, Sun, Trash2, UserX } from 'lucide-react-native';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/avatar';
@@ -476,15 +476,22 @@ export default function ProfileScreen() {
 function WorkArchive({ api }: { api: CsgApi }) {
   const styles = useStyles();
   const [queued, setQueued] = useState(false);
+  const requestRef = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => requestRef.current?.abort(), []);
   const download = useMutation({
     mutationFn: async () => {
-      const { download_url, pending } = await api.getLearnerWorkExport();
+      requestRef.current?.abort();
+      const request = new AbortController();
+      requestRef.current = request;
+      const { signal } = request;
+      const { download_url, pending } = await api.getLearnerWorkExport(signal);
+      if (signal.aborted) return;
       if (download_url) {
         await Linking.openURL(download_url);
-        setQueued(false);
+        if (!signal.aborted) setQueued(false);
       } else {
-        if (!pending) await api.requestLearnerWorkExport();
-        setQueued(true);
+        if (!pending) await api.requestLearnerWorkExport(signal);
+        if (!signal.aborted) setQueued(true);
       }
     },
   });

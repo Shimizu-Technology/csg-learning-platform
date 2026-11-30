@@ -39,7 +39,7 @@ class ScheduledTick
     # takes its own short lock in S3ObjectCleanup.
     Task.new(name: "s3_cleanup_retries", daily_hour: nil, hold_lock: false, call: ->(now, _last_date, metrics) { CohortFile.purge_expired_pending!(now: now); PendingS3Deletion.drain!(now: now, metrics: metrics) }),
     Task.new(name: "learner_work_export_retention", daily_hour: nil, hold_lock: false,
-      call: ->(now, _last_date, _metrics) { LearnerWorkExport.recover!(now: now); LearnerWorkExport.prune!(now: now) }),
+      call: ->(now, _last_date, _metrics) { LearnerWorkExport.maintain!(now: now) }),
     # Bounded batched pruning of expired webhook delivery receipts (X-6.5).
     Task.new(name: "github_webhook_retention", daily_hour: nil, call: ->(now, _last_date, metrics) { GithubWebhookDelivery.prune_for_tick!(now: now, metrics: metrics) }),
     # Hourly: reconcile opted-in GitHub App bindings, replay staged webhooks, refresh

@@ -71,6 +71,7 @@ it.each([1280, 390])('queues and downloads work from the mocked Profile at %ipx'
       .mockResolvedValueOnce({ data: { download_url: null, pending: false }, error: null })
       .mockResolvedValueOnce({ data: { download_url: null, pending: true }, error: null })
       .mockResolvedValueOnce({ data: { download_url: 'https://storage.example.test/archive.zip', pending: false }, error: null })
+      .mockResolvedValueOnce({ data: { download_url: 'https://storage.example.test/fresh.zip', pending: false }, error: null })
     vi.mocked(api.requestLearnerWorkExport).mockResolvedValue({ data: { status: 'queued' }, error: null })
     await mount([{ ...enrollment, status: 'completed', can_open: false }])
     const archive = container.querySelector('#download-my-work')!
@@ -81,7 +82,15 @@ it.each([1280, 390])('queues and downloads work from the mocked Profile at %ipx'
     expect(archive.querySelector('[role="status"]')?.textContent).toContain('Check Notifications')
     expect(api.requestLearnerWorkExport).toHaveBeenCalledTimes(1)
     await act(async () => archive.querySelector('button')!.click())
-    expect(archive.querySelector('a')?.getAttribute('href')).toBe('https://storage.example.test/archive.zip')
+    const save = [...archive.querySelectorAll('button')].find(button => button.textContent === 'Save ZIP')!
+    const opened: string[] = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { opened.push(this.href) })
+    try {
+      await act(async () => save.click())
+      expect(opened).toEqual(['https://storage.example.test/fresh.zip'])
+    } finally {
+      click.mockRestore()
+    }
   } finally {
     vi.unstubAllGlobals()
   }

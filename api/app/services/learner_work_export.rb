@@ -9,6 +9,7 @@ class LearnerWorkExport
   RETENTION = 24.hours
   PROCESSING_LEASE = 15.minutes
   PENDING_PREFIX = "/internal/learner-work-export/".freeze
+  CANCELLED_PATH = "#{PENDING_PREFIX}cancelled".freeze
   LINK_TTL = 5.minutes
   MAX_FILES = CohortFileExport::MAX_ITEMS
   MAX_BYTES = CohortFileExport::MAX_BYTES
@@ -53,7 +54,7 @@ class LearnerWorkExport
   end
 
   def pending?(row = notice)
-    row&.path&.start_with?(PENDING_PREFIX) && row.created_at > @now - RETENTION
+    row&.path&.start_with?(PENDING_PREFIX) && row.path != CANCELLED_PATH && row.created_at > @now - RETENTION
   end
 
   def claim!(reference)
@@ -112,19 +113,29 @@ class LearnerWorkExport
     end
   end
 
+  def self.maintain!(now:)
+    recover!(now: now)
+  ensure
+    prune!(now: now)
+  end
+
   def self.recover!(now:)
     return unless S3Service.configured?
 
     scoped = SchoolContext.enabled?
     school_ids = scoped ? School.where(slug: SchoolContext.active_slugs).select(:id) : [ School::CSG_ID ]
-    candidates = Notification.system.where(notifiable_type: "School", school_id: school_ids)
-      .where("path LIKE ?", "#{PENDING_PREFIX}%").where(created_at: (now - RETENTION).., updated_at: ..(now - PROCESSING_LEASE))
-    candidates.order(:updated_at).limit(10).each do |row|
-      reference = row.path.delete_prefix(PENDING_PREFIX).delete_suffix("/processing")
-      next unless reference.match?(REFERENCE)
+    row = Notification.system.where(notifiable_type: "School", school_id: school_ids)
+      .where("path LIKE ?", "#{PENDING_PREFIX}%").where.not(path: CANCELLED_PATH)
+      .where(created_at: (now - RETENTION).., updated_at: ..(now - PROCESSING_LEASE))
+      .order(:updated_at).first
+    return unless row
 
-      LearnerWorkExportJob.perform_now(row.user_id, row.school_id, scoped, reference)
-    end
+    reference = row.path.delete_prefix(PENDING_PREFIX).delete_suffix("/processing")
+    return unless reference.match?(REFERENCE)
+
+    # The standalone hourly cron has an inline job adapter and cannot rely on
+    # an in-process async queue surviving exit. Recover at most one ZIP per tick.
+    LearnerWorkExportJob.perform_now(row.user_id, row.school_id, scoped, reference)
   end
 
   def self.prune!(now:)
@@ -259,7 +270,7 @@ class LearnerWorkExport
       block = blocks.fetch(attempt.content_block_id)
       {
         lesson: block.lesson.title, exercise: block.display_title(fallback: "Exercise"),
-        submitted_at: attempt.created_at.iso8601, text: attempt.text,
+        submitted_at: attempt.created_at.iso8601, text: attempt.text, notes: attempt.notes,
         links: { repository: public_link(attempt.repo_url), pull_request: public_link(attempt.pr_url),
           live_project: public_link(attempt.live_url) }.compact,
         grade: attempt.grade && Submission.grade_label(attempt.grade), feedback: attempt.grade && attempt.feedback,

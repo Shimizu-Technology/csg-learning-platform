@@ -427,3 +427,23 @@ it('requests learner work and opens the signed ZIP when it is ready', async () =
     open.mockRestore();
   }
 });
+
+
+it('ignores a signed archive URL that arrives after Profile unmounts', async () => {
+  mockProfile = { user: mockUser, enrollments: [{ id: 1, cohort_id: 1, cohort_name: 'Python', status: 'completed' }] };
+  let resolve!: (value: { download_url: string; pending: boolean }) => void;
+  mockApi.getLearnerWorkExport.mockImplementation(() => new Promise(result => { resolve = result; }));
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    const screen = render(<ProfileScreen />);
+    fireEvent.press(screen.getByRole('button', { name: 'Download my work' }));
+    await waitFor(() => expect(mockApi.getLearnerWorkExport).toHaveBeenCalledTimes(1));
+    const signal = mockApi.getLearnerWorkExport.mock.calls[0][0] as AbortSignal;
+    screen.unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolve({ download_url: 'https://storage.example.test/my-work.zip', pending: false }));
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+  }
+});
