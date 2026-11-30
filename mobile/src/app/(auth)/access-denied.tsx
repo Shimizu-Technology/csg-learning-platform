@@ -21,7 +21,7 @@ export default function AccessDeniedScreen() {
   const router = useRouter();
   const { loaded, signedIn } = useCsgAuth();
   const { user: clerkUser } = useUser();
-  const { loading, refresh, signOut } = useSession();
+  const { accessRefreshError, loading, refresh, signOut } = useSession();
   const [signingOut, setSigningOut] = useState(false);
   const [supportFallback, setSupportFallback] = useState(false);
   const email = clerkUser?.primaryEmailAddress?.emailAddress;
@@ -50,7 +50,11 @@ export default function AccessDeniedScreen() {
         <View style={styles.icon}><ShieldX color={c.text.body} size={30} strokeWidth={2.1} /></View>
         <Text style={styles.eyebrow}>ACCOUNT ACCESS NEEDED</Text>
         <Text style={styles.title}>No access</Text>
-        <Text style={styles.copy}>{`This account doesn’t have access to ${platformBrand.productName}. Ask your school administrator to check your access.`}</Text>
+        {accessRefreshError ? (
+          <Text accessibilityLiveRegion="polite" style={styles.copy}>We couldn’t check your access. Check your connection and try again.</Text>
+        ) : (
+          <Text style={styles.copy}>{`This account doesn’t have access to ${platformBrand.productName}. Ask your school administrator to check your access.`}</Text>
+        )}
 
         {email && (
           <View style={styles.account}>
