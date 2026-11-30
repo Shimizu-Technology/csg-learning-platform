@@ -392,7 +392,7 @@ function TemplateRow({ curriculumId, file, canManage, storage, presets, onOpenDo
           </Button>
         )}
         {canManage && (
-          <OverflowMenu size="sm" label={`More actions for ${file.title}`} items={[
+          <OverflowMenu portaled size="sm" label={`More actions for ${file.title}`} items={[
             staged
               ? { key: 'share', label: 'Share with students', icon: <Eye className="h-4 w-4" aria-hidden="true" />, onSelect: () => void change({ visibility: 'students' }, `${file.title} is shared with students`) }
               : { key: 'stage', label: 'Staff only', icon: <EyeOff className="h-4 w-4" aria-hidden="true" />, onSelect: () => void change({ visibility: 'staff_only', ...(file.auto_copy_to_students ? { auto_copy_to_students: false } : {}) }, `${file.title} is staff only`) },
