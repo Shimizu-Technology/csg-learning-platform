@@ -68,6 +68,7 @@ type ObservedSession = {
   user: SessionUser | null;
   enrollments: SessionEnrollment[];
   accessDenied: boolean;
+  accessRefreshError: boolean;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -203,6 +204,33 @@ it('ignores an in-flight refresh after sign-out', async () => {
   await act(async () => { await staleRefresh; });
   expect(observedSession!.user).toBeNull();
 });
+
+it.each([new ApiError('Offline'), new Error('Unexpected failure')])(
+  'distinguishes an access denial from a failed retry (%s) and clears the failure on retry',
+  async (failure) => {
+    const retry = deferred<{ user: SessionUser }>();
+    mockSession
+      .mockRejectedValueOnce(new ApiError('No access', 403, 'account_not_authorized'))
+      .mockRejectedValueOnce(failure)
+      .mockReturnValueOnce(retry.promise);
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+    await act(async () => { await observedSession!.refresh(); });
+    expect(observedSession).toMatchObject({ accessDenied: true, accessRefreshError: false });
+
+    await act(async () => { await observedSession!.refresh(); });
+    expect(observedSession).toMatchObject({ accessDenied: true, accessRefreshError: true });
+
+    let refresh!: Promise<void>;
+    act(() => { refresh = observedSession!.refresh(); });
+    expect(observedSession).toMatchObject({ accessDenied: true, accessRefreshError: false });
+    await act(async () => {
+      retry.resolve({ user: userA });
+      await refresh;
+    });
+    expect(observedSession).toMatchObject({ accessDenied: false, accessRefreshError: false });
+  },
+);
 
 it('does not clear account A data when account B has an invalid cache entry', async () => {
   mockSession.mockResolvedValueOnce({ user: userA });

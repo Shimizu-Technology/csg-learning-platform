@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { BackButton, useBackNavigation } from '@/components/back-button';
 import { schoolTimeDescription, schoolTimeZone } from '@/lib/school-time'
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -7,7 +8,7 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, ChevronRight, Clock3, Plus, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -50,7 +51,7 @@ export default function CohortScheduleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
   const auth = useCsgAuth();
-  const { api, user, schoolScope: sessionSchoolScope } = useSession();
+  const { school, api, user, schoolScope: sessionSchoolScope } = useSession();
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { cohorts } = useCohort();
   const queryClient = useQueryClient();
@@ -105,7 +106,7 @@ export default function CohortScheduleScreen() {
         <View style={styles.choiceRow}><Choice label="One time" selected={draft.recurrence === 'once'} onPress={() => update('recurrence', 'once')} /><Choice label="Every week" selected={draft.recurrence === 'weekly'} onPress={() => update('recurrence', 'weekly')} /></View>
         <Button accessibilityRole="button" accessibilityLabel="Save session" disabled={saving} onPress={() => void save()} style={[styles.save, saving && styles.disabled]} variant="primary" label={saving ? 'Saving…' : 'Save session'} textStyle={styles.saveText} />
         {draft.id && <Pressable accessibilityRole="button" accessibilityLabel="Remove session" disabled={saving} onPress={deactivate} style={styles.remove}><Text style={styles.removeText}>Remove this session</Text></Pressable>}
-      </> : <><Text style={styles.eyebrow}>LIVE LEARNING</Text><Text style={styles.title}>Class sessions and office hours</Text><Text style={styles.intro}>Students see upcoming sessions on their cohort page. Tap any session to change its time or link.</Text>{(query.data?.office_hours || []).map((item) => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Edit ${item.title}`} onPress={() => edit(item)} style={styles.session}><View style={styles.sessionIcon}>{item.event_kind === 'live_class' ? <CalendarDays color={c.text.body} size={20} /> : <Clock3 color={c.text.body} size={20} />}</View><View style={styles.flex}><Text style={styles.sessionTitle}>{item.title}</Text><Text style={styles.sessionTime}>{formatViewerDateTime(item.occurrences[0]?.starts_at || item.starts_at, { timeZone: item.timezone }, zone => formatCourseDateTime(item.occurrences[0]?.starts_at || item.starts_at, { weekday: true, timeZone: zone }))} · {item.recurrence === 'weekly' ? 'weekly' : 'one time'}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>)}{!query.data?.office_hours.length && <Text style={styles.empty}>No sessions scheduled yet.</Text>}<Pressable accessibilityRole="button" onPress={() => setDraft({ ...emptyDraft })} style={styles.new}><Plus color={c.text.body} size={18} /><Text style={styles.newText}>Add a session</Text></Pressable></>}
+      </> : <><Text style={styles.eyebrow}>LIVE LEARNING</Text><Text style={styles.title}>Class sessions and office hours</Text><Text style={styles.intro}>Students see upcoming sessions on their cohort page. Tap any session to change its time or link.</Text>{(query.data?.office_hours || []).map((item) => <Fragment key={item.id}><Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.title}`} onPress={() => edit(item)} style={styles.session}><View style={styles.sessionIcon}>{item.event_kind === 'live_class' ? <CalendarDays color={c.text.body} size={20} /> : <Clock3 color={c.text.body} size={20} />}</View><View style={styles.flex}><Text style={styles.sessionTitle}>{item.title}</Text><Text style={styles.sessionTime}>{formatViewerDateTime(item.occurrences[0]?.starts_at || item.starts_at, { timeZone: item.timezone }, zone => formatCourseDateTime(item.occurrences[0]?.starts_at || item.starts_at, { weekday: true, timeZone: zone }))} · {item.recurrence === 'weekly' ? 'weekly' : 'one time'}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable><LiveClassCalendar session={item.occurrences?.[0] ?? item} schoolSlug={school?.slug} path={`/admin/cohorts/${cohortId}?tab=schedule`} /></Fragment>)}{!query.data?.office_hours.length && <Text style={styles.empty}>No sessions scheduled yet.</Text>}<Pressable accessibilityRole="button" onPress={() => setDraft({ ...emptyDraft })} style={styles.new}><Plus color={c.text.body} size={18} /><Text style={styles.newText}>Add a session</Text></Pressable></>}
     </ScrollView></KeyboardAvoidingView>}
   </SafeAreaView>;
 }

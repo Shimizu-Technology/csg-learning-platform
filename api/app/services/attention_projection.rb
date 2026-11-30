@@ -36,6 +36,7 @@ class AttentionProjection
     @enrollment_scope = enrollment_scope
     @given_progress = learner_progress
     @context = context
+    @school_zones = {}
   end
 
   def call
@@ -80,6 +81,10 @@ class AttentionProjection
 
   private
 
+  def school_zone(school_id)
+    @school_zones.fetch(school_id) { @school_zones[school_id] = LearningCalendar.time_zone(school_id: school_id) }
+  end
+
   def row_for(enrollment)
     user = enrollment.user
     learner = @learner_progress.fetch(enrollment.id)
@@ -101,7 +106,7 @@ class AttentionProjection
     pending = @context ? @pending_user_ids.include?(user.id) : user.invite_pending?
     invite_state = @context ? (pending ? "not_sent" : "accepted") : user.invite_state(now: @now)
     joined = enrollment.joined_at.present? && !pending
-    learning_start = [ enrollment.joined_at, enrollment.enrolled_at, enrollment.cohort.start_date&.in_time_zone(LearningCalendar.time_zone(school_id: enrollment.school_id)) ].compact.max
+    learning_start = [ enrollment.joined_at, enrollment.enrolled_at, enrollment.cohort.start_date&.in_time_zone(school_zone(enrollment.school_id)) ].compact.max
     inactive = joined && unfinished.positive? && [ last_activity, learning_start ].compact.max <= @now - INACTIVE_AFTER
     context = "cohort_id=#{enrollment.cohort_id}&student_id=#{user.id}&enrollment_id=#{enrollment.id}"
     workspace = "/admin/cohorts/#{enrollment.cohort_id}/students/#{user.id}"

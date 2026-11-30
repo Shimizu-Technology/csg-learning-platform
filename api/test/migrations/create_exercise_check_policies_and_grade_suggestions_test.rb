@@ -183,7 +183,7 @@ class CreateExerciseCheckPoliciesAndGradeSuggestionsTest < ActiveSupport::TestCa
       SQL
     end
   ensure
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     ExerciseCheckPolicy.reset_column_information
     SubmissionGradeSuggestion.reset_column_information
     GithubCheckRun.reset_column_information

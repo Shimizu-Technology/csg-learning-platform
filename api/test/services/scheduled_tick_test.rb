@@ -75,6 +75,29 @@ class ScheduledTickTest < ActiveSupport::TestCase
     ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
   end
 
+  test "an invalid school zone records an error and leaves valid school runs intact" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    invalid = School.create!(name: "Invalid schedule zone", slug: "invalid-schedule-zone", time_zone: "America/Chicago")
+    invalid.update_columns(time_zone: "Invalid/Zone")
+    valid = School.create!(name: "Valid schedule zone", slug: "valid-schedule-zone", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ invalid.slug, valid.slug ].join(",")
+    probe = ScheduledTick::Task.new(name: "daily_unlocks", daily_hour: 7, call: ->(*) { @calls << :called })
+
+    invalid_key = ScheduledTaskRun.task_key(probe.name, school_id: invalid.id)
+    previous_date = Date.new(2027, 3, 13)
+    invalid_run = ScheduledTaskRun.create!(name: invalid_key, last_school_date: previous_date)
+    now = Time.utc(2027, 3, 14, 12)
+
+    assert_not tick(now, [ probe ])
+    invalid_run.reload
+    assert_equal [ invalid_key, "error" ], invalid_run.last_result.values_at("name", "status")
+    assert_equal previous_date, invalid_run.last_school_date
+    assert_equal now, invalid_run.last_attempted_at
+    assert_equal [ :called ], @calls
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
   test "hourly work is checkpointed once per slot and missed slots coalesce" do
     now = Time.utc(2026, 11, 17, 1)
     assert tick(now, [ @hourly ])

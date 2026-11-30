@@ -9,20 +9,21 @@ jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual(
 const mockApi = { announcements: jest.fn(), notifications: jest.fn(), announcement: jest.fn(), createAnnouncement: jest.fn(), updateAnnouncement: jest.fn(), archiveAnnouncement: jest.fn() };
 let mockSelectedCohortId: number | null = 4;
 let mockRoutedCohort: string | undefined;
+let mockAvailableSchools: { slug: string; name: string }[] = [];
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), setParams: jest.fn() }), useLocalSearchParams: () => ({ cohort_id: mockRoutedCohort }), useFocusEffect: () => undefined }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
 jest.mock('../cohort-switcher', () => ({ CohortSwitcher: () => null }));
 jest.mock('@/lib/alerts', () => ({ themedAlert: { alert: jest.fn() } }));
 jest.mock('../../providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
-jest.mock('../../providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: { id: 7, is_staff: true } }) }));
+jest.mock('../../providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: { id: 7, is_staff: true }, availableSchools: mockAvailableSchools, school: mockAvailableSchools[0] }) }));
 jest.mock('../../providers/cohort-provider', () => ({ useCohort: () => ({ cohorts: [{ id: 4 }, { id: 5 }], selectedCohortId: mockSelectedCohortId, selectCohort: jest.fn() }) }));
 jest.mock('../../providers/workspace-provider', () => ({ useWorkspace: () => ({ workspaces: [{ cohort_id: 4, cohort_name: 'Cohort 2', name: 'Cohort 2' }, { cohort_id: 5, cohort_name: 'Cohort 3', name: 'Cohort 3' }] }) }));
 
 const meta = { page: 1, per_page: 50, total_count: 0, total_pages: 0, has_prev_page: false, has_next_page: false };
 let client: QueryClient;
 beforeEach(() => {
-  jest.clearAllMocks(); mockSelectedCohortId = 4; mockRoutedCohort = undefined;
+  jest.clearAllMocks(); mockSelectedCohortId = 4; mockRoutedCohort = undefined; mockAvailableSchools = [];
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   mockApi.announcements.mockResolvedValue({ announcements: [], unread_count: 0, meta });
   mockApi.notifications.mockResolvedValue({ notifications: [], unread_count: 0, meta });
@@ -65,6 +66,22 @@ it('defaults the audience to the routed cohort over the selected one and posts w
   await post(view);
   expect(themedAlert.alert).not.toHaveBeenCalled();
   expect(mockApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ audience: 'cohort', cohort_id: 5 }));
+  view.unmount();
+});
+
+it.each([
+  ['cohort', 'Post to Cohort 2 (Actualize)?'],
+  ['global', 'Post to everyone in Actualize?'],
+  ['staff', 'Post to Actualize staff only?'],
+])('names the active school in the %s confirmation', async (audience, title) => {
+  mockAvailableSchools = [{ slug: 'actualize', name: 'Actualize' }, { slug: 'csg', name: 'Code School of Guam' }];
+  const view = await openComposer();
+  fireEvent.press(view.getByText(audience));
+  await post(view);
+  expect(themedAlert.alert).toHaveBeenCalledWith(title, expect.any(String), expect.any(Array), expect.anything());
+  expect(mockApi.createAnnouncement).not.toHaveBeenCalled();
+  await act(async () => { confirmButton('Post').onPress!(); });
+  expect(mockApi.createAnnouncement).toHaveBeenCalledWith(expect.objectContaining({ audience }));
   view.unmount();
 });
 

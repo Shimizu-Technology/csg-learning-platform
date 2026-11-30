@@ -1,10 +1,11 @@
+import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { brand } from '../lib/brand'
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useRouter } from 'expo-router';
 import { ArrowRight, BookOpen, CalendarClock, Check, ClipboardList, Film, LockKeyhole, RotateCcw, Sparkles, type LucideIcon } from 'lucide-react-native';
-import { useEffect, useState, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, useRef, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { fontScaleLimits, fonts, tabularNums } from '@/constants/csg-theme';
@@ -19,12 +20,12 @@ import { CourseSupportAction } from './course-support-action';
 import { StatusBadge, StatusIcon } from './learning-ui';
 import type { WeeklyPlan, WeeklyPlanLessonItem } from '@/lib/types';
 
-export function WeeklyPlanCard({ plan }: { plan: WeeklyPlan }) {
+export function WeeklyPlanCard({ plan, schoolSlug }: { plan: WeeklyPlan; schoolSlug?: string | null }) {
   const styles = useStyles();
-  return <View style={styles.planStack}>{plan.enrolled && plan.personal_plan && <PersonalPlan plan={plan} />}<RegularWeeklyPlanCard plan={plan} /></View>;
+  return <View style={styles.planStack}>{plan.enrolled && plan.personal_plan && <PersonalPlan plan={plan} schoolSlug={schoolSlug} />}<RegularWeeklyPlanCard plan={plan} schoolSlug={schoolSlug} /></View>;
 }
 
-function RegularWeeklyPlanCard({ plan }: { plan: WeeklyPlan }) {
+function RegularWeeklyPlanCard({ plan, schoolSlug }: { plan: WeeklyPlan; schoolSlug?: string | null }) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const router = useRouter();
@@ -39,9 +40,9 @@ function RegularWeeklyPlanCard({ plan }: { plan: WeeklyPlan }) {
   }, [key, plan.cohort, plan.enrolled, plan.week_number, summary]);
 
   if (!plan.enrolled) return null;
-  if (plan.personal_plan) return <PersonalPlanExtras plan={plan} />;
-  if (plan.plan_kind === 'self_paced') return <SelfPacedPlan plan={plan} />;
-  if (plan.mode === 'library' && plan.library_summary) return <LibraryPlan plan={plan} />;
+  if (plan.personal_plan) return <PersonalPlanExtras plan={plan} schoolSlug={schoolSlug} />;
+  if (plan.plan_kind === 'self_paced') return <SelfPacedPlan plan={plan} schoolSlug={schoolSlug} />;
+  if (plan.mode === 'library' && plan.library_summary) return <LibraryPlan plan={plan} schoolSlug={schoolSlug} />;
   if (!summary) return null;
   const hasRequired = summary.required_count > 0;
   // Never claim 100% of nothing: with no required work there is no bar at all.
@@ -55,13 +56,13 @@ function RegularWeeklyPlanCard({ plan }: { plan: WeeklyPlan }) {
     {!!plan.redos?.length && <PlanSection icon={RotateCcw} title="Redo first" tone="warning">{plan.redos.map((redo) => <PlanRow key={redo.id} icon={RotateCcw} title={redo.title} meta={`${redo.lesson_title}${redo.state === 'closed' ? ' · window closed' : ''}`} excerpt={markdownExcerpt(redo.feedback, 140)} status="redo" onPress={() => openLesson(redo.lesson_id, redo.content_block_id)} tone="warning" />)}</PlanSection>}
     <PlanSection icon={ClipboardList} title="Required work">{plan.required?.length ? <LessonGroups items={plan.required} onOpen={openLesson} /> : <EmptyLine text="No required work is open this week." />}</PlanSection>
     {!!plan.optional?.length && <PlanSection icon={Sparkles} title="Optional stretch" subtle><Text style={styles.sectionCopy}>Useful if you finish early; it does not count against the required week.</Text><LessonGroups items={plan.optional} onOpen={openLesson} /></PlanSection>}
-    {!!plan.events?.length && <PlanSection icon={CalendarClock} title="Live schedule">{plan.events.map((event) => <PlanRow key={event.id} icon={CalendarClock} title={event.title} meta={`${event.kind === 'live_class' ? 'Live class' : 'Office hours'} · ${formatViewerDateTime(event.starts_at, { timeZone: event.timezone }, zone => formatCourseWeekdayTime(event.starts_at, 'TBD', zone))}`} onPress={() => void openExternalPage(event.meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message))} />)}</PlanSection>}
+    {!!plan.events?.length && <PlanSection icon={CalendarClock} title="Live schedule">{plan.events.map((event) => <Fragment key={event.id}><PlanRow icon={CalendarClock} title={event.title} meta={`${event.kind === 'live_class' ? 'Live class' : 'Office hours'} · ${formatViewerDateTime(event.starts_at, { timeZone: event.timezone }, zone => formatCourseWeekdayTime(event.starts_at, 'TBD', zone))}`} onPress={() => void openExternalPage(event.meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message))} /><LiveClassCalendar session={event} schoolSlug={schoolSlug} path={plan.cohort?.id ? `/dashboard?cohort_id=${plan.cohort.id}` : '/dashboard'} /></Fragment>)}</PlanSection>}
     {!!plan.recording_catch_up?.length && <PlanSection icon={Film} title="Recording catch-up">{plan.recording_catch_up.map((recording) => <PlanRow key={recording.id} icon={Film} title={recording.title} meta={`${Math.round(recording.progress_percentage)}% watched`} onPress={() => router.push(`/recording/${recording.recording_id}${recording.cohort_id ? `?cohort_id=${recording.cohort_id}` : ''}`)} />)}</PlanSection>}
     {!!plan.upcoming_unlocks?.length && <PlanSection icon={LockKeyhole} title="Unlocking next">{plan.upcoming_unlocks.slice(0, 3).map((unlock) => <PlanRow key={unlock.id} icon={LockKeyhole} title={unlock.title} meta={`${unlock.module_title} · ${dateLabel(unlock.unlocks_on)}`} />)}</PlanSection>}
   </View>;
 }
 
-function PersonalPlan({ plan }: { plan: WeeklyPlan }) {
+function PersonalPlan({ plan, schoolSlug }: { plan: WeeklyPlan; schoolSlug?: string | null }) {
   const styles = useStyles();
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
@@ -90,14 +91,14 @@ function PersonalPlan({ plan }: { plan: WeeklyPlan }) {
   </View>;
 }
 
-function PersonalPlanExtras({ plan }: { plan: WeeklyPlan }) {
+function PersonalPlanExtras({ plan, schoolSlug }: { plan: WeeklyPlan; schoolSlug?: string | null }) {
   const styles = useStyles();
   const router = useRouter();
   const openLesson = (id: number, block?: number) => router.push(`/lesson/${id}?cohort_id=${plan.cohort!.id}${block ? `&block_id=${block}` : ''}`);
   if (!plan.redos?.length && !plan.events?.length && !plan.recording_catch_up?.length && plan.plan_kind !== 'self_paced') return null;
   return <View style={styles.shell}>
     {!!plan.redos?.length && <PlanSection icon={RotateCcw} title="Redo first" tone="warning">{plan.redos.map((redo) => <PlanRow key={redo.id} title={redo.title} meta={`${redo.lesson_title}${redo.state === 'closed' ? ' · window closed' : ''}`} excerpt={markdownExcerpt(redo.feedback, 140)} status="redo" onPress={() => openLesson(redo.lesson_id, redo.content_block_id)} />)}</PlanSection>}
-    {!!plan.events?.length && <PlanSection icon={CalendarClock} title="Live schedule">{plan.events.map((event) => <PlanRow key={event.id} icon={CalendarClock} title={event.title} meta={formatViewerDateTime(event.starts_at, { timeZone: event.timezone }, zone => formatCourseWeekdayTime(event.starts_at, 'TBD', zone))} onPress={() => void openExternalPage(event.meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message))} />)}</PlanSection>}
+    {!!plan.events?.length && <PlanSection icon={CalendarClock} title="Live schedule">{plan.events.map((event) => <Fragment key={event.id}><PlanRow icon={CalendarClock} title={event.title} meta={formatViewerDateTime(event.starts_at, { timeZone: event.timezone }, zone => formatCourseWeekdayTime(event.starts_at, 'TBD', zone))} onPress={() => void openExternalPage(event.meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message))} /><LiveClassCalendar session={event} schoolSlug={schoolSlug} path={plan.cohort?.id ? `/dashboard?cohort_id=${plan.cohort.id}` : '/dashboard'} /></Fragment>)}</PlanSection>}
     {!!plan.recording_catch_up?.length && <PlanSection icon={Film} title="Recording catch-up">{plan.recording_catch_up.map((recording) => <PlanRow key={recording.id} icon={Film} title={recording.title} meta={`${Math.round(recording.progress_percentage)}% watched`} onPress={() => router.push(`/recording/${recording.recording_id}?cohort_id=${recording.cohort_id || plan.cohort!.id}`)} />)}</PlanSection>}
     {plan.plan_kind === 'self_paced' && <View style={styles.section}>
       {plan.capabilities?.read_only && <Text style={styles.headerCopy}>Past course · review only</Text>}
@@ -108,7 +109,7 @@ function PersonalPlanExtras({ plan }: { plan: WeeklyPlan }) {
   </View>;
 }
 
-function SelfPacedPlan({ plan }: { plan: WeeklyPlan }) {
+function SelfPacedPlan({ plan, schoolSlug }: { plan: WeeklyPlan; schoolSlug?: string | null }) {
   const styles = useStyles();
   const router = useRouter();
   const next = plan.course_overview?.next_lesson;
@@ -126,7 +127,7 @@ function SelfPacedPlan({ plan }: { plan: WeeklyPlan }) {
   </View>;
 }
 
-function LibraryPlan({ plan }: { plan: WeeklyPlan }) {
+function LibraryPlan({ plan, schoolSlug }: { plan: WeeklyPlan; schoolSlug?: string | null }) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const router = useRouter();
@@ -140,7 +141,7 @@ function LibraryPlan({ plan }: { plan: WeeklyPlan }) {
       <Pressable accessibilityRole="button" accessibilityLabel="Browse the alumni learning library" onPress={() => router.push('/learn')} style={({ pressed }) => [styles.libraryButton, pressed && styles.pressed]}><BookOpen color={c.text.strong} size={17} /><Text style={styles.libraryButtonText}>Browse the library</Text><ArrowRight color={c.text.strong} size={17} /></Pressable>
     </View>
     <View style={styles.libraryStats}><LibraryStat value={library.module_count} label="Modules" /><LibraryStat value={library.lesson_count} label="Lessons" /><LibraryStat value={library.recording_count} label="Recorded lessons" /></View>
-    {!!plan.events?.length && <PlanSection icon={CalendarClock} title="Upcoming sessions">{plan.events.map((event) => <PlanRow key={event.id} icon={CalendarClock} title={event.title} meta={`${event.kind === 'live_class' ? 'Live class' : 'Office hours'} · ${formatViewerDateTime(event.starts_at, { timeZone: event.timezone }, zone => formatCourseDateTime(event.starts_at, { weekday: true, timeZone: zone }))}`} onPress={() => void openExternalPage(event.meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message))} />)}</PlanSection>}
+    {!!plan.events?.length && <PlanSection icon={CalendarClock} title="Upcoming sessions">{plan.events.map((event) => <Fragment key={event.id}><PlanRow icon={CalendarClock} title={event.title} meta={`${event.kind === 'live_class' ? 'Live class' : 'Office hours'} · ${formatViewerDateTime(event.starts_at, { timeZone: event.timezone }, zone => formatCourseDateTime(event.starts_at, { weekday: true, timeZone: zone }))}`} onPress={() => void openExternalPage(event.meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message))} /><LiveClassCalendar session={event} schoolSlug={schoolSlug} path={plan.cohort?.id ? `/dashboard?cohort_id=${plan.cohort.id}` : '/dashboard'} /></Fragment>)}</PlanSection>}
     {!!plan.recording_catch_up?.length && <PlanSection icon={Film} title="Continue watching">{plan.recording_catch_up.map((recording) => <PlanRow key={recording.id} icon={Film} title={recording.title} meta={`${Math.round(recording.progress_percentage)}% watched`} onPress={() => router.push(`/recording/${recording.recording_id}${recording.cohort_id ? `?cohort_id=${recording.cohort_id}` : ''}`)} />)}</PlanSection>}
   </View>;
 }

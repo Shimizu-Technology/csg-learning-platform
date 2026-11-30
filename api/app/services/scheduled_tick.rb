@@ -127,9 +127,9 @@ class ScheduledTick
   def run(task, school = nil)
     started = monotonic
     metrics = { claimed: 0, sent: 0, failed: 0 }
-    school_now = @now.in_time_zone(school&.time_zone || Rails.application.config.x.school.time_zone)
     name = ScheduledTaskRun.task_key(task.name, school_id: school&.id)
     state = ScheduledTaskRun.find_by(name: name)
+    school_now = @now.in_time_zone(school&.time_zone || Rails.application.config.x.school.time_zone)
     due = if task.daily_hour
       school_now.hour >= task.daily_hour && (!state&.last_school_date || state.last_school_date < school_now.to_date)
     else
@@ -149,7 +149,7 @@ class ScheduledTick
   rescue StandardError, NotImplementedError => error
     result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
     begin
-      record_result(name, state, result, school_date: school_now.to_date, succeeded: false) unless @dry_run
+      record_result(name, state, result, school_date: school_now&.to_date, succeeded: false) unless @dry_run
     rescue StandardError
       # A failed checkpoint must not prevent the remaining tasks from running.
     end

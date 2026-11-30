@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Hafa Class open notebook</title>
+  <g fill="#F3E7D3">
+    <path d="M512 448C431 377 323 333 203 339Q165 341 165 379V652Q165 683 196 685C323 680 429 710 512 767Z"/>
+    <path fill-opacity=".86" d="M512 448C593 377 701 333 821 339Q859 341 859 379V652Q859 683 828 685C701 680 595 710 512 767Z"/>
+  </g>
+  <path d="M512 453V754" fill="none" stroke="#0E6676" stroke-width="14" stroke-linecap="round"/>
+  <path d="M249 463Q344 464 421 508M249 548Q344 550 421 594M603 508Q680 464 775 463M603 594Q680 550 775 548"
+        fill="none" stroke="#1FA3A3" stroke-width="25" stroke-linecap="round"/>
+  <circle cx="512" cy="297" r="40" fill="#E8735A"/>
+</svg>

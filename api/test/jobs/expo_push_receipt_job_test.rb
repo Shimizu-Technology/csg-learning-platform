@@ -208,9 +208,9 @@ class ExpoPushReceiptJobConcurrencyTest < ActiveSupport::TestCase
     original_new = ExpoPushReceiptService.method(:new)
     ExpoPushReceiptService.define_singleton_method(:new) { service }
 
-    first = Thread.new { ActiveRecord::Base.connection_pool.with_connection { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
+    first = Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
     Timeout.timeout(10) { started.pop }
-    second = Thread.new { ActiveRecord::Base.connection_pool.with_connection { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
+    second = Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
 
     assert second.join(1), "the second worker waited on a receipt already claimed by the first"
     assert_equal [], second.value
@@ -248,11 +248,11 @@ class ExpoPushReceiptJobConcurrencyTest < ActiveSupport::TestCase
     original_new = ExpoPushReceiptService.method(:new)
     ExpoPushReceiptService.define_singleton_method(:new) { service }
 
-    first = Thread.new { ActiveRecord::Base.connection_pool.with_connection { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
+    first = Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
     Timeout.timeout(10) { first_started.pop }
     first_token = ExpoPushReceipt.find_by!(receipt_id: @receipt_id).processing_token
     ExpoPushReceipt.where(receipt_id: @receipt_id).update_all(processing_at: 3.minutes.ago)
-    second = Thread.new { ActiveRecord::Base.connection_pool.with_connection { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
+    second = Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { ExpoPushReceiptJob.new.drain_due([ @receipt_id ]) } }
     Timeout.timeout(10) { second_started.pop }
     second_token = ExpoPushReceipt.find_by!(receipt_id: @receipt_id).processing_token
 
