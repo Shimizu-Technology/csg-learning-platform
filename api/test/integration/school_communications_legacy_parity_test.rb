@@ -1,12 +1,36 @@
 require "test_helper"
 
-# Flag-off regression suite for slice 6a (communications, recipients, and realtime).
-# Exercises representative requests across every migrated controller, including
-# stale/foreign filter IDs that the base ignores, and verifies exact HTTP status,
-# headers, raw response bytes, and Cable stream names.
+# Flag-off parity proof comparing HEAD against committed goldens captured on the
+# merge-base (origin/feat/hafa-w2-cohort-spine at 2c1be5e1).
+# Regenerate goldens from the base commit with scripts/qa/regenerate-comms-goldens.sh.
 class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
+  GOLDENS = Rails.root.join("test/fixtures/school_communications_legacy.json")
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  TRACKED_WRITES = {
+    Workspace => %i[id name workspace_type cohort_id],
+    WorkspaceMembership => %i[id workspace_id user_id role],
+    Channel => %i[id workspace_id name visibility],
+    ChannelReadState => %i[id channel_id user_id last_read_message_id],
+    DirectConversation => %i[id workspace_id],
+    DirectConversationMember => %i[id direct_conversation_id user_id last_read_message_id],
+    Message => %i[id channel_id direct_conversation_id author_id body pinned_by_id],
+    MessagePreference => %i[id user_id target_type target_id muted],
+    MessageReaction => %i[id message_id user_id emoji],
+    Announcement => %i[id author_id title audience cohort_id status],
+    Notification => %i[id user_id actor_id notifiable_type notifiable_id notification_type read_at]
+  }.freeze
+
+  SCHOOL_ID_TABLES = %w[
+    workspaces workspace_memberships channels channel_read_states
+    direct_conversations direct_conversation_members messages
+    message_attachments message_preferences message_reactions
+    announcements notifications agent_posting_tokens cable_token_nonces
+  ].freeze
+
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    @old_details = Rails.application.env_config["action_dispatch.show_detailed_exceptions"]
+    Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = false
     @verify = ClerkAuth.method(:verify)
     ClerkAuth.define_singleton_method(:verify) do |token|
       user = User.find_by!(clerk_id: token)
@@ -16,104 +40,217 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
+    Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = @old_details
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
-  test "flag-off CSG statuses, headers, bodies, and Cable streams survive equivalent memberships, foreign roles, and stale IDs" do
-    travel_to Time.utc(2026, 11, 29, 10) do
+  %w[no_memberships csg_memberships].each do |scenario|
+    test "flag off matches base goldens with #{scenario}" do
+      check_scenario(scenario)
+    end
+  end
+
+  private
+
+  def check_scenario(scenario)
+    restart_fixture_sequences
+    travel_to Time.utc(2026, 11, 29, 10, 0, 0) do
       school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
-      admin = User.create!(email: "comm-parity-admin@example.test", clerk_id: "comm-parity-admin", first_name: "Ada", last_name: "Admin", role: :admin,
+      admin = User.create!(email: "cp-admin@example.test", clerk_id: "cp-admin", first_name: "Ada", last_name: "Admin", role: :admin,
         community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
-      teacher = User.create!(email: "comm-parity-teacher@example.test", clerk_id: "comm-parity-teacher", first_name: "Tim", last_name: "Teacher", role: :instructor,
+      teacher = User.create!(email: "cp-teacher@example.test", clerk_id: "cp-teacher", first_name: "Tim", last_name: "Teacher", role: :instructor,
         community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
-      student = User.create!(email: "comm-parity-student@example.test", clerk_id: "comm-parity-student", first_name: "Sam", last_name: "Student", role: :student,
-        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current, last_seen_at: Time.current)
-      [ admin, teacher, student ].each do |u|
+      student = User.create!(email: "cp-student@example.test", clerk_id: "cp-student", first_name: "Sam", last_name: "Student", role: :student,
+        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+      foreign = User.create!(email: "cp-foreign@example.test", clerk_id: "cp-foreign", first_name: "Fay", last_name: "Foreign", role: :student,
+        community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+
+      [ admin, teacher, student, foreign ].each do |u|
         u.clerk_identities.create!(issuer: "https://test.clerk.invalid", clerk_user_id: u.clerk_id, last_seen_at: Time.current)
         u.update_column(:last_seen_at, Time.current)
       end
 
-      curriculum = Curriculum.create!(name: "Comms Parity Curriculum")
+      if scenario == "csg_memberships"
+        other = School.create!(name: "Other Parity School", slug: "other-parity", time_zone: "UTC")
+        [ admin, teacher, student ].each { |u| school.school_memberships.create!(user: u, role: u.role, state: :active) }
+        other.school_memberships.create!(user: foreign, role: :student, state: :active)
+      end
+
+      curriculum = Curriculum.create!(name: "Parity Curriculum")
       mod = curriculum.modules.create!(name: "Week 1")
       mod.lessons.create!(title: "Lesson 1")
-      cohort = Cohort.create!(name: "CSG Comms Parity", curriculum: curriculum, start_date: Date.current - 2, status: :active)
+      cohort = Cohort.create!(name: "Parity Cohort", curriculum: curriculum, start_date: Date.current - 2, status: :active)
       cohort.cohort_instructor_assignments.create!(user: teacher)
       cohort.enrollments.create!(user: student, status: :active)
-
       workspace = cohort.reload.workspace
       channel = workspace.channels.first
       dm = DirectConversation.find_or_create_for!(workspace: workspace, users: [ admin, student ])
       msg = channel.messages.create!(author: admin, body: "Welcome parity_term")
       dm_msg = dm.messages.create!(author: admin, body: "DM parity_term")
       ann = Announcement.create!(author: admin, title: "Parity Update", body: "Body", audience: :cohort, cohort: cohort, status: :published)
-      Notification.create!(user: student, actor: admin, notifiable: ann, notification_type: :announcement, title: ann.title, body: ann.body, path: "/announcements/#{ann.id}")
-      Notification.create!(user: student, actor: admin, notifiable: dm_msg, notification_type: :direct_message, title: "DM", body: dm_msg.body, path: "/messages/dm/#{dm.id}")
-      token_record, = AgentPostingToken.issue!(user: admin, name: "Parity Bot")
+      notif = Notification.create!(user: student, actor: admin, notifiable: ann, notification_type: :announcement,
+        title: ann.title, body: ann.body, path: "/announcements/#{ann.id}")
+      Notification.create!(user: student, actor: admin, notifiable: dm_msg, notification_type: :direct_message,
+        title: "DM", body: dm_msg.body, path: "/messages/dm/#{dm.id}")
+      _tok_rec, agent_plaintext = AgentPostingToken.issue!(user: admin, name: "Parity Bot")
 
       requests = [
-        [ :get, "/api/v1/community_policy", student ],
-        [ :get, "/api/v1/announcements", student ],
-        [ :get, "/api/v1/announcements?cohort_id=999999", student ],
-        [ :get, "/api/v1/announcements/#{ann.id}", admin ],
-        [ :get, "/api/v1/cohorts/#{cohort.id}/release_communications", teacher ],
-        [ :get, "/api/v1/progress/student/#{student.id}/communication?cohort_id=#{cohort.id}", teacher ],
-        [ :get, "/api/v1/workspaces", student ],
-        [ :get, "/api/v1/workspaces/#{workspace.id}", student ],
-        [ :get, "/api/v1/channels", student ],
-        [ :get, "/api/v1/channels/#{channel.id}", student ],
-        [ :get, "/api/v1/direct_conversations", student ],
-        [ :get, "/api/v1/direct_conversations?cohort_id=999999", student ],
-        [ :get, "/api/v1/direct_conversations/available_users?workspace_id=#{workspace.id}", student ],
-        [ :get, "/api/v1/direct_conversations/#{dm.id}", student ],
-        [ :get, "/api/v1/messages/#{msg.id}/destination", student ],
-        [ :get, "/api/v1/messages/#{msg.id}/thread", student ],
-        [ :get, "/api/v1/messages/search?q=parity_term", student ],
-        [ :get, "/api/v1/notifications", student ],
-        [ :post, "/api/v1/presence", student ],
-        [ :get, "/api/v1/push_subscriptions/config", student ],
-        [ :get, "/api/v1/mobile_push_tokens/config", student ],
-        [ :get, "/api/v1/nudge_preferences", student ],
-        [ :get, "/api/v1/agent_posting_tokens", admin ],
-        [ :patch, "/api/v1/message_preferences", student, { target_type: "Channel", target_id: channel.id, muted: false } ]
+        [ "community_policy_show", :get, "/api/v1/community_policy", student, nil, {} ],
+        [ "community_policy_accept", :post, "/api/v1/community_policy/accept", student, { accepted: true, version: CommunityPolicy::VERSION }, {} ],
+        [ "announcements_index", :get, "/api/v1/announcements", student, nil, {} ],
+        [ "announcements_index_stale_cohort", :get, "/api/v1/announcements?cohort_id=999999", student, nil, {} ],
+        [ "announcements_show", :get, "/api/v1/announcements/#{ann.id}", admin, nil, {} ],
+        [ "announcements_create", :post, "/api/v1/announcements", admin, { title: "New Ann", body: "Ann body", audience: "global", client_request_id: "parity-ann-0001" }, {} ],
+        [ "announcements_create_stale_cohort_on_global", :post, "/api/v1/announcements", admin, { title: "Global Stale Cohort", body: "Ann body", audience: "global", cohort_id: 999999, client_request_id: "parity-ann-0002" }, {} ],
+        [ "release_communications_show", :get, "/api/v1/cohorts/#{cohort.id}/release_communications", teacher, nil, {} ],
+        [ "student_communications_show", :get, "/api/v1/progress/student/#{student.id}/communication?cohort_id=#{cohort.id}", teacher, nil, {} ],
+        [ "workspaces_index", :get, "/api/v1/workspaces", student, nil, {} ],
+        [ "workspaces_show", :get, "/api/v1/workspaces/#{workspace.id}", student, nil, {} ],
+        [ "workspaces_create", :post, "/api/v1/workspaces", admin, { name: "Club", user_ids: [ student.id, foreign.id ] }, {} ],
+        [ "channels_index", :get, "/api/v1/channels", student, nil, {} ],
+        [ "channels_index_stale_workspace", :get, "/api/v1/channels?workspace_id=999999", student, nil, {} ],
+        [ "channels_show", :get, "/api/v1/channels/#{channel.id}", student, nil, {} ],
+        [ "channels_create", :post, "/api/v1/channels", teacher, { workspace_id: workspace.id, name: "Parity Channel" }, {} ],
+        [ "direct_conversations_index", :get, "/api/v1/direct_conversations", student, nil, {} ],
+        [ "direct_conversations_stale_cohort", :get, "/api/v1/direct_conversations?cohort_id=999999", student, nil, {} ],
+        [ "direct_conversations_stale_student", :get, "/api/v1/direct_conversations?student_id=999999", student, nil, {} ],
+        [ "direct_conversations_available_users", :get, "/api/v1/direct_conversations/available_users?workspace_id=#{workspace.id}", student, nil, {} ],
+        [ "direct_conversations_available_users_stale_workspace", :get, "/api/v1/direct_conversations/available_users?workspace_id=999999", student, nil, {} ],
+        [ "direct_conversations_show", :get, "/api/v1/direct_conversations/#{dm.id}", student, nil, {} ],
+        [ "direct_conversations_create", :post, "/api/v1/direct_conversations", student, { workspace_id: workspace.id, recipient_id: teacher.id }, {} ],
+        [ "messages_channel_create", :post, "/api/v1/channels/#{channel.id}/messages", student, { body: "Channel parity post" }, {} ],
+        [ "messages_dm_create", :post, "/api/v1/direct_conversations/#{dm.id}/messages", student, { body: "DM parity post" }, {} ],
+        [ "messages_destination", :get, "/api/v1/messages/#{msg.id}/destination", student, nil, {} ],
+        [ "messages_thread", :get, "/api/v1/messages/#{msg.id}/thread", student, nil, {} ],
+        [ "messages_search", :get, "/api/v1/messages/search?q=parity_term", student, nil, {} ],
+        [ "messages_search_stale_workspace", :get, "/api/v1/messages/search?q=parity_term&workspace_id=999999", student, nil, {} ],
+        [ "messages_search_stale_channel", :get, "/api/v1/messages/search?q=parity_term&channel_id=999999", student, nil, {} ],
+        [ "messages_update", :patch, "/api/v1/messages/#{msg.id}", admin, { body: "Welcome parity_term edited" }, {} ],
+        [ "messages_pin", :patch, "/api/v1/messages/#{msg.id}/pin", admin, nil, {} ],
+        [ "messages_react", :post, "/api/v1/messages/#{msg.id}/reactions", student, { emoji: "🔥" }, {} ],
+        [ "channels_mark_read", :patch, "/api/v1/channels/#{channel.id}/read", student, { message_id: msg.id }, {} ],
+        [ "dm_mark_read", :patch, "/api/v1/direct_conversations/#{dm.id}/read", student, { message_id: dm_msg.id }, {} ],
+        [ "message_preferences_update", :patch, "/api/v1/message_preferences", student, { target_type: "Channel", target_id: channel.id, muted: true }, {} ],
+        [ "notifications_index", :get, "/api/v1/notifications", student, nil, {} ],
+        [ "notifications_mark_read", :patch, "/api/v1/notifications/#{notif.id}/read", student, nil, {} ],
+        [ "presence_create", :post, "/api/v1/presence", student, nil, {} ],
+        [ "push_subscriptions_config", :get, "/api/v1/push_subscriptions/config", student, nil, {} ],
+        [ "mobile_push_tokens_config", :get, "/api/v1/mobile_push_tokens/config", student, nil, {} ],
+        [ "nudge_preferences_show", :get, "/api/v1/nudge_preferences", student, nil, {} ],
+        [ "agent_posting_tokens_index", :get, "/api/v1/agent_posting_tokens", admin, nil, {} ],
+        [ "agent_messages_create", :post, "/api/v1/agent/messages", nil, { channel_id: channel.id, body: "Agent parity post" },
+          { "Authorization" => "Bearer #{agent_plaintext}", "Idempotency-Key" => "parity-agent-0001" } ]
       ]
 
-      baseline = legacy_responses(requests)
-      baseline_streams = [
-        PresenceChannel::ADMIN_STREAM,
-        PresenceChannel.cohort_stream(cohort.id),
-        ChannelMessagesChannel.broadcasting_for(channel),
-        DirectMessagesChannel.broadcasting_for(dm),
-        UserMessagesChannel.broadcasting_for(student)
-      ]
+      http_actual = requests.map { |name, method, path, actor, params, extra| capture_request(name, method, path, actor, params, extra) }
 
-      other = School.create!(name: "Foreign Parity School", slug: "foreign-parity", time_zone: "UTC")
-      [ admin, teacher, student ].each do |user|
-        school.school_memberships.create!(user: user, role: user.role, state: :active)
+      # Cable token contains a random nonce; compare status, non-etag headers, keys, and expires_in.
+      post "/api/v1/cable_token", headers: { "Authorization" => "Bearer #{student.clerk_id}", "Accept" => "application/json", "X-School-Slug" => "stale-foreign-slug" }
+      ct_parsed = JSON.parse(response.body)
+      http_actual << {
+        "name" => "cable_tokens_create",
+        "status" => response.status,
+        "headers" => normalized_headers(response).except("etag"),
+        "body" => JSON.generate(keys: ct_parsed.keys.sort, expires_in: ct_parsed["expires_in"], token_present: ct_parsed["token"].is_a?(String) && !ct_parsed["token"].empty?),
+        "writes" => {}
+      }
+
+      cable_actual = capture_cable(cohort: cohort, channel: channel, dm: dm, student: student, msg: msg)
+
+      actual = { "http" => http_actual, "cable" => cable_actual }.as_json
+
+      if ENV["CAPTURE_COMMS_GOLDENS"]
+        assert actual["http"].any?
+        File.write(File.join(ENV.fetch("CAPTURE_COMMS_GOLDENS"), "#{scenario}.json"), JSON.pretty_generate(actual) + "\n")
+      else
+        expected = JSON.parse(GOLDENS.read).fetch(scenario)
+        assert_equal expected["http"].size, actual["http"].size
+        expected["http"].zip(actual["http"]).each do |golden, observed|
+          assert_equal golden, observed, "#{scenario} HTTP #{golden['name']}"
+        end
+        assert_equal expected["cable"], actual["cable"], "#{scenario} Cable streams & broadcasts"
+
+        # Flag-off must not stamp any new school ownership columns or policy acceptance rows.
+        SCHOOL_ID_TABLES.each do |table|
+          next unless ApplicationRecord.connection.column_exists?(table, :school_id)
+
+          count = ApplicationRecord.connection.select_value("SELECT COUNT(*) FROM #{table} WHERE school_id IS NOT NULL").to_i
+          assert_equal 0, count, "#{scenario}: #{table} stamped school_id while flag is off"
+        end
+        if ApplicationRecord.connection.table_exists?(:community_policy_acceptances)
+          assert_equal 0, CommunityPolicyAcceptance.count, "#{scenario}: community_policy_acceptances written while flag is off"
+        end
       end
-      other.school_memberships.create!(user: admin, role: :student, state: :revoked)
-      other.school_memberships.create!(user: student, role: :admin, state: :active)
-
-      assert_equal baseline, legacy_responses(requests, selector: "stale-school")
-      assert_equal baseline_streams, [
-        PresenceChannel.admin_stream(school.id),
-        PresenceChannel.cohort_stream(cohort.id, school_id: school.id),
-        ChannelMessagesChannel.stream_name(channel, school_id: school.id),
-        DirectMessagesChannel.stream_name(dm, school_id: school.id),
-        UserMessagesChannel.stream_name(student, school_id: school.id)
-      ]
-      assert_nil token_record.reload.school_id
     end
   end
 
-  private
+  def restart_fixture_sequences
+    connection = ApplicationRecord.connection
+    %w[
+      users clerk_identities curricula modules lessons cohorts cohort_instructor_assignments
+      enrollments workspaces workspace_memberships channels channel_read_states
+      direct_conversations direct_conversation_members messages message_attachments
+      message_preferences message_reactions announcements notifications
+      agent_posting_tokens cable_token_nonces schools school_memberships
+    ].each do |table|
+      next unless connection.table_exists?(table)
 
-  def legacy_responses(requests, selector: nil)
-    requests.map do |method, path, user, params|
-      headers = { "Authorization" => "Bearer #{user.clerk_id}" }
-      headers["X-School-Slug"] = selector if selector
-      public_send(method, path, headers: headers, params: params, as: :json)
-      assert_response :ok, "#{method} #{path}"
-      [ response.status, response.headers["Content-Type"], response.headers["Cache-Control"], response.body.dup ]
+      connection.execute("ALTER SEQUENCE #{connection.quote_table_name("#{table}_id_seq")} RESTART WITH 900001")
     end
+  end
+
+  def normalized_headers(resp)
+    resp.headers.to_h.transform_keys(&:downcase).except(*VOLATILE_HEADERS).sort.to_h
+  end
+
+  def capture_request(name, method, path, actor, params, extra_headers)
+    before = write_snapshot
+    headers = { "Accept" => "application/json", "X-School-Slug" => "stale-foreign-slug" }
+    headers["Authorization"] = "Bearer #{actor.clerk_id}" if actor
+    headers.merge!(extra_headers)
+    if params
+      public_send(method, path, headers: headers, params: params, as: :json)
+    else
+      public_send(method, path, headers: headers)
+    end
+    changed = write_snapshot.reject { |model_name, rows| rows == before.fetch(model_name) }
+    {
+      "name" => name,
+      "status" => response.status,
+      "headers" => normalized_headers(response),
+      "body" => response.body,
+      "writes" => changed
+    }.as_json
+  end
+
+  def write_snapshot
+    TRACKED_WRITES.to_h { |model, columns| [ model.name, model.where(id: 900001..).order(:id).pluck(*columns) ] }
+  end
+
+  def capture_cable(cohort:, channel:, dm:, student:, msg:)
+    captured_broadcasts = []
+    orig_broadcast = ActionCable.server.method(:broadcast)
+    ActionCable.server.define_singleton_method(:broadcast) do |stream, message, **kwargs|
+      captured_broadcasts << { "stream" => stream, "message" => message.as_json }
+      orig_broadcast.call(stream, message, **kwargs)
+    end
+
+    begin
+      MessageBroadcastService.created(msg)
+      MessageTypingBroadcastService.call(user: student, target_type: "channel", target_id: channel.id, active: true)
+      PresenceBroadcastService.user_seen(student)
+    ensure
+      ActionCable.server.define_singleton_method(:broadcast, orig_broadcast)
+    end
+
+    {
+      "admin_stream" => PresenceChannel::ADMIN_STREAM,
+      "cohort_stream" => PresenceChannel.cohort_stream(cohort.id),
+      "channel_stream" => ChannelMessagesChannel.broadcasting_for(channel),
+      "dm_stream" => DirectMessagesChannel.broadcasting_for(dm),
+      "user_stream" => UserMessagesChannel.broadcasting_for(student),
+      "presence_streams" => PresenceBroadcastService.streams_for(student),
+      "broadcasts" => captured_broadcasts.sort_by { |b| [ b["stream"], b["message"].to_json ] }
+    }
   end
 end

@@ -63,9 +63,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
-    versions = %w[20261129220000 20261129220100 20261129220200]
+    teaching_versions = %w[20261129220000 20261129220100 20261129220200]
+    comms_versions = %w[20261130022000 20261130022100 20261130022200]
     assert_migration_succeeds("db:schema:load")
-    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+    (teaching_versions + comms_versions).reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
     script = <<~RUBY
       ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -77,19 +78,52 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       abort unless enrollment.persisted? && !cohort.has_attribute?(:school_id) && !enrollment.has_attribute?(:school_id)
     RUBY
     assert_migration_succeeds("runner", script)
-    assert_migration_succeeds("db:migrate:up", "VERSION=#{versions.first}")
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{teaching_versions.first}")
 
     PG.connect(@url) do |lock|
       lock.transaction do |locked|
         locked.exec("LOCK TABLE content_blocks IN ROW EXCLUSIVE MODE")
-        _out, err, status = run_rails("db:migrate:up", "VERSION=#{versions[1]}")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{teaching_versions[1]}")
         refute status.success?
         assert_includes err, "lock timeout"
-        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ versions[1] ]).ntuples
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ teaching_versions[1] ]).ntuples
         assert_nil locked.exec("SELECT to_regclass('idx_curricula_school_id_id')").getvalue(0, 0)
       end
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
-      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN ($1, $2, $3)", versions).ntuples
+      assert_equal 6, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{(teaching_versions + comms_versions).join(',')}}" ]).ntuples
+    end
+  end
+
+  test "head comms writers tolerate the pre-deploy schema and a held lock rolls index deployment back" do
+    comms_versions = %w[20261130022000 20261130022100 20261130022200]
+    assert_migration_succeeds("db:schema:load")
+    comms_versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    script = <<~RUBY
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      curriculum = Curriculum.create!(name: "Pre-comms schema")
+      cohort = Cohort.create!(name: "Pre-comms cohort", curriculum: curriculum, start_date: Date.current)
+      admin = User.create!(email: "precomms-admin@example.test", clerk_id: "precomms_admin", role: :admin)
+      workspace = cohort.reload.workspace
+      channel = workspace.channels.first
+      message = channel.messages.create!(author: admin, body: "Pre-deploy message")
+      ann = Announcement.create!(author: admin, title: "Pre-deploy", body: "Body", audience: :global, status: :published)
+      abort unless message.persisted? && ann.persisted? && !workspace.has_attribute?(:school_id) && !message.has_attribute?(:school_id)
+    RUBY
+    assert_migration_succeeds("runner", script)
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{comms_versions.first}")
+
+    PG.connect(@url) do |lock|
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE messages IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{comms_versions[1]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ comms_versions[1] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
+      end
+      assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{comms_versions.join(',')}}" ]).ntuples
     end
   end
 
