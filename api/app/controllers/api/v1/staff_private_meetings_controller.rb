@@ -1,6 +1,8 @@
 module Api
   module V1
     class StaffPrivateMeetingsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
       include PrivateMeetingErrorHandling
 
       before_action :authenticate_user!
@@ -13,21 +15,22 @@ module Api
       # stay admin-assigned; `other_cohorts` names people and never includes
       # another host's slots, bookings or students.
       def index
-        configs = PrivateMeetingConfig.includes(:cohort, :instructor).order(created_at: :desc)
-        configs = configs.where(instructor_id: current_user.id, cohort_id: staff_cohort_scope.visible_cohorts.select(:id)) unless current_user.admin?
+        configs = school_private_meeting_configs.includes(:cohort, :instructor).order(created_at: :desc)
+        configs = configs.where(instructor_id: current_user.id, cohort_id: school_staff_scope.visible_cohorts.select(:id)) unless current_school_admin?
         configs = configs.where(cohort_id: params[:cohort_id]) if params[:cohort_id].present?
         configs = configs.to_a
         cohort_ids = configs.map(&:cohort_id)
-        slots = PrivateMeetingSlot.active.where(private_meeting_config_id: configs.map(&:id)).includes(:instructor).order(:starts_at).to_a.group_by(&:private_meeting_config_id)
+        slots = school_private_meeting_slots.active.where(private_meeting_config_id: configs.map(&:id)).includes(:instructor).order(:starts_at).to_a.group_by(&:private_meeting_config_id)
         # Capacity is independent of the student/history filter. Another
         # learner's confirmed booking still occupies its slot.
-        occupied = PrivateMeetingBooking.where(cohort_id: cohort_ids, status: :confirmed)
+        occupied = school_private_meeting_bookings.where(cohort_id: cohort_ids, status: :confirmed)
           .pluck(:cohort_id, :private_meeting_slot_id).group_by(&:first)
           .transform_values { |pairs| pairs.map(&:last) }
-        booking_scope = PrivateMeetingBooking.where(cohort_id: cohort_ids)
-        booking_scope = booking_scope.where(instructor_id: current_user.id) unless current_user.admin?
+        booking_scope = school_private_meeting_bookings.where(cohort_id: cohort_ids)
+        booking_scope = booking_scope.where(instructor_id: current_user.id) unless current_school_admin?
         booking_scope = booking_scope.where(student_id: params[:student_id]) if params[:student_id].present?
         bookings = booking_scope.includes(:instructor, :student).order(:starts_at).to_a.group_by(&:cohort_id)
+        no_store_scoped_staff_response!
         render json: {
           cohorts: configs.map do |config|
             cohort_bookings = bookings.fetch(config.cohort_id, [])
@@ -48,13 +51,13 @@ module Api
             }
           end,
           other_cohorts: other_cohorts(cohort_ids),
-          admin_contacts: current_user.admin? ? [] : admin_contacts
+          admin_contacts: current_school_admin? ? [] : admin_contacts
         }
       end
 
       def update
-        booking = PrivateMeetingBooking.includes(cohort: :private_meeting_config).find(params[:id])
-        unless current_user.admin? || (booking.instructor_id == current_user.id && staff_cohort_scope.visible?(booking.cohort_id))
+        booking = school_private_meeting_bookings.includes(cohort: :private_meeting_config).find(params[:id])
+        unless current_school_admin? || (booking.instructor_id == current_user.id && school_staff_scope.visible?(booking.cohort_id))
           render_forbidden("This meeting belongs to another instructor")
           return
         end
@@ -66,32 +69,28 @@ module Api
         end
 
         if params[:slot_id].present?
-          slot = PrivateMeetingSlot.find(params[:slot_id])
-          booking = PrivateMeetingScheduler.reschedule!(booking: booking, slot: slot, actor: current_user)
+          slot = school_private_meeting_slots.find(params[:slot_id])
+          booking = PrivateMeetingScheduler.reschedule!(booking: booking, slot: slot, actor: current_user, context: current_school_context)
         elsif params.key?(:zoom_url)
           booking.update!(zoom_url: params[:zoom_url].presence)
-          PrivateMeetingScheduler.event!(booking, current_user, "link_updated")
+          PrivateMeetingScheduler.event!(booking, current_user, "link_updated", {}, context: current_school_context)
         else
-          PrivateMeetingScheduler.cancel!(booking: booking, actor: current_user)
+          PrivateMeetingScheduler.cancel!(booking: booking, actor: current_user, context: current_school_context)
         end
         render json: { booking: PrivateMeetingSerializer.booking(booking.reload, staff: true) }
       end
 
       private
 
-      def staff_cohort_scope
-        @staff_cohort_scope ||= StaffCohortScope.new(current_user)
-      end
-
       # Running cohorts this instructor teaches with meetings switched on that
       # they don't host. Unconfigured self-paced courses stay out; configured
       # self-paced courses hosted by someone else appear so co-instructors know
       # who to ask.
       def other_cohorts(hosted_cohort_ids)
-        return [] if current_user.admin?
+        return [] if current_school_admin?
 
-        school = FeatureSwitches.school
-        staff_cohort_scope.visible_cohorts.where(status: %i[upcoming active]).where.not(id: hosted_cohort_ids)
+        school = current_school_context ? scoped_school_features : FeatureSwitches.school
+        school_staff_scope.visible_cohorts.where(status: %i[upcoming active]).where.not(id: hosted_cohort_ids)
           .includes(private_meeting_config: :instructor).order(:start_date, :id).to_a
           .reject { |cohort| !FeatureSwitches.for(cohort: cohort, school: school)["private_meetings"] || (cohort.self_paced? && !cohort.private_meeting_config&.enabled?) }
           .map do |cohort|
@@ -102,7 +101,12 @@ module Api
 
       # Who can enable meetings or change the host: the school's admins.
       def admin_contacts
-        User.not_archived.admin.order(:first_name, :last_name, :id).limit(3).map { |admin| { id: admin.id, full_name: admin.full_name } }
+        admins = if current_school_context
+          SchoolRecipients.admins(school: current_school_context)
+        else
+          User.not_archived.admin
+        end
+        admins.order(:first_name, :last_name, :id).limit(3).map { |admin| { id: admin.id, full_name: admin.full_name } }
       end
     end
   end

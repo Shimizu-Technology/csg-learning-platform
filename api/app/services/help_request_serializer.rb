@@ -58,9 +58,12 @@ class HelpRequestSerializer
   # Staff only: the latest follow-up plan started from this request, when the
   # cohort runs follow-up plans. Students never see follow-up plans.
   def self.follow_up_json(help_request)
-    return nil unless FeatureSwitches.for(cohort: help_request.cohort)["interventions"]
+    school = SchoolContext.enabled? ? FeatureSwitches.for_setting(SchoolSetting.for_context(SchoolContext.current)) : nil
+    return nil unless FeatureSwitches.for(cohort: help_request.cohort, school: school)["interventions"]
 
-    plan = help_request.interventions.joins(:enrollment).where(enrollments: { cohort_id: help_request.cohort_id }).order(created_at: :desc, id: :desc).first
+    scope = help_request.interventions.joins(:enrollment).where(enrollments: { cohort_id: help_request.cohort_id })
+    scope = scope.where(school_id: help_request.school_id, enrollments: { school_id: help_request.school_id }) if SchoolContext.enabled? && help_request.school_id
+    plan = scope.order(created_at: :desc, id: :desc).first
     plan && {
       id: plan.id,
       status: plan.status,

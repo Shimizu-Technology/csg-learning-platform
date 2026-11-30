@@ -1,31 +1,39 @@
 module Api
   module V1
     class HelpRequestsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_help_request, only: [ :show, :update ]
       before_action -> { require_feature!("help_requests", @help_request.cohort) }, only: [ :show, :update ]
 
       def index
-        scope = current_user.staff? ? HelpRequest.where(cohort_id: current_user.accessible_cohorts.select(:id)) : current_user.help_requests
+        scope = if current_school_staff?
+          school_help_requests.where(cohort_id: school_staff_scope.visible_cohorts.select(:id))
+        else
+          school_help_requests.where(student_id: current_user.id)
+        end
         scope = scope.where(cohort_id: params[:cohort_id]) if params[:cohort_id].present?
-        scope = scope.where(student_id: params[:student_id]) if current_user.staff? && params[:student_id].present?
+        scope = scope.where(student_id: params[:student_id]) if current_school_staff? && params[:student_id].present?
         scope = scope.where(status: params[:status]) if HelpRequest.statuses.key?(params[:status])
         scope = scope.where(context_type: params[:context_type]) if HelpRequest.context_types.key?(params[:context_type])
-        unless current_user.staff?
-          disabled_ids = Cohort.where(id: scope.select(:cohort_id)).select { |cohort| !FeatureSwitches.for(cohort: cohort)["help_requests"] }.map(&:id)
+        unless current_school_staff?
+          disabled_ids = school_cohorts.where(id: scope.select(:cohort_id)).select { |cohort| !FeatureSwitches.for(cohort: cohort, school: scoped_school_features)["help_requests"] }.map(&:id)
           scope = scope.where.not(cohort_id: disabled_ids)
         end
         requests = scope.includes(:cohort, :student, :owner, replies: :author).recent_first.limit(100).to_a
         blocks = LearningDestination.help_request_blocks(requests)
 
+        no_store_scoped_staff_response!
         render json: {
-          help_requests: requests.map { |request| HelpRequestSerializer.as_json(request, include_student: current_user.staff?, blocks: blocks) }
+          help_requests: requests.map { |request| HelpRequestSerializer.as_json(request, include_student: current_school_staff?, blocks: blocks) }
         }
       end
 
       def create
-        unless current_user.student?
+        unless current_school_student?
           render_forbidden("Only students can ask for contextual help")
           return
         end
@@ -34,13 +42,14 @@ module Api
           # A cohort copy (CurriculumCopyForCohort) holds the cohort FOR NO KEY UPDATE
           # while it moves lessons to new ids. Resolving the context under a
           # share lock means a request waiting on it sees the copy's ids.
-          Cohort.where(id: help_request_params[:cohort_id].to_i).lock("FOR SHARE").pick(:id)
+          school_cohorts.where(id: help_request_params[:cohort_id].to_i).lock("FOR SHARE").pick(:id)
           context = HelpRequestContext.resolve!(
             student: current_user,
             cohort_id: help_request_params[:cohort_id],
             context_type: help_request_params[:context_type],
             context_id: help_request_params[:context_id],
-            context_source: help_request_params[:context_source]
+            context_source: help_request_params[:context_source],
+            context: current_school_context
           )
           require_feature!("help_requests", context.cohort)
           raise ActiveRecord::Rollback if performed?
@@ -75,13 +84,14 @@ module Api
       end
 
       def show
+        no_store_scoped_staff_response!
         render json: {
-          help_request: HelpRequestSerializer.as_json(@help_request, include_student: current_user.staff?, include_follow_up: current_user.staff?)
+          help_request: HelpRequestSerializer.as_json(@help_request, include_student: current_school_staff?, include_follow_up: current_school_staff?)
         }
       end
 
       def update
-        if current_user.staff?
+        if current_school_staff?
           update_as_staff
         else
           update_as_student
@@ -92,7 +102,11 @@ module Api
 
       def set_help_request
         # Replies and their authors in one query each, as the lists load them.
-        scope = current_user.staff? ? HelpRequest.where(cohort_id: current_user.accessible_cohorts.select(:id)) : current_user.help_requests
+        scope = if current_school_staff?
+          school_help_requests.where(cohort_id: school_staff_scope.visible_cohorts.select(:id))
+        else
+          school_help_requests.where(student_id: current_user.id)
+        end
         @help_request = scope.includes(:cohort, :student, :owner, replies: :author).find(params[:id])
       end
 
@@ -124,7 +138,7 @@ module Api
       end
 
       def update_as_student
-        enrollment = current_user.enrollments.active.find_by(cohort_id: @help_request.cohort_id)
+        enrollment = school_enrollments.where(user_id: current_user.id).active.find_by(cohort_id: @help_request.cohort_id)
         unless enrollment&.guided_help_available?
           render_forbidden("Instructor support is not available for this course")
           return
@@ -145,7 +159,7 @@ module Api
       end
 
       def reloaded(help_request)
-        HelpRequest.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)
+        school_help_requests.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)
       end
 
       def help_request_params
@@ -165,11 +179,11 @@ module Api
         type = { "lesson" => "Lesson", "exercise" => "ContentBlock" }[help_request_params[:context_type].to_s]
         return help_request_params[:context_id] unless type
 
-        MovedContent.id_for(current_user, type, help_request_params[:context_id], cohort_id: help_request_params[:cohort_id])
+        scoped_moved_content_id(type, help_request_params[:context_id], cohort_id: help_request_params[:cohort_id])
       end
 
       def render_existing_active_request
-        request = current_user.help_requests.active_queue.find_by(
+        request = school_help_requests.where(student_id: current_user.id).active_queue.find_by(
           cohort_id: help_request_params[:cohort_id],
           context_type: help_request_params[:context_type],
           context_source: help_request_params[:context_source].presence || "primary",

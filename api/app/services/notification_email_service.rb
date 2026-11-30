@@ -133,36 +133,44 @@ class NotificationEmailService
     def send_redo_notification(user:, submission:, feedback:)
       return false unless configured?
 
-      school_brand = brand(user)
-      return false unless (sender = sender_for(school_brand))
+      payload = redo_payload(user: user, submission: submission, feedback: feedback, school_brand: brand(user))
+      return false unless payload
 
-      content_block = submission.content_block
-      lesson = content_block.lesson
-
-      Resend::Emails.send(
-        {
-          from: sender,
-          tags: [ { name: "application", value: "csg_learn" } ],
-          to: user.email,
-          subject: SchoolBranding.email_subject("Redo requested: #{content_block.display_title} - #{school_brand.name}"),
-          html: school_brand.paint_email(redo_html(
-            user: user, lesson: lesson,
-            exercise_title: content_block.display_title,
-            feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
-          ))
-        }
-      )
-
-      Rails.logger.info(
-        "[RedoEmail] delivered recipient_user_id=#{user.id} content_block_id=#{content_block.id}"
-      )
+      Resend::Emails.send(payload)
+      Rails.logger.info("[RedoEmail] delivered recipient_user_id=#{user.id} content_block_id=#{submission.content_block_id}")
       true
     rescue StandardError => e
-      Rails.logger.error(
-        "[RedoEmail] delivery_failed recipient_user_id=#{user.id} " \
-        "content_block_id=#{submission.content_block_id} error_class=#{e.class.name}"
-      )
+      log_redo_failure(user, submission, e)
       false
+    end
+
+    def send_scoped_redo_notification(user:, submission:, school:, idempotency_key:)
+      return :not_configured unless configured?
+
+      payload = redo_payload(user: user, submission: submission, feedback: submission.feedback,
+        school_brand: SchoolBranding.for_school(school))
+      return :no_sender unless payload
+
+      # The pinned Resend SDK does not forward timeout options to HTTParty.
+      response = HTTParty.post(
+        URI.join(Resend::Request::BASE_URL, "emails").to_s,
+        headers: {
+          "Authorization" => "Bearer #{ENV.fetch('RESEND_API_KEY')}",
+          "Content-Type" => "application/json",
+          "Idempotency-Key" => idempotency_key
+        },
+        body: payload.to_json, timeout: 5, follow_redirects: false
+      )
+      code = response.code
+      return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
+      return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+      return :sent if (200..299).cover?(code) && provider_message_id(response.parsed_response).present?
+
+      yield parse_retry_after(response.headers["retry-after"]) if block_given?
+      :transient
+    rescue StandardError => e
+      log_redo_failure(user, submission, e)
+      :transient
     end
 
     def send_message_mention(user:, message:)
@@ -254,6 +262,39 @@ class NotificationEmailService
     end
 
     private
+
+    def parse_retry_after(value)
+      header = value.to_s.strip
+      return if header.empty?
+      return header.to_i if header.match?(/\A[0-9]+\z/)
+
+      Time.httpdate(header)
+    rescue ArgumentError
+      nil
+    end
+
+    def redo_payload(user:, submission:, feedback:, school_brand:)
+      return unless (sender = sender_for(school_brand))
+
+      block = submission.content_block
+      {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: user.email,
+        subject: SchoolBranding.email_subject("Redo requested: #{block.display_title} - #{school_brand.name}"),
+        html: school_brand.paint_email(redo_html(
+          user: user, lesson: block.lesson, exercise_title: block.display_title,
+          feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
+        ))
+      }
+    end
+
+    def log_redo_failure(user, submission, error)
+      Rails.logger.error(
+        "[RedoEmail] delivery_failed recipient_user_id=#{user.id} " \
+        "content_block_id=#{submission.content_block_id} error_class=#{error.class.name}"
+      )
+    end
 
     def ensure_configured!
       raise ConfigurationError, "RESEND_API_KEY is not configured" if ENV["RESEND_API_KEY"].blank?
