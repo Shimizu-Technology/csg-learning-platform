@@ -707,7 +707,7 @@ function ClassFileItem({ cohortId, file, studentCount, storage, selected, onTogg
           {staged ? <Eye className="h-4 w-4" aria-hidden="true" /> : <EyeOff className="h-4 w-4" aria-hidden="true" />}
           {staged ? 'Share with students' : 'Move to staff only'}
         </Button>
-        <OverflowMenu size="sm" label={`More actions for ${file.title}`} items={[
+        <OverflowMenu portaled size="sm" label={`More actions for ${file.title}`} items={[
           // Staff-only items are shared with students before they can be copied to their folders.
           ...((storage || link || doc) && studentCount > 0 && !staged ? [{ key: 'copy', label: 'Copy to all students', icon: <CopyPlus className="h-4 w-4" aria-hidden="true" />, onSelect: () => void copy() }] : []),
           ...(!staged ? [{ key: 'auto-copy', label: autoCopy ? 'Turn off auto-copy' : 'Auto-copy to new students', icon: <Repeat className="h-4 w-4" aria-hidden="true" />, onSelect: () => void toggleAutoCopy() }] : []),

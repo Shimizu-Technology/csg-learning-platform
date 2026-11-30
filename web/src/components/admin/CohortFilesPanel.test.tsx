@@ -70,6 +70,27 @@ it('lists class files with folder filters, a staff-only badge, and counts on the
   expect(container.querySelectorAll('ul[aria-label="Class files"] li')).toHaveLength(1)
 })
 
+it('opens the only file’s actions outside the clipped class files list', async () => {
+  const result = response()
+  result.data.class_files = [file({})]
+  mocks.getCohortFiles.mockResolvedValue(result)
+  await mount()
+
+  const list = container.querySelector('[aria-label="Class files"]')!
+  expect(list.querySelectorAll('li')).toHaveLength(1)
+  const trigger = list.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
+  await act(async () => trigger.click())
+
+  const menu = document.getElementById(trigger.getAttribute('aria-controls')!)!
+  expect(menu.parentElement).toBe(document.body)
+  expect([...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
+    'Copy to all students', 'Auto-copy to new students', 'Edit', 'Delete',
+  ])
+  await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(trigger)
+})
+
 it('shares a staged file with students in one click', async () => {
   mocks.updateCohortFile.mockResolvedValue({ data: { file: { ...staged, visibility: 'students' } }, error: null })
   await mount()
