@@ -39,7 +39,8 @@ class CohortReleaseCommunications
     cohort_lesson_ids = modules.flat_map { |mod| mod.lessons.map(&:id) }.uniq
 
     digest_rows, lesson_claim_rows = load_recent_attempt_rows(enrollment_ids, eligible_enrollments.map(&:id), cohort_lesson_ids)
-    task_run = ScheduledTaskRun.find_by(name: "daily_unlocks")
+    task_key = ScheduledTaskRun.task_key("daily_unlocks", school_id: @context&.school_id)
+    task_run = ScheduledTaskRun.find_by(name: task_key)
 
     upcoming_releases, sample_preview = if daily_unlocks_apply?
       build_upcoming_and_sample(eligible_enrollments, modules, digest_rows, lesson_claim_rows)

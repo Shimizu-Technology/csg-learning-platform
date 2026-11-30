@@ -119,7 +119,7 @@ describe('staff meetings order', () => {
     await act(async () => root.render(<MemoryRouter><StaffPrivateMeetings /></MemoryRouter>))
     expect(container.textContent).toContain('Start in Central Time (CT)')
     expect(container.textContent).not.toContain('CT time (CT)')
-    expect(container.textContent).toContain('10:00 AM CDT')
+    expect(container.textContent).toContain('10:00 AM class time (CT)')
 
     const input = container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!
     const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!

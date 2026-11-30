@@ -89,6 +89,19 @@ export function formatCourseTimeRange(start: string | Date | null | undefined, e
   return `${format(startDate, { weekday: 'short', month: 'short', day: 'numeric' }, zone)}, ${time(startDate)} – ${time(endDate)} ${startLabel}`;
 }
 
+export function formatViewerTimeRange(start: string, end: string, fallback: string, timeZone?: string | null) {
+  const date = toDate(start);
+  if (!date) return fallback;
+  const classZone = resolveClassTimeZone(timeZone);
+  const viewerZone = resolveViewerZone() ?? classZone;
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return formatCourseTimeRange(start, end, fallback, classZone);
+
+  const formatted = formatForViewer(date, { classZone, viewerZone });
+  const endDate = toDate(end);
+  const minutes = endDate ? Math.round((endDate.getTime() - date.getTime()) / 60_000) : 0;
+  return minutes > 0 ? `${formatted} · ${minutes} min` : formatted;
+}
+
 /**
  * A course calendar date ("Wed, Oct 21"). Plain "YYYY-MM-DD" values are
  * calendar dates and are never shifted by a time zone; timestamps are shown

@@ -1,12 +1,12 @@
 import { AddToCalendar } from '../../components/shared/AddToCalendar'
-import { resolveTimeZone, timeZoneDescriptionWithLabel } from '../../lib/schoolTime'
+import { preservesLegacyViewerTime, resolveTimeZone, resolveViewerZone, timeZoneDescriptionWithLabel } from '../../lib/schoolTime'
 import { useMeetingDestination } from '../../lib/useMeetingDestination'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CalendarDays, ChevronDown, Clock3, ExternalLink, MessageCircle, RefreshCw, Video, WifiOff } from 'lucide-react'
 import { api } from '../../lib/api'
 import { brand } from '../../lib/brand'
-import { cancelConsequence, currentBookingForWeek, formatLocalMeetingHint, formatMeetingTime, meetingDurationMinutes, isWeekBookingClosed, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
+import { cancelConsequence, currentBookingForWeek, formatViewerMeetingTime, meetingDurationMinutes, isWeekBookingClosed, partitionMeetingWeeks, slotsForWeek } from '../../lib/privateMeetings'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useToast } from '../../contexts/ToastContext'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -79,7 +79,7 @@ export function PrivateMeetings() {
   async function selectSlot(slot: PrivateMeetingSlot, timezone?: string | null, bookingId?: number) {
     const approved = await confirm({
       title: bookingId ? 'Move your meeting?' : 'Book this meeting?',
-      description: `${formatMeetingTime(slot.starts_at, timezone)} · ${meetingDurationMinutes(slot)} minutes with ${slot.instructor_name}. ${bookingId ? 'This uses your schedule change for this week.' : 'This reserves the time for you.'}`,
+      description: `${formatViewerMeetingTime(slot.starts_at, timezone)} · ${meetingDurationMinutes(slot)} minutes with ${slot.instructor_name}. ${bookingId ? 'This uses your schedule change for this week.' : 'This reserves the time for you.'}`,
       confirmLabel: bookingId ? 'Move meeting' : 'Book meeting',
       cancelLabel: 'Go back',
       icon: 'calendar',
@@ -104,7 +104,7 @@ export function PrivateMeetings() {
     const bookingId = booking.id
     const approved = await confirm({
       title: 'Cancel this meeting?',
-      description: `${formatMeetingTime(booking.starts_at, timezone)} will be released for someone else.`,
+      description: `${formatViewerMeetingTime(booking.starts_at, timezone)} will be released for someone else.`,
       note: bookingEnabled
         ? cancelConsequence(booking.week_number, booking.reschedule_count, maxChanges)
         : 'New bookings are currently turned off for this course, so you will not be able to book another time after canceling.',
@@ -131,8 +131,10 @@ export function PrivateMeetings() {
   const hasMatchingCohorts = matchingCohorts.length > 0
   const anyBookingEnabled = matchingCohorts.some((entry) => entry.booking_enabled !== false)
   const cohortZones = Array.from(new Set(matchingCohorts.map((entry) => resolveTimeZone(entry.timezone))))
+  const viewerZone = resolveViewerZone()
+  const describeZone = (zone: string) => `${!viewerZone || preservesLegacyViewerTime(zone, viewerZone) ? 'All times are' : 'Class time is'} ${timeZoneDescriptionWithLabel(zone)}`
   const headerZoneDescription = cohortZones.length === 1
-    ? `All times are ${timeZoneDescriptionWithLabel(cohortZones[0])}.`
+    ? `${describeZone(cohortZones[0])}.`
     : cohortZones.length > 1
       ? 'Each course lists its own time zone.'
       : `All times are ${timeZoneDescriptionWithLabel()}.`
@@ -209,7 +211,7 @@ export function PrivateMeetings() {
             <div className="min-w-0">
               <p className="text-xs font-semibold text-ink-muted">Private coaching</p>
               <h2 id={`meeting-cohort-${cohort.id}`} className="mt-1 text-xl font-bold tracking-tight text-ink [overflow-wrap:anywhere]"><RecordLink record={{ type: 'cohort', id: cohort.id }} variant="plain" touchTarget className="font-bold">{cohort.name}</RecordLink></h2>
-              <p className="mt-1 text-sm text-ink-secondary">{cohort.duration_minutes ? `${cohort.duration_minutes}-minute one-to-one meeting` : 'One-to-one meeting'} with {cohort.instructor_name}{cohortZones.length > 1 ? ` · All times are ${timeZoneDescriptionWithLabel(cohort.timezone)}` : ''}</p>
+              <p className="mt-1 text-sm text-ink-secondary">{cohort.duration_minutes ? `${cohort.duration_minutes}-minute one-to-one meeting` : 'One-to-one meeting'} with {cohort.instructor_name}{cohortZones.length > 1 ? ` · ${describeZone(resolveTimeZone(cohort.timezone))}` : ''}</p>
             </div>
             <Badge className="tabular-nums">
               {bookingEnabled
@@ -228,7 +230,6 @@ export function PrivateMeetings() {
             const renderWeek = (week: number) => {
               const targetBooking = cohort.bookings.find((item) => item.id === destination.bookingId && item.week_number === week)
               const booking = currentBookingForWeek(cohort.bookings, week)
-              const bookingLocalHint = booking ? formatLocalMeetingHint(booking.starts_at, cohort.timezone) : null
               const cutoff = cohort.reschedule_cutoff_hours * 60 * 60 * 1000
               const available = bookingEnabled ? slotsForWeek(cohort.slots, cohort.start_date, week, cohort.weeks, cohort.timezone).filter((slot) => slot.available && Date.parse(slot.starts_at) > Date.now() + cutoff) : []
               const changing = bookingEnabled && booking?.id === changingBookingId
@@ -242,7 +243,7 @@ export function PrivateMeetings() {
               const helpFallback = `Contact ${brand.schoolAbbreviation} at ${brand.supportEmail}`
               return (
                 <article key={week} id={`meeting-${cohort.id}-${week}`} tabIndex={-1} data-booked={booking ? 'true' : undefined} className={`min-w-0 rounded-2xl border p-5 ${destination.cohortId === cohort.id && destination.week === week ? 'ring-2 ring-action-primary' : ''} ${booking ? 'border-line bg-surface-raised shadow-raised' : 'border-line bg-surface-raised'}`}>
-                  {targetBooking && <p className="mb-3 text-sm font-semibold text-ink-secondary">Booking {targetBooking.id} · {targetBooking.status === 'canceled' ? 'Canceled' : 'From your update'} · {formatMeetingTime(targetBooking.starts_at, cohort.timezone)}</p>}
+                  {targetBooking && <p className="mb-3 text-sm font-semibold text-ink-secondary">Booking {targetBooking.id} · {targetBooking.status === 'canceled' ? 'Canceled' : 'From your update'} · {formatViewerMeetingTime(targetBooking.starts_at, cohort.timezone)}</p>}
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="min-w-0 text-base font-bold text-ink">Week {week}</h3>
                     <Badge tone={booking && !meetingOver ? 'success' : 'neutral'}>{booking ? (canceled ? 'Canceled' : meetingOver ? 'Completed' : 'Booked') : weekClosed ? 'Booking closed' : 'To schedule'}</Badge>
@@ -253,8 +254,7 @@ export function PrivateMeetings() {
                       <div className="flex items-start gap-3">
                         <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
                         <div className="min-w-0">
-                          <p className="font-semibold leading-snug text-ink tabular-nums">{formatMeetingTime(booking.starts_at, cohort.timezone)}</p>
-                          {bookingLocalHint && <p className="mt-0.5 text-xs text-ink-muted tabular-nums">{bookingLocalHint}</p>}
+                          <p className="font-semibold leading-snug text-ink tabular-nums">{formatViewerMeetingTime(booking.starts_at, cohort.timezone)}</p>
                           <p className="mt-1 text-sm text-ink-secondary">{meetingDurationMinutes(booking)} minutes with {booking.instructor_name}</p>
                         </div>
                       </div>
@@ -291,12 +291,10 @@ export function PrivateMeetings() {
                       ) : (
                         <div data-testid="meeting-slot-list" className="space-y-2 lg:max-h-80 lg:overflow-y-auto lg:pr-1">
                           {available.map((slot) => {
-                            const localHint = formatLocalMeetingHint(slot.starts_at, cohort.timezone)
                             return (
                               <button key={slot.id} type="button" disabled={busyId !== null} onClick={() => void selectSlot(slot, cohort.timezone, changing ? booking?.id : undefined)} className="pressable flex min-h-12 w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-left text-sm font-medium text-ink hover:border-line-control hover:bg-surface-raised disabled:opacity-50">
                                 <span className="min-w-0 tabular-nums">
-                                  <span className="block">{formatMeetingTime(slot.starts_at, cohort.timezone)}</span>
-                                  {localHint && <span className="block text-xs font-normal text-ink-muted">{localHint}</span>}
+                                  <span className="block">{formatViewerMeetingTime(slot.starts_at, cohort.timezone)}</span>
                                 </span>
                                 <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink-secondary">Book<CalendarDays className="h-4 w-4 text-ink-muted" aria-hidden="true" /></span>
                               </button>

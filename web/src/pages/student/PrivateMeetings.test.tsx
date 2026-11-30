@@ -129,10 +129,10 @@ describe('learner meetings week order', () => {
     await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
     expect(container.textContent).toContain('Central Time (CT)')
     expect(container.textContent).not.toContain('CT time (CT)')
-    expect(container.textContent).toContain('10:00 AM CDT')
-    const slotButton = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('10:00 AM CDT'))!
+    expect(container.textContent).toContain('10:00 AM class time (CT)')
+    const slotButton = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('10:00 AM class time (CT)'))!
     await act(async () => slotButton.click())
-    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining('10:00 AM CDT') }))
+    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining('10:00 AM class time (CT)') }))
 
     // 2. Chicago school + Guam cohort
     configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CST' })

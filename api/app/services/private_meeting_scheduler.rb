@@ -237,6 +237,7 @@ class PrivateMeetingScheduler
     else
       [ booking.student, booking.instructor ].uniq.reject { |recipient| recipient.id == actor.id }
     end
+    meeting_zone = scoped ? booking.private_meeting_slot.private_meeting_config.timezone : LearningCalendar.time_zone(school_id: nil)
     notifications = recipients.map do |recipient|
       attrs = {
         user: recipient,
@@ -244,7 +245,7 @@ class PrivateMeetingScheduler
         notifiable: event,
         notification_type: :system,
         title: "Private meeting #{action.tr('_', ' ')}",
-        body: "#{booking.starts_at.in_time_zone(LearningCalendar::TIMEZONE).strftime("%b %-d at %-I:%M %p")} #{SchoolTime.label(TZInfo::Timezone.get(LearningCalendar::TIMEZONE), at: booking.starts_at)}",
+        body: SchoolTime.format_for_viewer(booking.starts_at, recipient: recipient, class_zone: meeting_zone, legacy_label: !SchoolContext.enabled? || booking.school_id == School::CSG_ID),
         path: "#{recipient.id == booking.student_id ? "/meetings" : "/admin/meetings"}?cohort_id=#{booking.cohort_id}&booking_id=#{booking.id}&week=#{booking.week_number}"
       }
       attrs[:school_id] = school_id if scoped && school_id.present?

@@ -9,7 +9,7 @@ import { useBackLink } from '../../../lib/recordOrigin'
 import { useRecordDetail } from '../../../lib/recordDetail'
 import { cohortPath } from '../../../lib/routes'
 import { plural } from '../../../lib/recordUsage'
-import { formatDateTimeRange } from '../../../lib/format'
+import { formatViewerDateTimeRange } from '../../../lib/format'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { TERMS } from '../../../lib/glossary'
 import type { RelatedRow } from '../../../lib/recordRelated'
@@ -45,7 +45,7 @@ function OfficeHourPage({ detail }: { detail: OfficeHourDetail }) {
       context={<>
         <RecordLink record={{ type: 'cohort', id: cohort.id }} variant="plain" touchTarget>{cohort.name}</RecordLink>
         <span aria-hidden="true">·</span>
-        <span className="tabular-nums">{next ? `Next ${formatDateTimeRange(next.starts_at, next.ends_at, '', detail.timezone)}` : formatDateTimeRange(detail.starts_at, detail.ends_at, '', detail.timezone)}</span>
+        <span className="tabular-nums">{next ? `Next ${formatViewerDateTimeRange(next.starts_at, next.ends_at, '', detail.timezone)}` : formatViewerDateTimeRange(detail.starts_at, detail.ends_at, '', detail.timezone)}</span>
       </>}
       actions={<>
         {detail.active && next && <AnchorButton href={sanitizeUrl(detail.meeting_url)} target="_blank" rel="noopener noreferrer" variant="primary" size="sm"><ExternalLink className="h-4 w-4" aria-hidden="true" />Join</AnchorButton>}
@@ -56,7 +56,7 @@ function OfficeHourPage({ detail }: { detail: OfficeHourDetail }) {
     <RecordLayout related={<RelatedPanel rows={rows} returnLabel={`${kind} · ${detail.title}`} />}>
       <Section id="overview" title="When it meets">
         <Facts items={[
-          { label: detail.recurrence === 'weekly' ? 'First session' : 'Time', value: <span className="tabular-nums">{formatDateTimeRange(detail.starts_at, detail.ends_at, 'Not scheduled', detail.timezone)}</span> },
+          { label: detail.recurrence === 'weekly' ? 'First session' : 'Time', value: <span className="tabular-nums">{formatViewerDateTimeRange(detail.starts_at, detail.ends_at, 'Not scheduled', detail.timezone)}</span> },
           { label: 'Repeats', value: detail.recurrence === 'weekly' ? 'Every week' : 'Once' },
           { label: 'Join link', value: <a href={sanitizeUrl(detail.meeting_url)} target="_blank" rel="noopener noreferrer" className="app-link inline-flex min-h-11 items-center break-all sm:min-h-0">{detail.meeting_url}</a> },
           detail.description ? { label: 'Description', value: <span className="whitespace-pre-wrap">{detail.description}</span> } : null,
@@ -64,7 +64,7 @@ function OfficeHourPage({ detail }: { detail: OfficeHourDetail }) {
         {detail.upcoming.length > 0 && <div className="border-t border-line px-4 py-3 sm:px-5">
           <h3 className="text-xs font-semibold text-ink-muted">Coming up</h3>
           <ul className="mt-2 space-y-1">
-            {detail.upcoming.map((time) => <li key={time.starts_at} className="text-sm tabular-nums text-ink">{formatDateTimeRange(time.starts_at, time.ends_at, '', detail.timezone)}</li>)}
+            {detail.upcoming.map((time) => <li key={time.starts_at} className="text-sm tabular-nums text-ink">{formatViewerDateTimeRange(time.starts_at, time.ends_at, '', detail.timezone)}</li>)}
           </ul>
         </div>}
       </Section>

@@ -517,7 +517,7 @@ function NextSession({ session, cohortId }: { session: NonNullable<StudentToday[
   return (
     <section className="app-surface p-5" aria-labelledby="today-session" data-region="next-session">
       <h2 id="today-session" className="text-base font-semibold text-ink">{session.optional_check_in ? TERMS.optionalCheckIn : session.event_kind === 'live_class' ? 'Next live class' : 'Office hours'}</h2>
-      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime) : legacyTime()} /></p>
+      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime)} /></p>
       <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">{session.title}</p>
       {session.description && <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{session.description}</p>}
       <LiveClassCalendar session={session} path={`/dashboard${cohortQuery(cohortId)}`} />
