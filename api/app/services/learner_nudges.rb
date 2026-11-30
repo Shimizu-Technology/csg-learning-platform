@@ -459,8 +459,9 @@ class LearnerNudges
       won = selected.filter_map { |candidate| [ candidate, ids[candidate.key] ] if ids[candidate.key] }
       next [] if won.empty?
 
+      scoped = SchoolContext.enabled?
       notices = won.map do |candidate, id|
-        { user_id: candidate.enrollment.user_id, notifiable_type: "LearnerNudge", notifiable_id: id, actor_id: nil,
+        { **(scoped ? { school_id: candidate.enrollment.school_id } : {}), user_id: candidate.enrollment.user_id, notifiable_type: "LearnerNudge", notifiable_id: id, actor_id: nil,
           notification_type: Notification.notification_types.fetch("system"), title: candidate.title, body: candidate.body,
           path: candidate.path, email_application: marker, created_at: now, updated_at: now }
       end
