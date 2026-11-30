@@ -4,7 +4,7 @@ import { applySchoolBrand, awaitSchoolBrandSession, isSchoolBrandPending, resetS
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useAuth, useUser } from '@clerk/clerk-react'
-import { api, clearApiCache, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from '../lib/api'
+import { api, clearApiCache, clearApiCacheForAccount, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from '../lib/api'
 import { isPostHogEnabled, setPostHogIdentity } from '../lib/posthogClient'
 import { isAccessDeniedResponse } from '../lib/sessionAccess'
 import { clearComposerStateFromWindow } from '../lib/messageComposerState'
@@ -98,11 +98,14 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     const scope = clerkUserId ? `clerk:${clerkUserId}` : null
-    if (!scope && clerkScopeRef.current) clearApiCache(clerkScopeRef.current)
-    clerkScopeRef.current = scope
-    if (scope !== cacheScopeRef.current) forgetViewerSummaries()
-    cacheScopeRef.current = scope
-    setApiCacheScope(scope)
+    if (scope !== clerkScopeRef.current) {
+      if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
+      forgetViewerSummaries()
+      clerkScopeRef.current = scope
+      // Keep the legacy CSG key readable before the session resolves.
+      cacheScopeRef.current = scope
+      setApiCacheScope(scope)
+    }
     setApiSchoolSlug(null)
     selectorRef.current = clerkUserId ? readSchoolSelection(clerkUserId) : null
     switchingRef.current = null
@@ -142,20 +145,6 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.user) {
         const resolvedSlug = res.data.school?.slug ?? null
         const memberships = res.data.schools ?? []
-        const legacyScope = `clerk:${clerkUserId}`
-        // Activated multi-school CSG sessions have a different server policy
-        // from legacy CSG. Keep their cache separate from the existing CSG key.
-        const nextScope = resolvedSlug && (resolvedSlug !== 'csg' || memberships.length > 1)
-          ? `${legacyScope}:school:${resolvedSlug}`
-          : legacyScope
-        const previousScope = cacheScopeRef.current
-        if (previousScope !== nextScope) {
-          if (previousScope && previousScope !== legacyScope) clearApiCache(previousScope)
-          if (nextScope !== legacyScope && requestedSlug) clearApiCache(nextScope)
-          forgetViewerSummaries()
-          setApiCacheScope(nextScope)
-          cacheScopeRef.current = nextScope
-        }
         const selector = resolvedSlug === 'csg' && !schoolSlug ? null : resolvedSlug
         selectorRef.current = selector
         setApiSchoolSlug(selector)
@@ -173,6 +162,26 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
             clearPlaybackRate(previousUserId)
           }
         }
+        const cacheSchool = resolvedSlug || res.data.school?.brand?.slug || null
+        const effectiveRole = res.data.user.role || 'student'
+        const isNonCsgSchool = Boolean(cacheSchool && cacheSchool !== 'csg')
+        const legacyScope = `clerk:${clerkUserId}`
+        const nextScope = isNonCsgSchool ? `${legacyScope}:school:${cacheSchool}:role:${effectiveRole}` : legacyScope
+        const previousScope = cacheScopeRef.current
+        if (previousScope !== nextScope) {
+          // Explicit switches discard the school-scoped caches. Background session
+          // refreshes keep learner caches and discard a departing staff scope.
+          if (previousScope && previousScope !== legacyScope && (requestedSlug || /:role:(?:admin|instructor)$/.test(previousScope))) {
+            clearApiCache(previousScope)
+          }
+          if (requestedSlug && isNonCsgSchool) clearApiCache(nextScope)
+          forgetViewerSummaries()
+        }
+        cacheScopeRef.current = nextScope
+        const roleChanged = isNonCsgSchool
+          ? setApiCacheScope(nextScope)
+          : setApiCacheScope(nextScope, effectiveRole, Boolean(res.data.school?.id && res.data.school.slug))
+        if (roleChanged) forgetViewerSummaries()
         // Only this staff member's grading drafts stay, even when no earlier viewer is known
         // (a fresh tab after someone else used this browser).
         setGradingDraftViewer(res.data.user.id)
@@ -222,9 +231,9 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setEnrollments([])
       setAccessDenied((wasDenied) => !needsSchool && (denied || wasDenied))
       if (denied) {
-        setApiCacheScope(null)
+        clearApiCacheForAccount(clerkUserId)
         cacheScopeRef.current = null
-        clearApiCache(`clerk:${clerkUserId}`)
+        setApiCacheScope(null)
       }
       setSessionErrorCode((prevCode) => (denied ? (res.errorCode ?? null) : prevCode))
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
@@ -310,7 +319,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!clerkSignOut) return
-    if (clerkScopeRef.current) clearApiCache(clerkScopeRef.current)
+    if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
     await signOutViewer(clerkSignOut)
   }, [clerkSignOut])
 

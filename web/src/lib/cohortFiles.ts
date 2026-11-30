@@ -1,8 +1,8 @@
-import { trackUpload } from './uploadActivity'
 import {
   Code, FileArchive, FileAudio, FileImage, FileSpreadsheet, FileText, FileVideo, HardDrive, Link2, NotebookText, Palette, PenTool, Presentation, Video,
   type LucideIcon,
 } from 'lucide-react'
+import { trackUpload } from './uploadActivity'
 import type { components } from '../types/api.generated'
 import { api } from './api'
 import { sanitizeUrl } from './sanitizeUrl'

@@ -4,6 +4,7 @@ import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuthContext } from './AuthContext'
+import { setApiCacheScope, setApiSchoolSlug } from '../lib/api'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
 import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
 import { brand } from '../lib/brand'
@@ -30,13 +31,17 @@ vi.mock('@clerk/clerk-react', () => ({
   useUser: () => ({ user: authState.clerkUserId ? { id: authState.clerkUserId } : null }),
 }))
 
-vi.mock('../lib/api', async (importOriginal) => ({
-  api: { createSession, getMySchools },
-  clearApiCache: (await importOriginal<typeof import('../lib/api')>()).clearApiCache,
-  setApiCacheScope: vi.fn(),
-  setApiSchoolSlug: vi.fn(),
-  setAuthTokenGetter: vi.fn(),
-}))
+vi.mock('../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/api')>()
+  return {
+    api: { createSession, getMySchools },
+    clearApiCache: vi.fn(actual.clearApiCache),
+    clearApiCacheForAccount: vi.fn(actual.clearApiCacheForAccount),
+    setApiCacheScope: vi.fn(actual.setApiCacheScope),
+    setApiSchoolSlug: vi.fn(actual.setApiSchoolSlug),
+    setAuthTokenGetter: vi.fn(),
+  }
+})
 
 const clearRecordSummaryCache = vi.hoisted(() => vi.fn())
 vi.mock('../lib/recordSummary', () => ({ clearRecordSummaryCache }))
@@ -78,6 +83,9 @@ afterEach(() => {
   authState.authUserId = undefined
   authState.signOut = undefined
   resetSchoolBrand()
+  setApiCacheScope(null)
+  setApiSchoolSlug(null)
+  localStorage.clear()
   createSession.mockReset()
   getMySchools.mockReset()
   setPostHogIdentity.mockReset()
@@ -614,6 +622,52 @@ describe('AuthProvider grading drafts', () => {
     expect(readPlaybackRate(41)).toBe(1)
     expect(readPlaybackRate(77)).toBe(1)
   })
+
+  it('keeps legacy clerk key for CSG and uses school+role scopes only for non-CSG schools without clearing learner scopes', async () => {
+    const apiModule = await import('../lib/api')
+    vi.mocked(apiModule.setApiCacheScope).mockClear()
+    vi.mocked(apiModule.clearApiCache).mockClear()
+
+    let triggerSync: (() => Promise<boolean>) | null = null
+    function SyncTrigger() {
+      const { syncSession } = useAuthContext()
+      useEffect(() => { triggerSync = syncSession }, [syncSession])
+      return null
+    }
+
+    // 1. Flag-off / CSG keeps exact legacy key clerk:<user>
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'student' }, enrollments: [], school: { slug: 'csg', brand: { slug: 'csg' } } },
+      error: null,
+    })
+
+    container = document.createElement('div')
+    root = createRoot(container)
+    await act(async () => { root?.render(<AuthProvider><SyncTrigger /></AuthProvider>) })
+
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user', 'student', false)
+    expect(apiModule.clearApiCache).not.toHaveBeenCalled()
+
+    // 2. Switching to a non-CSG school as admin uses school+role key and does NOT delete the CSG learner key
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'admin' }, enrollments: [], school: { slug: 'actualize', brand: { slug: 'actualize' } } },
+      error: null,
+    })
+    await act(async () => { await triggerSync?.() })
+
+    expect(apiModule.clearApiCache).not.toHaveBeenCalledWith('clerk:clerk-user')
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:admin')
+
+    // 3. Demotion in the non-CSG school drops the departing admin scope and switches to student scope
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'student' }, enrollments: [], school: { slug: 'actualize', brand: { slug: 'actualize' } } },
+      error: null,
+    })
+    await act(async () => { await triggerSync?.() })
+
+    expect(apiModule.clearApiCache).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:admin')
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:actualize:role:student')
+  })
 })
 
 it('opens a required school, preserves it on rejection, and forgets a stale selection', async () => {
@@ -670,8 +724,8 @@ it('opens a required school, preserves it on rejection, and forgets a stale sele
 })
 
 it.each(['sign-out', 'access revocation'])('clears every response cache for the Clerk account on %s', async (event) => {
-  const keys = ['', ':school:csg', ':school:example'].map(scope => `csg-api-cache:clerk:clerk-user${scope}:/api/v1/dashboard`)
-  const other = 'csg-api-cache:clerk:another-user:school:csg:/api/v1/dashboard'
+  const keys = ['', ':school:other:role:student', ':school:example:role:student'].map(scope => `csg-api-cache:clerk:clerk-user${scope}:/api/v1/dashboard`)
+  const other = 'csg-api-cache:clerk:another-user:school:example:role:student:/api/v1/dashboard'
   const rememberKey = 'csg-learn:school-selection:clerk-user'
   const probe = { current: null as ReturnType<typeof useAuthContext> | null }
   function Probe() {
@@ -690,6 +744,8 @@ it.each(['sign-out', 'access revocation'])('clears every response cache for the 
   }
   createSession.mockResolvedValueOnce({ data })
   localStorage.setItem(rememberKey, 'example')
+  const roleKey = 'csg-api-cache-role:clerk:clerk-user'
+  localStorage.setItem(roleKey, 'student')
   for (const key of [...keys, other]) localStorage.setItem(key, 'cached')
   root = createRoot(document.createElement('div'))
   const app = () => <AuthProvider><Probe /></AuthProvider>
@@ -708,7 +764,46 @@ it.each(['sign-out', 'access revocation'])('clears every response cache for the 
     }
     for (const key of keys) expect(localStorage.getItem(key)).toBeNull()
     expect(localStorage.getItem(other)).toBe('cached')
+    expect(localStorage.getItem(roleKey)).toBeNull()
   } finally {
-    for (const key of [...keys, other, rememberKey]) localStorage.removeItem(key)
+    for (const key of [...keys, other, roleKey, rememberKey]) localStorage.removeItem(key)
   }
+})
+
+it('clears the entire account namespace and role marker after a school switch and sign-out', async () => {
+  const scope = 'clerk:clerk-user'
+  const prefix = `csg-api-cache:${scope}:`
+  const roleKey = `csg-api-cache-role:${scope}`
+  const suffix = ':/api/v1/dashboard'
+  const legacyKey = prefix + '/api/v1/dashboard'
+  const staffKey = prefix + 'school:example:role:instructor' + suffix
+  const otherSchoolKey = prefix + 'school:elsewhere:role:student' + suffix
+  const outdatedKey = prefix + 'school:example' + suffix
+  const unrelatedKey = 'csg-api-cache:clerk:unrelated:/api/v1/dashboard'
+  const schools = [{ slug: 'csg' }, { slug: 'example' }]
+  const probe = { current: null as ReturnType<typeof useAuthContext> | null }
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { probe.current = auth }, [auth])
+    return null
+  }
+  const session = (slug: string, role: string) => ({
+    data: { user: { id: 41, role }, enrollments: [], schools, school: { slug } },
+  })
+  createSession.mockResolvedValueOnce(session('csg', 'student')).mockResolvedValueOnce(session('example', 'instructor'))
+  authState.signOut = vi.fn(async () => {
+    expect(Object.keys(localStorage).filter(key => key.startsWith(prefix))).toEqual([])
+    expect(localStorage.getItem(roleKey)).toBeNull()
+    expect(localStorage.getItem(unrelatedKey)).toBe('cached')
+  })
+  root = createRoot(document.createElement('div'))
+  await act(async () => root?.render(<AuthProvider><Probe /></AuthProvider>))
+  expect(localStorage.getItem(roleKey)).toBe('student')
+  localStorage.setItem(legacyKey, 'cached')
+  await act(async () => { await expect(probe.current?.selectSchool?.('example')).resolves.toBe(true) })
+  expect(setApiCacheScope).toHaveBeenLastCalledWith(`${scope}:school:example:role:instructor`)
+  expect(localStorage.getItem(legacyKey)).toBe('cached')
+  for (const key of [staffKey, otherSchoolKey, outdatedKey, unrelatedKey]) localStorage.setItem(key, 'cached')
+  await act(async () => { await probe.current?.signOut?.() })
+  expect(authState.signOut).toHaveBeenCalledOnce()
 })

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent, type ReactNode } from 'react'
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router-dom'
 import { isPlainLeftClick } from './links'
 
@@ -130,7 +130,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
       }
     },
   })
-  return <LeaveGuardContext.Provider value={{ ...registry.current, navigateAfterLeave }}>{children}</LeaveGuardContext.Provider>
+  const context = useMemo(() => ({ ...registry.current, navigateAfterLeave }), [navigateAfterLeave])
+  return <LeaveGuardContext.Provider value={context}>{children}</LeaveGuardContext.Provider>
 }
 
 export function useNavigateAfterLeave() {

@@ -1,4 +1,6 @@
 class ExerciseCheckPolicy < ApplicationRecord
+  include CurriculumOwnership
+
   DEFAULT_ALLOWED_APP_SLUGS = [ "github-actions" ].freeze
   MAX_REQUIRED_CHECKS = 20
   MAX_ALLOWED_APP_SLUGS = 10
@@ -8,6 +10,7 @@ class ExerciseCheckPolicy < ApplicationRecord
   CONTROL_CHAR_PATTERN = /[\x00-\x1F\x7F]/
 
   belongs_to :content_block
+  curriculum_owned_by :content_block
   belongs_to :created_by, class_name: "User", optional: true
   has_many :submission_grade_suggestions, dependent: :nullify
 

@@ -132,6 +132,13 @@ class CurriculumCopyForCohort
   MODULE_KEYED_SETTINGS = %w[module_github_config].freeze
   BUSY_MESSAGE = "Someone is saving changes to this curriculum or this cohort right now. Nothing was copied. Try again in a moment.".freeze
   STAGES = %i[locked content resources cohort learner_data references redirects audit verified].freeze
+  DEFERRED_REPOINT_CONSTRAINTS = %w[
+    fk_enrollments_cohort_school
+    fk_cohort_module_schedules_cohort_school
+    fk_cohort_module_submission_windows_cohort_school
+    fk_module_assignments_enrollment_school
+    fk_lesson_assignments_enrollment_school
+  ].freeze
 
   # Every table with a foreign key or polymorphic/JSON reference to curriculum
   # content, and what the copy does with it. CurriculumCopyTablesTest checks
@@ -179,19 +186,21 @@ class CurriculumCopyForCohort
   # transaction (rollback tests raise from it). Nil in production.
   class_attribute :stage_hook, instance_accessor: false, default: nil
 
-  def initialize(cohort:, user:, source_curriculum_id:)
+  def initialize(cohort:, user:, source_curriculum_id:, context: SchoolContext.current)
     @cohort = cohort
     @user = user
     @source_id = Integer(source_curriculum_id.to_s, 10, exception: false)
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(user)
   end
 
   # Dry run: what the copy would move, and anything that blocks it. No locks,
   # no writes.
   def preview
     ApplicationRecord.uncached do
-      cohort = Cohort.find(@cohort.id)
+      cohort = cohort_scope.find(@cohort.id)
       existing = existing_copy(cohort)
-      source = Curriculum.find_by(id: @source_id)
+      source = curriculum_scope.find_by(id: @source_id)
       blockers = existing ? [] : blockers_for(cohort, source)
       {
         cohort: { id: cohort.id, name: cohort.name },
@@ -228,8 +237,8 @@ class CurriculumCopyForCohort
   def shared_with(source, cohort)
     return { shared_with: [], shared_with_others_count: 0 } unless source
 
-    others = Cohort.where(curriculum_id: source.id).where.not(id: cohort.id).order(:start_date, :id).to_a
-    scope = StaffCohortScope.new(@user)
+    others = cohort_scope.where(curriculum_id: source.id).where.not(id: cohort.id).order(:start_date, :id).to_a
+    scope = StaffCohortScope.new(@user, context: @context)
     named = others.select { |other| scope.visible?(other.id) }
     { shared_with: named.map { |other| { id: other.id, name: other.name } }, shared_with_others_count: others.size - named.size }
   end
@@ -249,7 +258,10 @@ class CurriculumCopyForCohort
 
       blockers = blockers_for(cohort, @source)
       raise Blocked.new(*blockers.first) if blockers.any?
-      raise MediaChanged if ContentBlock.where(id: @block_ids).where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).any? { |key| !verified[key] }
+      if @scoped
+        AuthoringContentClone.deny_managed_video_references!(content_block_scope.where(id: @block_ids).select(:s3_video_key, :metadata))
+      end
+      raise MediaChanged if content_block_scope.where(id: @block_ids).where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).any? { |key| !verified[key] }
 
       stage!(:locked)
       @counts = {}
@@ -260,9 +272,11 @@ class CurriculumCopyForCohort
       stage!(:content)
       copy_resources!
       stage!(:resources)
+      defer_repoint_constraints!
       move_cohort!(cohort)
       stage!(:cohort)
       remap_learner_data!
+      check_repoint_constraints!
       stage!(:learner_data)
       remap_references!
       stage!(:references)
@@ -285,6 +299,18 @@ class CurriculumCopyForCohort
     self.class.stage_hook&.call(name)
   end
 
+  def defer_repoint_constraints!
+    return unless @locked_cohort.school_id
+
+    ApplicationRecord.connection.execute("SET CONSTRAINTS #{DEFERRED_REPOINT_CONSTRAINTS.join(', ')} DEFERRED")
+  end
+
+  def check_repoint_constraints!
+    return unless @locked_cohort.school_id
+
+    ApplicationRecord.connection.execute("SET CONSTRAINTS #{DEFERRED_REPOINT_CONSTRAINTS.join(', ')} IMMEDIATE")
+  end
+
   # Transaction-scoped: they end with the copy's transaction.
   def set_timeouts!
     connection = ApplicationRecord.connection
@@ -297,9 +323,12 @@ class CurriculumCopyForCohort
   # same order).
   def verify_video_keys!
     keys = ApplicationRecord.uncached do
-      ContentBlock.joins(lesson: :curriculum_module).where(modules: { curriculum_id: @source_id })
+      content_block_scope.joins(lesson: :curriculum_module)
+        .where(modules: { curriculum_id: @source_id })
+        .merge(module_scope)
         .where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).sort
     end
+    keys.reject! { |key| S3ObjectCleanup.managed_key?(key) } if @scoped
     keys.to_h do |key|
       problem = S3ObjectCleanup.verify_attachment(key)
       raise Blocked.new("media_missing", "A hosted video in this curriculum #{problem}, so it can't be copied. Replace that video, then try again.") if problem
@@ -310,49 +339,80 @@ class CurriculumCopyForCohort
 
   def lock!
     raise Blocked.new("source_missing", "Choose the curriculum this cohort uses.") unless @source_id
+    raise SchoolContext::Denied if @scoped && !@context
 
-    Curriculum.lock_for_content!(@source_id, "FOR UPDATE")
-    @source = Curriculum.find(@source_id)
-    @access = LessonEditAccess.for(@user, @source, lock: true)
-    # Lock order steps 3-5 (see the top of this file).
-    @locked_cohort = Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
+    locked_source_id = curriculum_scope.where(id: @source_id).lock("FOR UPDATE").pick(:id)
+    unless locked_source_id
+      raise ActiveRecord::RecordNotFound.new("Couldn't find Curriculum with 'id'=#{@source_id}", "Curriculum", "id", @source_id)
+    end
+    @source = curriculum_scope.find(locked_source_id)
+    @access = LessonEditAccess.for(@user, @source, lock: true, context: @context)
+    # Lock order steps 3-5 (see the top of this file). Lock every enrollment
+    # on the cohort regardless of ownership tag so partially tagged cohorts are
+    # caught under the lock instead of stranding untagged learner work.
+    @locked_cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
     @enrollment_ids = Enrollment.where(cohort_id: @locked_cohort.id).order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
-    @module_ids = CurriculumModule.where(curriculum_id: @source_id).order(:id).lock("FOR SHARE").pluck(:id)
-    @lesson_ids = Lesson.where(module_id: @module_ids).order(:id).lock("FOR SHARE").pluck(:id)
-    @block_ids = ContentBlock.where(lesson_id: @lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
+    @module_ids = module_scope.where(curriculum_id: @source_id).order(:id).lock("FOR SHARE").pluck(:id)
+    @lesson_ids = lesson_scope.where(module_id: @module_ids).order(:id).lock("FOR SHARE").pluck(:id)
+    @block_ids = content_block_scope.where(lesson_id: @lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
   end
 
   def copy_content!(cohort)
     @copy = Curriculum.create!(
       @source.attributes.except("id", "course_package_key", "created_at", "updated_at").merge("name" => CurriculumName.stored_for_copy(@source.name))
     )
+    school_id = @copy.school_id
+    copy_curriculum_key = school_id ? @copy.id : nil
 
-    @objective_map = copy_rows(LearningObjective, LearningObjective.where(curriculum_id: @source_id)) { |row| row["curriculum_id"] = @copy.id }
-    @rubric_map = copy_rows(Rubric, Rubric.where(curriculum_id: @source_id)) { |row| row["curriculum_id"] = @copy.id }
-    @criterion_map = copy_rows(RubricCriterion, RubricCriterion.where(rubric_id: @rubric_map.keys)) do |row|
+    @objective_map = copy_rows(LearningObjective, objective_scope.where(curriculum_id: @source_id)) do |row|
+      row["curriculum_id"] = @copy.id
+      row["school_id"] = school_id
+    end
+    @rubric_map = copy_rows(Rubric, rubric_scope.where(curriculum_id: @source_id)) do |row|
+      row["curriculum_id"] = @copy.id
+      row["school_id"] = school_id
+    end
+    @criterion_map = copy_rows(RubricCriterion, criterion_scope.where(rubric_id: @rubric_map.keys)) do |row|
       row["rubric_id"] = @rubric_map.fetch(row["rubric_id"])
       row["learning_objective_id"] = @objective_map.fetch(row["learning_objective_id"], row["learning_objective_id"])
+      row["school_id"] = school_id
+      row["curriculum_id"] = copy_curriculum_key
     end
-    @module_map = copy_rows(CurriculumModule, CurriculumModule.where(id: @module_ids)) { |row| row["curriculum_id"] = @copy.id }
-    @lesson_map = copy_rows(Lesson, Lesson.where(id: @lesson_ids)) { |row| row["module_id"] = @module_map.fetch(row["module_id"]) }
+    @module_map = copy_rows(CurriculumModule, module_scope.where(id: @module_ids)) do |row|
+      row["curriculum_id"] = @copy.id
+      row["school_id"] = school_id
+    end
+    @lesson_map = copy_rows(Lesson, lesson_scope.where(id: @lesson_ids)) do |row|
+      row["module_id"] = @module_map.fetch(row["module_id"])
+      row["school_id"] = school_id
+      row["curriculum_id"] = copy_curriculum_key
+    end
     @block_map = allocate_map(ContentBlock, @block_ids)
-    @block_map = copy_rows(ContentBlock, ContentBlock.where(id: @block_ids), map: @block_map) do |row|
+    @block_map = copy_rows(ContentBlock, content_block_scope.where(id: @block_ids), map: @block_map) do |row|
       row["lesson_id"] = @lesson_map.fetch(row["lesson_id"])
       row["rubric_id"] = @rubric_map.fetch(row["rubric_id"], row["rubric_id"])
+      row["school_id"] = school_id
+      row["curriculum_id"] = copy_curriculum_key
       row["body"] = rewrite_links(row["body"])
       row["solution"] = rewrite_links(row["solution"])
     end
-    @check_map = copy_rows(KnowledgeCheck, KnowledgeCheck.where(content_block_id: @block_ids)) do |row|
+    @check_map = copy_rows(KnowledgeCheck, check_scope.where(content_block_id: @block_ids)) do |row|
       row["content_block_id"] = @block_map.fetch(row["content_block_id"])
       row["learning_objective_id"] = @objective_map.fetch(row["learning_objective_id"], row["learning_objective_id"])
+      row["school_id"] = school_id
+      row["curriculum_id"] = copy_curriculum_key
     end
-    @policy_map = copy_rows(ExerciseCheckPolicy, ExerciseCheckPolicy.where(content_block_id: @block_ids)) do |row|
+    @policy_map = copy_rows(ExerciseCheckPolicy, policy_scope.where(content_block_id: @block_ids)) do |row|
       row["content_block_id"] = @block_map.fetch(row["content_block_id"])
+      row["school_id"] = school_id
+      row["curriculum_id"] = copy_curriculum_key
     end
-    alignments = copy_rows(ObjectiveAlignment, ObjectiveAlignment.where(lesson_id: @lesson_ids)) do |row|
+    alignments = copy_rows(ObjectiveAlignment, alignment_scope.where(lesson_id: @lesson_ids)) do |row|
       row["lesson_id"] = @lesson_map.fetch(row["lesson_id"])
       row["content_block_id"] = @block_map.fetch(row["content_block_id"]) if row["content_block_id"]
       row["learning_objective_id"] = @objective_map.fetch(row["learning_objective_id"], row["learning_objective_id"])
+      row["school_id"] = school_id
+      row["curriculum_id"] = copy_curriculum_key
     end
 
     @counts.merge!(
@@ -366,11 +426,13 @@ class CurriculumCopyForCohort
   def copy_resources!
     resources = copy_rows(CurriculumResource, CurriculumResource.where(curriculum_id: @source_id, ready: true)) do |row|
       row["curriculum_id"] = @copy.id
+      row["school_id"] = @copy.school_id if row.key?("school_id")
       row["upload_key"] = "course_resource_uploads/curriculum_#{@copy.id}/#{SecureRandom.uuid}/#{row['filename']}"
     end
     @counts["curriculum_resources"] = resources.size
     @template_map = copy_rows(CurriculumFile, CurriculumFile.where(curriculum_id: @source_id, ready: true)) do |row|
       row["curriculum_id"] = @copy.id
+      row["school_id"] = @copy.school_id if row.key?("school_id")
       row["upload_key"] = "curriculum_file_uploads/curriculum_#{@copy.id}/#{SecureRandom.uuid}/#{row['filename']}" if row["upload_key"]
     end
     @counts["curriculum_files"] = @template_map.size
@@ -394,12 +456,15 @@ class CurriculumCopyForCohort
     cohort.update_columns(settings: settings) if settings != cohort.settings
     @counts["cohorts"] = 1
     @counts["lesson_recordings"] = remap_column(LessonRecording.where(recording_id: cohort.recordings.select(:id)), :lesson_id, @lesson_map)
-    @counts["cohort_module_schedules"] = remap_column(CohortModuleSchedule.where(cohort_id: cohort.id), :module_id, @module_map)
-    @counts["cohort_module_submission_windows"] = remap_column(CohortModuleSubmissionWindow.where(cohort_id: cohort.id), :module_id, @module_map)
+    @counts["cohort_module_schedules"] = remap_column(CohortModuleSchedule.where(cohort_id: cohort.id), :module_id, @module_map, curriculum_id: @copy.id)
+    @counts["cohort_module_submission_windows"] = remap_column(CohortModuleSubmissionWindow.where(cohort_id: cohort.id), :module_id, @module_map, curriculum_id: @copy.id)
     remap_column(CohortFile.where(cohort_id: cohort.id), :source_curriculum_file_id, @template_map)
   end
 
   def remap_learner_data!
+    if @enrollment_ids.any? && @copy.school_id
+      Enrollment.where(id: @enrollment_ids).where.not(school_id: nil).update_all(curriculum_id: @copy.id)
+    end
     # A frozen paused library refers to lesson ids too. Move every snapshot
     # in one statement under the enrollment locks already held by the copy.
     if @lesson_map.any?
@@ -411,8 +476,8 @@ class CurriculumCopyForCohort
     # Binding saves take the same enrollment write guard before resolving a
     # module, so none can insert a source-module binding after this remap.
     @counts["github_repository_bindings"] = remap_column(GithubRepositoryBinding.where(enrollment_id: @enrollment_ids), :curriculum_module_id, @module_map)
-    @counts["module_assignments"] = remap_column(ModuleAssignment.where(enrollment_id: @enrollment_ids), :module_id, @module_map)
-    @counts["lesson_assignments"] = remap_column(LessonAssignment.where(enrollment_id: @enrollment_ids), :lesson_id, @lesson_map)
+    @counts["module_assignments"] = remap_column(ModuleAssignment.where(enrollment_id: @enrollment_ids), :module_id, @module_map, curriculum_id: @copy.id)
+    @counts["lesson_assignments"] = remap_column(LessonAssignment.where(enrollment_id: @enrollment_ids), :lesson_id, @lesson_map, curriculum_id: @copy.id)
     progresses = learner_rows(Progress)
     @counts["progresses"] = remap_column(progresses, :content_block_id, @block_map)
     submission_ids = learner_rows(Submission).where(content_block_id: @block_map.keys).pluck(:id)
@@ -497,10 +562,10 @@ class CurriculumCopyForCohort
   # learners. A link naming another cohort, or none for a learner who also
   # has a cohort still on the shared curriculum, keeps the shared lesson.
   def remap_notifications!
-    user_ids = Enrollment.where(id: @enrollment_ids).pluck(:user_id)
+    user_ids = enrollment_scope.where(id: @enrollment_ids).pluck(:user_id)
     return 0 if user_ids.empty?
 
-    shared_user_ids = Enrollment.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: @source_id }).where.not(cohort_id: @locked_cohort.id).distinct.pluck(:user_id).to_set
+    shared_user_ids = enrollment_scope.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: @source_id }).where.not(cohort_id: @locked_cohort.id).distinct.pluck(:user_id).to_set
     Notification.where(user_id: user_ids).where("path LIKE '/lessons/%'").to_a.count do |notification|
       cohort_param = notification.path[/[?&]cohort_id=(\d+)/, 1]&.to_i
       next false if cohort_param && cohort_param != @locked_cohort.id
@@ -516,10 +581,26 @@ class CurriculumCopyForCohort
 
   def record_copy!
     record = CurriculumCopy.create!(
-      cohort: @locked_cohort, source_curriculum_id: @source_id, copy_curriculum: @copy, created_by: @user, counts: @counts, created_at: @now
+      cohort: @locked_cohort,
+      school_id: @copy.school_id,
+      source_curriculum_id: @source_id,
+      copy_curriculum: @copy,
+      created_by: @user,
+      counts: @counts,
+      created_at: @now
     )
     rows = { "CurriculumModule" => @module_map, "Lesson" => @lesson_map, "ContentBlock" => @block_map, "KnowledgeCheck" => @check_map }.flat_map do |type, map|
-      map.map { |old_id, new_id| { curriculum_copy_id: record.id, cohort_id: @locked_cohort.id, record_type: type, old_id: old_id, new_id: new_id, created_at: @now } }
+      map.map do |old_id, new_id|
+        row = { curriculum_copy_id: record.id, cohort_id: @locked_cohort.id, record_type: type, old_id: old_id, new_id: new_id, created_at: @now }
+        if @copy.school_id
+          row.merge!(
+            school_id: @copy.school_id,
+            destination_curriculum_id: @copy.id,
+            **ContentRedirect.typed_target_attributes(type, new_id)
+          )
+        end
+        row
+      end
     end
     rows.each_slice(1_000) { |slice| ContentRedirect.insert_all!(slice) }
     record
@@ -544,6 +625,19 @@ class CurriculumCopyForCohort
   # compared too, on its current curriculum's modules, so a window left on a
   # shared module shows as missing even when no learner has work there.
   def verify!(before, windows_before)
+    actual_enrollment_ids = Enrollment.where(cohort_id: @locked_cohort.id).order(:id).pluck(:id)
+    unless actual_enrollment_ids == @enrollment_ids
+      raise VerificationFailed, "#{@locked_cohort.name}'s enrollment set changed during the copy, so nothing was copied."
+    end
+    if @copy.school_id
+      stranded = Enrollment.where(cohort_id: @locked_cohort.id)
+        .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", @copy.school_id, @copy.id)
+        .exists?
+      if stranded
+        raise VerificationFailed, "#{@locked_cohort.name} has enrollments that were not repointed to the copy, so nothing was copied."
+      end
+    end
+
     windows_before = windows_before.map { |module_id, count, weeks| [ @module_map.fetch(module_id, module_id), count, weeks ] }.sort
     unless windows_before == submission_window_signature(@copy.id)
       raise VerificationFailed, "#{@locked_cohort.name}'s submission deadlines would change, so nothing was copied."
@@ -561,7 +655,7 @@ class CurriculumCopyForCohort
   # cohort's windows on this curriculum's modules, by module id.
   def submission_window_signature(curriculum_id)
     ApplicationRecord.uncached do
-      CohortModuleSubmissionWindow.where(cohort_id: @locked_cohort.id, module_id: CurriculumModule.where(curriculum_id: curriculum_id).select(:id))
+      window_scope.where(cohort_id: @locked_cohort.id, module_id: module_scope.where(curriculum_id: curriculum_id).select(:id))
         .order(:module_id, :week_number).pluck(:module_id, :week_number, :submissions_close_at)
         .group_by(&:first)
         .map { |module_id, rows| [ module_id, rows.size, rows.map { |_id, week, close_at| [ week, close_at.utc.iso8601(6) ] } ] }
@@ -571,12 +665,16 @@ class CurriculumCopyForCohort
 
   def progress_signatures(enrollment_ids)
     ApplicationRecord.uncached do
-      enrollments = Enrollment.where(id: enrollment_ids).includes(:cohort).order(:id).to_a
-      school = FeatureSwitches.school
+      enrollments = enrollment_scope.where(id: enrollment_ids).includes(:cohort).order(:id).to_a
+      school = @scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school
       curriculum_id = enrollments.first&.cohort&.curriculum_id
       evidence = evidence_totals(enrollment_ids, curriculum_id)
       # The cohort's curriculum tree, loaded once for all its learners.
-      modules = curriculum_id ? Curriculum.find(curriculum_id).modules.to_a : []
+      modules = if curriculum_id
+        @scoped ? module_scope.where(curriculum_id: curriculum_id).order(:position).to_a : Curriculum.find(curriculum_id).modules.to_a
+      else
+        []
+      end
       ActiveRecord::Associations::Preloader.new(records: modules, associations: { lessons: :content_blocks }).call
       enrollments.to_h do |enrollment|
         [ enrollment.id, progress_signature(enrollment, modules, school).merge(evidence.fetch(enrollment.id, { watch: [ 0, 0.0, 0 ], answers: [] })) ]
@@ -589,12 +687,12 @@ class CurriculumCopyForCohort
   def evidence_totals(enrollment_ids, curriculum_id)
     return {} if enrollment_ids.empty? || curriculum_id.nil?
 
-    block_ids = ContentBlock.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }).select(:id)
+    block_ids = content_block_scope.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }).merge(module_scope).select(:id)
     result = Hash.new { |hash, id| hash[id] = { watch: [ 0, 0.0, 0 ], answers: [] } }
     Progress.where(enrollment_id: enrollment_ids, content_block_id: block_ids).group(:enrollment_id)
       .pluck(:enrollment_id, Arel.sql("COUNT(watch_credit_at)"), Arel.sql("ROUND(COALESCE(SUM(watch_credit_fraction), 0)::numeric, 6)"), Arel.sql("COALESCE(SUM(video_total_watched), 0)"))
       .each { |id, credited, fraction, watched| result[id][:watch] = [ credited.to_i, fraction.to_f, watched.to_i ] }
-    KnowledgeCheckAttempt.where(enrollment_id: enrollment_ids, knowledge_check_id: KnowledgeCheck.where(content_block_id: block_ids).select(:id))
+    KnowledgeCheckAttempt.where(enrollment_id: enrollment_ids, knowledge_check_id: check_scope.where(content_block_id: block_ids).select(:id))
       .group(:enrollment_id, :knowledge_check_id).order(:enrollment_id, :knowledge_check_id)
       .pluck(:enrollment_id, :knowledge_check_id, Arel.sql("COUNT(*)"), Arel.sql("COUNT(*) FILTER (WHERE correct)"))
       .each { |id, check_id, count, correct| result[id][:answers] << [ check_id, count.to_i, correct.to_i ] }
@@ -650,7 +748,7 @@ class CurriculumCopyForCohort
   def existing_copy(cohort)
     return nil unless @source_id
 
-    copy = CurriculumCopy.find_by(cohort_id: cohort.id, source_curriculum_id: @source_id)
+    copy = curriculum_copy_scope.find_by(cohort_id: cohort.id, source_curriculum_id: @source_id)
     copy if copy && cohort.curriculum_id == copy.copy_curriculum_id
   end
 
@@ -664,20 +762,24 @@ class CurriculumCopyForCohort
     return [ [ "source_changed", "#{cohort.name} no longer uses #{display_name(source)}. Reload to see its current curriculum." ] ] unless cohort.curriculum_id == source.id
 
     blockers = []
-    access = @access || LessonEditAccess.for(@user, source)
-    unless @user&.admin? && !@user.archived?
+    access = @access || LessonEditAccess.for(@user, source, context: @context)
+    unless admin_actor?
       unless access.reason == "shared" && access.copy_cohorts.any? { |granted| granted.id == cohort.id }
         return [ [ "copy_not_needed", "#{cohort.name} is the only cohort using #{display_name(source)}, so you can edit it directly." ] ] if access.reason == "granted"
 
         return [ [ "not_allowed", "Only admins and instructors with editing access for #{cohort.name} can make its copy." ] ]
       end
     end
-    unless Cohort.where(curriculum_id: source.id).where.not(id: cohort.id).exists?
+    unless cohort_scope.where(curriculum_id: source.id).where.not(id: cohort.id).exists?
       return [ [ "copy_not_needed", "#{cohort.name} is the only cohort using #{display_name(source)}, so you can edit it directly." ] ]
     end
     blockers << [ "source_archived", "#{display_name(source)} is archived. Restore it before making a copy." ] if source.archived?
-    if CurriculumCopy.where(cohort_id: cohort.id, source_curriculum_id: source.id).exists?
+    if curriculum_copy_scope.where(cohort_id: cohort.id, source_curriculum_id: source.id).exists?
       blockers << [ "copied_before", "#{cohort.name} already has a copy of #{display_name(source)}. Move the cohort to that copy instead of making another." ]
+    end
+    if incomplete_ownership?(cohort, source)
+      blockers << [ "ownership_incomplete",
+        "#{cohort.name} or #{display_name(source)} has records with incomplete school ownership, so it cannot be copied safely until ownership backfill finishes." ]
     end
     unclaimed = unclaimed_legacy_rows(cohort, source)
     if unclaimed.positive?
@@ -688,17 +790,50 @@ class CurriculumCopyForCohort
     blockers
   end
 
+  def incomplete_ownership?(cohort, source)
+    return false unless @scoped || cohort.school_id.present? || source.school_id.present?
+
+    school_id = cohort.school_id
+    return true unless school_id && source.school_id == school_id
+
+    all_enrollments = Enrollment.where(cohort_id: cohort.id)
+    return true if all_enrollments.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if CohortModuleSchedule.where(cohort_id: cohort.id).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if CohortModuleSubmissionWindow.where(cohort_id: cohort.id).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if ModuleAssignment.where(enrollment_id: all_enrollments.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if LessonAssignment.where(enrollment_id: all_enrollments.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+
+    all_modules = CurriculumModule.where(curriculum_id: source.id)
+    return true if all_modules.where("school_id IS DISTINCT FROM ?", school_id).exists?
+
+    all_lessons = Lesson.where(module_id: all_modules.select(:id))
+    return true if all_lessons.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+
+    all_blocks = ContentBlock.where(lesson_id: all_lessons.select(:id))
+    return true if all_blocks.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if KnowledgeCheck.where(content_block_id: all_blocks.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if ExerciseCheckPolicy.where(content_block_id: all_blocks.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if LearningObjective.where(curriculum_id: source.id).where("school_id IS DISTINCT FROM ?", school_id).exists?
+
+    all_rubrics = Rubric.where(curriculum_id: source.id)
+    return true if all_rubrics.where("school_id IS DISTINCT FROM ?", school_id).exists?
+    return true if RubricCriterion.where(rubric_id: all_rubrics.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if ObjectiveAlignment.where(lesson_id: all_lessons.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+
+    false
+  end
+
   # Rows with no enrollment, on this curriculum, for learners of the cohort
   # who are also enrolled in another cohort on it.
   def unclaimed_legacy_rows(cohort, source)
-    user_ids = Enrollment.where(cohort_id: cohort.id).pluck(:user_id)
+    user_ids = enrollment_scope.where(cohort_id: cohort.id).pluck(:user_id)
     return 0 if user_ids.empty?
 
-    shared = Enrollment.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: source.id }).where.not(cohort_id: cohort.id).distinct.pluck(:user_id)
+    shared = enrollment_scope.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: source.id }).where.not(cohort_id: cohort.id).distinct.pluck(:user_id)
     return 0 if shared.empty?
 
-    block_ids = ContentBlock.joins(lesson: :curriculum_module).where(modules: { curriculum_id: source.id }).select(:id)
-    check_ids = KnowledgeCheck.where(content_block_id: block_ids).select(:id)
+    block_ids = content_block_scope.joins(lesson: :curriculum_module).where(modules: { curriculum_id: source.id }).merge(module_scope).select(:id)
+    check_ids = check_scope.where(content_block_id: block_ids).select(:id)
     Progress.where(enrollment_id: nil, user_id: shared, content_block_id: block_ids).count +
       Submission.where(enrollment_id: nil, user_id: shared, content_block_id: block_ids).count +
       KnowledgeCheckAttempt.where(enrollment_id: nil, user_id: shared, knowledge_check_id: check_ids).count
@@ -706,13 +841,13 @@ class CurriculumCopyForCohort
 
   # The same numbers the copy records, from a read-only pass.
   def planned_counts(cohort, source)
-    module_ids = CurriculumModule.where(curriculum_id: source.id).pluck(:id)
-    lesson_ids = Lesson.where(module_id: module_ids).pluck(:id)
-    block_ids = ContentBlock.where(lesson_id: lesson_ids).pluck(:id)
-    check_ids = KnowledgeCheck.where(content_block_id: block_ids).pluck(:id)
-    rubric_ids = Rubric.where(curriculum_id: source.id).pluck(:id)
-    criterion_ids = RubricCriterion.where(rubric_id: rubric_ids).pluck(:id)
-    enrollment_ids = Enrollment.where(cohort_id: cohort.id).pluck(:id)
+    module_ids = module_scope.where(curriculum_id: source.id).pluck(:id)
+    lesson_ids = lesson_scope.where(module_id: module_ids).pluck(:id)
+    block_ids = content_block_scope.where(lesson_id: lesson_ids).pluck(:id)
+    check_ids = check_scope.where(content_block_id: block_ids).pluck(:id)
+    rubric_ids = rubric_scope.where(curriculum_id: source.id).pluck(:id)
+    criterion_ids = criterion_scope.where(rubric_id: rubric_ids).pluck(:id)
+    enrollment_ids = enrollment_scope.where(cohort_id: cohort.id).pluck(:id)
     legacy = legacy_user_ids(enrollment_ids, source.id, cohort.id)
     rows = ->(model, column, ids) { learner_scope(model, enrollment_ids, legacy).where(column => ids) }
     submission_ids = rows.call(Submission, :content_block_id, block_ids).pluck(:id)
@@ -721,15 +856,15 @@ class CurriculumCopyForCohort
     plan_touches = ->(snapshot) { plan_lesson_ids(snapshot).any? { |id| lesson_set.include?(id) } }
     {
       "modules" => module_ids.size, "lessons" => lesson_ids.size, "content_blocks" => block_ids.size,
-      "learning_objectives" => LearningObjective.where(curriculum_id: source.id).count, "rubrics" => rubric_ids.size,
+      "learning_objectives" => objective_scope.where(curriculum_id: source.id).count, "rubrics" => rubric_ids.size,
       "rubric_criteria" => criterion_ids.size, "knowledge_checks" => check_ids.size,
-      "exercise_check_policies" => ExerciseCheckPolicy.where(content_block_id: block_ids).count,
-      "objective_alignments" => ObjectiveAlignment.where(lesson_id: lesson_ids).count,
+      "exercise_check_policies" => policy_scope.where(content_block_id: block_ids).count,
+      "objective_alignments" => alignment_scope.where(lesson_id: lesson_ids).count,
       "curriculum_resources" => CurriculumResource.where(curriculum_id: source.id, ready: true).count,
       "curriculum_files" => CurriculumFile.where(curriculum_id: source.id, ready: true).count,
       "cohorts" => 1,
       "cohort_module_schedules" => CohortModuleSchedule.where(cohort_id: cohort.id, module_id: module_ids).count,
-      "cohort_module_submission_windows" => CohortModuleSubmissionWindow.where(cohort_id: cohort.id, module_id: module_ids).count,
+      "cohort_module_submission_windows" => window_scope.where(cohort_id: cohort.id, module_id: module_ids).count,
       "github_repository_bindings" => GithubRepositoryBinding.where(enrollment_id: enrollment_ids, curriculum_module_id: module_ids).count,
       "module_assignments" => ModuleAssignment.where(enrollment_id: enrollment_ids, module_id: module_ids).count,
       "lesson_assignments" => LessonAssignment.where(enrollment_id: enrollment_ids, lesson_id: lesson_ids).count,
@@ -754,8 +889,8 @@ class CurriculumCopyForCohort
   end
 
   def planned_notifications(cohort, source, enrollment_ids, lesson_set)
-    user_ids = Enrollment.where(id: enrollment_ids).pluck(:user_id)
-    shared = Enrollment.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: source.id }).where.not(cohort_id: cohort.id).distinct.pluck(:user_id).to_set
+    user_ids = enrollment_scope.where(id: enrollment_ids).pluck(:user_id)
+    shared = enrollment_scope.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: source.id }).where.not(cohort_id: cohort.id).distinct.pluck(:user_id).to_set
     Notification.where(user_id: user_ids).where("path LIKE '/lessons/%'").pluck(:user_id, :path).count do |user_id, path|
       cohort_param = path[/[?&]cohort_id=(\d+)/, 1]&.to_i
       next false if cohort_param && cohort_param != cohort.id
@@ -775,8 +910,29 @@ class CurriculumCopyForCohort
   end
 
   def display_name(curriculum)
-    (@names ||= CurriculumName.new(@user)).for(curriculum)
+    (@names ||= CurriculumName.new(@user, context: @context)).for(curriculum)
   end
+
+  def admin_actor?
+    return @context&.admin? == true if @scoped
+
+    @user&.admin? && !@user.archived?
+  end
+
+  def cohort_scope = @scoped ? (@context ? @context.cohorts : Cohort.none) : Cohort.all
+  def curriculum_scope = @scoped ? (@context ? @context.scope(Curriculum) : Curriculum.none) : Curriculum.all
+  def curriculum_copy_scope = @scoped ? (@context ? @context.scope(CurriculumCopy) : CurriculumCopy.none) : CurriculumCopy.all
+  def enrollment_scope = @scoped ? (@context ? Enrollment.for_school(context: @context) : Enrollment.none) : Enrollment.all
+  def module_scope = @scoped ? (@context ? @context.scope(CurriculumModule) : CurriculumModule.none) : CurriculumModule.all
+  def lesson_scope = @scoped ? (@context ? @context.scope(Lesson) : Lesson.none) : Lesson.all
+  def content_block_scope = @scoped ? (@context ? @context.scope(ContentBlock) : ContentBlock.none) : ContentBlock.all
+  def objective_scope = @scoped ? (@context ? @context.scope(LearningObjective) : LearningObjective.none) : LearningObjective.all
+  def rubric_scope = @scoped ? (@context ? @context.scope(Rubric) : Rubric.none) : Rubric.all
+  def criterion_scope = @scoped ? (@context ? @context.scope(RubricCriterion) : RubricCriterion.none) : RubricCriterion.all
+  def check_scope = @scoped ? (@context ? @context.scope(KnowledgeCheck) : KnowledgeCheck.none) : KnowledgeCheck.all
+  def policy_scope = @scoped ? (@context ? @context.scope(ExerciseCheckPolicy) : ExerciseCheckPolicy.none) : ExerciseCheckPolicy.all
+  def alignment_scope = @scoped ? (@context ? @context.scope(ObjectiveAlignment) : ObjectiveAlignment.none) : ObjectiveAlignment.all
+  def window_scope = @scoped ? (@context ? @context.scope(CohortModuleSubmissionWindow) : CohortModuleSubmissionWindow.none) : CohortModuleSubmissionWindow.all
 
   # Learner rows of the cohort: its enrollments' rows, and rows without an
   # enrollment for its learners who have no other cohort on this curriculum.
@@ -790,8 +946,8 @@ class CurriculumCopyForCohort
   end
 
   def legacy_user_ids(enrollment_ids, source_id, cohort_id)
-    user_ids = Enrollment.where(id: enrollment_ids).pluck(:user_id)
-    shared = Enrollment.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: source_id }).where.not(cohort_id: cohort_id).pluck(:user_id)
+    user_ids = enrollment_scope.where(id: enrollment_ids).pluck(:user_id)
+    shared = enrollment_scope.joins(:cohort).where(user_id: user_ids, cohorts: { curriculum_id: source_id }).where.not(cohort_id: cohort_id).pluck(:user_id)
     user_ids - shared
   end
 
@@ -827,14 +983,18 @@ class CurriculumCopyForCohort
 
   # One UPDATE for the whole scope, joined to the id map; returns the number
   # of rows moved.
-  def remap_column(scope, column, map)
+  def remap_column(scope, column, map, curriculum_id: nil)
     return 0 if map.empty?
 
     model = scope.klass
     table = model.quoted_table_name
     quoted = model.connection.quote_column_name(column)
+    set_clause = "#{quoted} = remap.new_id"
+    if curriculum_id && model.column_names.include?("curriculum_id") && model.column_names.include?("school_id")
+      set_clause = "#{set_clause}, curriculum_id = CASE WHEN #{table}.school_id IS NOT NULL THEN #{model.connection.quote(curriculum_id)} ELSE #{table}.curriculum_id END"
+    end
     sql = model.sanitize_sql_array([
-      "UPDATE #{table} SET #{quoted} = remap.new_id FROM unnest(ARRAY[?]::bigint[], ARRAY[?]::bigint[]) AS remap(old_id, new_id) " \
+      "UPDATE #{table} SET #{set_clause} FROM unnest(ARRAY[?]::bigint[], ARRAY[?]::bigint[]) AS remap(old_id, new_id) " \
       "WHERE #{table}.#{quoted} = remap.old_id AND #{table}.id IN (#{scope.select(model.arel_table[:id]).to_sql})",
       map.keys, map.values
     ])

@@ -358,6 +358,7 @@ describe('CohortStudentView routing', () => {
     )
     await act(async () => { root.render(<RouterProvider key="off" router={router} />) })
     await vi.waitFor(() => expect(container.querySelector('[data-related-row="your_work"]')).not.toBeNull())
+    expect(api.getLesson).toHaveBeenCalledWith(99, 4, { view: 'student' })
 
     expect(api.getAccessibleCohorts).toHaveBeenCalled()
     const trailing = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] a > span.ml-auto')!

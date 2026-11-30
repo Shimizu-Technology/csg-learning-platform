@@ -135,13 +135,15 @@ api/v1/announcements#update:
     - lookup: "set_announcement: Announcement.drafts_visible_to(current_user).find_by(id: params[:id])"
       guard: "Announcement.drafts_visible_to scopes the lookup. authorize_announcement_management! and Announcement#editable_by? gate edits."
 api/v1/authoring_clones#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + AuthoringCloneService (school-scoped source/target and replay receipt)"
   routes:
     - "POST /api/v1/cohorts/:id/clone(.:format)"
     - "POST /api/v1/curricula/:id/clone(.:format)"
     - "POST /api/v1/modules/:id/clone(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cable_tokens#create:
   scope: platform_global
@@ -1051,50 +1053,41 @@ api/v1/community_policies#show:
     - "GET /api/v1/community_policy(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess"
   routes:
     - "POST /api/v1/lessons/:lesson_id/content_blocks(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.find(params[:lesson_id])"
-      guard: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
   routes:
     - "DELETE /api/v1/content_blocks/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.find(id)"
-      guard: "require_lesson_edit_access! checks the loaded block's curriculum."
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#generic_video_presign:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_lesson_media_upload_access!"
+  policy: "authorize_school_request! (required) + school staff + LessonEditAccess.any_grant?"
   routes:
     - "POST /api/v1/video_presign(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope"
   routes:
     - "GET /api/v1/lessons/:lesson_id/content_blocks(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1103,99 +1096,82 @@ api/v1/content_blocks#index:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.find(params[:lesson_id])"
-      guard: "require_staff!"
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/content_blocks#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope"
   routes:
     - "GET /api/v1/content_blocks/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.find(id)"
-      guard: "require_staff! allows staff to view any content block."
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
   routes:
     - "PATCH /api/v1/content_blocks/:id(.:format)"
     - "PUT /api/v1/content_blocks/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.find(id)"
-      guard: "require_lesson_edit_access! checks the loaded block's curriculum."
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#video_presign:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
   routes:
     - "POST /api/v1/content_blocks/:id/video_presign(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.find(id)"
-      guard: "require_lesson_edit_access! checks the loaded block's curriculum."
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#video_progress:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_student! + authorize_video_progress!"
+  policy: "authorize_school_request! (required) + school student + content_block_scope + authorize_video_progress!"
   routes:
     - "PATCH /api/v1/content_blocks/:id/video_progress(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
     - lookup: "raise_if_content_moved!: ContentRedirect.where(cohort_id: cohorts, record_type: record_type, old_id: id)"
-      guard: "Redirect check is limited to current_user.enrollments.active and the requested cohort if supplied."
+      guard: "Flag-off CSG-only branch; scoped mode runs scoped_raise_if_content_moved! over current_school_context."
     - lookup: "recheck_content_block_write!: ContentBlock.where(id: content_block.id)"
-      guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
+      guard: "Flag-off CSG-only branch; scoped mode runs scoped_recheck_content_block_write! over content_block_scope."
     - lookup: "recheck_content_block_write!: Lesson.includes(:curriculum_module).find(lesson_id)"
-      guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
+      guard: "Flag-off CSG-only branch; scoped mode runs scoped_recheck_content_block_write! over lesson_scope."
     - lookup: "recheck_content_block_write!: LessonAssignment.find_by(enrollment_id: enrollment.id, lesson_id: lesson.id)"
-      guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
+      guard: "Flag-off CSG-only branch; scoped mode runs enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context)."
     - lookup: "recheck_content_block_write!: ModuleAssignment.find_by(enrollment_id: enrollment.id, module_id: lesson.module_id)"
-      guard: "Uses the block and enrollment from the write flow. recheck_content_block_write! recomputes access with content_block_write_denial under the write lock."
+      guard: "Flag-off CSG-only branch; scoped mode runs enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context)."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.find(id)"
-      guard: "authorize_video_progress! checks active enrollment and lesson publication."
+    - lookup: "scoped_active_enrollment_for_lesson: scope.where(cohort_id: params[:cohort_id])"
+      guard: "Optional cohort_id narrows an enrollment relation already scoped to current_school_context.enrollments_for(current_user) and the lesson curriculum."
+    - lookup: "scoped_raise_if_content_moved!: cohorts.where(cohort_id: params[:cohort_id])"
+      guard: "Optional cohort_id narrows active cohort ids already scoped to current_school_context.enrollments_for(current_user)."
+    - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
+      guard: "Checks typed content redirects only within the selected school and the current user active enrollments."
+    - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
+      guard: "Rechecks content redirects only within the selected school and locked learner enrollment."
 api/v1/content_blocks#video_stream:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_video_access!"
+  policy: "authorize_school_request! (required) + content_block_scope + authorize_video_access!"
   routes:
     - "GET /api/v1/content_blocks/:id/video_stream(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.find(id)"
-      guard: "authorize_video_access! checks learner enrollment and lesson availability, with a staff bypass."
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_reports#create:
   scope: legacy_unscoped
   school_path: workspace
@@ -1343,114 +1319,91 @@ api/v1/course_outlines#show:
     - lookup: "show: Cohort.find_by(id: params[:cohort_id])"
       guard: "Flag-off CSG-only branch preserves the original lookup and cohort access response."
 api/v1/course_packages#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + CoursePackageImporter"
+  policy: "authorize_school_request! (required) + school admin + CoursePackageImporter (school-scoped)"
   routes:
     - "POST /api/v1/course_packages(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/course_packages#preview:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin! + CoursePackageImporter"
+  policy: "authorize_school_request! (required) + school admin + CoursePackageImporter (school-scoped)"
   routes:
     - "POST /api/v1/course_packages/preview(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/curricula#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + curriculum_scope"
   routes:
     - "POST /api/v1/curricula(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/curricula#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + curriculum_scope"
   routes:
     - "DELETE /api/v1/curricula/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curricula#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope"
   routes:
     - "GET /api/v1/curricula(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/curricula#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope"
   routes:
     - "GET /api/v1/curricula/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:id])"
-      guard: "require_staff!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curricula#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + curriculum_scope"
   routes:
     - "PATCH /api/v1/curricula/:id(.:format)"
     - "PUT /api/v1/curricula/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_copies#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_cohort_access! + CurriculumCopyForCohort"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + require_cohort_access! + CurriculumCopyForCohort"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/curriculum_copy(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! + CurriculumCopyForCohort"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_copies#show:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_cohort_access! + CurriculumCopyForCohort"
+  policy: "authorize_school_request! (required) + school staff + school_cohorts + require_cohort_access! + CurriculumCopyForCohort"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/curriculum_copy(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_cohort_access! + CurriculumCopyForCohort"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/curriculum_files#complete:
   scope: legacy_unscoped
   school_path: curriculum
@@ -2010,54 +1963,34 @@ api/v1/enrollments#update:
     - test/integration/school_teaching_spine_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/exercise_check_policies#destroy:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
   routes:
     - "DELETE /api/v1/content_blocks/:content_block_id/check_policy(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])"
-      guard: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/exercise_check_policies#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope"
   routes:
     - "GET /api/v1/content_blocks/:content_block_id/check_policy(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])"
-      guard: "require_staff!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/exercise_check_policies#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
   routes:
     - "PATCH /api/v1/content_blocks/:content_block_id/check_policy(.:format)"
     - "PUT /api/v1/content_blocks/:content_block_id/check_policy(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_content_block: ContentBlock.includes(lesson: { curriculum_module: :curriculum }).find(params[:content_block_id])"
-      guard: "require_staff! + LessonEditAuthorization#require_lesson_edit_access!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/feature_settings#changes:
   scope: legacy_unscoped
   school_path: cohort
@@ -2530,74 +2463,43 @@ api/v1/learner_nudges#index:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
 api/v1/learning_objectives#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope + lesson_scope + LessonEditAccess"
   routes:
     - "POST /api/v1/learning_objectives(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "before_action: Curriculum.find(params.dig(:learning_objective, :curriculum_id))"
-      guard: "require_lesson_edit_access!"
-    - lookup: "create: Curriculum.find(objective_params[:curriculum_id])"
-      guard: "require_lesson_edit_access!"
-    - lookup: "create: Lesson.find(params[:lesson_id])"
-      guard: "require_lesson_edit_access!"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learning_objectives#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + learning_objective_scope"
   routes:
     - "DELETE /api/v1/learning_objectives/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_objective: LearningObjective.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learning_objectives#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope"
   routes:
     - "GET /api/v1/learning_objectives(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Curriculum.find(params.require(:curriculum_id))"
-      guard: "require_staff!"
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learning_objectives#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + learning_objective_scope"
   routes:
     - "PATCH /api/v1/learning_objectives/:id(.:format)"
     - "PUT /api/v1/learning_objectives/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_objective: LearningObjective.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/learning_plans#show:
   scope: cohort_gated
   school_path: enrollment
@@ -2700,239 +2602,292 @@ api/v1/lesson_assignments#update:
     - lookup: "scoped_assignment_target: current_school_context.scope(model).find(id)"
       guard: "The source ID must be in the selected school before a cohort-bound redirect can apply. The destination must be in the enrollment's curriculum."
 api/v1/lesson_block_editors#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope"
   routes:
     - "GET /api/v1/lessons/:lesson_id/block_editor(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_staff!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(\n          { curriculum_module: :curriculum },\n          { content_blocks: [ :s3_video_uploaded_by, { rubric: { rubric_criteria: :learning_objective } }, { knowledge_check: [ :learning_objective, :attempts ] } ] },\n          :objective_alignments\n        ).find(params[:lesson_id])"
-      guard: "require_staff!"
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/lesson_block_editors#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess"
   routes:
     - "PATCH /api/v1/lessons/:lesson_id/block_editor(.:format)"
     - "PUT /api/v1/lessons/:lesson_id/block_editor(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_staff! + require_lesson_edit_access!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(\n          { curriculum_module: :curriculum },\n          { content_blocks: [ :s3_video_uploaded_by, { rubric: { rubric_criteria: :learning_objective } }, { knowledge_check: [ :learning_objective, :attempts ] } ] },\n          :objective_alignments\n        ).find(params[:lesson_id])"
-      guard: "require_staff! + require_lesson_edit_access!"
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/lessons#archive:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + lesson_scope"
   routes:
     - "PATCH /api/v1/lessons/:id/archive(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_admin! allows admins to load any lesson."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + module_scope"
   routes:
     - "POST /api/v1/modules/:module_id/lessons(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_module: CurriculumModule.find(params[:module_id])"
-      guard: "require_admin!"
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#create_exercise:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + module_scope"
   routes:
     - "POST /api/v1/modules/:module_id/exercises(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_module: CurriculumModule.find(params[:module_id])"
-      guard: "require_admin!"
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + lesson_scope"
   routes:
     - "DELETE /api/v1/lessons/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_admin! allows admins to load any lesson."
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/lessons#duplicate:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + lesson_scope + LessonDuplicate"
   routes:
     - "POST /api/v1/lessons/:id/duplicate(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_admin! allows admins to load any lesson."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + module_scope"
   routes:
     - "GET /api/v1/modules/:module_id/lessons(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_staff!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_module: CurriculumModule.find(params[:module_id])"
-      guard: "require_staff!"
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#move:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + lesson_scope + LessonMove"
   routes:
     - "POST /api/v1/lessons/:id/move(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_admin! allows admins to load any lesson."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#restore:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + lesson_scope"
   routes:
     - "PATCH /api/v1/lessons/:id/restore(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_admin! allows admins to load any lesson."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_lesson_read! + LessonReadAccess"
+  policy: "authorize_school_request! (required) + lesson_scope + authorize_lesson_read! (LessonReadAccess) + staff-only solution/key serialization"
   routes:
     - "GET /api/v1/lessons/:id(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. authorize_lesson_read! + LessonReadAccess."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "authorize_lesson_read! checks enrollment and lesson availability after loading, with a staff bypass."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/lessons#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + lesson_scope"
   routes:
     - "PATCH /api/v1/lessons/:id(.:format)"
     - "PUT /api/v1/lessons/:id(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_admin!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_admin! allows admins to load any lesson."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#update_editor:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess"
   routes:
     - "PATCH /api/v1/lessons/:id/editor(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
-    - lookup: "lesson_json: Lesson.active.where(module_id: lesson.module_id)"
-      guard: "Sibling lookup uses the module of the lesson already loaded. require_staff! + require_lesson_edit_access!."
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)"
-      guard: "require_lesson_edit_access! checks the loaded lesson's curriculum."
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/message_attachments#presign:
   scope: legacy_unscoped
   school_path: workspace
@@ -3255,11 +3210,13 @@ api/v1/module_assignments#update:
     - lookup: "scoped_assignment_target: current_school_context.scope(model).find(id)"
       guard: "The source ID must be in the selected school before a cohort-bound redirect can apply. The destination must be in the enrollment's curriculum."
 api/v1/modules#create:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + curriculum_scope"
   routes:
     - "POST /api/v1/curricula/:curricula_id/modules(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3268,30 +3225,26 @@ api/v1/modules#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id] || params[:curriculum_id])"
-      guard: "require_admin!"
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/modules#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + module_scope"
   routes:
     - "DELETE /api/v1/modules/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_module: CurriculumModule.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/modules#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope"
   routes:
     - "GET /api/v1/curricula/:curricula_id/modules(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3300,30 +3253,26 @@ api/v1/modules#index:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id] || params[:curriculum_id])"
-      guard: "require_staff!"
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/modules#reorder:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + curriculum_scope"
   routes:
     - "POST /api/v1/curricula/:curricula_id/modules/reorder(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_curriculum: Curriculum.find(params[:curricula_id] || params[:curriculum_id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/modules#show:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "authorize_module_read!"
+  policy: "authorize_school_request! (required) + module_scope + authorize_module_read! + staff-only solution serialization"
   routes:
     - "GET /api/v1/modules/:id(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3332,15 +3281,17 @@ api/v1/modules#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_read_module: CurriculumModule.find(moved_content_id(\"CurriculumModule\", params[:id]))"
-      guard: "authorize_module_read!"
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/modules#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + module_scope"
   routes:
     - "PATCH /api/v1/modules/:id(.:format)"
     - "PUT /api/v1/modules/:id(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3349,8 +3300,8 @@ api/v1/modules#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_module: CurriculumModule.find(params[:id])"
-      guard: "require_admin!"
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/my_schools#index:
   scope: platform_global
   school_path: user
@@ -3410,12 +3361,14 @@ api/v1/nudge_preferences#update:
     - "PATCH /api/v1/nudge_preferences(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/objective_alignments#update:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff! + require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + learning_objective_scope + LessonEditAccess"
   routes:
     - "PATCH /api/v1/lessons/:lesson_id/objective_alignments(.:format)"
     - "PUT /api/v1/lessons/:lesson_id/objective_alignments(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3424,8 +3377,8 @@ api/v1/objective_alignments#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_lesson: Lesson.find(params[:lesson_id])"
-      guard: "require_staff! + require_lesson_edit_access!"
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/office_hours#create:
   scope: cohort_gated
   school_path: cohort
@@ -3968,72 +3921,43 @@ api/v1/resources#index:
     - "GET /api/v1/resources(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/rubrics#create:
-  scope: cohort_gated
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_lesson_edit_access!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope + LessonEditAccess"
   routes:
     - "POST /api/v1/rubrics(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - lookup: "before_action: Curriculum.find(params.dig(:rubric, :curriculum_id))"
-      guard: "require_lesson_edit_access!"
-    - lookup: "create: Curriculum.find(rubric_params[:curriculum_id])"
-      guard: "require_lesson_edit_access!"
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/rubrics#destroy:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + rubric_scope"
   routes:
     - "DELETE /api/v1/rubrics/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_rubric: Rubric.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/rubrics#index:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_staff!"
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope"
   routes:
     - "GET /api/v1/rubrics(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - lookup: "index: Curriculum.find(params.require(:curriculum_id))"
-      guard: "require_staff!"
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/school_curriculum_authoring_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/rubrics#update:
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: curriculum
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + school admin + rubric_scope"
   routes:
     - "PATCH /api/v1/rubrics/:id(.:format)"
     - "PUT /api/v1/rubrics/:id(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "set_rubric: Rubric.find(params[:id])"
-      guard: "require_admin!"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/safety_user_blocks#index:
   scope: legacy_unscoped
   school_path: user

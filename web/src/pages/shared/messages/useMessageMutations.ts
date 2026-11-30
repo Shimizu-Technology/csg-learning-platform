@@ -1,5 +1,5 @@
-import { beginUpload } from '../../../lib/uploadActivity'
 import { useRef, useState } from 'react';
+import { beginUpload } from '../../../lib/uploadActivity'
 import { api } from '../../../lib/api';
 import { brand } from '../../../lib/brand';
 import { copyText } from '../../../lib/clipboard';

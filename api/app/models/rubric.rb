@@ -1,5 +1,8 @@
 class Rubric < ApplicationRecord
+  include CurriculumOwnership
+
   belongs_to :curriculum
+  curriculum_owned_by :curriculum
   has_many :rubric_criteria, -> { ordered }, class_name: "RubricCriterion", foreign_key: :rubric_id,
            inverse_of: :rubric, dependent: :destroy
   has_many :content_blocks, dependent: :restrict_with_error

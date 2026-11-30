@@ -561,7 +561,7 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   const related = useRecordRelated('lesson', available && studentId ? lessonId : null, { cohortId: data.cohort.id, studentId })
   useEffect(() => {
     let active = true
-    if (available) void api.getLesson(lessonId, data.cohort.id).then((result) => {
+    if (available) void api.getLesson(lessonId, data.cohort.id, { view: 'student' }).then((result) => {
       if (!active) return
       if (result.data) setLesson({ ...result.data.lesson, content_blocks: result.data.lesson.content_blocks.map((block) => ({ ...block, lesson_id: lessonId, solution: null, metadata: block.metadata || {} })) })
       else setError(result.error || 'Could not load lesson.')

@@ -121,19 +121,22 @@ class LessonEditAccess
   def copy_of
     return if @scoped && !staff?
 
-    copies = CurriculumCopy.includes(:cohort, :source_curriculum)
-    if @scoped
-      copies = copies.where(cohort_id: curriculum_cohorts.select(:id),
-        source_curriculum_id: @context.scope(Curriculum).select(:id))
-    end
+    copies = (@scoped ? @context.scope(CurriculumCopy) : CurriculumCopy.all).includes(:cohort, :source_curriculum)
+    copies = copies.where(cohort_id: curriculum_cohorts.select(:id)) if @scoped
     record = copies.find_by(copy_curriculum_id: curriculum.id)
     return nil unless record
 
     # The copy's cohort by name only for admins and the instructors who teach it.
-    visible = admin? || user&.cohort_instructor_assignments&.exists?(cohort_id: record.cohort_id)
+    visible = if @scoped
+      admin? || @context.assignments_for(user).exists?(cohort_id: record.cohort_id)
+    else
+      admin? || user&.cohort_instructor_assignments&.exists?(cohort_id: record.cohort_id)
+    end
+    source = record.source_curriculum
+    source = nil if @scoped && source && !@context.owns?(source)
     {
       cohort: visible ? { id: record.cohort.id, name: record.cohort.name } : nil,
-      source_curriculum: @scoped ? record.source_curriculum.slice(:id, :name) : CurriculumName.new(user).ref(record.source_curriculum),
+      source_curriculum: CurriculumName.new(user, context: @context).ref(source),
       created_at: record.created_at.iso8601
     }
   end
@@ -152,7 +155,13 @@ class LessonEditAccess
     return sharing_cohorts if admin?
 
     @visible_sharing_cohorts ||= begin
-      taught = sharing_cohorts.empty? ? [] : user.cohort_instructor_assignments.where(cohort_id: sharing_cohorts.map(&:id)).pluck(:cohort_id)
+      taught = if sharing_cohorts.empty?
+        []
+      elsif @scoped
+        @context.assignments_for(user).where(cohort_id: sharing_cohorts.map(&:id)).pluck(:cohort_id)
+      else
+        user.cohort_instructor_assignments.where(cohort_id: sharing_cohorts.map(&:id)).pluck(:cohort_id)
+      end
       sharing_cohorts.select { |cohort| taught.include?(cohort.id) }
     end
   end
@@ -212,7 +221,7 @@ class LessonEditAccess
     end
     return unless instructor?
 
-    scope = CohortInstructorAssignment.joins(:cohort)
+    scope = (@scoped ? @context.scope(CohortInstructorAssignment) : CohortInstructorAssignment.all).joins(:cohort)
       .where(user_id: user.id, can_edit_lessons: true, cohorts: { curriculum_id: curriculum.id })
     scope = scope.where(cohort_id: curriculum_cohorts.select(:id)) if @scoped
     scope = scope.order(:id).lock("FOR SHARE OF cohort_instructor_assignments") if lock

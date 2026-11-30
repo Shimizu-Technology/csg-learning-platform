@@ -49,7 +49,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
-    versions = %w[20261129220000 20261129220100 20261129220200]
+    versions = %w[20261129220000 20261129220100 20261129220200 20261129231000 20261129231100 20261129231200]
     assert_migration_succeeds("db:schema:load")
     versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
@@ -65,7 +65,9 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "teaching spine index rollback names dependent foreign keys before dropping indexes" do
     version = "20261129220100"
     assert_migration_succeeds("db:schema:load")
-    assert_migration_succeeds("db:migrate:down", "VERSION=20261129220200")
+    %w[20261129231200 20261129231100 20261129231000 20261129220200].each do |later_version|
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{later_version}")
+    end
 
     PG.connect(@url) do |db|
       db.exec(<<~SQL)
@@ -92,7 +94,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
-    versions = %w[20261129220000 20261129220100 20261129220200]
+    versions = %w[20261129220000 20261129220100 20261129220200 20261129231000 20261129231100 20261129231200]
     assert_migration_succeeds("db:schema:load")
     versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
 
@@ -118,7 +120,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_curricula_school_id_id')").getvalue(0, 0)
       end
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
-      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN ($1, $2, $3)", versions).ntuples
+      placeholders = versions.each_index.map { |index| "$#{index + 1}" }.join(", ")
+      assert_equal versions.length, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN (#{placeholders})", versions).ntuples
     end
   end
 

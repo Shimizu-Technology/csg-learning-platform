@@ -5,8 +5,8 @@ import type { PropsWithChildren } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { createLearningPersister } from '@/lib/learning-cache';
-import { resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
-import { createServerStateClient, SERVER_CACHE_MAX_AGE, shouldPersistServerQuery } from '@/lib/server-state';
+import { isImplicitCsgScope, resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
+import { createServerStateClient, SERVER_CACHE_MAX_AGE, shouldPersistScopedServerQuery, shouldPersistServerQuery } from '@/lib/server-state';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -19,9 +19,11 @@ export function ServerStateProvider({ children }: PropsWithChildren) {
   const { demo } = useCsgAuth();
   if (!user) return <AnonymousServerState>{children}</AnonymousServerState>;
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
+  const effectiveRole = user.role || 'student';
   return (
     <UserServerState
-      key={`${user.id}:${schoolScope}:${demo ? 'demo' : 'live'}`}
+      key={`${user.id}:${schoolScope}:${effectiveRole}:${demo ? 'demo' : 'live'}`}
+      effectiveRole={effectiveRole}
       persist={!demo}
       schoolScope={schoolScope}
       userId={user.id}
@@ -51,14 +53,18 @@ function AnonymousServerState({ children }: PropsWithChildren) {
 
 function UserServerState({
   children,
+  effectiveRole,
   persist,
   schoolScope,
   userId,
-}: PropsWithChildren<{ persist: boolean; schoolScope: SchoolScope; userId: number }>) {
+}: PropsWithChildren<{ effectiveRole: string; persist: boolean; schoolScope: SchoolScope; userId: number }>) {
   const [queryClient] = useState(createServerStateClient);
   useEffect(() => () => { clearClientOnUnmount(queryClient); }, [queryClient]);
   useEffect(() => onWebHandoffClosed(() => { void queryClient.invalidateQueries(); }), [queryClient]);
-  const persister = useMemo(() => createLearningPersister(userId, schoolScope), [schoolScope, userId]);
+  const persister = useMemo(
+    () => createLearningPersister(userId, schoolScope, effectiveRole),
+    [effectiveRole, schoolScope, userId],
+  );
   if (!persist) return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   return (
     <PersistQueryClientProvider
@@ -67,7 +73,9 @@ function UserServerState({
         persister,
         buster: CACHE_BUSTER,
         maxAge: SERVER_CACHE_MAX_AGE,
-        dehydrateOptions: { shouldDehydrateQuery: shouldPersistServerQuery },
+        dehydrateOptions: {
+          shouldDehydrateQuery: isImplicitCsgScope(schoolScope) ? shouldPersistServerQuery : shouldPersistScopedServerQuery,
+        },
       }}
     >
       {children}
