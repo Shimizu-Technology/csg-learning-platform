@@ -83,7 +83,7 @@ export function PrivacyPolicyPage() {
       <h2>Information we handle</h2>
       <ul>
         <li><strong>Account and identity:</strong> name, email address, profile image, role, cohort, sign-in identifiers, and optional GitHub username.</li>
-        <li><strong>Learning records:</strong> lesson progress, submissions, grades, instructor feedback, checks, attendance-related activity, help requests, follow-up plans, and recording progress.</li>
+        <li><strong>Learning records:</strong> lesson progress, submissions, grades, instructor feedback, checks, meeting bookings, help requests, follow-up plans, and recording progress.</li>
         <li><strong>Communications:</strong> messages, reactions, attachments, reports, moderation decisions, and notification preferences.</li>
         <li><strong>Device and diagnostics:</strong> push-notification tokens, app version, device identifiers used for notification registration, limited product analytics, and error diagnostics.</li>
         <li><strong>Optional media:</strong> photos or files you deliberately select, and microphone audio only when you choose voice transcription. A voice draft is editable and is not automatically sent as a message.</li>
