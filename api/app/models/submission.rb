@@ -39,9 +39,12 @@ class Submission < ApplicationRecord
   belongs_to :enrollment, optional: true
   belongs_to :grader, class_name: "User", foreign_key: :graded_by_id, optional: true
   has_many :submission_criterion_results, dependent: :destroy
+  has_many :submission_grade_notification_intents, dependent: :destroy
   has_many :github_check_runs, dependent: :destroy
   has_many :github_issue_deliveries, dependent: :destroy
   has_one :submission_grade_suggestion, dependent: :destroy
+
+  validate :grader_must_belong_to_school, if: -> { SchoolContext.enabled? && graded_by_id.present? && (will_save_change_to_graded_by_id? || will_save_change_to_graded_at?) }
 
   normalizes :feedback, with: ->(feedback) { MarkdownText.normalize(feedback) }
 
@@ -122,5 +125,12 @@ class Submission < ApplicationRecord
     if %w[github_revision github_repository_id text commit_sha branch github_code_url num_submissions].any? { |field| will_save_change_to_attribute?(field) }
       errors.add(:base, "Submitted GitHub source is immutable; sync changed content as a new attempt")
     end
+  end
+
+  def grader_must_belong_to_school
+    resolved_school_id = school_id || enrollment&.school_id || content_block&.school_id
+    return if SupportStaffAccess.staff_in_school?(grader, school_id: resolved_school_id)
+
+    errors.add(:grader, "must be active staff in this school")
   end
 end

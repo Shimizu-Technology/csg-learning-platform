@@ -102,7 +102,7 @@ module Api
       # Who can enable meetings or change the host: the school's admins.
       def admin_contacts
         admins = if current_school_context
-          User.not_archived.where(id: current_school_context.memberships.active.admin.select(:user_id))
+          SchoolRecipients.admins(school: current_school_context)
         else
           User.not_archived.admin
         end

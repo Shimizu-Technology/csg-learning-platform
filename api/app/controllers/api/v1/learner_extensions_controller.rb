@@ -53,13 +53,33 @@ module Api
         @enrollment.with_lock do
           extension.lock! if extension.persisted?
           raise ActiveRecord::RecordNotFound if extension.removed_at
-          extension.assign_attributes(params.permit(:scope, :lesson_id, :module_id, :week_number, :submissions_close_at, :reason)) unless removing
+          unless removing
+            permitted = params.permit(:scope, :lesson_id, :module_id, :week_number, :submissions_close_at, :reason)
+            resolve_scoped_extension_targets!(permitted) if current_school_context
+            extension.assign_attributes(permitted)
+          end
           extension.reason = params[:reason] if removing
           extension.record_change!(actor: current_user, removing: removing)
         end
         render json: payload
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
+      def resolve_scoped_extension_targets!(permitted)
+        if permitted[:lesson_id].present?
+          assigned = AssignedLearningContent.new(@enrollment)
+          assigned_lesson_ids = assigned.modules.flat_map { |mod| assigned.lessons_for(mod).map(&:id) }
+          lesson = school_lessons.where(curriculum_id: @enrollment.curriculum_id, id: assigned_lesson_ids).find_by(id: permitted[:lesson_id])
+          raise ActiveRecord::RecordNotFound unless lesson
+        end
+        if permitted[:module_id].present?
+          assigned_module_ids = @enrollment.module_assignments
+            .where(school_id: @enrollment.school_id, curriculum_id: @enrollment.curriculum_id)
+            .select(:module_id)
+          mod = school_modules.where(curriculum_id: @enrollment.curriculum_id, id: assigned_module_ids).find_by(id: permitted[:module_id])
+          raise ActiveRecord::RecordNotFound unless mod
+        end
       end
 
       def payload

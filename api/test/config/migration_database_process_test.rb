@@ -191,6 +191,64 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     end
   end
 
+  test "grading index and column rollbacks fail fast before dropping indexes or columns" do
+    assert_migration_succeeds("db:schema:load")
+
+    PG.connect(@url) do |db|
+      _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021100")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "fk_submissions_enrollment_school"
+      assert_includes err, "newest-first"
+      assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ "20261130021100" ]).ntuples
+      assert_equal "idx_enrollments_school_cohort_id_user",
+        db.exec("SELECT to_regclass('idx_enrollments_school_cohort_id_user')").getvalue(0, 0)
+
+      _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021000")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "20261130021200"
+      assert_includes err, "20261130021100"
+      assert_includes err, "newest-first"
+      assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ "20261130021000" ]).ntuples
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=20261130021200")
+
+      _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021000")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "20261130021100"
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=20261130021100")
+      assert_nil db.exec("SELECT to_regclass('idx_enrollments_school_cohort_id_user')").getvalue(0, 0)
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=20261130021000")
+      assert_nil db.exec("SELECT to_regclass('submission_grade_notification_intents')").getvalue(0, 0)
+    end
+  end
+
+  test "grading index migration rolls back on held lock and retries cleanly via db:prepare" do
+    grading_versions = %w[20261130021000 20261130021100 20261130021200]
+    comms_versions = %w[20261130022000 20261130022100 20261130022200]
+    assert_migration_succeeds("db:schema:load")
+    (grading_versions + comms_versions).reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{grading_versions.first}")
+
+    PG.connect(@url) do |lock|
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE private_meeting_bookings IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{grading_versions[1]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ grading_versions[1] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_enrollments_school_cohort_id_user')").getvalue(0, 0)
+      end
+      assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{grading_versions.join(',')}}" ]).ntuples
+    end
+  end
+
   private
 
   def run_rails(*args)

@@ -49,7 +49,7 @@ module Api
           next_follow_up_at: create_params[:next_follow_up_at].presence || 1.week.from_now,
           evidence_snapshot: InterventionEvidenceBuilder.new(enrollment: enrollment, trigger_type: trigger_type, help_request: help_request).call
         )
-        SchoolRecipients.notify_intervention_assigned(intervention, context: current_school_context) if intervention.owner != current_user
+        NotificationDeliveryService.intervention_assigned(intervention) if intervention.owner != current_user
 
         render json: { intervention: InterventionSerializer.as_json(intervention, include_notes: true) }, status: :created
       rescue ActiveRecord::RecordNotUnique
@@ -72,7 +72,7 @@ module Api
         @intervention.update!(attributes)
         if @intervention.saved_change_to_owner_id?
           @intervention.notifications.where.not(user_id: @intervention.owner_id).update_all(read_at: Time.current, updated_at: Time.current)
-          SchoolRecipients.notify_intervention_assigned(@intervention, context: current_school_context) if @intervention.active?
+          NotificationDeliveryService.intervention_assigned(@intervention) if @intervention.active?
         end
         close_notifications if @intervention.status_resolved? || @intervention.status_canceled?
 

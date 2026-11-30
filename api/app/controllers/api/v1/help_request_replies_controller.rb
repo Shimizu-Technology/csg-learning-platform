@@ -51,7 +51,7 @@ module Api
         end
 
         # reply! has committed (it holds the row lock only inside its own transaction).
-        SchoolRecipients.notify_help_request_changed(help_request, reply: reply, context: current_school_context) unless reply.replayed
+        NotificationDeliveryService.help_request_changed(help_request, reply: reply) unless reply.replayed
         render_reply(help_request, reply)
       rescue ActiveRecord::RecordNotUnique
         # The row lock serializes retries, so this is a backstop: another
@@ -74,7 +74,7 @@ module Api
           return
         end
 
-        SchoolRecipients.notify_help_request_followed_up(help_request, reply: reply, context: current_school_context) unless reply.replayed
+        NotificationDeliveryService.help_request_followed_up(help_request, reply: reply) unless reply.replayed
         render_reply(help_request, reply)
       end
 

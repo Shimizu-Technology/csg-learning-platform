@@ -1,6 +1,8 @@
 require "test_helper"
 
 class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
+  include ActiveJob::TestHelper
+
   setup do
     @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     @verify = ClerkAuth.method(:verify)
@@ -243,49 +245,49 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_nil @submission.reload.grade
 
-    # Same-school grading with criterion results snapshots rubric_id + school_id
-    send_calls = []
-    original_deliver = SchoolRecipients.method(:notify_submission_graded)
-    SchoolRecipients.define_singleton_method(:notify_submission_graded) do |submission, **kwargs|
-      send_calls << [ submission.id, kwargs ]
-      original_deliver.call(submission, **kwargs)
-    end
-    begin
-      original_updated_at = @submission.updated_at.iso8601(6)
-      patch "/api/v1/submissions/#{@submission.id}/grade",
-        params: {
-          grade: "A",
-          feedback: "Clean solution",
-          base_submission_updated_at: original_updated_at,
-          criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
-        },
-        headers: auth(@instructor, "csg"), as: :json
-      assert_response :ok
-      assert_includes response.headers["Cache-Control"].to_s, "no-store"
+    # Same-school grading with criterion results snapshots rubric_id + school_id and persists one school-bound notification intent
+    clear_enqueued_jobs
+    original_updated_at = @submission.updated_at.iso8601(6)
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Clean solution",
+        base_submission_updated_at: original_updated_at,
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    assert_includes response.headers["Cache-Control"].to_s, "no-store"
 
-      @submission.reload
-      assert_equal "A", @submission.grade
-      assert_equal @rubric.id, @submission.rubric_id
-      assert_equal 1, @submission.submission_criterion_results.count
-      assert_equal @rubric.id, @submission.submission_criterion_results.first.rubric_id
-      assert_equal @csg.id, @submission.submission_criterion_results.first.school_id
-      assert_equal 1, send_calls.size
+    @submission.reload
+    assert_equal "A", @submission.grade
+    assert_equal @rubric.id, @submission.rubric_id
+    assert_equal 1, @submission.submission_criterion_results.count
+    assert_equal @rubric.id, @submission.submission_criterion_results.first.rubric_id
+    assert_equal @csg.id, @submission.submission_criterion_results.first.school_id
 
-      # Retrying the same request (original base_submission_updated_at) preserves one grade & one send intent
-      patch "/api/v1/submissions/#{@submission.id}/grade",
-        params: {
-          grade: "A",
-          feedback: "Clean solution",
-          base_submission_updated_at: original_updated_at,
-          criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
-        },
-        headers: auth(@instructor, "csg"), as: :json
-      assert_response :conflict
-      assert_equal 1, send_calls.size
-      assert_equal 1, @submission.reload.submission_criterion_results.count
-    ensure
-      SchoolRecipients.define_singleton_method(:notify_submission_graded, original_deliver)
-    end
+    intents = @submission.submission_grade_notification_intents.order(:id).to_a
+    assert_equal 1, intents.size
+    assert_equal [ @csg.id, @student.id, "pending" ], [ intents.first.school_id, intents.first.recipient_id, intents.first.status ]
+    assert_equal 1, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    assert_equal "sent", intents.first.reload.status
+    assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+
+    # Retrying the same request after send completes returns 409 and sends 0 additional notifications
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Clean solution",
+        base_submission_updated_at: original_updated_at,
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :conflict
+    assert_equal 1, @submission.submission_grade_notification_intents.count
+    assert_equal 1, @submission.reload.submission_criterion_results.count
+    assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
 
     # GitHub actions seam: authorizes school + cohort FIRST, then returns 403 school_integration_unavailable
     get "/api/v1/submissions/#{@foreign_submission.id}/github_issue", headers: auth(@admin, "csg")
@@ -330,75 +332,209 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     refute_includes response.parsed_body.fetch("exercises").map { |e| e["content_block_id"] }, @foreign_block.id
 
     # Mixed-school batch grade: one CSG submission + one foreign submission -> 404 BEFORE any grade or send!
-    send_calls = []
-    original_deliver = SchoolRecipients.method(:notify_submission_graded)
-    SchoolRecipients.define_singleton_method(:notify_submission_graded) do |submission, **kwargs|
-      send_calls << [ submission.id, kwargs ]
-      original_deliver.call(submission, **kwargs)
-    end
+    clear_enqueued_jobs
+    post "/api/v1/submissions/batch_grade",
+      params: {
+        grade: "B",
+        feedback: "Great",
+        items: [
+          { submission_id: @submission.id, expected_content_block_id: @exercise_block.id, base_submission_updated_at: @submission.updated_at.iso8601(6) },
+          { submission_id: @foreign_submission.id, expected_content_block_id: @foreign_block.id, base_submission_updated_at: @foreign_submission.updated_at.iso8601(6) }
+        ]
+      },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :not_found
+    assert_nil @submission.reload.grade
+    assert_nil @foreign_submission.reload.grade
+    assert_equal 0, SubmissionGradeNotificationIntent.count
+    assert_equal 0, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+
+    # Nonexistent ID produces identical 404 (no existence oracle)
+    post "/api/v1/submissions/batch_grade",
+      params: {
+        grade: "B",
+        feedback: "Great",
+        items: [
+          { submission_id: @submission.id, expected_content_block_id: @exercise_block.id, base_submission_updated_at: @submission.updated_at.iso8601(6) },
+          { submission_id: 999_999_999, expected_content_block_id: @exercise_block.id, base_submission_updated_at: Time.current.iso8601(6) }
+        ]
+      },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :not_found
+    assert_nil @submission.reload.grade
+    assert_equal 0, SubmissionGradeNotificationIntent.count
+
+    # Same-school batch grade succeeds on non-rubric exercise and retry preserves one grade & one send intent
+    batch_sub_1 = Submission.create!(user: @student, enrollment: @enrollment, content_block: @batch_block, text: "puts 1")
+    batch_sub_2 = Submission.create!(user: @other_csg_student, enrollment: @other_csg_enrollment, content_block: @batch_block, text: "puts 2")
+    batch_items = [
+      { submission_id: batch_sub_1.id, expected_content_block_id: @batch_block.id, base_submission_updated_at: batch_sub_1.updated_at.iso8601(6) },
+      { submission_id: batch_sub_2.id, expected_content_block_id: @batch_block.id, base_submission_updated_at: batch_sub_2.updated_at.iso8601(6) }
+    ]
+    clear_enqueued_jobs
+    post "/api/v1/submissions/batch_grade",
+      params: {
+        grade: "B",
+        feedback: "Batch great",
+        items: batch_items
+      },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :ok
+    assert_equal "B", batch_sub_1.reload.grade
+    assert_equal "B", batch_sub_2.reload.grade
+    assert_equal 2, SubmissionGradeNotificationIntent.where(submission_id: [ batch_sub_1.id, batch_sub_2.id ]).count
+    assert_equal 2, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    assert_equal %w[sent sent], SubmissionGradeNotificationIntent.where(submission_id: [ batch_sub_1.id, batch_sub_2.id ]).pluck(:status)
+
+    # Retrying the same request sends zero additional notifications
+    clear_enqueued_jobs
+    post "/api/v1/submissions/batch_grade",
+      params: {
+        grade: "B",
+        feedback: "Batch great",
+        items: batch_items
+      },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :unprocessable_entity
+    assert_equal 0, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+  end
+
+  test "grade notification intent recovers after failed dispatch without tripping stale-grade check and rechecks recipients at dequeue" do
+    clear_enqueued_jobs
+    original_updated_at = @submission.updated_at.iso8601(6)
+
+    # Simulate dispatch failure after the grade + intent transaction commits
+    original_perform_later = SubmissionNotificationJob.method(:perform_later)
+    SubmissionNotificationJob.define_singleton_method(:perform_later) { |*, **| raise RuntimeError, "queue unavailable" }
     begin
-      post "/api/v1/submissions/batch_grade",
-        params: {
-          grade: "B",
-          feedback: "Great",
-          items: [
-            { submission_id: @submission.id, expected_content_block_id: @exercise_block.id, base_submission_updated_at: @submission.updated_at.iso8601(6) },
-            { submission_id: @foreign_submission.id, expected_content_block_id: @foreign_block.id, base_submission_updated_at: @foreign_submission.updated_at.iso8601(6) }
-          ]
-        },
-        headers: auth(@admin, "csg"), as: :json
-      assert_response :not_found
-      assert_nil @submission.reload.grade
-      assert_nil @foreign_submission.reload.grade
-      assert_empty send_calls
-
-      # Nonexistent ID produces identical 404 (no existence oracle)
-      post "/api/v1/submissions/batch_grade",
-        params: {
-          grade: "B",
-          feedback: "Great",
-          items: [
-            { submission_id: @submission.id, expected_content_block_id: @exercise_block.id, base_submission_updated_at: @submission.updated_at.iso8601(6) },
-            { submission_id: 999_999_999, expected_content_block_id: @exercise_block.id, base_submission_updated_at: Time.current.iso8601(6) }
-          ]
-        },
-        headers: auth(@admin, "csg"), as: :json
-      assert_response :not_found
-      assert_nil @submission.reload.grade
-      assert_empty send_calls
-
-      # Same-school batch grade succeeds on non-rubric exercise and retry preserves one grade & one send intent
-      batch_sub_1 = Submission.create!(user: @student, enrollment: @enrollment, content_block: @batch_block, text: "puts 1")
-      batch_sub_2 = Submission.create!(user: @other_csg_student, enrollment: @other_csg_enrollment, content_block: @batch_block, text: "puts 2")
-      batch_items = [
-        { submission_id: batch_sub_1.id, expected_content_block_id: @batch_block.id, base_submission_updated_at: batch_sub_1.updated_at.iso8601(6) },
-        { submission_id: batch_sub_2.id, expected_content_block_id: @batch_block.id, base_submission_updated_at: batch_sub_2.updated_at.iso8601(6) }
-      ]
-      post "/api/v1/submissions/batch_grade",
-        params: {
-          grade: "B",
-          feedback: "Batch great",
-          items: batch_items
-        },
-        headers: auth(@admin, "csg"), as: :json
-      assert_response :ok
-      assert_equal "B", batch_sub_1.reload.grade
-      assert_equal "B", batch_sub_2.reload.grade
-      assert_equal 2, send_calls.size
-
-      # Retrying the same request sends zero additional notifications
-      post "/api/v1/submissions/batch_grade",
-        params: {
-          grade: "B",
-          feedback: "Batch great",
-          items: batch_items
-        },
-        headers: auth(@admin, "csg"), as: :json
-      assert_response :unprocessable_entity
-      assert_equal 2, send_calls.size
+      assert_raises(RuntimeError) do
+        patch "/api/v1/submissions/#{@submission.id}/grade",
+          params: {
+            grade: "A",
+            feedback: "Recovered grade",
+            base_submission_updated_at: original_updated_at,
+            criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
+          },
+          headers: auth(@instructor, "csg"), as: :json
+      end
     ensure
-      SchoolRecipients.define_singleton_method(:notify_submission_graded, original_deliver)
+      SubmissionNotificationJob.define_singleton_method(:perform_later, original_perform_later)
     end
+
+    intent = SubmissionGradeNotificationIntent.find_by!(submission_id: @submission.id)
+    assert_equal "pending", intent.status
+    assert_equal "A", @submission.reload.grade
+    assert_equal 0, Notification.where(notifiable: @submission, user: @student).count
+
+    # Retrying the identical grade request with the original base_submission_updated_at recovers the pending intent
+    # without tripping StaleGradingWrite (409), and dispatches exactly once.
+    clear_enqueued_jobs
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Recovered grade",
+        base_submission_updated_at: original_updated_at,
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    assert_equal 1, SubmissionGradeNotificationIntent.where(submission_id: @submission.id).count
+    assert_equal 1, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    assert_equal "sent", intent.reload.status
+    assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+
+    # Subsequent retry after recovery succeeds sees sent intent and trips stale-grade check with 0 extra sends
+    clear_enqueued_jobs
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Recovered grade",
+        base_submission_updated_at: original_updated_at,
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :conflict
+    assert_equal 0, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+    assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+
+    # Dequeue rechecks SchoolRecipients.eligible?: revoking student before job execution skips delivery
+    sub2 = Submission.create!(user: @other_csg_student, enrollment: @other_csg_enrollment, content_block: @batch_block, text: "puts 2")
+    clear_enqueued_jobs
+    patch "/api/v1/submissions/#{sub2.id}/grade",
+      params: { grade: "B", feedback: "Good", base_submission_updated_at: sub2.updated_at.iso8601(6) },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    intent2 = SubmissionGradeNotificationIntent.find_by!(submission_id: sub2.id)
+    assert_equal "pending", intent2.status
+
+    @csg.school_memberships.find_by!(user: @other_csg_student).update!(state: :revoked)
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    assert_equal "ineligible", intent2.reload.status
+    assert_equal 0, Notification.where(notifiable: sub2, user: @other_csg_student).count
+  end
+
+  test "activation gates legacy GitHub v2 delivery planner and Redo warning even with a verified binding" do
+    installation = GithubAppInstallation.create!(
+      cohort: @cohort,
+      app_id: 12_345,
+      installation_id: 99_001,
+      account_login: "csg-student",
+      account_id: 99_002,
+      account_type: "User",
+      repository_selection: "selected",
+      connection_state: "connected",
+      connected_at: Time.current,
+      checked_at: Time.current
+    )
+    GithubRepositoryBinding.create!(
+      enrollment: @enrollment,
+      github_app_installation: installation,
+      full_name: "csg-student/cohort-repo",
+      repository_id: 987_654,
+      github_user_id: "99002",
+      github_username: "csg-student",
+      verification_state: "verified",
+      verified_at: Time.current,
+      checked_at: Time.current
+    )
+    @cohort.update!(
+      settings: @cohort.settings.merge(
+        "features" => { "github_sync" => true, "github_app" => true, "github_issue_delivery_v2" => true }
+      )
+    )
+    @submission.update!(github_repository_id: 987_654, commit_sha: "a" * 40, branch: "main", github_code_url: "https://github.com/csg-student/cohort-repo/blob/main/fizzbuzz.rb")
+
+    get "/api/v1/submissions/#{@submission.id}", headers: auth(@instructor, "csg")
+    assert_response :ok
+    assert_equal false, response.parsed_body.dig("submission", "redo_posts_to_github")
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: {
+        grade: "R",
+        feedback: "Please fix edge cases",
+        base_submission_updated_at: @submission.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "developing" } ]
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    assert_equal "R", @submission.reload.grade
+    assert_equal 0, GithubIssueDelivery.where(submission_id: @submission.id).count
+  end
+
+  test "scoped grading_queue and my_work tolerate a missing SchoolSetting row when review SLA is configured" do
+    SchoolSetting.delete_all
+    @foreign_cohort.update!(review_sla_business_days: 2)
+
+    get "/api/v1/grading_queue", headers: auth(@foreign_admin, "actualize")
+    assert_response :ok
+    assert_includes response.parsed_body.fetch("submissions").map { |s| s["id"] }, @foreign_submission.id
+
+    get "/api/v1/my_work", headers: auth(@foreign_student, "actualize")
+    assert_response :ok
   end
 
   test "grading_queue, submission_audits, and feedback_snippets scope strictly by school" do
@@ -580,11 +716,30 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
 
-    # Foreign lesson rejected on extension create
+    # Foreign lesson and foreign module return identical status and body as missing IDs (no existence oracle)
     post "/api/v1/enrollments/#{@enrollment.id}/extensions",
       params: { scope: "lesson", lesson_id: @foreign_lesson.id, submissions_close_at: 5.days.from_now.iso8601, reason: "Cross school" },
       headers: auth(@admin, "csg"), as: :json
-    assert_includes [ 404, 422 ], response.status
+    foreign_lesson_status = response.status
+    foreign_lesson_body = response.body
+
+    post "/api/v1/enrollments/#{@enrollment.id}/extensions",
+      params: { scope: "lesson", lesson_id: 999_999_999, submissions_close_at: 5.days.from_now.iso8601, reason: "Missing" },
+      headers: auth(@admin, "csg"), as: :json
+    assert_equal 404, foreign_lesson_status
+    assert_equal [ response.status, response.body ], [ foreign_lesson_status, foreign_lesson_body ]
+
+    post "/api/v1/enrollments/#{@enrollment.id}/extensions",
+      params: { scope: "module", module_id: @foreign_module.id, week_number: 1, submissions_close_at: 5.days.from_now.iso8601, reason: "Cross school mod" },
+      headers: auth(@admin, "csg"), as: :json
+    foreign_module_status = response.status
+    foreign_module_body = response.body
+
+    post "/api/v1/enrollments/#{@enrollment.id}/extensions",
+      params: { scope: "module", module_id: 999_999_999, week_number: 1, submissions_close_at: 5.days.from_now.iso8601, reason: "Missing mod" },
+      headers: auth(@admin, "csg"), as: :json
+    assert_equal 404, foreign_module_status
+    assert_equal [ response.status, response.body ], [ foreign_module_status, foreign_module_body ]
 
     # Learning plans show & update
     get "/api/v1/enrollments/#{@enrollment.id}/learning_plan", headers: auth(@instructor, "csg")
@@ -648,7 +803,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
     # Verify SchoolRecipients excludes cross-school global admins
     csg_ctx = SchoolContext.resolve(user: @admin, selector: "csg")
-    csg_recipients = SchoolRecipients.for(cohort: @cohort, context: csg_ctx).pluck(:id)
+    csg_recipients = SchoolRecipients.cohort_staff(school: csg_ctx, cohort: @cohort).pluck(:id)
     assert_includes csg_recipients, @admin.id
     assert_includes csg_recipients, @instructor.id
     refute_includes csg_recipients, @foreign_admin.id
@@ -993,12 +1148,49 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
 
-    # Student cancels own booking, then staff deletes unused slot
+    # Revoking the host instructor's membership blocks new bookings and reschedules,
+    # while keeping existing confirmed bookings visible and cancellable without notifying the revoked host.
+    third_slot = csg_cfg.private_meeting_slots.create!(
+      instructor: @instructor,
+      starts_at: slot_start + 4.hours,
+      ends_at: slot_start + 4.hours + csg_cfg.duration_minutes.minutes
+    )
+    @csg.school_memberships.find_by!(user: @instructor).update!(state: :revoked)
+
+    # New booking blocked for another active student
+    post "/api/v1/private_meetings",
+      params: { slot_id: slot.id },
+      headers: auth(@other_csg_student, "csg"), as: :json
+    assert_response :unprocessable_entity
+
+    # Reschedule blocked for student AND admin
+    patch "/api/v1/private_meetings/#{booking.id}",
+      params: { slot_id: third_slot.id },
+      headers: auth(@student, "csg"), as: :json
+    assert_response :unprocessable_entity
+
+    patch "/api/v1/staff/private_meetings/#{booking.id}",
+      params: { slot_id: third_slot.id },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :unprocessable_entity
+
+    # Existing confirmed booking remains visible to the learner, with booking disabled
+    get "/api/v1/private_meetings", headers: auth(@student, "csg")
+    assert_response :ok
+    cohort_payload = response.parsed_body.fetch("cohorts").find { |c| c["id"] == @cohort.id }
+    assert_equal false, cohort_payload["booking_enabled"]
+    assert_empty cohort_payload["slots"]
+    assert_includes cohort_payload.fetch("bookings").map { |b| b["id"] }, booking.id
+
+    # Learner can still cancel existing booking; revoked instructor receives no notification
+    instructor_notifications_before = Notification.where(user: @instructor).count
     delete "/api/v1/private_meetings/#{booking.id}", headers: auth(@student, "csg")
     assert_response :ok
     assert_equal "canceled", booking.reload.status
+    assert_equal instructor_notifications_before, Notification.where(user: @instructor).count
 
-    delete "/api/v1/staff/private_meeting_slots/#{slot.id}", headers: auth(@instructor, "csg")
+    # Admin can still delete unused slot
+    delete "/api/v1/staff/private_meeting_slots/#{slot.id}", headers: auth(@admin, "csg")
     assert_response :no_content
   end
 

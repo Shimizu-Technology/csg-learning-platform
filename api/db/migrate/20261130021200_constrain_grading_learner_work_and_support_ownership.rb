@@ -1,4 +1,12 @@
 class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8.1]
+  # Mutable staff-attribution membership FKs (submissions.graded_by_id,
+  # submission_audit_reviews.reviewed_by_id, submission_grade_suggestions.decided_by_id,
+  # help_requests.owner_id, interventions.owner_id, recovery_plans.owner_id,
+  # learner_extensions.granted_by_id, private_meeting_configs.instructor_id) are
+  # intentionally held back until flag-off rollback is retired so a legacy global
+  # admin with no school_memberships row can still update already-tagged CSG rows
+  # after a rollback. Plain user FKs remain in place and activated write paths
+  # enforce active school membership in application code.
   def change
     reversible do |direction|
       direction.up { apply_constraints(:add) }
@@ -12,7 +20,7 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
     @operation = operation
     set_timeouts
 
-    # Submissions and rubric criterion results
+    # Submissions, rubric criterion results, and grade notification intents
     school_edge :submissions, :content_block, :content_blocks, curriculum: true, deferrable: :immediate, name: "fk_submissions_block_school"
     foreign_key :submissions, :enrollments,
       column: %i[school_id curriculum_id enrollment_id user_id],
@@ -22,9 +30,21 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
       deferrable: :immediate
     school_edge :submissions, :rubric, :rubrics, curriculum: true, deferrable: :immediate
     member_edge :submissions, :user
-    member_edge :submissions, :graded_by
     check_constraint :submissions, "(school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_submissions_ownership_keys"
     check_constraint :submissions, "school_id IS NOT NULL OR rubric_id IS NULL", name: "chk_submissions_rubric_ownership"
+
+    foreign_key :submission_grade_notification_intents, :schools,
+      validate: false, name: "fk_grade_notification_intents_school"
+    school_edge :submission_grade_notification_intents, :submission, :submissions,
+      on_delete: :cascade, name: "fk_grade_notification_intents_submission_school"
+    member_edge :submission_grade_notification_intents, :recipient,
+      name: "fk_grade_notification_intents_recipient_membership"
+    check_constraint :submission_grade_notification_intents,
+      "status IN ('pending', 'sent', 'superseded', 'ineligible')",
+      name: "chk_grade_notification_intents_status"
+    check_constraint :submission_grade_notification_intents,
+      "attempts >= 0",
+      name: "chk_grade_notification_intents_attempts_nonnegative"
 
     foreign_key :submission_criterion_results, :submissions,
       column: %i[school_id rubric_id submission_id],
@@ -43,7 +63,6 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
 
     # Submission audits, grade suggestions, feedback snippets
     school_edge :submission_audit_reviews, :content_block, :content_blocks, curriculum: true
-    member_edge :submission_audit_reviews, :reviewed_by
     check_constraint :submission_audit_reviews, "(school_id IS NULL) = (curriculum_id IS NULL)",
       name: "chk_submission_audit_reviews_ownership_keys"
 
@@ -51,7 +70,6 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
     school_edge :submission_grade_suggestions, :enrollment, :enrollments, curriculum: true, deferrable: :immediate, on_delete: :cascade
     school_edge :submission_grade_suggestions, :content_block, :content_blocks, curriculum: true, deferrable: :immediate, on_delete: :cascade
     school_edge :submission_grade_suggestions, :exercise_check_policy, :exercise_check_policies, curriculum: true, deferrable: :immediate
-    member_edge :submission_grade_suggestions, :decided_by
     check_constraint :submission_grade_suggestions, "(school_id IS NULL) = (curriculum_id IS NULL)",
       name: "chk_submission_grade_suggestions_ownership_keys"
 
@@ -93,7 +111,6 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
     school_edge :learner_extensions, :enrollment, :enrollments, curriculum: true, deferrable: :immediate
     school_edge :learner_extensions, :lesson, :lessons, curriculum: true, deferrable: :immediate
     school_edge :learner_extensions, :module, :modules, curriculum: true, deferrable: :immediate
-    member_edge :learner_extensions, :granted_by
     check_constraint :learner_extensions, "(school_id IS NULL) = (curriculum_id IS NULL)",
       name: "chk_learner_extensions_ownership_keys"
 
@@ -106,14 +123,12 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
     # Support: help requests, interventions, recovery plans
     school_edge :help_requests, :cohort, :cohorts
     member_edge :help_requests, :student
-    member_edge :help_requests, :owner
 
     school_edge :help_request_replies, :help_request, :help_requests
     member_edge :help_request_replies, :author
 
     school_edge :interventions, :enrollment, :enrollments
     school_edge :interventions, :help_request, :help_requests
-    member_edge :interventions, :owner
     member_edge :interventions, :created_by
 
     school_edge :intervention_notes, :intervention, :interventions
@@ -130,7 +145,6 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
       primary_key: %i[school_id enrollment_id id],
       name: "fk_recovery_plans_intervention_school",
       validate: false
-    member_edge :recovery_plans, :owner
     member_edge :recovery_plans, :created_by
 
     school_edge :recovery_plan_check_ins, :recovery_plan, :recovery_plans
@@ -141,7 +155,6 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
     member_edge :office_hours, :created_by
 
     school_edge :private_meeting_configs, :cohort, :cohorts, name: "fk_pm_configs_cohort_school"
-    member_edge :private_meeting_configs, :instructor, name: "fk_pm_configs_instructor_membership"
 
     foreign_key :private_meeting_slots, :private_meeting_configs,
       column: %i[school_id cohort_id private_meeting_config_id],

@@ -28,6 +28,16 @@ class PrivateMeetingScheduler
     cohort.present? && (cohort.upcoming? || cohort.active?)
   end
 
+  def self.host_eligible?(config, school_id: nil)
+    return false unless config&.instructor.present?
+    return true unless SchoolContext.enabled?
+
+    resolved_school_id = school_id || config.school_id || config.cohort&.school_id
+    return false unless resolved_school_id.present? && config.school_id == resolved_school_id && config.cohort&.school_id == resolved_school_id
+
+    SupportStaffAccess.can_teach_cohort?(config.instructor, config.cohort)
+  end
+
   def self.eligible?(enrollment, features: nil, context: SchoolContext.current)
     return false unless enrollment&.active?
 
@@ -38,6 +48,8 @@ class PrivateMeetingScheduler
     if SchoolContext.enabled?
       school_id = context&.school_id || cohort.school_id
       return false unless school_id && enrollment.school_id == school_id && config&.school_id == school_id
+      return false unless host_eligible?(config, school_id: school_id)
+      return false unless SchoolRecipients.eligible?(school: school_id, user: enrollment.user, cohort: cohort)
     end
 
     school_defaults = if features.nil? && SchoolContext.enabled?
@@ -70,7 +82,10 @@ class PrivateMeetingScheduler
     config.instructor.with_lock do
       slot.reload.lock!
       if scoped
-        raise Conflict, "This time is no longer available" unless context.owns?(slot) && slot.cohort_id == config.cohort_id && slot.instructor_id == config.instructor_id
+        config.reload
+        enrollment.reload
+        raise Conflict, "This time is no longer available" unless context.owns?(slot) && context.owns?(config) && slot.cohort_id == config.cohort_id && slot.instructor_id == config.instructor_id
+        raise InvalidRequest, "Private meetings are not available for this class" unless eligible?(enrollment, context: context)
       end
       week = validate_slot!(slot, config)
       raise Conflict, "This time was just booked. Choose another slot." if slot.booked?
@@ -121,6 +136,16 @@ class PrivateMeetingScheduler
       booking.reload.lock!
       slot.reload.lock!
       raise Conflict, "This meeting was canceled" unless booking.confirmed?
+      if scoped
+        config.reload
+        enrollment = booking.enrollment&.reload
+        raise Conflict, "This time is no longer available" unless context.owns?(booking) && context.owns?(slot) && context.owns?(config) && slot.cohort_id == config.cohort_id && slot.instructor_id == config.instructor_id
+        raise InvalidRequest, "Private meetings are not available for this class" unless host_eligible?(config, school_id: context.school_id)
+        raise InvalidRequest, "Private meetings are not available for this class" unless enrollment&.active? && enrollment.school_id == context.school_id && SchoolRecipients.eligible?(school: context.school_id, user: booking.student, cohort: config.cohort)
+        if actor.id != booking.student_id && !context.admin?
+          raise InvalidRequest, "You cannot change this meeting" unless actor.id == booking.instructor_id && SupportStaffAccess.can_teach_cohort?(actor, booking.cohort)
+        end
+      end
       week = validate_slot!(slot, config, allow_cutoff: actor_is_staff)
       raise InvalidRequest, "Choose a time in the same course week" unless week == booking.week_number
       raise Conflict, "This time was just booked. Choose another slot." if slot.booked?
@@ -200,7 +225,28 @@ class PrivateMeetingScheduler
 
   def self.event!(booking, actor, action, details = {}, context: SchoolContext.current)
     event = booking.private_meeting_booking_events.create!(actor: actor, action: action, details: details)
-    SchoolRecipients.notify_private_meeting_event(event, booking: booking, actor: actor, action: action, context: context)
+    scoped = SchoolContext.enabled?
+    school_id = scoped ? (SchoolRecipients.school_id_for(context) || booking.school_id) : nil
+    recipients = if scoped
+      SchoolRecipients.internal(school: school_id, users: [ booking.student, booking.instructor ], exclude: actor).to_a
+    else
+      [ booking.student, booking.instructor ].uniq.reject { |recipient| recipient.id == actor.id }
+    end
+    notifications = recipients.map do |recipient|
+      attrs = {
+        user: recipient,
+        actor: actor,
+        notifiable: event,
+        notification_type: :system,
+        title: "Private meeting #{action.tr('_', ' ')}",
+        body: "#{booking.starts_at.in_time_zone(LearningCalendar::TIMEZONE).strftime("%b %-d at %-I:%M %p")} #{SchoolTime.label(TZInfo::Timezone.get(LearningCalendar::TIMEZONE), at: booking.starts_at)}",
+        path: "#{recipient.id == booking.student_id ? "/meetings" : "/admin/meetings"}?cohort_id=#{booking.cohort_id}&booking_id=#{booking.id}&week=#{booking.week_number}"
+      }
+      attrs[:school_id] = school_id if scoped && school_id.present?
+      Notification.create!(attrs)
+    end
+    # ApplicationJob already defers delivery until the transaction commits.
+    NotificationDeliveryService.system_notice(event, notifications)
     event
   end
 

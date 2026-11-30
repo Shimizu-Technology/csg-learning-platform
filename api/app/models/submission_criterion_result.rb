@@ -14,7 +14,11 @@ class SubmissionCriterionResult < ApplicationRecord
   private
 
   def criterion_matches_submission_rubric
-    expected_rubric_id = submission&.rubric_id || submission&.content_block&.rubric_id
+    expected_rubric_id = if SchoolContext.enabled?
+      submission&.rubric_id || submission&.content_block&.rubric_id
+    else
+      submission&.content_block&.rubric_id
+    end
     same_rubric = expected_rubric_id.present? && expected_rubric_id == rubric_criterion&.rubric_id
     if SchoolContext.enabled? && submission&.school_id.present?
       same_rubric &&= rubric_criterion&.school_id == submission.school_id &&

@@ -142,15 +142,6 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
       })
     end
 
-    # Submission: non-member grader rejected
-    assert_db_constraint_violation do
-      Submission.insert!({
-        school_id: @csg.id, curriculum_id: @curriculum.id, content_block_id: @block.id,
-        enrollment_id: @enrollment.id, user_id: @student.id, graded_by_id: @other_admin.id,
-        created_at: now, updated_at: now
-      })
-    end
-
     # Submission: partial ownership key check constraint
     assert_db_constraint_violation do
       Submission.insert!({
@@ -159,12 +150,56 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
       })
     end
 
-    # SubmissionCriterionResult: cross-school / mismatched rubric rejected
-    sub_id = Submission.insert!({
+    # SubmissionGradeNotificationIntent: cross-school submission, non-member recipient, invalid status, duplicate version
+    valid_sub_id = Submission.insert!({
       school_id: @csg.id, curriculum_id: @curriculum.id, rubric_id: @rubric.id,
       content_block_id: @block.id, enrollment_id: @enrollment.id, user_id: @student.id,
       created_at: now, updated_at: now
     }).first.fetch("id")
+
+    assert_db_constraint_violation do
+      SubmissionGradeNotificationIntent.insert!({
+        school_id: @other_school.id, submission_id: valid_sub_id, recipient_id: @other_student.id,
+        grade_version: 1, status: "pending", created_at: now, updated_at: now
+      })
+    end
+
+    assert_db_constraint_violation do
+      SubmissionGradeNotificationIntent.insert!({
+        school_id: @csg.id, submission_id: valid_sub_id, recipient_id: @other_student.id,
+        grade_version: 1, status: "pending", created_at: now, updated_at: now
+      })
+    end
+
+    assert_db_constraint_violation do
+      SubmissionGradeNotificationIntent.insert!({
+        school_id: @csg.id, submission_id: valid_sub_id, recipient_id: @student.id,
+        grade_version: "v1", status: "pending", attempts: -1, created_at: now, updated_at: now
+      })
+    end
+
+    assert_db_constraint_violation do
+      SubmissionGradeNotificationIntent.insert!({
+        school_id: @csg.id, submission_id: valid_sub_id, recipient_id: @student.id,
+        grade_version: "v1", status: "bogus", created_at: now, updated_at: now
+      })
+    end
+
+    SubmissionGradeNotificationIntent.insert!({
+      school_id: @csg.id, submission_id: valid_sub_id, recipient_id: @student.id,
+      grade_version: "v1", status: "pending", created_at: now, updated_at: now
+    })
+    assert_raises(ActiveRecord::RecordNotUnique) do
+      ApplicationRecord.transaction(requires_new: true) do
+        SubmissionGradeNotificationIntent.insert!({
+          school_id: @csg.id, submission_id: valid_sub_id, recipient_id: @student.id,
+          grade_version: "v1", status: "pending", created_at: now, updated_at: now
+        })
+      end
+    end
+
+    # SubmissionCriterionResult: cross-school / mismatched rubric rejected
+    sub_id = valid_sub_id
 
     assert_db_constraint_violation do
       SubmissionCriterionResult.insert!({
@@ -327,6 +362,87 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
       submission = Submission.create!(user: @student, enrollment: @enrollment, content_block: @block, text: "legacy")
       assert_nil submission.school_id
       assert_nil submission.curriculum_id
+    end
+  end
+
+  test "flag-off rollback lets a global admin without membership update rows tagged before rollback while activation enforces membership" do
+    tagged = {}
+    with_active_schools("csg") do
+      @enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: true)
+      @cohort.cohort_module_submission_windows.create!(
+        curriculum_module: @mod, week_number: 1,
+        submissions_close_at: 2.days.from_now, created_by: @admin, updated_by: @admin
+      )
+      tagged[:submission] = Submission.create!(user: @student, enrollment: @enrollment, content_block: @block, text: "pre-rollback", rubric_id: @rubric.id, grade: "B", graded_by_id: @admin.id, graded_at: Time.current)
+      tagged[:audit] = SubmissionAuditReview.create!(content_block: @block, reviewed_by: @admin, content_digest: "pre-rb")
+      tagged[:suggestion] = SubmissionGradeSuggestion.create!(
+        submission: tagged[:submission], enrollment: @enrollment, content_block: @block,
+        outcome: "suggest_b", suggested_grade: "B", reason_code: "all_required_checks_passed",
+        reason_summary: "Passed", evaluated_at: Time.current, decided_by: @admin, decided_at: Time.current, decision: "accepted"
+      )
+      tagged[:help_request] = HelpRequest.create!(
+        student: @student, cohort: @cohort, context_type: :lesson, context_id: @lesson.id,
+        context_label: @lesson.title, context_path: "/lessons/#{@lesson.id}",
+        category: :concept, message: "Pre-rollback help", owner: @admin
+      )
+      tagged[:intervention] = Intervention.create!(
+        enrollment: @enrollment, help_request: tagged[:help_request], owner: @admin, created_by: @admin,
+        trigger_type: :manual, status: :open, next_follow_up_at: 1.week.from_now
+      )
+      tagged[:recovery_plan] = RecoveryPlan.create!(
+        enrollment: @enrollment, intervention: tagged[:intervention], owner: @admin, created_by: @admin,
+        source: :manual, target_pace: "1w", required_scope: "All", next_check_in_at: 1.week.from_now
+      )
+      tagged[:extension] = LearnerExtension.create!(
+        enrollment: @enrollment, scope: "lesson", lesson: @lesson,
+        submissions_close_at: 5.days.from_now, reason: "Pre-rollback", granted_by: @admin, granted_at: Time.current
+      )
+      tagged[:pm_config] = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @admin)
+
+      # Under activation, write paths reject an unaffiliated or foreign staff member
+      tagged[:submission].graded_by_id = @unaffiliated_admin.id
+      refute tagged[:submission].valid?
+      tagged[:submission].reload
+
+      tagged[:audit].reviewed_by = @unaffiliated_admin
+      refute tagged[:audit].valid?
+      tagged[:audit].reload
+
+      tagged[:suggestion].decided_by = @unaffiliated_admin
+      refute tagged[:suggestion].valid?
+      tagged[:suggestion].reload
+
+      tagged[:extension].granted_by = @unaffiliated_admin
+      refute tagged[:extension].valid?
+      tagged[:extension].reload
+    end
+
+    # Roll back activation: global admin with no school membership can update all 8 pre-tagged rows
+    with_active_schools("") do
+      tagged[:submission].update!(grade: "A", graded_by_id: @unaffiliated_admin.id, graded_at: Time.current)
+      assert_equal @unaffiliated_admin.id, tagged[:submission].reload.graded_by_id
+      assert_equal @csg.id, tagged[:submission].school_id
+
+      tagged[:audit].update!(reviewed_by: @unaffiliated_admin, content_digest: "post-rb")
+      assert_equal @unaffiliated_admin.id, tagged[:audit].reload.reviewed_by_id
+
+      tagged[:suggestion].update!(decided_by: @unaffiliated_admin, decided_at: Time.current)
+      assert_equal @unaffiliated_admin.id, tagged[:suggestion].reload.decided_by_id
+
+      tagged[:help_request].update!(owner: @unaffiliated_admin, status: :acknowledged, acknowledged_at: Time.current)
+      assert_equal @unaffiliated_admin.id, tagged[:help_request].reload.owner_id
+
+      tagged[:intervention].update!(owner: @unaffiliated_admin)
+      assert_equal @unaffiliated_admin.id, tagged[:intervention].reload.owner_id
+
+      tagged[:recovery_plan].update!(owner: @unaffiliated_admin)
+      assert_equal @unaffiliated_admin.id, tagged[:recovery_plan].reload.owner_id
+
+      tagged[:extension].update!(granted_by: @unaffiliated_admin, granted_at: Time.current, reason: "Extended in rollback")
+      assert_equal @unaffiliated_admin.id, tagged[:extension].reload.granted_by_id
+
+      tagged[:pm_config].update!(instructor: @unaffiliated_admin)
+      assert_equal @unaffiliated_admin.id, tagged[:pm_config].reload.instructor_id
     end
   end
 

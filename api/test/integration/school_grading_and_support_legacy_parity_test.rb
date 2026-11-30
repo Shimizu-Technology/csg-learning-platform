@@ -310,6 +310,139 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     assert_nil hr.replies.last.school_id
   end
 
+  test "flag-off rollback allows global admin without membership to update rows tagged before rollback and regrade after rubric replacement" do
+    skip "Runs only once ownership columns exist" unless Submission.column_names.include?("school_id")
+
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+
+    csg_admin = User.create!(email: "w2p4-pre-admin@example.test", clerk_id: "w2p4-pre-admin", role: :admin, first_name: "Csg", last_name: "Admin")
+    unaffiliated_admin = User.create!(email: "w2p4-unaff-admin@example.test", clerk_id: "w2p4-unaff-admin", role: :admin, first_name: "Global", last_name: "Admin")
+    student = User.create!(email: "w2p4-pre-stu@example.test", clerk_id: "w2p4-pre-stu", role: :student, first_name: "Pre", last_name: "Student")
+    csg.school_memberships.create!(user: csg_admin, role: :admin, state: :active)
+    csg.school_memberships.create!(user: student, role: :student, state: :active)
+
+    curriculum = Curriculum.create!(name: "Pre-Rollback Cur", status: :active, school_id: csg.id)
+    mod = curriculum.modules.create!(name: "Week 1", position: 0, day_offset: 0, schedule_days: "daily")
+    lesson = mod.all_lessons.create!(title: "Lesson 1", lesson_type: :exercise, position: 0, release_day: 0, published: true)
+    rubric_a = curriculum.rubrics.create!(
+      title: "Rubric A",
+      rubric_criteria_attributes: [ { title: "Clarity A", description: "A", position: 0 } ]
+    )
+    criterion_a = rubric_a.rubric_criteria.sole
+    rubric_b = curriculum.rubrics.create!(
+      title: "Rubric B",
+      rubric_criteria_attributes: [ { title: "Clarity B", description: "B", position: 0 } ]
+    )
+    criterion_b = rubric_b.rubric_criteria.sole
+    block = lesson.content_blocks.create!(
+      block_type: :exercise, position: 0, title: "Ex 1",
+      body: "Write FizzBuzz", filename: "ex1.rb",
+      submission_type: :text_submission, rubric: rubric_a
+    )
+    audit_block = lesson.content_blocks.create!(
+      block_type: :exercise, position: 1, title: "Audit Block",
+      body: "Create a new repo and submit your GitHub link",
+      submission_type: :manual_complete
+    )
+
+    cohort = Cohort.create!(name: "Pre-Rollback Cohort", curriculum: curriculum, school_id: csg.id, start_date: Date.current - 5, status: :active)
+    enrollment = cohort.enrollments.create!(user: student, status: :active)
+    enrollment.module_assignments.create!(curriculum_module: mod, unlocked: true)
+    cohort.cohort_module_submission_windows.create!(
+      curriculum_module: mod, week_number: 1,
+      submissions_close_at: 2.days.from_now, created_by: csg_admin, updated_by: csg_admin
+    )
+
+    # Create and grade a submission while activation is ON (stamping school_id + rubric_a snapshot)
+    tagged_sub = Submission.create!(user: student, enrollment: enrollment, content_block: block, text: "puts 1")
+    patch "/api/v1/submissions/#{tagged_sub.id}/grade",
+      params: {
+        grade: "B",
+        feedback: "Graded under Rubric A",
+        base_submission_updated_at: tagged_sub.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: criterion_a.id, rating: "meets" } ]
+      },
+      headers: auth(csg_admin).merge("X-School-Slug" => "csg"), as: :json
+    assert_response :ok
+    assert_equal [ csg.id, rubric_a.id ], [ tagged_sub.reload.school_id, tagged_sub.rubric_id ]
+
+    tagged_hr = HelpRequest.create!(
+      student: student, cohort: cohort, context_type: :lesson, context_id: lesson.id,
+      context_label: lesson.title, context_path: "/lessons/#{lesson.id}",
+      category: :concept, message: "Tagged help", owner: csg_admin
+    )
+    tagged_int = Intervention.create!(
+      enrollment: enrollment, help_request: tagged_hr, owner: csg_admin, created_by: csg_admin,
+      trigger_type: :manual, status: :open, next_follow_up_at: 1.week.from_now
+    )
+    tagged_rp = RecoveryPlan.create!(
+      enrollment: enrollment, intervention: tagged_int, owner: csg_admin, created_by: csg_admin,
+      source: :manual, target_pace: "1w", required_scope: "All", next_check_in_at: 1.week.from_now
+    )
+    tagged_ext = LearnerExtension.create!(
+      enrollment: enrollment, scope: "lesson", lesson: lesson,
+      submissions_close_at: 5.days.from_now, reason: "Tagged ext", granted_by: csg_admin, granted_at: Time.current
+    )
+    tagged_cfg = PrivateMeetingConfig.create!(cohort: cohort, instructor: csg_admin, enabled: true, duration_minutes: 30)
+    tagged_audit = SubmissionAuditReview.create!(content_block: audit_block, reviewed_by: csg_admin, content_digest: "pre-rollback-digest")
+    assert_equal csg.id, tagged_audit.school_id
+
+    # Clear criterion results and replace exercise rubric A -> B (leaving submission.rubric_id snapshotted at rubric_a), then roll back activation
+    tagged_sub.submission_criterion_results.destroy_all
+    block.update!(rubric: rubric_b)
+    assert_equal rubric_a.id, tagged_sub.reload.rubric_id
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    # 1. Regrading the pre-tagged submission with Rubric B succeeds for unaffiliated global admin
+    patch "/api/v1/submissions/#{tagged_sub.id}/grade",
+      params: {
+        grade: "A",
+        feedback: "Regraded under Rubric B after rollback",
+        base_submission_updated_at: tagged_sub.reload.updated_at.iso8601(6),
+        criterion_results: [ { rubric_criterion_id: criterion_b.id, rating: "exceeds" } ]
+      },
+      headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal "A", tagged_sub.reload.grade
+    assert_equal unaffiliated_admin.id, tagged_sub.graded_by_id
+    assert_equal [ criterion_b.id ], tagged_sub.submission_criterion_results.pluck(:rubric_criterion_id)
+
+    # 2. Updating all other pre-tagged rows via HTTP succeeds for unaffiliated global admin
+    patch "/api/v1/help_requests/#{tagged_hr.id}",
+      params: { help_request: { status: "acknowledged", owner_id: unaffiliated_admin.id } },
+      headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal unaffiliated_admin.id, tagged_hr.reload.owner_id
+
+    patch "/api/v1/interventions/#{tagged_int.id}",
+      params: { intervention: { owner_id: unaffiliated_admin.id } },
+      headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal unaffiliated_admin.id, tagged_int.reload.owner_id
+
+    patch "/api/v1/recovery_plans/#{tagged_rp.id}",
+      params: { recovery_plan: { owner_id: unaffiliated_admin.id } },
+      headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal unaffiliated_admin.id, tagged_rp.reload.owner_id
+
+    patch "/api/v1/enrollments/#{enrollment.id}/extensions/#{tagged_ext.id}",
+      params: { submissions_close_at: 7.days.from_now.iso8601, reason: "Updated after rollback" },
+      headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal unaffiliated_admin.id, tagged_ext.reload.granted_by_id
+
+    tagged_cfg.update!(instructor: unaffiliated_admin)
+    assert_equal unaffiliated_admin.id, tagged_cfg.reload.instructor_id
+
+    put "/api/v1/submission_audits/#{audit_block.id}",
+      params: { content_digest: SubmissionAudit.digest(audit_block) },
+      headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal unaffiliated_admin.id, tagged_audit.reload.reviewed_by_id
+  end
+
   private
 
   VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze

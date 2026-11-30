@@ -11,7 +11,7 @@ class SubmissionGradeWriter
   class InvalidSuggestionDecision < StandardError; end
   class BoundaryViolation < StandardError; end
 
-  attr_reader :submission
+  attr_reader :submission, :grade_notification_intent
 
   def initialize(submission:, grader:, school_features: nil, context: SchoolContext.current)
     @submission = submission
@@ -20,14 +20,16 @@ class SubmissionGradeWriter
     @context = context if @scoped && context&.for_user?(grader)
     @school_features = school_features || (@scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true))
     enrollment = submission.enrollment
-    @use_v2_issue_delivery = GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort, school: @school_features)
-    @suggestions_enabled = GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: @school_features)
+    # TODO(hafa-w2-pr8): route school-scoped GitHub issue delivery through slice 8's provider service.
+    @use_v2_issue_delivery = !@scoped && GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort, school: @school_features)
+    @suggestions_enabled = !@scoped && GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: @school_features)
   end
 
   # A Redo posts to GitHub only by the same rule that warned the grader (UX-1).
   # Read before any lock: it may look up the repository binding.
   def prepare(grade)
-    @redo_issue_route = grade == "R" ? GithubIssueService.redo_issue_route(submission) : nil
+    # TODO(hafa-w2-pr8): delegate school-scoped Redo GitHub route checks to slice 8's provider service.
+    @redo_issue_route = (!@scoped && grade == "R") ? GithubIssueService.redo_issue_route(submission) : nil
     self
   end
 
@@ -66,6 +68,13 @@ class SubmissionGradeWriter
       subject_user: submission.user, cohort: enrollment&.cohort, record: submission)
     CourseCompletion.evaluate!(enrollment, actor: @grader) if evaluate_completion && !redo_grade
 
+    if @scoped
+      @grade_notification_intent = SubmissionGradeNotificationIntent.record_for_grade!(
+        submission: submission,
+        redo_email: redo_grade
+      )
+    end
+
     if @suggestions_enabled
       record_suggestion_decision!(grading_scale: grading_scale, grade: grade, requested_decision: suggestion_decision,
         override_reason_provided: override_reason_provided, override_reason: override_reason)
@@ -84,13 +93,26 @@ class SubmissionGradeWriter
   def deliver!
     submission.association(:submission_grade_suggestion).reset if @suggestions_enabled
     redo_grade = submission.grade == "R"
-    SchoolRecipients.notify_submission_graded(submission, redo_email: redo_grade, context: @context)
+    if @scoped
+      SubmissionGradeNotificationIntent.enqueue!(@grade_notification_intent)
+      return submission
+    end
+
+    if redo_grade
+      NotificationEmailService.send_redo_notification(user: submission.user, submission: submission, feedback: submission.feedback)
+    end
+    SubmissionNotificationJob.perform_later("graded", submission.id, submission.graded_at.iso8601(6))
 
     if @use_v2_issue_delivery
       submission.association(:github_issue_deliveries).reset
     else
       deliver_legacy_github_issue!(redo_grade: redo_grade)
     end
+    submission
+  end
+
+  def deliver_intent!(intent)
+    SubmissionGradeNotificationIntent.enqueue!(intent)
     submission
   end
 

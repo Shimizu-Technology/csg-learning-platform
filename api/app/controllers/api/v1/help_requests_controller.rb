@@ -68,7 +68,7 @@ module Api
         end
         return if performed?
 
-        SchoolRecipients.notify_help_request_created(request, context: current_school_context)
+        NotificationDeliveryService.help_request_created(request)
 
         render json: { help_request: HelpRequestSerializer.as_json(request), created: true }, status: :created
       rescue HelpRequestContext::InvalidContext => error
@@ -119,7 +119,7 @@ module Api
         case update_params[:status]
         when "acknowledged"
           changed = @help_request.acknowledge!(current_user)
-          SchoolRecipients.notify_help_request_changed(@help_request, context: current_school_context) if changed
+          NotificationDeliveryService.help_request_changed(@help_request) if changed
         when "resolved"
           if update_params[:staff_response].to_s.strip.blank?
             render json: { error: "Add a response before resolving this help request" }, status: :unprocessable_entity
@@ -128,7 +128,7 @@ module Api
 
           # Reply & resolve, as sent by installed clients (U-4.7): saved as a reply too.
           changed = @help_request.resolve!(current_user, response: update_params[:staff_response]).present?
-          SchoolRecipients.notify_help_request_changed(@help_request, context: current_school_context) if changed
+          NotificationDeliveryService.help_request_changed(@help_request) if changed
         else
           render json: { error: "Staff can acknowledge or resolve a help request" }, status: :unprocessable_entity
           return
@@ -154,7 +154,7 @@ module Api
         end
 
         changed = @help_request.cancel!
-        SchoolRecipients.notify_help_request_canceled(@help_request, context: current_school_context) if changed
+        NotificationDeliveryService.help_request_canceled(@help_request) if changed
         render json: { help_request: HelpRequestSerializer.as_json(reloaded(@help_request)), status_changed: changed }
       end
 
