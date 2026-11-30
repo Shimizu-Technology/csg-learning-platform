@@ -51,7 +51,7 @@ class ScheduledTick
       name: "submission_grade_notifications",
       daily_hour: nil,
       hold_lock: false,
-      call: ->(_now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(metrics: metrics) }
+      call: ->(now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(now: now, metrics: metrics) }
     ),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
     # Runs outside the global advisory-lock transaction with its own durable row/scope leases

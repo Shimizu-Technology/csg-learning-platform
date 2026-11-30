@@ -1,37 +1,31 @@
-# Durable school-bound notification intent persisted in the same transaction as
-# a scoped submission grade, keyed by the saved grade version (graded_at).
-# Dequeue/recovery rechecks recipient eligibility through SchoolRecipients and
-# delivers at most once per saved grade version.
+# A grade transaction records one intent per school, submission and grade
+# version. The in-app notification and push dispatch precede optional email.
 class SubmissionGradeNotificationIntent < ApplicationRecord
   class DeliveryFailed < StandardError; end
 
   DRAIN_LIMIT = 100
-  STATUSES = %w[pending sent superseded ineligible].freeze
+  EMAIL_BACKOFF = [ 5.minutes, 30.minutes, 2.hours ].freeze
+  MAX_EMAIL_ATTEMPTS = EMAIL_BACKOFF.size + 1
+  EMAIL_LEASE = 2.minutes
 
   belongs_to :school
   belongs_to :submission
   belongs_to :recipient, class_name: "User"
 
   validates :grade_version, presence: true, uniqueness: { scope: %i[school_id submission_id] }
-  validates :status, inclusion: { in: STATUSES }
-  validates :attempts, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
 
   scope :pending, -> { where(status: "pending") }
+  scope :email_due, ->(now) { where(status: "sent", email_status: "pending", email_available_at: ..now) }
 
   def self.record_for_grade!(submission:, redo_email:)
     grade_version = submission.graded_at.iso8601(6)
-    pending.where(school_id: submission.school_id, submission_id: submission.id)
-      .where.not(grade_version: grade_version)
-      .update_all(status: "superseded", updated_at: Time.current)
+    older = where(school_id: submission.school_id, submission_id: submission.id).where.not(grade_version: grade_version)
+    older.pending.update_all(status: "superseded", updated_at: Time.current)
+    older.where(email_status: "pending").update_all(email_status: "skipped", email_available_at: nil, updated_at: Time.current)
 
-    find_or_create_by!(
-      school_id: submission.school_id,
-      submission_id: submission.id,
-      grade_version: grade_version
-    ) do |intent|
+    find_or_create_by!(school_id: submission.school_id, submission_id: submission.id, grade_version: grade_version) do |intent|
       intent.recipient_id = submission.user_id
-      intent.redo_email = redo_email
-      intent.status = "pending"
+      intent.email_status = "pending" if redo_email
     end
   end
 
@@ -39,80 +33,133 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
     return unless intent&.status == "pending"
 
     SubmissionNotificationJob.perform_later(
-      "graded",
-      intent.submission_id,
-      intent.grade_version,
-      school_id: intent.school_id,
-      intent_id: intent.id
+      "graded", intent.submission_id, intent.grade_version, school_id: intent.school_id, intent_id: intent.id
     )
   rescue StandardError, NotImplementedError => error
-    # A dispatch failure must never make the client retry an already saved grade.
+    # The drain retries independently of the grade request after enqueue fails.
     Rails.error.report(error, handled: true, context: { intent_id: intent.id })
   end
 
-  def self.deliver!(intent_id)
+  def self.deliver!(intent_id, now: Time.current)
     return :inactive unless SchoolContext.enabled?
 
     intent = find_by(id: intent_id)
     return :missing unless intent
 
-    # The grade writer already holds the submission lock when superseding
-    # intents. Take the same locks in that order, so a regrade cannot overtake
-    # delivery and two workers cannot deliver the same intent.
-    submission = intent.submission
-    return :missing unless submission
+    outcome = intent.deliver_notification!(now)
+    ActiveRecord.after_all_transactions_commit { intent.deliver_email!(now) }
+    outcome
+  end
 
-    submission.with_lock do
-      intent.lock!
-      return :already_settled unless intent.status == "pending"
-      return :inactive unless SchoolContext.active_slugs.include?(intent.school.slug)
+  def self.drain_pending!(now:, metrics:)
+    return unless SchoolContext.enabled?
 
-      unless submission.school_id == intent.school_id && submission.user_id == intent.recipient_id &&
-          submission.graded_at&.iso8601(6) == intent.grade_version && submission.latest_attempt&.id == submission.id
-        intent.update!(status: "superseded", dispatched_at: Time.current)
-        return :superseded
+    active = where(school_id: School.where(slug: SchoolContext.active_slugs).select(:id))
+    # Commit notices and request their pushes before doing any email I/O.
+    drain_stage(active.pending.order(:updated_at, :id), metrics) do |intent|
+      metrics[:sent] += 1 if intent.deliver_notification!(now) == :sent
+    end
+    drain_stage(active.email_due(now).order(:email_attempts, :email_available_at, :id), metrics) do |intent|
+      ActiveRecord.after_all_transactions_commit { intent.deliver_email!(now) }
+    end
+  end
+
+  def self.drain_stage(scope, metrics)
+    scope.limit(DRAIN_LIMIT).to_a.each do |intent|
+      metrics[:claimed] += 1
+      yield intent
+    rescue StandardError => error
+      metrics[:failed] += 1
+      Rails.error.report(error, handled: true, context: { intent_id: intent.id })
+    end
+  end
+  private_class_method :drain_stage
+
+  def deliver_notification!(now)
+    with_submission_lock do |current|
+      next :already_settled unless status == "pending"
+      next :inactive unless active_school?
+
+      denial = delivery_denial(current)
+      if denial
+        update!(status: denial, dispatched_at: now,
+          email_status: email_status == "pending" ? "skipped" : email_status)
+        next denial.to_sym
       end
 
-      unless SchoolRecipients.eligible?(school: intent.school_id, user: submission.user)
-        intent.update!(status: "ineligible", dispatched_at: Time.current)
-        return :ineligible
-      end
-
-      notifications = NotificationDeliveryService.submission_graded(
-        submission,
-        event_at: submission.graded_at,
-        school_id: intent.school_id
-      )
+      notifications = NotificationDeliveryService.submission_graded(current, event_at: current.graded_at, school_id: school_id)
       raise DeliveryFailed, "Grade notification was not persisted" if notifications.blank?
 
-      if intent.redo_email? && !NotificationEmailService.send_redo_notification(
-        user: submission.user,
-        submission: submission,
-        feedback: submission.feedback,
-        school: intent.school,
-        idempotency_key: "submission-grade/#{intent.school_id}/#{intent.submission_id}/#{intent.grade_version}"
-      )
-        raise DeliveryFailed, "Redo email was not accepted"
-      end
-
-      intent.update!(status: "sent", attempts: intent.attempts + 1, dispatched_at: Time.current, last_error: nil)
+      update!(status: "sent", attempts: attempts + 1, dispatched_at: now, last_error: nil,
+        email_available_at: email_status == "pending" ? now : nil)
       :sent
     end
   rescue StandardError => error
-    pending.where(id: intent_id).update_all([ "attempts = attempts + 1, last_error = ?, updated_at = ?", error.class.name, Time.current ])
+    self.class.pending.where(id: id).update_all([ "attempts = attempts + 1, last_error = ?, updated_at = ?", error.class.name, now ])
     raise
   end
 
-  def self.drain_pending!(metrics:)
-    return unless SchoolContext.enabled?
+  def deliver_email!(now)
+    claim = with_submission_lock do |current|
+      claim_time = [ now, Time.current ].max
+      next unless status == "sent" && email_status == "pending" && email_available_at <= claim_time && active_school?
 
-    active_school_ids = School.where(slug: SchoolContext.active_slugs).select(:id)
-    pending.where(school_id: active_school_ids).order(:updated_at, :id).limit(DRAIN_LIMIT).pluck(:id).each do |id|
-      metrics[:claimed] += 1
-      metrics[:sent] += 1 if deliver!(id) == :sent
-    rescue StandardError => error
-      metrics[:failed] += 1
-      Rails.error.report(error, handled: true, context: { intent_id: id })
+      if delivery_denial(current)
+        update!(email_status: "skipped", email_available_at: nil)
+        next
+      end
+      if email_attempts >= MAX_EMAIL_ATTEMPTS
+        update!(email_status: "failed", email_available_at: nil, email_error: "retry_limit")
+        next
+      end
+
+      update!(email_attempts: email_attempts + 1, email_available_at: claim_time + EMAIL_LEASE)
+      [ email_attempts, current, current.user, school ]
     end
+    return unless claim
+
+    attempt, current, user, brand_school = claim
+    outcome = NotificationEmailService.send_scoped_redo_notification(
+      user: user, submission: current, school: brand_school,
+      idempotency_key: "submission-grade/#{school_id}/#{submission_id}/#{grade_version}"
+    )
+    completed_at = [ now, Time.current ].max
+    retry_at = completed_at + EMAIL_BACKOFF.fetch(attempt - 1) if outcome == :transient && attempt < MAX_EMAIL_ATTEMPTS
+    state = if retry_at
+      "pending"
+    elsif outcome == :sent
+      "sent"
+    else
+      "failed"
+    end
+    # An expired lease or a newer grade can overtake this attempt.
+    self.class.where(id: id, email_status: "pending", email_attempts: attempt).update_all(
+      email_status: state, email_available_at: retry_at, email_error: outcome == :sent ? nil : outcome.to_s, updated_at: completed_at
+    )
+  end
+
+  private
+
+  def with_submission_lock
+    current = submission
+    return unless current
+
+    # Match the grade writer's lock order when checking version and claiming work.
+    current.with_lock do
+      lock!
+      yield current
+    end
+  end
+
+  def active_school?
+    SchoolContext.active_slugs.include?(school.slug)
+  end
+
+  def delivery_denial(current)
+    unless current.school_id == school_id && current.user_id == recipient_id &&
+        current.graded_at&.iso8601(6) == grade_version && current.latest_attempt&.id == current.id
+      return "superseded"
+    end
+    "ineligible" unless SchoolRecipients.eligible?(school: school_id, user: current.user)
   end
 end

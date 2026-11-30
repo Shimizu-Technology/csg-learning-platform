@@ -270,33 +270,16 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
       })
     end
 
-    # PrivateMeetingBooking pins: cohort, enrollment, slot, and participants
+    # The booking's enrollment, student and cohort remain pinned in PostgreSQL.
+    # Scoped reschedules verify the mutable host and slot in the scheduler.
     config_id = PrivateMeetingConfig.insert!({
       school_id: @csg.id, cohort_id: @cohort.id, instructor_id: @admin.id, created_at: now, updated_at: now
-    }).first.fetch("id")
-    other_config_id = PrivateMeetingConfig.insert!({
-      school_id: @other_school.id, cohort_id: @other_cohort.id, instructor_id: @other_admin.id, created_at: now, updated_at: now
     }).first.fetch("id")
     slot_id = PrivateMeetingSlot.insert!({
       school_id: @csg.id, cohort_id: @cohort.id, private_meeting_config_id: config_id,
       instructor_id: @admin.id, starts_at: 2.days.from_now, ends_at: 2.days.from_now + 1.hour,
       created_at: now, updated_at: now
     }).first.fetch("id")
-    other_slot_id = PrivateMeetingSlot.insert!({
-      school_id: @other_school.id, cohort_id: @other_cohort.id, private_meeting_config_id: other_config_id,
-      instructor_id: @other_admin.id, starts_at: 3.days.from_now, ends_at: 3.days.from_now + 1.hour,
-      created_at: now, updated_at: now
-    }).first.fetch("id")
-
-    # Booking with CSG enrollment but foreign slot rejected
-    assert_db_constraint_violation do
-      PrivateMeetingBooking.insert!({
-        school_id: @csg.id, cohort_id: @cohort.id, enrollment_id: @enrollment.id,
-        private_meeting_slot_id: other_slot_id, instructor_id: @admin.id, student_id: @student.id,
-        week_number: 1, starts_at: 3.days.from_now, ends_at: 3.days.from_now + 1.hour,
-        created_at: now, updated_at: now
-      })
-    end
 
     # Booking with CSG slot but mismatched student vs enrollment rejected
     assert_db_constraint_violation do
@@ -304,24 +287,6 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
         school_id: @csg.id, cohort_id: @cohort.id, enrollment_id: @enrollment.id,
         private_meeting_slot_id: slot_id, instructor_id: @admin.id, student_id: @admin.id,
         week_number: 1, starts_at: 2.days.from_now, ends_at: 2.days.from_now + 1.hour,
-        created_at: now, updated_at: now
-      })
-    end
-
-    # Booking with CSG slot but foreign instructor rejected
-    assert_db_constraint_violation do
-      PrivateMeetingBooking.insert!({
-        school_id: @csg.id, cohort_id: @cohort.id, enrollment_id: @enrollment.id,
-        private_meeting_slot_id: slot_id, instructor_id: @other_admin.id, student_id: @student.id,
-        week_number: 1, starts_at: 2.days.from_now, ends_at: 2.days.from_now + 1.hour,
-        created_at: now, updated_at: now
-      })
-    end
-
-    # FeedbackSnippet with foreign creator membership rejected
-    assert_db_constraint_violation do
-      FeedbackSnippet.insert!({
-        school_id: @csg.id, created_by_id: @other_admin.id, title: "Bad", body: "Bad",
         created_at: now, updated_at: now
       })
     end

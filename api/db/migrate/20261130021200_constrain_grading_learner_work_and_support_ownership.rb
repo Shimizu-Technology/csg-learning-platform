@@ -172,12 +172,8 @@ class ConstrainGradingLearnerWorkAndSupportOwnership < ActiveRecord::Migration[8
       primary_key: %i[school_id cohort_id id user_id],
       name: "fk_pm_bookings_enrollment_school",
       validate: false
-    foreign_key :private_meeting_bookings, :private_meeting_slots,
-      column: %i[school_id cohort_id instructor_id private_meeting_slot_id],
-      primary_key: %i[school_id cohort_id instructor_id id],
-      name: "fk_pm_bookings_slot_school",
-      validate: false
-    member_edge :private_meeting_bookings, :instructor, name: "fk_pm_bookings_instructor_membership"
+    # Reschedules can point tagged bookings at legacy slots and hosts after
+    # rollback. Scoped writes check both edges under the scheduler's host lock.
     member_edge :private_meeting_bookings, :student, name: "fk_pm_bookings_student_membership"
 
     school_edge :private_meeting_booking_events, :private_meeting_booking, :private_meeting_bookings, name: "fk_pm_booking_events_booking_school"

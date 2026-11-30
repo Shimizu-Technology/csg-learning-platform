@@ -463,48 +463,61 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal 0, Notification.where(notifiable: sub2, user: @other_csg_student).count
   end
 
-  test "redo email rejection leaves the intent retryable and an older version cannot send" do
-    original = NotificationEmailService.method(:send_redo_notification)
-    calls = []
-    accepted = false
-    NotificationEmailService.define_singleton_method(:send_redo_notification) do |**args|
-      calls << args
-      accepted
+  test "permanent redo email rejection settles email and delivers one notification and push" do
+    with_redo_transport do |requests, responses|
+      responses << 422
+      intent = record_redo("Please revise")
+      assert_one_redo_push do
+        perform_enqueued_jobs only: SubmissionNotificationJob
+        drain_grade_notifications(now: 8.hours.from_now)
+      end
+      assert_equal [ "sent", "failed", 1, "rejected" ],
+        intent.reload.values_at(:status, :email_status, :email_attempts, :email_error)
+      assert_nil intent.email_available_at
+      assert_equal 1, requests.size
+      assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
     end
+  end
 
-    patch "/api/v1/submissions/#{@submission.id}/grade",
-      params: { grade: "R", feedback: "Try again", base_submission_updated_at: @submission.updated_at.iso8601(6) },
-      headers: auth(@instructor, "csg"), as: :json
-    assert_response :ok
-    intent = SubmissionGradeNotificationIntent.find_by!(submission_id: @submission.id)
-    drain_grade_notifications
-    assert_equal "pending", intent.reload.status
-    assert_equal 1, intent.attempts
-    assert_empty Notification.where(notifiable: @submission, user: @student)
+  test "transient redo email failures back off and stop at the attempt limit without duplicating other delivery" do
+    with_redo_transport do |requests, responses|
+      responses.concat([ Net::ReadTimeout.new, 503, 503, 503 ])
+      intent = record_redo("Please revise")
+      now = Time.current
+      assert_one_redo_push do
+        SubmissionGradeNotificationIntent.deliver!(intent.id, now: now)
+        assert_equal [ "sent", "pending", 1 ], intent.reload.values_at(:status, :email_status, :email_attempts)
+        assert_in_delta (now + 5.minutes).to_f, intent.email_available_at.to_f, 1
+        SubmissionGradeNotificationIntent.deliver!(intent.id, now: now + 1.minute)
+        assert_equal 1, requests.size
 
-    accepted = true
-    drain_grade_notifications(now: 1.hour.from_now)
-    perform_enqueued_jobs only: SubmissionNotificationJob
-    assert_equal "sent", intent.reload.status
-    assert_equal 2, calls.size
-    assert_equal [ @csg.id ], calls.map { |args| args.fetch(:school).id }.uniq
-    assert_equal 1, calls.map { |args| args.fetch(:idempotency_key) }.uniq.size
-    assert_equal 1, Notification.where(notifiable: @submission, user: @student).count
+        [ 1, 2, 4, 8 ].each { |hours| drain_grade_notifications(now: now + hours.hours) }
+      end
+      assert_equal [ "sent", "failed", 4, "transient" ],
+        intent.reload.values_at(:status, :email_status, :email_attempts, :email_error)
+      assert_nil intent.email_available_at
+      assert_equal 4, requests.size
+      assert_equal 1, requests.map { |request| request.fetch(:headers).fetch("Idempotency-Key") }.uniq.size
+      assert_equal [ 5 ], requests.pluck(:timeout).uniq
+      assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
+    end
+  end
 
-    patch "/api/v1/submissions/#{@submission.id}/grade",
-      params: { grade: "R", feedback: "Old feedback", base_submission_updated_at: @submission.reload.updated_at.iso8601(6) },
-      headers: auth(@instructor, "csg"), as: :json
-    assert_response :ok
-    old_intent = SubmissionGradeNotificationIntent.pending.find_by!(submission_id: @submission.id)
-    patch "/api/v1/submissions/#{@submission.id}/grade",
-      params: { grade: "R", feedback: "New feedback", base_submission_updated_at: @submission.reload.updated_at.iso8601(6) },
-      headers: auth(@instructor, "csg"), as: :json
-    assert_response :ok
-    perform_enqueued_jobs only: SubmissionNotificationJob
-    assert_equal "superseded", old_intent.reload.status
-    assert_equal [ "Try again", "Try again", "New feedback" ], calls.pluck(:feedback)
-  ensure
-    NotificationEmailService.define_singleton_method(:send_redo_notification, original)
+  test "a newer grade cancels a pending redo retry and only current feedback is emailed" do
+    with_redo_transport do |requests, responses|
+      responses.concat([ 503, 201 ])
+      older = record_redo("Old feedback")
+      perform_enqueued_jobs only: SubmissionNotificationJob
+      assert_equal "pending", older.reload.email_status
+
+      latest = record_redo("New feedback")
+      perform_enqueued_jobs only: SubmissionNotificationJob
+      drain_grade_notifications(now: 8.hours.from_now)
+      assert_equal "skipped", older.reload.email_status
+      assert_equal "sent", latest.reload.email_status
+      assert_equal 2, requests.size
+      assert_includes JSON.parse(requests.last.fetch(:body)).fetch("html"), "New feedback"
+    end
   end
 
   test "activation gates legacy GitHub v2 delivery planner and Redo warning even with a verified binding" do
@@ -1225,6 +1238,53 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def record_redo(feedback)
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "R", feedback: feedback, base_submission_updated_at: @submission.reload.updated_at.iso8601(6) },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    SubmissionGradeNotificationIntent.find_by!(submission_id: @submission.id, grade_version: @submission.reload.graded_at.iso8601(6))
+  end
+
+  def assert_one_redo_push
+    pushes = []
+    original = WebPushNotificationService.method(:submission_changed)
+    WebPushNotificationService.define_singleton_method(:submission_changed) do |submission, notifications|
+      pushes << [ submission.id, notifications.pluck(:user_id) ]
+    end
+
+    assert_enqueued_jobs(1, only: PushNotificationJob) { yield }
+    perform_enqueued_jobs only: PushNotificationJob
+    assert_equal [ [ @submission.id, [ @student.id ] ] ], pushes
+  ensure
+    WebPushNotificationService.define_singleton_method(:submission_changed, original)
+  end
+
+  def with_redo_transport
+    previous_key = ENV["RESEND_API_KEY"]
+    previous_sender = ENV["RESEND_FROM_EMAIL"]
+    ENV["RESEND_API_KEY"] = "re_test"
+    ENV["RESEND_FROM_EMAIL"] = "CSG <notifications@codeschoolofguam.com>"
+    original = HTTParty.method(:post)
+    requests = []
+    responses = []
+    fixture_transaction_depth = ActiveRecord::Base.connection.open_transactions
+    check_transaction = -> { assert_equal fixture_transaction_depth, ActiveRecord::Base.connection.open_transactions }
+    HTTParty.define_singleton_method(:post) do |_url, **options|
+      check_transaction.call
+      requests << options
+      result = responses.shift
+      raise result if result.is_a?(Exception)
+
+      Struct.new(:code, :parsed_response).new(result, { "id" => "email-receipt" })
+    end
+    yield requests, responses
+  ensure
+    HTTParty.define_singleton_method(:post, original)
+    ENV["RESEND_API_KEY"] = previous_key
+    ENV["RESEND_FROM_EMAIL"] = previous_sender
+  end
 
   def with_grade_enqueue_failure
     original = SubmissionNotificationJob.method(:perform_later)

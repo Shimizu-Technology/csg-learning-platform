@@ -385,6 +385,13 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
       submissions_close_at: 5.days.from_now, reason: "Tagged ext", granted_by: csg_admin, granted_at: Time.current
     )
     tagged_cfg = PrivateMeetingConfig.create!(cohort: cohort, instructor: csg_admin, enabled: true, duration_minutes: 30)
+    slot_start = LearningCalendar.today.tomorrow.in_time_zone(tagged_cfg.timezone).change(hour: 12)
+    tagged_slot = tagged_cfg.private_meeting_slots.create!(instructor: csg_admin, starts_at: slot_start, ends_at: slot_start + 30.minutes)
+    tagged_booking = PrivateMeetingBooking.create!(
+      private_meeting_slot: tagged_slot, enrollment: enrollment, cohort: cohort, instructor: csg_admin, student: student,
+      week_number: tagged_cfg.week_for(slot_start), starts_at: slot_start, ends_at: slot_start + 30.minutes
+    )
+    assert_equal csg.id, tagged_booking.school_id
     tagged_audit = SubmissionAuditReview.create!(content_block: audit_block, reviewed_by: csg_admin, content_digest: "pre-rollback-digest")
     assert_equal csg.id, tagged_audit.school_id
 
@@ -434,8 +441,26 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal unaffiliated_admin.id, tagged_ext.reload.granted_by_id
 
+    legacy_slot = tagged_cfg.private_meeting_slots.create!(
+      instructor: csg_admin, starts_at: slot_start + 1.hour, ends_at: slot_start + 90.minutes
+    )
+    assert_nil legacy_slot.school_id
+    patch "/api/v1/staff/private_meetings/#{tagged_booking.id}",
+      params: { slot_id: legacy_slot.id }, headers: auth(csg_admin), as: :json
+    assert_response :ok
+    assert_equal [ legacy_slot.id, csg_admin.id, csg.id ],
+      tagged_booking.reload.values_at(:private_meeting_slot_id, :instructor_id, :school_id)
+
+    refute csg.school_memberships.exists?(user: unaffiliated_admin)
     tagged_cfg.update!(instructor: unaffiliated_admin)
-    assert_equal unaffiliated_admin.id, tagged_cfg.reload.instructor_id
+    new_host_slot = tagged_cfg.private_meeting_slots.create!(
+      instructor: unaffiliated_admin, starts_at: slot_start + 2.hours, ends_at: slot_start + 150.minutes
+    )
+    patch "/api/v1/staff/private_meetings/#{tagged_booking.id}",
+      params: { slot_id: new_host_slot.id }, headers: auth(unaffiliated_admin), as: :json
+    assert_response :ok
+    assert_equal [ new_host_slot.id, unaffiliated_admin.id, csg.id ],
+      tagged_booking.reload.values_at(:private_meeting_slot_id, :instructor_id, :school_id)
 
     put "/api/v1/submission_audits/#{audit_block.id}",
       params: { content_digest: SubmissionAudit.digest(audit_block) },

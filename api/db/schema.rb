@@ -1900,13 +1900,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "submission_id", null: false
     t.bigint "recipient_id", null: false
     t.string "grade_version", null: false
-    t.boolean "redo_email", default: false, null: false
     t.string "status", default: "pending", null: false
     t.integer "attempts", default: 0, null: false
+    t.string "email_status", default: "not_required", null: false
+    t.integer "email_attempts", default: 0, null: false
+    t.datetime "email_available_at"
+    t.string "email_error"
     t.datetime "dispatched_at"
     t.text "last_error"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.index ["email_available_at", "id"], name: "idx_grade_notification_intents_email_due", where: "(((status)::text = 'sent'::text) AND ((email_status)::text = 'pending'::text))"
     t.index ["school_id", "submission_id", "grade_version"], name: "idx_grade_notification_intents_unique_version", unique: true
     t.index ["updated_at", "id"], name: "idx_grade_notification_intents_pending", where: "((status)::text = 'pending'::text)"
   end
@@ -2358,8 +2362,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   add_foreign_key "private_meeting_bookings", "enrollments"
   add_foreign_key "private_meeting_bookings", "enrollments", column: ["school_id", "cohort_id", "enrollment_id", "student_id"], primary_key: ["school_id", "cohort_id", "id", "user_id"], name: "fk_pm_bookings_enrollment_school", validate: false
   add_foreign_key "private_meeting_bookings", "private_meeting_slots"
-  add_foreign_key "private_meeting_bookings", "private_meeting_slots", column: ["school_id", "cohort_id", "instructor_id", "private_meeting_slot_id"], primary_key: ["school_id", "cohort_id", "instructor_id", "id"], name: "fk_pm_bookings_slot_school", validate: false
-  add_foreign_key "private_meeting_bookings", "school_memberships", column: ["school_id", "instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_pm_bookings_instructor_membership", validate: false
   add_foreign_key "private_meeting_bookings", "school_memberships", column: ["school_id", "student_id"], primary_key: ["school_id", "user_id"], name: "fk_pm_bookings_student_membership", validate: false
   add_foreign_key "private_meeting_bookings", "users", column: "instructor_id"
   add_foreign_key "private_meeting_bookings", "users", column: "student_id"

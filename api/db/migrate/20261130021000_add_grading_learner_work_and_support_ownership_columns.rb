@@ -30,9 +30,12 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
         t.bigint :submission_id, null: false
         t.bigint :recipient_id, null: false
         t.string :grade_version, null: false
-        t.boolean :redo_email, default: false, null: false
         t.string :status, default: "pending", null: false
         t.integer :attempts, default: 0, null: false
+        t.string :email_status, default: "not_required", null: false
+        t.integer :email_attempts, default: 0, null: false
+        t.datetime :email_available_at
+        t.string :email_error
         t.datetime :dispatched_at
         t.text :last_error
         t.timestamps
