@@ -127,6 +127,10 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_predicate invitee.reload, :invite_pending?
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,#{slug}"
+    post "/api/v1/sessions", headers: headers
+    assert_response :forbidden
+    assert_predicate membership.reload, :pending?
+
     post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => SchoolInvitation.issue(membership))
     assert_response :ok
     assert_predicate membership.reload, :active?
