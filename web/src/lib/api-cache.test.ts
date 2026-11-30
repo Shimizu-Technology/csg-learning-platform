@@ -88,7 +88,7 @@ describe('staff answer-key and demotion cache isolation', () => {
   it('never caches staff lesson solutions/answer keys or serves them on 503 after demotion to student', async () => {
     vi.useFakeTimers()
     setAuthTokenGetter(async () => 'token')
-    setApiCacheScope('clerk:user-demoted:school:csg:role:admin')
+    setApiCacheScope('clerk:user-demoted:school:actualize:role:admin')
 
     const staffLesson = {
       lesson: {
@@ -139,23 +139,27 @@ describe('staff answer-key and demotion cache isolation', () => {
     await api.getLesson(42)
     expect(Object.keys(localStorage).filter((k) => k.startsWith('csg-api-cache:'))).toEqual([])
 
-    // Also simulate a stale/poisoned entry under the old admin or legacy unscoped key
+    // Simulate a pre-upgrade poisoned entry under the CSG legacy key alongside a safe learner dashboard
     localStorage.setItem(
       'csg-api-cache:clerk:user-demoted:/api/v1/lessons/42',
       JSON.stringify({ data: staffLesson, savedAt: Date.now() }),
     )
     localStorage.setItem(
-      'csg-api-cache:clerk:user-demoted:school:csg:role:admin:/api/v1/lessons/42',
-      JSON.stringify({ data: staffLesson, savedAt: Date.now() }),
+      'csg-api-cache:clerk:user-demoted:/api/v1/dashboard',
+      JSON.stringify({ data: { dashboard: { enrolled: true } }, savedAt: Date.now() }),
     )
 
-    // Demote to student in the same school: older keys for this account are purged
-    setApiCacheScope('clerk:user-demoted:school:csg:role:student')
-    expect(Object.keys(localStorage).filter((k) => k.startsWith('csg-api-cache:'))).toEqual([])
+    // Entering the legacy CSG scope scrubs only staff payloads while keeping the usable learner dashboard intact
+    setApiCacheScope('clerk:user-demoted')
+    expect(localStorage.getItem('csg-api-cache:clerk:user-demoted:/api/v1/lessons/42')).toBeNull()
+    expect(localStorage.getItem('csg-api-cache:clerk:user-demoted:/api/v1/dashboard')).not.toBeNull()
 
-    // Even if a staff-shaped payload somehow landed under the student key, 503 fallback rejects & deletes it
-    const studentKey = 'csg-api-cache:clerk:user-demoted:school:csg:role:student:/api/v1/lessons/42'
+    // Even if a staff-shaped payload somehow landed under a non-CSG student key, 503 fallback rejects & deletes it
+    setApiCacheScope('clerk:user-demoted:school:actualize:role:student')
+    const studentKey = 'csg-api-cache:clerk:user-demoted:school:actualize:role:student:/api/v1/lessons/42'
     localStorage.setItem(studentKey, JSON.stringify({ data: staffLesson, savedAt: Date.now() }))
+    // Switching to non-CSG must never delete the usable CSG learner cache
+    expect(localStorage.getItem('csg-api-cache:clerk:user-demoted:/api/v1/dashboard')).not.toBeNull()
 
     const refetchedPromise = api.getLesson(42)
     await vi.runAllTimersAsync()
@@ -171,7 +175,7 @@ describe('staff answer-key and demotion cache isolation', () => {
   it('preserves learner lesson offline cache including post-attempt feedback while keeping staff keys excluded', async () => {
     vi.useFakeTimers()
     setAuthTokenGetter(async () => 'token')
-    setApiCacheScope('clerk:learner-1:school:csg:role:student')
+    setApiCacheScope('clerk:learner-1')
 
     const learnerLesson = {
       lesson: {

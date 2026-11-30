@@ -67,31 +67,49 @@ class SchoolCurriculumAuthoringLegacyParityTest < ActionDispatch::IntegrationTes
       }
 
       requests = [
-        [ :get, "/api/v1/curricula", admin ],
-        [ :get, "/api/v1/curricula/#{curriculum.id}", teacher ],
-        [ :get, "/api/v1/cohorts/#{cohort.id}/curriculum_copy?source_curriculum_id=#{curriculum.id}", admin ],
-        [ :get, "/api/v1/curricula/#{curriculum.id}/modules", teacher ],
-        [ :get, "/api/v1/modules/#{mod.id}", admin ],
-        [ :get, "/api/v1/modules/#{mod.id}", student ],
-        [ :get, "/api/v1/modules/#{mod.id}/lessons", teacher ],
-        [ :get, "/api/v1/lessons/#{lesson.id}", admin ],
-        [ :get, "/api/v1/lessons/#{lesson.id}", student ],
-        [ :get, "/api/v1/lessons/#{lesson.id}/block_editor", teacher ],
-        [ :get, "/api/v1/lessons/#{lesson.id}/content_blocks", teacher ],
-        [ :get, "/api/v1/content_blocks/#{exercise.id}", teacher ],
-        [ :get, "/api/v1/content_blocks/#{video.id}/video_stream", student ],
-        [ :patch, "/api/v1/content_blocks/#{video.id}/video_progress", student, { last_position_seconds: 15, total_watched_seconds: 15, duration_seconds: 120 } ],
-        [ :get, "/api/v1/content_blocks/#{exercise.id}/check_policy", teacher ],
-        [ :get, "/api/v1/learning_objectives?curriculum_id=#{curriculum.id}", teacher ],
-        [ :get, "/api/v1/rubrics?curriculum_id=#{curriculum.id}", teacher ],
-        [ :post, "/api/v1/course_packages/preview", admin, { package: package } ],
-        [ :post, "/api/v1/lessons/#{lesson.id}/move", admin, { module_id: mod.id, release_day: 0, position: 0, dry_run: true, base_updated_at: lesson.updated_at.iso8601(6) } ]
+        [ :get, "/api/v1/curricula", admin, nil, :ok ],
+        [ :get, "/api/v1/curricula", student, nil, :forbidden ],
+        [ :get, "/api/v1/curricula/#{curriculum.id}", teacher, nil, :ok ],
+        [ :get, "/api/v1/cohorts/#{cohort.id}/curriculum_copy?source_curriculum_id=#{curriculum.id}", admin, nil, :ok ],
+        [ :get, "/api/v1/curricula/#{curriculum.id}/modules", teacher, nil, :ok ],
+        [ :get, "/api/v1/modules/#{mod.id}", admin, nil, :ok ],
+        [ :get, "/api/v1/modules/#{mod.id}", student, nil, :ok ],
+        [ :get, "/api/v1/modules/#{mod.id}/lessons", teacher, nil, :ok ],
+        [ :get, "/api/v1/lessons/#{lesson.id}", admin, nil, :ok ],
+        [ :get, "/api/v1/lessons/#{lesson.id}?cohort_id=#{cohort.id}&view=student", admin, nil, :ok ],
+        [ :get, "/api/v1/lessons/#{lesson.id}", student, nil, :ok ],
+        [ :get, "/api/v1/lessons/#{lesson.id}/block_editor", teacher, nil, :ok ],
+        [ :get, "/api/v1/lessons/#{lesson.id}/content_blocks", teacher, nil, :ok ],
+        [ :get, "/api/v1/content_blocks/#{exercise.id}", teacher, nil, :ok ],
+        [ :get, "/api/v1/content_blocks/#{video.id}/video_stream", student, nil, :ok ],
+        [ :patch, "/api/v1/content_blocks/#{video.id}/video_progress", student, { last_position_seconds: 15, total_watched_seconds: 15, duration_seconds: 120 }, :ok ],
+        [ :get, "/api/v1/content_blocks/#{exercise.id}/check_policy", teacher, nil, :ok ],
+        [ :get, "/api/v1/learning_objectives?curriculum_id=#{curriculum.id}", teacher, nil, :ok ],
+        [ :get, "/api/v1/rubrics?curriculum_id=#{curriculum.id}", teacher, nil, :ok ],
+        [ :post, "/api/v1/course_packages/preview", admin, { package: package }, :ok ],
+        [ :post, "/api/v1/lessons/#{lesson.id}/move", admin, { module_id: mod.id, release_day: 0, position: 0, dry_run: true, base_updated_at: lesson.updated_at.iso8601(6) }, :ok ]
       ]
 
       with_stubbed_s3 do
         baseline = legacy_responses(requests)
-        refute_includes baseline[8][1], "Parity secret solution"
-        assert_includes baseline[7][1], "Parity secret solution"
+        # Student lesson omits solution; admin lesson (including flag-off ?view=student) keeps exact base payload.
+        refute_includes baseline[10][1], "Parity secret solution"
+        assert_includes baseline[8][1], "Parity secret solution"
+        assert_equal baseline[8], baseline[9], "flag-off ?view=student must match base status, body, and headers"
+
+        # Flag-off headers must match Rails base defaults and never inject Cache-Control: no-store
+        baseline.each_with_index do |(status, _body, headers), idx|
+          method, path = requests[idx]
+          refute_includes headers["cache-control"].to_s, "no-store",
+            "flag-off #{method} #{path} (#{status}) must not inject Cache-Control: no-store"
+          if status == 200
+            assert_equal "max-age=0, private, must-revalidate", headers["cache-control"],
+              "flag-off #{method} #{path} changed Cache-Control header"
+          elsif status == 403
+            assert_equal "no-cache", headers["cache-control"],
+              "flag-off denied #{method} #{path} changed Cache-Control header"
+          end
+        end
 
         other = School.create!(name: "Other school", slug: "other", time_zone: "UTC")
         [ admin, teacher, student ].each do |user|
@@ -107,19 +125,28 @@ class SchoolCurriculumAuthoringLegacyParityTest < ActionDispatch::IntegrationTes
 
   private
 
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+
   def legacy_responses(requests, selector: nil)
     captured = nil
     ActiveRecord::Base.transaction(requires_new: true) do
-      captured = requests.map do |method, path, user, params|
+      captured = requests.map do |method, path, user, params, expected_status|
         headers = { "Authorization" => "Bearer #{user.clerk_id}" }
         headers["X-School-Slug"] = selector if selector
         public_send(method, path, headers: headers, params: params, as: :json)
-        assert_response :ok, "#{method} #{path}"
-        [ response.status, response.body.dup ]
+        assert_response expected_status, "#{method} #{path}"
+        [ response.status, response.body.dup, normalized_headers(response) ]
       end
       raise ActiveRecord::Rollback
     end
     captured
+  end
+
+  def normalized_headers(resp)
+    resp.headers.to_h
+      .transform_keys(&:downcase)
+      .reject { |key, _| VOLATILE_HEADERS.include?(key) }
+      .sort.to_h
   end
 
   def with_stubbed_s3

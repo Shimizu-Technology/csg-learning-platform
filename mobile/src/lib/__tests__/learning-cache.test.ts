@@ -73,7 +73,7 @@ test('file review notifications never reach the offline cache', () => {
 });
 
 describe('staff answer-key and demotion cache isolation on native', () => {
-  it('partitions SQLite keys by school and effective role and never persists or restores staff solutions/keys after demotion and 503 fallback', async () => {
+  it('keeps legacy key for every CSG role, partitions non-CSG by school and role, and strips staff solutions/keys on persist, upgrade restore, and demotion 503 fallback', async () => {
     const userId = 42;
     activateUserStorage(userId);
     const rows = new Map<string, string>();
@@ -91,10 +91,13 @@ describe('staff answer-key and demotion cache isolation on native', () => {
       }),
     } as unknown as Awaited<ReturnType<NonNullable<Parameters<typeof createLearningPersister>[3]>>>;
 
-    expect(learningCacheKey(userId, 'csg', 'admin')).toBe('learning-v1:school:csg:role:admin:user:42');
+    // Every CSG role retains the exact legacy SQLite key; non-CSG schools partition by school + role.
+    expect(learningCacheKey(userId, 'csg', 'admin')).toBe('learning-v1:user:42');
+    expect(learningCacheKey(userId, 'csg', 'instructor')).toBe('learning-v1:user:42');
     expect(learningCacheKey(userId, 'csg', 'student')).toBe('learning-v1:user:42');
+    expect(learningCacheKey(userId, 'actualize', 'admin')).toBe('learning-v1:school:actualize:role:admin:user:42');
     expect(learningCacheKey(userId, 'actualize', 'student')).toBe('learning-v1:school:actualize:role:student:user:42');
-    expect(learningCacheKey(userId, 'csg', 'admin')).not.toBe(learningCacheKey(userId, 'csg', 'student'));
+    expect(learningCacheKey(userId, 'actualize', 'admin')).not.toBe(learningCacheKey(userId, 'actualize', 'student'));
 
     const staffLesson = {
       lesson: {
@@ -137,17 +140,29 @@ describe('staff answer-key and demotion cache isolation on native', () => {
     expect(adminStored).not.toContain('NATIVE_SECRET_SOLUTION');
     expect(adminStored).not.toContain('NATIVE_SECRET_EXPLANATION');
 
-    // Simulate a poisoned/pre-upgrade SQLite entry containing staff answers under the student partition
+    // Upgrade test: pre-upgrade CSG admin has a populated legacy row learning-v1:user:42
+    // containing both a safe legacy query and a staff lesson with answers.
+    const legacyAdminClient = createServerStateClient();
+    legacyAdminClient.setQueryData(['learning', userId, 'resources'], { resources: [{ id: 7, title: 'Syllabus' }] });
+    legacyAdminClient.setQueryData(['learning', userId, 'lesson', 101, 4], staffLesson);
     rows.set(
-      learningCacheKey(userId, 'csg', 'student'),
+      'learning-v1:user:42',
       JSON.stringify({
         buster: 'csg-learning-v1',
         timestamp: Date.now(),
-        clientState: dehydrate(staffClient),
+        clientState: dehydrate(legacyAdminClient),
       }),
     );
 
-    // User is demoted to student in the same school: new QueryClient + student persister restores zero staff answers
+    // CSG admin restores from the exact legacy row: safe snapshot survives and migrates, staff lesson is stripped
+    const upgradedAdminSnapshot = await adminPersister.restoreClient();
+    expect(upgradedAdminSnapshot).toBeDefined();
+    expect(upgradedAdminSnapshot?.clientState.queries.map((q) => q.queryKey)).toEqual([['learning', 'csg', userId, 'resources']]);
+    expect(JSON.stringify(upgradedAdminSnapshot)).toContain('Syllabus');
+    expect(JSON.stringify(upgradedAdminSnapshot)).not.toContain('NATIVE_SECRET_SOLUTION');
+    expect(JSON.stringify(upgradedAdminSnapshot)).not.toContain('NATIVE_SECRET_EXPLANATION');
+
+    // User is demoted to student in CSG: fresh QueryClient + student persister restores zero staff answers
     const studentPersister = createLearningPersister(userId, 'csg', 'student', async () => db);
     const restoredSnapshot = await studentPersister.restoreClient();
     expect(JSON.stringify(restoredSnapshot)).not.toContain('NATIVE_SECRET_SOLUTION');
@@ -190,14 +205,18 @@ describe('staff answer-key and demotion cache isolation on native', () => {
     const learnerLessonKey = learningKeys.lesson(userId, 102, 4, 'csg');
     studentClient.setQueryData(learnerLessonKey, learnerLesson);
     const learnerDehydrated = dehydrate(studentClient, { shouldDehydrateQuery: shouldPersistServerQuery });
-    expect(learnerDehydrated.queries.map((q) => q.queryKey)).toEqual([learnerLessonKey]);
+    expect(learnerDehydrated.queries.map((q) => q.queryKey)).toEqual([
+      ['learning', 'csg', userId, 'resources'],
+      learnerLessonKey,
+    ]);
     const sanitized = withoutStaffAuthoringPayloads({
       buster: 'csg-learning-v1',
       timestamp: Date.now(),
       clientState: learnerDehydrated,
     });
-    expect(sanitized.clientState.queries).toHaveLength(1);
+    expect(sanitized.clientState.queries).toHaveLength(2);
 
+    legacyAdminClient.clear();
     staffClient.clear();
     studentClient.clear();
   });

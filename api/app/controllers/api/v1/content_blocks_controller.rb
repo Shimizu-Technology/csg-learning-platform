@@ -6,7 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :no_store_staff_response!
+      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update ]
       before_action :require_staff!, except: [ :video_stream, :video_progress ]
       before_action :require_student!, only: [ :video_progress ]
       include LessonEditAuthorization
@@ -168,11 +168,6 @@ module Api
           return
         end
 
-        unless S3Service.configured?
-          render json: { error: "S3 not configured" }, status: :service_unavailable
-          return
-        end
-
         version = if params[:version_id].present?
           @content_block.video_versions.find { |item| item["id"] == params[:version_id] }
         else
@@ -183,12 +178,23 @@ module Api
           return
         end
 
+        target_key = version ? version["s3_video_key"] : @content_block.s3_video_key
+        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(target_key)
+          # TODO(#411): replace with StorageGrant.presign_read! once #411 merges.
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
+        unless S3Service.configured?
+          render json: { error: "S3 not configured" }, status: :service_unavailable
+          return
+        end
+
         expiry = video_stream_expiry_for(@learning_read_enrollment)
         return unless expiry
 
         expires_at = expiry.seconds.from_now
         url = presign_video_stream(
-          s3_key: version ? version["s3_video_key"] : @content_block.s3_video_key,
+          s3_key: target_key,
           expires_in: expiry,
           content_block: @content_block
         )
@@ -408,7 +414,12 @@ module Api
       # Seam for Wave 2 slice 5's school-bound stream/download grant service.
       # Content block ownership and learner/staff visibility are verified before
       # reaching this method.
+      # TODO(#411): replace with StorageGrant.presign_read! once #411 merges.
       def presign_video_stream(s3_key:, expires_in:, content_block:)
+        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(s3_key)
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
+
         S3Service.generate_presigned_url(s3_key, expires_in: expires_in)
       end
 
@@ -456,6 +467,11 @@ module Api
       def verify_new_video_key!(key, current:)
         key = key.presence
         return nil if key.nil? || key == current
+
+        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(key)
+          # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
+          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        end
 
         problem = S3ObjectCleanup.verify_attachment(key)
         return key unless problem

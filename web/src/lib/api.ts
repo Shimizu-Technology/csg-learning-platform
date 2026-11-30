@@ -141,20 +141,10 @@ export function setApiCacheScope(scope: string | null) {
   apiCacheScope = scope;
   if (!scope) return;
 
-  // When a Clerk user's school or effective role changes (including demotion
-  // from staff to student across a reload), drop any cached responses stored
-  // under a different school/role or legacy unscoped key for the same account.
-  const clerkMatch = /^(clerk:[^:]+):/.exec(scope);
-  if (!clerkMatch) return;
-  try {
-    const accountPrefix = `${CACHE_PREFIX}${clerkMatch[1]}:`;
-    const currentPrefix = `${CACHE_PREFIX}${scope}:`;
-    Object.keys(localStorage)
-      .filter((key) => key.startsWith(accountPrefix) && !key.startsWith(currentPrefix))
-      .forEach((key) => localStorage.removeItem(key));
-  } catch {
-    // Storage can be unavailable in private browsing or locked-down WebViews.
-  }
+  // Never delete a usable learner scope when switching or upgrading sessions.
+  // Instead, scrub only staff-only authoring/solution entries from the active
+  // scope so pre-upgrade staff payloads cannot survive into a 503 fallback.
+  purgeStaffCachedEntries(scope);
 }
 
 export function clearApiCache(scope = apiCacheScope) {
@@ -166,6 +156,46 @@ export function clearApiCache(scope = apiCacheScope) {
     Object.keys(localStorage)
       .filter((key) => key.startsWith(scopedPrefix) || key.startsWith(invalidScopePrefix))
       .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Storage can be unavailable in private browsing or locked-down WebViews.
+  }
+}
+
+export function clearApiCacheForAccount(clerkUserId: string | null) {
+  if (!clerkUserId) return;
+
+  try {
+    const accountPrefix = `${CACHE_PREFIX}clerk:${clerkUserId}:`;
+    const invalidScopePrefix = `${CACHE_PREFIX}null:`;
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith(accountPrefix) || key.startsWith(invalidScopePrefix))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Storage can be unavailable in private browsing or locked-down WebViews.
+  }
+}
+
+function purgeStaffCachedEntries(scope: string) {
+  try {
+    const prefix = `${CACHE_PREFIX}${scope}:`;
+    Object.keys(localStorage).forEach((key) => {
+      if (!key.startsWith(prefix)) return;
+      const endpoint = key.slice(prefix.length);
+      if (isStaffOnlyAuthoringEndpoint(endpoint)) {
+        localStorage.removeItem(key);
+        return;
+      }
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as { data?: unknown };
+        if (containsStaffOnlyAuthoringFields(parsed.data)) {
+          localStorage.removeItem(key);
+        }
+      } catch {
+        // Ignore malformed entries here; readCachedResponse handles them safely.
+      }
+    });
   } catch {
     // Storage can be unavailable in private browsing or locked-down WebViews.
   }

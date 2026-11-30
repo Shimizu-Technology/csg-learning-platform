@@ -289,11 +289,11 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
 
-    # Granted instructor can save update_editor on unshared same-school lesson, but foreign objective is rejected
+    # Granted instructor can save update_editor on unshared same-school lesson, but foreign objective returns 404
     patch "/api/v1/lessons/#{ex2.id}/editor",
       params: { editor: { title: "Edited By Inst", base_updated_at: ex2.reload.updated_at.iso8601(6), alignments: [ { learning_objective_id: @foreign_objective.id } ] } },
       headers: auth(@instructor, "csg"), as: :json
-    assert_response :unprocessable_entity
+    assert_response :not_found
 
     patch "/api/v1/lessons/#{ex2.id}/editor",
       params: { editor: { title: "Edited By Inst", base_updated_at: ex2.reload.updated_at.iso8601(6), alignments: [ { learning_objective_id: @objective.id } ] } },
@@ -366,7 +366,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     get "/api/v1/lessons/#{@foreign_lesson.id}/block_editor", headers: auth(@admin, "csg")
     assert_response :not_found
 
-    # Save rejecting foreign rubric and foreign objective
+    # Save rejecting foreign rubric and missing rubric with the exact same 404 (no ID oracle / no FK error)
     blocks_payload = [
       { id: @exercise_block.id, block_type: "exercise", title: "Build FizzBuzz", body: "Updated", solution: "Sol", rubric_id: @foreign_rubric.id },
       { id: @checkpoint_block.id, block_type: "checkpoint", title: "Quick Check", knowledge_check: { prompt: "Q?", options: %w[A B], correct_option: 0, explanation: "A" } },
@@ -375,7 +375,65 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     put "/api/v1/lessons/#{@lesson.id}/block_editor",
       params: { lesson: { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: "Intro", blocks: blocks_payload } },
       headers: auth(@instructor, "csg"), as: :json
-    assert_response :unprocessable_entity
+    assert_response :not_found
+    foreign_rubric_error = response.parsed_body.slice("status", "error")
+    assert_equal({ "status" => 404, "error" => "Not Found" }, foreign_rubric_error)
+
+    blocks_payload[0][:rubric_id] = 999_999_999
+    put "/api/v1/lessons/#{@lesson.id}/block_editor",
+      params: { lesson: { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: "Intro", blocks: blocks_payload } },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :not_found
+    assert_equal foreign_rubric_error, response.parsed_body.slice("status", "error")
+
+    # Checkpoint objective ID oracle in block_editor and legacy /editor: foreign and missing return identical 404
+    blocks_payload[0][:rubric_id] = @rubric.id
+    blocks_payload[1][:knowledge_check][:learning_objective_id] = @foreign_objective.id
+    put "/api/v1/lessons/#{@lesson.id}/block_editor",
+      params: { lesson: { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: "Intro", blocks: blocks_payload } },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :not_found
+    foreign_obj_error = response.parsed_body.slice("status", "error")
+    assert_equal({ "status" => 404, "error" => "Not Found" }, foreign_obj_error)
+
+    blocks_payload[1][:knowledge_check][:learning_objective_id] = 999_999_999
+    put "/api/v1/lessons/#{@lesson.id}/block_editor",
+      params: { lesson: { base_updated_at: @lesson.reload.updated_at.iso8601(6), title: "Intro", blocks: blocks_payload } },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :not_found
+    assert_equal foreign_obj_error, response.parsed_body.slice("status", "error")
+    blocks_payload[1][:knowledge_check].delete(:learning_objective_id)
+
+    patch "/api/v1/lessons/#{@lesson.id}/editor",
+      params: {
+        editor: {
+          base_updated_at: @lesson.reload.updated_at.iso8601(6),
+          retrieval_check: {
+            enabled: true, content_block_id: @checkpoint_block.id, title: "Quick Check",
+            prompt: "Q?", options: %w[A B], correct_option: 0, explanation: "A",
+            learning_objective_id: @foreign_objective.id
+          }
+        }
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :not_found
+    legacy_foreign_obj_error = response.parsed_body.slice("status", "error")
+    assert_equal({ "status" => 404, "error" => "Not Found" }, legacy_foreign_obj_error)
+
+    patch "/api/v1/lessons/#{@lesson.id}/editor",
+      params: {
+        editor: {
+          base_updated_at: @lesson.reload.updated_at.iso8601(6),
+          retrieval_check: {
+            enabled: true, content_block_id: @checkpoint_block.id, title: "Quick Check",
+            prompt: "Q?", options: %w[A B], correct_option: 0, explanation: "A",
+            learning_objective_id: 999_999_999
+          }
+        }
+      },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :not_found
+    assert_equal legacy_foreign_obj_error, response.parsed_body.slice("status", "error")
 
     # Valid same-school save with new block + alignment stamps school_id & curriculum_id
     blocks_payload[0][:rubric_id] = @rubric.id
@@ -449,14 +507,75 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
       post "/api/v1/content_blocks/#{@foreign_block.id}/video_presign", params: { filename: "v.mp4", content_type: "video/mp4" }, headers: auth(@admin, "csg"), as: :json
       assert_response :not_found
 
+      # Under activation (before #411 StorageGrant), managed-key streaming and attach return school_action_unavailable
       get "/api/v1/content_blocks/#{@video_block.id}/video_stream", headers: auth(@student, "csg")
-      assert_response :ok
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
       get "/api/v1/content_blocks/#{@video_block.id}/video_stream", headers: auth(@dual_role, "csg")
-      assert_response :ok
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
       get "/api/v1/content_blocks/#{@foreign_block.id}/video_stream", headers: auth(@admin, "csg")
       assert_response :not_found
       get "/api/v1/content_blocks/#{@foreign_block.id}/video_stream", headers: auth(@student, "csg")
       assert_response :not_found
+
+      foreign_key = "content_videos/00000000-0000-0000-0000-000000000099/other_school.mp4"
+      post "/api/v1/lessons/#{@lesson.id}/content_blocks",
+        params: { block_type: "video", title: "Foreign Key", position: 6, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
+
+      patch "/api/v1/content_blocks/#{@video_block.id}",
+        params: { s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
+
+      post "/api/v1/modules/#{@module.id}/exercises",
+        params: { title: "Foreign Video Exercise", release_day: 0, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@admin, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
+
+      patch "/api/v1/lessons/#{@lesson.id}/editor",
+        params: {
+          editor: {
+            base_updated_at: @lesson.reload.updated_at.iso8601(6),
+            video: { id: @video_block.id, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 }
+          }
+        },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
+
+      put "/api/v1/lessons/#{@lesson.id}/block_editor",
+        params: {
+          lesson: {
+            base_updated_at: @lesson.reload.updated_at.iso8601(6),
+            title: @lesson.title,
+            blocks: [
+              { id: @exercise_block.id, block_type: "exercise", title: @exercise_block.title, body: @exercise_block.body },
+              { id: @checkpoint_block.id, block_type: "checkpoint", title: @checkpoint_block.title },
+              { id: @video_block.id, block_type: "video", title: @video_block.title, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 }
+            ]
+          }
+        },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", response.parsed_body["code"]
+
+      # Flag-off behavior remains identical: streaming and attaching managed keys still work
+      ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+      get "/api/v1/content_blocks/#{@video_block.id}/video_stream", headers: auth(@student, "csg")
+      assert_response :ok
+      assert_includes response.parsed_body["stream_url"], @video_block.s3_video_key
+      post "/api/v1/lessons/#{@lesson.id}/content_blocks",
+        params: { block_type: "video", title: "Flag Off Video", position: 7, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :created
+      ContentBlock.find(response.parsed_body.dig("content_block", "id")).destroy!
+      ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
     end
 
     # Video progress: same-school student succeeds, foreign block returns 404, staff gets 403
@@ -881,7 +1000,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
   end
 
   test "staff authoring responses send Cache-Control no-store and view=student omits solutions and keys" do
-    # Staff lesson/module/editor/content/rubric/objective/check_policy all send Cache-Control: no-store
+    # Staff authoring responses under activation send Cache-Control: no-store
     ExerciseCheckPolicy.create_version!(content_block: @exercise_block, required_checks: [ "rspec" ], created_by: @admin)
     [
       "/api/v1/lessons/#{@lesson.id}",
@@ -898,21 +1017,67 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
       assert_equal "no-store", response.headers["Cache-Control"], "expected no-store for #{path}"
     end
 
-    # View-as-student requests learner-shaped payload from API: no solution, answer key, or inactive rubric/objective
+    # Denied staff routes never set Cache-Control: no-store
+    get "/api/v1/curricula", headers: auth(@student, "csg")
+    assert_response :forbidden
+    refute_includes response.headers["Cache-Control"].to_s, "no-store"
+
+    # Learner lesson response never sets Cache-Control: no-store
+    get "/api/v1/lessons/#{@lesson.id}", headers: auth(@student, "csg")
+    assert_response :ok
+    refute_includes response.headers["Cache-Control"].to_s, "no-store"
+
+    # View-as-student requests learner-shaped payload with preview cohort settings:
+    # no solution, answer key, inactive rubric/objective, and no no-store header.
+    @cohort.update!(
+      settings: {
+        "features" => { "knowledge_checks" => true },
+        "module_github_config" => { @module.id.to_s => { "requires_github" => true, "repository_name" => "preview-cohort-repo" } }
+      }
+    )
     get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student" }, headers: auth(@admin, "csg")
     assert_response :ok
-    assert_equal "no-store", response.headers["Cache-Control"]
+    refute_includes response.headers["Cache-Control"].to_s, "no-store"
     refute_includes response.body, "SECRET_STAFF_SOLUTION_CSG"
     refute_includes response.body, "SECRET_EXPLANATION_CSG"
     refute_includes response.body, "CSG.OFF"
     refute_includes response.body, "Draft Rubric"
-    blocks = response.parsed_body.dig("lesson", "content_blocks")
+    preview_lesson = response.parsed_body.fetch("lesson")
+    assert_equal @cohort.id, preview_lesson["cohort_id"]
+    assert_equal true, preview_lesson["requires_github"]
+    assert_equal "preview-cohort-repo", preview_lesson["repository_name"]
+    blocks = preview_lesson.fetch("content_blocks")
     blocks.each { |block| refute block.key?("solution"), "student preview must omit solution key" }
     check_json = blocks.find { |b| b["block_type"] == "checkpoint" }.fetch("knowledge_check")
     refute check_json.key?("correct_option")
     refute check_json.key?("explanation")
     refute check_json.key?("learning_objective_id")
     assert_equal 0, check_json["attempt_count"]
+
+    # Cohort feature toggle (knowledge_checks: false) hides knowledge_check in student preview
+    @cohort.update!(settings: @cohort.settings.merge("features" => { "knowledge_checks" => false }))
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student" }, headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_nil response.parsed_body.dig("lesson", "content_blocks").find { |b| b["block_type"] == "checkpoint" }.fetch("knowledge_check")
+    @cohort.update!(settings: {})
+
+    # Instructor who does NOT teach the preview cohort gets 403; foreign/wrong-curriculum cohort gets 404
+    unassigned_inst = User.create!(email: "unassigned-preview@example.test", clerk_id: "w2p3-unassigned-preview", role: :instructor, first_name: "Other")
+    @csg.school_memberships.create!(user: unassigned_inst, role: :instructor, state: :active)
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student" }, headers: auth(unassigned_inst, "csg")
+    assert_response :forbidden
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @foreign_cohort.id, view: "student" }, headers: auth(@admin, "csg")
+    assert_response :not_found
+
+    # Flag-off never sets Cache-Control: no-store even on staff authoring endpoints
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    get "/api/v1/lessons/#{@lesson.id}", headers: auth(@admin, "csg")
+    assert_response :ok
+    refute_includes response.headers["Cache-Control"].to_s, "no-store"
+    get "/api/v1/curricula", headers: auth(@admin, "csg")
+    assert_response :ok
+    refute_includes response.headers["Cache-Control"].to_s, "no-store"
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
 
     # Learner feedback after an incorrect attempt still includes latest_attempt.correct_option and explanation
     KnowledgeCheckAttempt.create!(user: @student, enrollment: @enrollment, knowledge_check: @check, selected_option: 1, correct: false)
@@ -923,6 +1088,63 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     refute student_check.key?("explanation")
     assert_equal 0, student_check.dig("latest_attempt", "correct_option")
     assert_equal "SECRET_EXPLANATION_CSG", student_check.dig("latest_attempt", "explanation")
+  end
+
+  test "authoring clone rejects incomplete source ownership and commits neither tree nor receipt" do
+    KnowledgeCheck.where(id: @check.id).update_all(school_id: nil, curriculum_id: nil)
+
+    assert_no_difference [ "Curriculum.count", "CurriculumModule.count", "Lesson.count", "ContentBlock.count", "KnowledgeCheck.count", "AuthoringClone.count" ] do
+      post "/api/v1/curricula/#{@curriculum.id}/clone",
+        params: { name: "Incomplete Clone", client_request_id: "incomplete-clone-01" },
+        headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body["errors"].join(" "), "incomplete"
+
+    target_curriculum = Curriculum.create!(name: "Target For Incomplete", school_id: @csg.id, status: :draft)
+    assert_no_difference [ "CurriculumModule.count", "Lesson.count", "ContentBlock.count", "KnowledgeCheck.count", "AuthoringClone.count" ] do
+      post "/api/v1/modules/#{@module.id}/clone",
+        params: { name: "Incomplete Mod", curriculum_id: target_curriculum.id, position: 0, client_request_id: "incomplete-mod-01" },
+        headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :unprocessable_entity
+  end
+
+  test "flag-off course package import rejects non-CSG schools and keeps lookup in legacy namespace only" do
+    package = {
+      "schema_version" => 1, "key" => "flag-off-isolation-pkg", "revision" => "1.0.0",
+      "title" => "Shared Key Course", "total_weeks" => 1,
+      "modules" => [ {
+        "key" => "m1", "title" => "M1", "total_days" => 5, "schedule_days" => "weekdays",
+        "lessons" => [ {
+          "key" => "l1", "title" => "L1", "lesson_type" => "reading", "release_day" => 0, "required" => true,
+          "blocks" => [ { "key" => "b1", "block_type" => "text", "title" => "B1", "body" => "Hello" } ]
+        } ]
+      } ]
+    }
+
+    # Tagged non-CSG curriculum holding the same package key already exists
+    foreign_pkg_curriculum = Curriculum.create!(
+      name: "Other School Pkg", status: :draft, school_id: @other.id, course_package_key: "flag-off-isolation-pkg"
+    )
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    error = assert_raises(CoursePackageImporter::InvalidPackage) do
+      CoursePackageImporter.new(package, school: @other).call
+    end
+    assert_includes error.message, "multi-school activation"
+
+    # Flag-off preview and import only look in the legacy (school_id IS NULL) namespace
+    preview = CoursePackageImporter.new(package).preview
+    assert_nil preview[:existing_curriculum_id]
+
+    imported = CoursePackageImporter.new(package).call
+    legacy_curriculum = Curriculum.find(imported.fetch(:curriculum_id))
+    assert_nil legacy_curriculum.school_id
+    refute_equal foreign_pkg_curriculum.id, legacy_curriculum.id
+    assert_equal @other.id, foreign_pkg_curriculum.reload.school_id
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
   end
 
   test "same admin can reuse a clone client_request_id across two schools and tagged clones stamp target curriculum keys" do
@@ -1056,14 +1278,17 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     configured = S3Service.method(:configured?)
     post_method = S3Service.method(:generate_presigned_post)
     url_method = S3Service.method(:generate_presigned_url)
+    exists_method = S3Service.method(:object_exists?)
     fake_post = Struct.new(:url, :fields).new("https://s3.example.test/upload", { "key" => "ok" })
     S3Service.define_singleton_method(:configured?) { true }
     S3Service.define_singleton_method(:generate_presigned_post) { |_key, _ct| fake_post }
     S3Service.define_singleton_method(:generate_presigned_url) { |key, **| "https://s3.example.test/#{key}" }
+    S3Service.define_singleton_method(:object_exists?) { |_key| true }
     yield
   ensure
     S3Service.define_singleton_method(:configured?, configured)
     S3Service.define_singleton_method(:generate_presigned_post, post_method)
     S3Service.define_singleton_method(:generate_presigned_url, url_method)
+    S3Service.define_singleton_method(:object_exists?, exists_method)
   end
 end

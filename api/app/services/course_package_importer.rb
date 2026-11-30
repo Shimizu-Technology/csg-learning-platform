@@ -83,10 +83,20 @@ class CoursePackageImporter
   private
 
   def resolve_school_id(school:, context:)
+    unless SchoolContext.enabled?
+      if school.present?
+        id = school.is_a?(School) ? school.id : Integer(school.to_s, 10)
+        unless id == School::CSG_ID
+          raise InvalidPackage, "Non-CSG course package imports require multi-school activation (ACTIVE_SCHOOL_SLUGS)"
+        end
+      end
+      return nil
+    end
+
     return school.id if school.is_a?(School)
     return Integer(school.to_s, 10) if school.present?
 
-    context&.school_id if SchoolContext.enabled?
+    context&.school_id
   end
 
   def require_school_if_scoped!
@@ -96,7 +106,7 @@ class CoursePackageImporter
   end
 
   def curriculum_scope
-    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.all
+    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.where(school_id: nil)
   end
 
   def existing_cohorts(curriculum)

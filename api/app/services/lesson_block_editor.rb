@@ -168,14 +168,30 @@ class LessonBlockEditor
   end
 
   def verify_new_video_keys!
-    current = @lesson.content_blocks.pluck(:id, :s3_video_key).to_h
+    existing_blocks = @lesson.content_blocks.select(:id, :s3_video_key, :metadata).index_by(&:id)
     keys = block_payloads.filter_map do |payload|
       key = payload[:s3_video_key].presence if payload.key?(:s3_video_key)
       next if key.nil?
-      next if payload[:id].present? && current[payload[:id].to_i] == key
+      next if payload[:id].present? && existing_blocks[payload[:id].to_i]&.s3_video_key == key
 
       key.to_s
     end
+    new_version_keys = block_payloads.flat_map do |payload|
+      existing_versions = if payload[:id].present?
+        existing_blocks[payload[:id].to_i]&.video_versions&.filter_map { |item| item["s3_video_key"].presence }.to_set || Set.new
+      else
+        Set.new
+      end
+      Array(payload.dig(:metadata, :video_versions)).filter_map do |item|
+        key = item[:s3_video_key].presence if item.is_a?(Hash)
+        key.to_s if key && !existing_versions.include?(key)
+      end
+    end
+    if @scoped && (keys + new_version_keys).any? { |key| S3ObjectCleanup.managed_key?(key) }
+      # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
+      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+    end
+
     keys += block_payloads.flat_map do |payload|
       Array(payload.dig(:metadata, :video_versions)).filter_map { |item| item[:s3_video_key].presence if item.is_a?(Hash) }
     end
@@ -318,7 +334,14 @@ class LessonBlockEditor
       block.submission_type = type
     end
     block.submission_config = payload[:submission_config].to_h if payload.key?(:submission_config)
-    block.rubric_id = payload[:rubric_id].presence if payload.key?(:rubric_id)
+    if payload.key?(:rubric_id)
+      rubric_id = payload[:rubric_id].presence
+      block.rubric_id = if @scoped && rubric_id
+        @context.scope(Rubric).where(curriculum_id: @lesson.curriculum_id).find(rubric_id).id
+      else
+        rubric_id
+      end
+    end
     section_input = payload
     if payload[:metadata].is_a?(Hash)
       if block.new_record?
@@ -400,13 +423,17 @@ class LessonBlockEditor
 
     raise Invalid.new("Only checkpoint blocks can hold a retrieval check") unless block.checkpoint?
 
+    objective_id = check_payload[:learning_objective_id].presence
+    if @scoped && objective_id
+      objective_id = @context.scope(LearningObjective).where(curriculum_id: @lesson.curriculum_id).find(objective_id).id
+    end
     check ||= block.build_knowledge_check
     check.assign_attributes(
       prompt: check_payload[:prompt],
       options: Array(check_payload[:options]).map { |option| option.to_s.strip },
       correct_option: check_payload[:correct_option],
       explanation: check_payload[:explanation],
-      learning_objective_id: check_payload[:learning_objective_id].presence
+      learning_objective_id: objective_id
     )
     check.save! if check.new_record? || check.has_changes_to_save?
   end
@@ -447,7 +474,7 @@ class LessonBlockEditor
     end
 
     @lesson.objective_alignments.destroy_all
-    objective_scope = @scoped ? @context.scope(LearningObjective) : LearningObjective
+    objective_scope = @scoped ? @context.scope(LearningObjective).where(curriculum_id: @lesson.curriculum_id) : LearningObjective
     requested.each_with_index do |alignment, position|
       objective = objective_scope.find(alignment.fetch(:learning_objective_id))
       block_id = if alignment[:block_client_id].present?

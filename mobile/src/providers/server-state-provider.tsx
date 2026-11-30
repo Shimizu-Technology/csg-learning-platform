@@ -5,7 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { createLearningPersister } from '@/lib/learning-cache';
-import { resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
+import { isImplicitCsgScope, resolveSchoolScope, type SchoolScope } from '@/lib/school-context';
 import { createServerStateClient, SERVER_CACHE_MAX_AGE, shouldPersistServerQuery } from '@/lib/server-state';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
@@ -61,9 +61,10 @@ function UserServerState({
   const [queryClient] = useState(createServerStateClient);
   useEffect(() => () => { clearClientOnUnmount(queryClient); }, [queryClient]);
   useEffect(() => onWebHandoffClosed(() => { void queryClient.invalidateQueries(); }), [queryClient]);
+  const persisterRole = isImplicitCsgScope(schoolScope) ? null : effectiveRole;
   const persister = useMemo(
-    () => createLearningPersister(userId, schoolScope, effectiveRole),
-    [effectiveRole, schoolScope, userId],
+    () => createLearningPersister(userId, schoolScope, persisterRole),
+    [persisterRole, schoolScope, userId],
   );
   if (!persist) return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
   return (

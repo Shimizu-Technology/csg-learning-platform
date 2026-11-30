@@ -16,8 +16,7 @@ export function legacyLearningCacheKey(userId: number) {
 export function learningCacheKey(userId: number, school?: SchoolScope | null, role?: string | null) {
   const scope = resolveSchoolScope(school);
   if (isImplicitCsgScope(scope)) {
-    if (!role || role === 'student') return legacyLearningCacheKey(userId);
-    return `learning-v${CACHE_VERSION}:school:${scope}:role:${role}:user:${userId}`;
+    return legacyLearningCacheKey(userId);
   }
   if (role) {
     return `learning-v${CACHE_VERSION}:school:${scope}:role:${role}:user:${userId}`;

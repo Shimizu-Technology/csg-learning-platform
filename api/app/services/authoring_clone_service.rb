@@ -162,6 +162,14 @@ class AuthoringCloneService
     if !@attributes["clone_curriculum"] && source.curriculum.archived?
       raise Invalid, "This curriculum is archived. Choose Clone the curriculum too to create a draft."
     end
+    if @scoped
+      incomplete_cohort =
+        CohortModuleSchedule.where(cohort_id: source.id)
+          .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", source.school_id, source.curriculum_id).exists? ||
+        CohortModuleSubmissionWindow.where(cohort_id: source.id)
+          .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", source.school_id, source.curriculum_id).exists?
+      raise Invalid, "Source cohort ownership is incomplete and cannot be cloned until backfill finishes" if incomplete_cohort
+    end
     # Preserve the source's week structure, including breaks, independently
     # of the kickoff weekday. All dated events keep their weekday/wall time.
     days = (start_date.beginning_of_week(:monday) - source.start_date.beginning_of_week(:monday)).to_i
