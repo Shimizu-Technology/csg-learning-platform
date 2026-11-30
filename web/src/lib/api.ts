@@ -207,6 +207,7 @@ export function clearApiCacheForAccount(clerkUserId: string | null) {
     Object.keys(localStorage)
       .filter((key) => key.startsWith(accountPrefix) || key.startsWith(invalidScopePrefix))
       .forEach((key) => localStorage.removeItem(key));
+    localStorage.removeItem(`${CACHE_ROLE_PREFIX}clerk:${clerkUserId}`);
   } catch {
     // Storage can be unavailable in private browsing or locked-down WebViews.
   }
@@ -283,7 +284,11 @@ async function fetchApi<T>(
   const cacheGeneration = apiCacheGeneration;
   const usesCache = requireAuth && method === 'GET' && options.cache !== 'no-store' && cacheScope !== null;
   const roleAtStart = usesCache ? apiCacheRole ?? storedCacheRole(cacheScope) : null;
-  const canUseCache = () => usesCache && cacheGeneration === apiCacheGeneration && roleAtStart === storedCacheRole(cacheScope);
+  const canUseCache = () => {
+    if (!usesCache || cacheGeneration !== apiCacheGeneration) return false;
+    const stored = storedCacheRole(cacheScope);
+    return stored === null || stored === roleAtStart;
+  };
   const maxAttempts = canRetry ? 3 : 2;
   let shouldForceTokenRefresh = forceTokenRefresh;
   let didRetryUnauthorized = false;
