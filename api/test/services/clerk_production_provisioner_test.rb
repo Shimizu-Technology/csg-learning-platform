@@ -128,8 +128,9 @@ class ClerkProductionProvisionerTest < ActiveSupport::TestCase
         successful_response(clerk_payload(id: "prod_reviewer", user: reviewer))
       end
     ) do
-      assert_equal "attached", provisioner.provision_app_reviewer(reviewer, password: password)
-      assert_equal "already attached (password unchanged)", provisioner.provision_app_reviewer(reviewer, password: password)
+      subject = provisioner.find_or_create_app_reviewer(reviewer, password: password)
+      assert_empty reviewer.clerk_identities
+      provisioner.attach_app_reviewer(reviewer, subject)
     end
     assert_equal password, calls.sole.fetch("password")
     assert_equal "prod_reviewer", reviewer.clerk_identities.sole.clerk_user_id
@@ -144,9 +145,31 @@ class ClerkProductionProvisionerTest < ActiveSupport::TestCase
       post: ->(*_arguments) { flunk "unexpected POST" }
     ) do
       provisioner = ClerkProductionProvisioner.new(environment: @environment, apply: true)
-      assert_raises(AppReviewSandbox::Refused) { provisioner.provision_app_reviewer(reviewer, password: "synthetic-test") }
+      assert_raises(AppReviewSandbox::Refused) { provisioner.find_or_create_app_reviewer(reviewer, password: "synthetic-test") }
     end
     assert_empty reviewer.clerk_identities
+  end
+
+  [ 422, 503 ].each do |status|
+    test "reviewer provisioning redacts Clerk HTTP #{status} response and password" do
+      reviewer = User.create!(clerk_id: AppReviewIsolation::REVIEWER_LOCAL_ID, email: "reviewer@example.com", role: :student)
+      password = "private-synthetic-password"
+      failure = Struct.new(:code, :body) { def success? = false }.new(status, "provider details: #{password}")
+      provisioner = ClerkProductionProvisioner.new(environment: @environment, apply: true)
+      with_http(
+        get: ->(*_arguments) { successful_response([]) },
+        post: ->(*_arguments) { failure }
+      ) do
+        stdout, stderr = capture_io do
+          error = assert_raises(AppReviewSandbox::Refused) do
+            provisioner.find_or_create_app_reviewer(reviewer, password: password)
+          end
+          assert_equal "Clerk reviewer creation failed (HTTP #{status})", error.message
+        end
+        refute_includes stdout + stderr, password
+        refute_includes stdout + stderr, "provider details"
+      end
+    end
   end
 
   private

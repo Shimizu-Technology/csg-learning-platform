@@ -4,6 +4,8 @@ class AppReviewSandbox
   KEY = AppReviewIsolation::KEY
   DEFAULT_EMAIL = "appreview@shimizu-technology.com".freeze
   NAME = "App Review Sandbox".freeze
+  CLERK_CLAIM = "app_review_clerk_claim".freeze
+  CLERK_CLAIM_DURATION = 2.minutes
   ACCESS_MONTHS = 24
   SUPPORT_WEEKS = 105
   OFF_FEATURES = %w[
@@ -63,14 +65,13 @@ class AppReviewSandbox
 
   def remove
     write do
-      inventory
+      inventory(allow_archived: true)
       reject_drift!
       [ @curriculum, @cohort, @workspace, @reviewer, @enrollment ].select(&:persisted?).each(&:lock!)
+      raise Refused, "Clerk provisioning is in progress" if clerk_claim_active?
       assert_ownership!
       remove_reviewer_work!
-      if @cohort.persisted? && @reviewer.persisted?
-        ActivityEvent.where(cohort_id: @cohort.id, subject_user_id: @reviewer.id).delete_all
-      end
+      remove_cohort_records! if @cohort.persisted?
       clerk_identities = @reviewer.persisted? ? @reviewer.clerk_identities.pluck(:issuer, :clerk_user_id) : []
       @cohort.destroy! if @cohort.persisted?
       @curriculum.destroy! if @curriculum.persisted?
@@ -89,20 +90,55 @@ class AppReviewSandbox
   def provision_clerk(password:)
     raise Refused, "Set REVIEWER_PASSWORD in the environment" if password.blank?
 
-    write do
+    environment = ClerkEnvironment.all.find(&:production?)
+    raise Refused, "Configure the production Clerk issuer and secret" unless environment&.secret_key.present?
+
+    claim = SecureRandom.uuid
+    reviewer = write do
       inventory
       raise Refused, "Apply and verify the local sandbox first" unless checks.values.all?
+      return "already attached (password unchanged)" if @reviewer.clerk_identities.exists?(issuer: environment.issuer)
+      raise Refused, "Clerk provisioning is in progress" if clerk_claim_active?
 
-      environment = ClerkEnvironment.all.find(&:production?)
-      raise Refused, "Configure the production Clerk issuer and secret" unless environment&.secret_key.present?
+      @cohort.update!(settings: @cohort.settings.merge(CLERK_CLAIM => {
+        "token" => claim, "expires_at" => (Time.current + CLERK_CLAIM_DURATION).utc.iso8601
+      }))
+      @reviewer
+    end
 
-      ClerkProductionProvisioner.new(environment: environment, apply: true).provision_app_reviewer(
-        @reviewer, password: password
-      )
+    provisioner = ClerkProductionProvisioner.new(environment: environment, apply: true)
+    begin
+      subject = provisioner.find_or_create_app_reviewer(reviewer, password: password)
+      write do
+        inventory
+        unless clerk_claim_owned?(claim) && checks.values.all? && @reviewer.id == reviewer.id
+          raise Refused, "Sandbox changed during Clerk provisioning; verify before retrying"
+        end
+
+        provisioner.attach_app_reviewer(@reviewer, subject)
+        @cohort.update!(settings: @cohort.settings.except(CLERK_CLAIM))
+      end
+      "attached"
+    rescue StandardError
+      write do
+        cohort = Cohort.find_by(public_slug: KEY)
+        if AppReviewIsolation.cohort?(cohort) && cohort.settings.dig(CLERK_CLAIM, "token") == claim
+          cohort.update!(settings: cohort.settings.except(CLERK_CLAIM))
+        end
+      end
+      raise
     end
   end
 
   private
+
+  def clerk_claim_active?
+    @cohort.settings.dig(CLERK_CLAIM, "expires_at").to_s > Time.current.utc.iso8601
+  end
+
+  def clerk_claim_owned?(token)
+    clerk_claim_active? && @cohort.settings.dig(CLERK_CLAIM, "token") == token
+  end
 
   def read_only
     ActiveRecord::Base.while_preventing_writes do
@@ -112,7 +148,7 @@ class AppReviewSandbox
   end
 
   def write
-    ApplicationRecord.transaction do
+    ApplicationRecord.transaction(requires_new: true) do
       preflight!
       # Serialize this operator workflow without locking the whole users table.
       ApplicationRecord.connection.execute("SELECT pg_advisory_xact_lock(hashtext('app-review-sandbox'))")
@@ -126,8 +162,9 @@ class AppReviewSandbox
     raise Refused, "REVIEWER_EMAIL must be an email address" unless URI::MailTo::EMAIL_REGEXP.match?(@email)
   end
 
-  def inventory
+  def inventory(allow_archived: false)
     build(apply: false)
+    @conflicts << "users##{@reviewer.id}.archived_at" if @reviewer.archived? && !allow_archived
     { writes: @writes, existing: @existing, conflicts: @conflicts }
   end
 
@@ -195,7 +232,9 @@ class AppReviewSandbox
     if record
       @existing << { table: model.table_name, id: record.id, key: display(key) }
       attrs.except(*GENERATED_VALUES.keys).each do |name, expected|
-        @conflicts << "#{model.table_name}##{record.id}.#{name}" unless record.public_send(name) == expected
+        actual = record.public_send(name)
+        actual = actual.except(CLERK_CLAIM) if model == Cohort && name == :settings
+        @conflicts << "#{model.table_name}##{record.id}.#{name}" unless actual == expected
       end
       return record
     end
@@ -229,8 +268,22 @@ class AppReviewSandbox
 
     blocks = ContentBlock.where(lesson_id: @cohort.teaching_lessons(context: nil).select(:id))
     scope = { user_id: @reviewer.id, enrollment_id: @enrollment.id, content_block_id: blocks.select(:id) }
-    Submission.where(scope).find_each(&:destroy!)
+    submissions = Submission.where(scope)
+    Notification.where(notifiable_type: "Submission", notifiable_id: submissions.select(:id)).delete_all
+    submissions.find_each(&:destroy!)
     Progress.where(scope).find_each(&:destroy!)
+  end
+
+  def remove_cohort_records!
+    conversations = DirectConversation.where(cohort_id: @cohort.id)
+    channels = Channel.where(cohort_id: @cohort.id)
+    conversations.lock.pluck(:id)
+    channels.lock.pluck(:id)
+    message_ids = Message.where(direct_conversation_id: conversations.select(:id))
+      .or(Message.where(channel_id: channels.select(:id))).lock.pluck(:id)
+    ContentReport.where(message_id: message_ids).find_each(&:destroy!)
+    ActivityEvent.where(cohort_id: @cohort.id).delete_all
+    EnrollmentRestart.where(cohort_id: @cohort.id, student_id: @reviewer.id).delete_all
   end
 
   def assert_ownership!

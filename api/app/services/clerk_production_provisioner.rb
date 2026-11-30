@@ -30,13 +30,11 @@ class ClerkProductionProvisioner
 
   # Unlike the bulk transition, this only provisions the reserved reviewer
   # and requires an explicit password. Never include the provider body in errors.
-  def provision_app_reviewer(user, password:)
+  def find_or_create_app_reviewer(user, password:)
     unless @apply && @environment&.production? && @environment.secret_key.present? &&
         AppReviewIsolation.reviewer?(user) && !user.archived? && password.present?
       raise AppReviewSandbox::Refused, "Clerk reviewer provisioning preconditions failed"
     end
-
-    return "already attached (password unchanged)" if user.clerk_identities.exists?(issuer: @environment.issuer)
 
     query = URI.encode_www_form(email_address: user.email)
     response = HTTParty.get("#{BASE_URL}?#{query}", headers: request_headers, timeout: 10)
@@ -61,13 +59,20 @@ class ClerkProductionProvisioner
     candidate = candidates.first
     unless candidates.one? && candidate.is_a?(Hash) && candidate["id"].present? &&
         candidate["external_id"].to_s == user.id.to_s && primary_email(candidate) == user.email &&
-        primary_email_verified?(candidate) && attach_identity(user, candidate["id"])
+        primary_email_verified?(candidate)
       raise AppReviewSandbox::Refused, "Clerk reviewer ownership could not be verified"
     end
 
-    "attached"
+    candidate["id"]
   rescue HTTParty::Error, SystemCallError, Timeout::Error, SocketError, OpenSSL::SSL::SSLError, JSON::ParserError
     raise AppReviewSandbox::Refused, "Clerk connection failed; retry with the same reviewer credentials"
+  end
+
+  def attach_app_reviewer(user, subject)
+    unless @apply && @environment&.production? && AppReviewIsolation.reviewer?(user) && !user.archived? &&
+        subject.present? && attach_identity(user, subject)
+      raise AppReviewSandbox::Refused, "Clerk reviewer identity could not be attached"
+    end
   end
 
   private
