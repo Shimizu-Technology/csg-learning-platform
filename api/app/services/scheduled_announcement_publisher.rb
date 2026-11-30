@@ -44,15 +44,15 @@ class ScheduledAnnouncementPublisher
   class BacklogRemaining < StandardError; end
 
   def self.due(now)
-    Announcement.scheduled.where(scheduled_for: ..now)
+    Announcement.available_to_delivery.scheduled.where(scheduled_for: ..now)
   end
 
   def self.push_due(now)
-    Announcement.push_pending.where("fanout_requested_at IS NULL OR fanout_settled_at IS NOT NULL OR push_requested_at < ?", now - PUSH_MAX_AGE).where(push_requested_at: ..(now - PUSH_GRACE))
+    Announcement.available_to_delivery.push_pending.where("fanout_requested_at IS NULL OR fanout_settled_at IS NOT NULL OR push_requested_at < ?", now - PUSH_MAX_AGE).where(push_requested_at: ..(now - PUSH_GRACE))
   end
 
   def self.fanout_due(now)
-    Announcement.fanout_pending.where(fanout_requested_at: ..(now - PUSH_GRACE))
+    Announcement.available_to_delivery.fanout_pending.where(fanout_requested_at: ..(now - PUSH_GRACE))
   end
 
   # Isolate each after-commit recovery: a poisoned intent must not cancel
@@ -62,7 +62,7 @@ class ScheduledAnnouncementPublisher
       AnnouncementFanoutJob.perform_now(id)
     rescue StandardError, NotImplementedError => error
       begin
-        Announcement.where(id: id, fanout_settled_at: nil).update_all(
+        Announcement.available_to_delivery.where(id: id, fanout_settled_at: nil).update_all(
           fanout_requested_at: now + FANOUT_RETRY_BACKOFF - PUSH_GRACE)
       rescue StandardError => backoff_error
         logger.error("[ScheduledAnnouncementPublisher] announcement_id=#{id} backoff_failed=#{backoff_error.class}: #{backoff_error.message}")
@@ -139,7 +139,7 @@ class ScheduledAnnouncementPublisher
 
   def publish(id, now)
     Announcement.transaction do
-      announcement = Announcement.lock.find_by(id: id)
+      announcement = Announcement.available_to_delivery.lock.find_by(id: id)
       next :gone unless announcement&.scheduled? && announcement.scheduled_for <= now
 
       scheduler = announcement.scheduled_by
@@ -165,7 +165,7 @@ class ScheduledAnnouncementPublisher
   # can't push anyone twice.
   def requeue_push(id, requested_at, now, metrics)
     if requested_at < now - PUSH_MAX_AGE
-      Announcement.where(id: id, push_settled_at: nil).update_all(push_settled_at: now)
+      Announcement.available_to_delivery.where(id: id, push_settled_at: nil).update_all(push_settled_at: now)
       metrics[:push_expired] += 1
       @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{id} push_expired requested_at=#{requested_at.iso8601}")
       return

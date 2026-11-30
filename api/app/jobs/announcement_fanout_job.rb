@@ -6,7 +6,7 @@ class AnnouncementFanoutJob < ApplicationJob
   def perform(id)
     loop do
       done = Announcement.transaction do
-        announcement = Announcement.lock.find_by(id: id)
+        announcement = Announcement.available_to_delivery.lock.find_by(id: id)
         next true unless announcement && announcement.fanout_requested_at && !announcement.fanout_settled_at
 
         unless announcement.published?
@@ -29,7 +29,7 @@ class AnnouncementFanoutJob < ApplicationJob
       break if done
     end
 
-    announcement = Announcement.find_by(id: id)
+    announcement = Announcement.available_to_delivery.find_by(id: id)
     return unless announcement&.published? && announcement.fanout_settled_at && announcement.push_requested_at && !announcement.push_settled_at
 
     if announcement.push_requested_at < Time.current - ScheduledAnnouncementPublisher::PUSH_MAX_AGE

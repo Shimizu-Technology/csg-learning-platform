@@ -672,8 +672,7 @@ module Api
       end
 
       def cohort_student_view_announcements(cohort)
-        # Scoped announcements await the ownership schema from slice 6.
-        announcements = current_school_context ? current_school_context.scope(Announcement) : Announcement.all
+        announcements = current_school_context ? current_school_context.scope(Announcement) : Announcement.legacy_csg
         announcements.visible_now.includes(:author, :cohort)
                     .where(
                       "audience = :global OR (audience = :cohort AND cohort_id = :cohort_id)",

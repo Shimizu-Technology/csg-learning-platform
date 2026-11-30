@@ -28,6 +28,12 @@ jest.mock('expo-notifications', () => ({
   dismissAllNotificationsAsync: jest.fn().mockResolvedValue(undefined),
   clearLastNotificationResponseAsync: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('expo-router', () => ({
+  Redirect: () => null,
+  Stack: Object.assign(() => null, { Screen: () => null }),
+  useRouter: () => ({}),
+  usePathname: () => '/',
+}));
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
@@ -78,6 +84,8 @@ jest.mock('@/lib/api', () => ({
 }));
 
 // eslint-disable-next-line import/first
+import AppLayout from '@/app/(app)/_layout';
+// eslint-disable-next-line import/first
 import { SchoolPicker } from '@/components/school-picker';
 // eslint-disable-next-line import/first
 import { ApiError } from '@/lib/api';
@@ -101,6 +109,7 @@ import { resetSchoolBrand } from '@/lib/school-brand';
 // eslint-disable-next-line import/first
 import {
   activeSchoolStorageKey,
+  COMMUNITY_POLICY_NOT_CONFIGURED_CODE,
   getActiveSchoolScope,
   legacyFallbackSettledStorageKey,
   resetActiveSchoolScope,
@@ -388,6 +397,40 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     await waitFor(() => expect(screen.getByTestId('school-unavailable').props.children).toBe(SCHOOL_ACTION_UNAVAILABLE_MESSAGE));
     expect(observedSession?.accessDenied).toBe(false);
     expect((await loadGradingDraft(7, 55, 'csg'))?.feedback).toBe('Keep my draft');
+  });
+
+  it('switches schools from an unconfigured community policy without retrying the blocked session', async () => {
+    await AsyncStorage.setItem(activeSchoolStorageKey('account-multi'), JSON.stringify({ id: 2, slug: 'actualize', explicit: true }));
+    const message = 'Community policy is not configured for this school';
+    mockSession
+      .mockImplementationOnce(async () => {
+        expect(mockCurrentSchoolSlug).toBe('actualize');
+        throw new ApiError(message, 403, COMMUNITY_POLICY_NOT_CONFIGURED_CODE);
+      })
+      .mockImplementationOnce(async () => {
+        expect(mockCurrentSchoolSlug).toBe('csg');
+        return csgSessionResponse;
+      });
+    mockMySchools.mockResolvedValue({ schools: [{ id: 1, slug: 'csg', name: 'Code School of Guam' }] });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <AppLayout />
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText('Try again')).toBeNull();
+    fireEvent.press(screen.getByText('Switch school'));
+    expect(await screen.findByTestId('school-picker')).toBeTruthy();
+    expect(mockSession).toHaveBeenCalledTimes(1);
+
+    fireEvent.press(screen.getByTestId('school-option-csg'));
+    await waitFor(() => expect(screen.queryByTestId('school-picker')).toBeNull());
+    await waitFor(() => expect(mockSession).toHaveBeenCalledTimes(2));
+    expect(mockCurrentSchoolSlug).toBe('csg');
   });
 
   it('recovers automatically when a stored school selector is revoked (403 school_access_required)', async () => {

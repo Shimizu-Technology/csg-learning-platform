@@ -1,6 +1,7 @@
 import { type SchoolTimeConfig } from './school-time';
 import { ApiError } from './api';
 import {
+  COMMUNITY_POLICY_NOT_CONFIGURED_CODE,
   isImplicitCsgScope,
   normalizeSchoolScope,
   SCHOOL_ACCESS_REQUIRED_CODE,
@@ -77,7 +78,7 @@ export function isSchoolSelectionRequired(error: unknown): error is ApiError {
 export function isSchoolActionUnavailable(error: unknown): error is ApiError {
   return error instanceof ApiError
     && error.status === 403
-    && error.code === SCHOOL_ACTION_UNAVAILABLE_CODE;
+    && (error.code === SCHOOL_ACTION_UNAVAILABLE_CODE || error.code === COMMUNITY_POLICY_NOT_CONFIGURED_CODE);
 }
 
 export function isSchoolAccessDenied(error: unknown): error is ApiError {

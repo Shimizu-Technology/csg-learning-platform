@@ -299,7 +299,7 @@ module Api
       end
 
       def set_announcement
-        base = SchoolContext.enabled? ? current_school_context.scope(Announcement) : Announcement
+        base = SchoolContext.enabled? ? current_school_context.scope(Announcement) : Announcement.legacy_csg
         @announcement = base.drafts_visible_to(current_user, context: current_school_context).find_by(id: params[:id])
         @announcement = nil if @announcement && hidden_draft?(@announcement)
         render_not_found unless @announcement
@@ -319,7 +319,7 @@ module Api
       def replayed_announcement
         return unless client_request_id
 
-        scope = SchoolContext.enabled? ? current_school_context.scope(Announcement) : Announcement
+        scope = SchoolContext.enabled? ? current_school_context.scope(Announcement) : Announcement.legacy_csg
         scope.find_by(author_id: current_user.id, client_request_id: client_request_id)
       end
 
@@ -391,8 +391,13 @@ module Api
             end
             managed.drafts_visible_to(current_user, context: current_school_context)
           else
-            managed = current_user.admin? ? Announcement.all : Announcement.where(audience: :cohort, cohort_id: current_user.cohort_instructor_assignments.select(:cohort_id))
-            managed = managed.or(Announcement.draft.where(author_id: current_user.id).where.not(schedule_failure: nil)) unless current_user.admin?
+            base = Announcement.legacy_csg
+            managed = if current_user.admin?
+              base
+            else
+              base.where(audience: :cohort, cohort_id: current_user.cohort_instructor_assignments.select(:cohort_id))
+                .or(base.draft.where(author_id: current_user.id).where.not(schedule_failure: nil))
+            end
             managed.drafts_visible_to(current_user)
           end
         else

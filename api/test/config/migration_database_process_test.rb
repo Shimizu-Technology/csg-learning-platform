@@ -9,7 +9,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
-    @database = "csg_pooler_safety_process_#{Process.pid}"
+    @database = "csg_pooler_safety_process_#{SecureRandom.hex(8)}"
     url = URI.parse(ENV.fetch("MIGRATION_PROCESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/postgres"))
     raise "Migration process tests require local PostgreSQL" unless %w[postgres postgresql].include?(url.scheme) && %w[127.0.0.1 localhost].include?(url.host)
     url.path = "/postgres"
@@ -19,7 +19,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     url.path = "/#{@database}"
     @url = url.to_s
     @env = { "RAILS_ENV" => "production", "SECRET_KEY_BASE" => "local-test-only-" * 8,
-      "DATABASE_URL" => @url + "?pgbouncer=TRUE", "MIGRATION_DATABASE_URL" => nil,
+      "DATABASE_URL" => @url + "?pgbouncer=TRUE", "PRIMARY_DATABASE_URL" => @url + "?pgbouncer=TRUE",
+      "MIGRATION_DATABASE_URL" => nil,
       "RAILS_LOG_LEVEL" => "fatal", "AWS_S3_BUCKET" => "", "AWS_ACCESS_KEY_ID" => "", "AWS_SECRET_ACCESS_KEY" => "" }
   end
 
@@ -110,6 +111,34 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
       assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
       assert_nil db.exec("SELECT to_regclass('idx_workspaces_school_id_id')").getvalue(0, 0)
+    end
+  end
+
+  test "communications index rollback reports duplicate retry keys across schools" do
+    version = "20261130022100"
+    assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=20261130022200")
+    PG.connect(@url) do |db|
+      db.exec(<<~SQL)
+        INSERT INTO users (id, email, clerk_id, created_at, updated_at)
+        VALUES (1, 'rollback@example.test', 'rollback_author', NOW(), NOW());
+
+        INSERT INTO announcements (school_id, author_id, client_request_id, audience, title, body, created_at, updated_at)
+        VALUES (1, 1, 'shared-retry-key', 1, 'CSG', 'Body', NOW(), NOW()),
+               (2, 1, 'shared-retry-key', 1, 'Other school', 'Body', NOW(), NOW());
+      SQL
+
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{version}")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "duplicate (author_id, client_request_id) pairs exist across school scopes"
+      assert_equal "idx_announcements_school_id_author_client_request",
+        db.exec("SELECT to_regclass('idx_announcements_school_id_author_client_request')").getvalue(0, 0)
+
+      db.exec("UPDATE announcements SET client_request_id = 'other-school-retry-key' WHERE school_id = 2")
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_equal "index_announcements_on_author_and_client_request_id",
+        db.exec("SELECT to_regclass('index_announcements_on_author_and_client_request_id')").getvalue(0, 0)
     end
   end
 

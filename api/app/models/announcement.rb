@@ -49,6 +49,11 @@ class Announcement < ApplicationRecord
   before_validation :set_published_at, if: :published?
   before_validation { self.body = "" if body.nil? }
 
+  # Older schemas have no ownership column and contain only legacy CSG rows.
+  LEGACY_SCHOOL_IDS = [ nil, School::CSG_ID ].freeze
+  scope :legacy_csg, -> { column_names.include?("school_id") ? where(school_id: LEGACY_SCHOOL_IDS) : all }
+  scope :available_to_delivery, -> { SchoolContext.enabled? ? all : legacy_csg }
+
   scope :visible_now, -> { published.where("published_at IS NULL OR published_at <= ?", Time.current) }
   scope :ordered, -> { order(pinned: :desc, published_at: :desc, created_at: :desc) }
   # A scheduled update is a draft with a send time (U-3.6): until the tick
@@ -87,17 +92,17 @@ class Announcement < ApplicationRecord
     return visible_for_staff(user) if user.staff?
 
     cohort_ids = user.enrollments.with_read_access.select(:cohort_id)
-    visible_now.where(audience: :global).or(
-      visible_now.where(audience: :cohort, cohort_id: cohort_ids)
-    )
+    base = legacy_csg.visible_now
+    base.where(audience: :global).or(base.where(audience: :cohort, cohort_id: cohort_ids))
   end
 
   def self.visible_for_staff(user, context: SchoolContext.current)
     return visible_for_school(user, context) if SchoolContext.enabled?
-    return visible_now.where(audience: audiences.values) if user.admin?
+    base = legacy_csg.visible_now
+    return base.where(audience: audiences.values) if user.admin?
 
-    visible_now.where(audience: [ :global, :staff ]).or(
-      visible_now.where(audience: :cohort, cohort_id: user.cohort_instructor_assignments.select(:cohort_id))
+    base.where(audience: [ :global, :staff ]).or(
+      base.where(audience: :cohort, cohort_id: user.cohort_instructor_assignments.select(:cohort_id))
     )
   end
 
@@ -135,6 +140,8 @@ class Announcement < ApplicationRecord
              end
     end
 
+    return User.none unless legacy_csg?
+
     case audience
     when "cohort"
       return User.none unless cohort
@@ -159,6 +166,10 @@ class Announcement < ApplicationRecord
     return false unless user&.staff?
 
     user.admin? || author_id == user.id
+  end
+
+  def legacy_csg?
+    LEGACY_SCHOOL_IDS.include?(self[:school_id])
   end
 
   def scheduled?

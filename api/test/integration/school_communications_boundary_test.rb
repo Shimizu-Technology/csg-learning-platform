@@ -741,6 +741,78 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_nil Message.find(json.dig("message", "id")).school_id
   end
 
+  test "rollback hides other-school announcements and leaves their scheduled delivery untouched" do
+    @csg.school_memberships.find_by!(user: @dual_user).update!(role: :admin)
+    attributes = { school_id: @other.id, author: @dual_user, audience: :global, body: "Other school only" }
+    draft = Announcement.create!(**attributes, title: "Foreign draft", status: :draft, client_request_id: "foreign-retry-0001")
+    scheduled = Announcement.create!(**attributes, title: "Foreign scheduled", status: :draft,
+      scheduled_for: 1.hour.from_now, scheduled_by: @dual_user, scheduled_send_push: true)
+    outbox_time = 10.minutes.ago
+    published = Announcement.create!(**attributes, title: "Foreign posted", status: :published,
+      fanout_requested_at: outbox_time, fanout_recipient_ids: [ @other_student.id ], push_requested_at: outbox_time)
+    push_ready = Announcement.create!(**attributes, title: "Foreign push ready", status: :published,
+      fanout_requested_at: outbox_time, fanout_settled_at: outbox_time, push_requested_at: outbox_time)
+    notification = Notification.create!(school_id: @other.id, user: @other_student, actor: @dual_user,
+      notifiable: push_ready, notification_type: :announcement, title: push_ready.title, body: push_ready.body, path: "/announcements/#{push_ready.id}")
+    foreign_ids = [ draft.id, scheduled.id, published.id, push_ready.id ]
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    [ @csg_admin, @csg_student ].each do |reader|
+      [ draft, scheduled, published ].each do |announcement|
+        get "/api/v1/announcements/#{announcement.id}", headers: auth(reader)
+        assert_response :not_found
+      end
+      get "/api/v1/announcements", params: (reader.admin? ? { scope: "manage" } : {}), headers: auth(reader)
+      assert_response :ok
+      assert_empty json.fetch("announcements").map { |row| row.fetch("id") } & foreign_ids
+    end
+
+    patch "/api/v1/announcements/#{draft.id}", params: { status: "published" }, headers: auth(@csg_admin), as: :json
+    assert_response :not_found
+
+    post "/api/v1/announcements",
+      params: { title: "Legacy draft", audience: "global", status: "draft", client_request_id: draft.client_request_id },
+      headers: auth(@dual_user), as: :json
+    assert_response :created
+    refute_equal draft.id, json.dig("announcement", "id")
+
+    now = scheduled.scheduled_for + 1.minute
+    assert_equal({ would_publish: 0, would_requeue_push: 0, would_requeue_fanout: 0 }, ScheduledAnnouncementPublisher.preview(now))
+    assert_empty published.recipients
+    assert_no_enqueued_jobs(only: PushNotificationJob) do
+      assert_no_difference -> { Notification.count } do
+        metrics = ScheduledAnnouncementPublisher.new.call(now: now)
+        assert_equal [ 0, 0, 0 ], metrics.values_at(:claimed, :fanout_requeued, :push_requeued)
+        assert_empty NotificationDeliveryService.announcement_published(published, push: true)
+        AnnouncementFanoutJob.perform_now(published.id)
+        PushNotificationJob.perform_now("Announcement", push_ready.id, [ notification.id ])
+      end
+    end
+
+    assert draft.reload.draft?
+    assert scheduled.reload.scheduled?
+    assert_nil published.reload.fanout_settled_at
+    assert_equal [ @other_student.id ], published.fanout_recipient_ids
+    assert_empty push_ready.reload.web_push_attempted_notification_ids
+    assert_empty push_ready.expo_push_attempted_notification_ids
+    assert_nil push_ready.push_settled_at
+  end
+
+  test "accepting the current CSG policy keeps the learner accepted after rollback" do
+    post "/api/v1/community_policy/accept", params: { accepted: true, version: CommunityPolicy::VERSION },
+      headers: auth(@csg_student, "csg"), as: :json
+    assert_response :ok
+    receipt = CommunityPolicyAcceptance.find_by!(school: @csg, user: @csg_student, version: CommunityPolicy::VERSION)
+    assert_equal receipt.accepted_at, @csg_student.reload.community_terms_accepted_at
+    assert_equal CommunityPolicy::VERSION, @csg_student.community_terms_version
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    post "/api/v1/sessions", headers: auth(@csg_student), as: :json
+    assert_response :ok
+    assert_equal true, json.dig("user", "community_policy", "accepted")
+  end
+
   test "dual-school announcement client_request_id does not collide across schools and preserves legacy replay" do
     @csg.school_memberships.find_by!(user: @dual_user).update!(role: :admin)
 

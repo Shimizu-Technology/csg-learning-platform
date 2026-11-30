@@ -60,6 +60,7 @@ class IndexCommunicationsOwnership < ActiveRecord::Migration[8.1]
   def down
     set_timeouts
     assert_no_dependent_foreign_keys!(INDEX_SPECS.map { |_, _, options| options.fetch(:name) })
+    assert_global_announcement_retry_keys_unique!
     REPLACED_GLOBAL_INDEXES.each do |table, columns, options|
       next if index_name_exists?(table, options.fetch(:name))
 
@@ -71,6 +72,24 @@ class IndexCommunicationsOwnership < ActiveRecord::Migration[8.1]
   end
 
   private
+
+  def assert_global_announcement_retry_keys_unique!
+    # Hold the same lock as CREATE INDEX so writes cannot race the precheck.
+    execute "LOCK TABLE announcements IN SHARE MODE"
+    duplicate = connection.select_value(<<~SQL)
+      SELECT 1
+      FROM announcements
+      WHERE client_request_id IS NOT NULL
+      GROUP BY author_id, client_request_id
+      HAVING COUNT(*) > 1
+      LIMIT 1
+    SQL
+    return unless duplicate
+
+    raise ActiveRecord::IrreversibleMigration,
+      "Cannot restore the global announcement retry-key index: duplicate (author_id, client_request_id) pairs exist across school scopes. " \
+      "Resolve the duplicate retry keys before retrying this migration."
+  end
 
   def assert_no_dependent_foreign_keys!(names)
     return if names.empty?

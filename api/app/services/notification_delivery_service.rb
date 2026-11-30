@@ -95,6 +95,7 @@ class NotificationDeliveryService
   # even when ordinary jobs use inline. The tick recovers a lost async enqueue.
   def announcement_published(announcement, push: false, async: true)
     return [] unless announcement.published?
+    return [] unless SchoolContext.enabled? || announcement.legacy_csg?
 
     ids = announcement.recipients.reorder(:id).pluck(:id)
     announcement.update_columns(fanout_requested_at: announcement.fanout_requested_at || Time.current, fanout_recipient_ids: ids)

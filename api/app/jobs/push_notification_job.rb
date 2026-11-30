@@ -12,6 +12,8 @@ class PushNotificationJob < ApplicationJob
     notifications = Notification.where(id: notification_ids, notifiable: notifiable)
     case notifiable
     when Announcement
+      return unless valid_announcement_destination?(notifiable)
+
       unless notifiable.published?
         notifiable.with_lock do
           notifiable.update_columns(push_settled_at: Time.current) unless notifiable.published?
@@ -19,9 +21,6 @@ class PushNotificationJob < ApplicationJob
         return
       end
       return if notifiable.fanout_requested_at && !notifiable.fanout_settled_at
-      if SchoolContext.enabled?
-        return unless valid_announcement_destination?(notifiable)
-      end
 
       notifications = eligible_announcement_notifications(notifiable, notifications)
       # The push outbox (ScheduledAnnouncementPublisher): each recipient is
@@ -124,6 +123,8 @@ class PushNotificationJob < ApplicationJob
   def nudge_now = @clock ? @clock.call : Time.current
 
   def valid_announcement_destination?(announcement)
+    return announcement.legacy_csg? unless SchoolContext.enabled?
+
     return false if announcement.school_id.nil?
     return true unless announcement.cohort_id.present?
 
@@ -138,8 +139,8 @@ class PushNotificationJob < ApplicationJob
   end
 
   def eligible_announcement_notifications(announcement, scope = Notification.where(notifiable: announcement))
-    return scope unless SchoolContext.enabled?
     return scope.none unless valid_announcement_destination?(announcement)
+    return scope unless SchoolContext.enabled?
 
     scope.where(
       notifiable: announcement,
