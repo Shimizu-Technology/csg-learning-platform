@@ -134,12 +134,12 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
 
   async function saveZoom(booking: PrivateMeetingBooking) {
     const zoomUrl = (zoomDrafts[booking.id] ?? booking.zoom_url ?? '').trim()
-    if (!/^https:\/\//i.test(zoomUrl)) return toast.error('Enter the private HTTPS Zoom link for this student.')
+    if (!/^https:\/\//i.test(zoomUrl)) return toast.error('Enter the private HTTPS meeting link for this student.')
     setBusy(`booking-${booking.id}`)
     const response = await api.updateStaffPrivateMeeting(booking.id, { zoom_url: zoomUrl })
     setBusy(null)
     if (response.error) return toast.error(response.error)
-    toast.success('Private Zoom link saved.')
+    toast.success('Private meeting link saved.')
     await load()
   }
 
@@ -226,9 +226,9 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
         </div>
         {!isPast && <>
           <div className="mt-4 flex flex-wrap items-end gap-2">
-            <label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Private Zoom URL<input type="url" inputMode="url" placeholder="https://zoom.us/j/..." value={zoomDrafts[booking.id] ?? booking.zoom_url ?? ''} onChange={(event) => setZoomDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full" /></label>
+            <label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Private meeting URL<input type="url" inputMode="url" placeholder="https://…" value={zoomDrafts[booking.id] ?? booking.zoom_url ?? ''} onChange={(event) => setZoomDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full" /></label>
             <Button variant={booking.zoom_url ? 'secondary' : 'primary'} disabled={busy !== null} onClick={() => void saveZoom(booking)}>{busy === `booking-${booking.id}` ? 'Saving...' : 'Save link'}</Button>
-            {booking.zoom_url && <AnchorButton href={sanitizeUrl(booking.zoom_url)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${booking.student_name}'s Zoom link`} className="w-11 px-0"><ExternalLink className="h-4 w-4" /></AnchorButton>}
+            {booking.zoom_url && <AnchorButton href={sanitizeUrl(booking.zoom_url)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${booking.student_name}'s meeting link`} className="w-11 px-0"><ExternalLink className="h-4 w-4" /></AnchorButton>}
           </div>
           {moveOptions.length > 0 && <div className="mt-3 flex flex-wrap items-end gap-2"><label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Move to another time<select value={moveDrafts[booking.id] || ''} onChange={(event) => setMoveDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full"><option value="">Choose available time</option>{moveOptions.map((slot) => <option key={slot.id} value={slot.id}>{formatMeetingTime(slot.starts_at, selected.timezone)}</option>)}</select></label><Button variant="secondary" disabled={busy !== null || !moveDrafts[booking.id]} onClick={() => void moveBooking(booking)}>Move</Button></div>}
           <div className="mt-3 border-t border-line pt-3"><Button variant="danger" size="sm" disabled={busy !== null} onClick={() => void cancelBooking(booking)}>Cancel meeting</Button></div>
@@ -294,7 +294,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
                   <h2 className="mt-1 text-lg font-bold text-ink [overflow-wrap:anywhere]"><RecordLink record={{ type: 'cohort', id: selected.id }} variant="plain" touchTarget className="font-bold">{selected.name}</RecordLink></h2>
                   <p className="mt-1 text-sm text-ink-secondary">Instructor: {selected.instructor_name}</p>
                   <div className="mt-4 flex items-center gap-2 text-sm font-semibold tabular-nums text-ink"><Users className="h-4 w-4 text-ink-muted" aria-hidden="true" />{activeBookings.length} bookings across {selected.weeks} weeks</div>
-                  <p className="mt-3 text-xs leading-relaxed text-ink-secondary">Zoom links are private to each student's booking. Add each link before its meeting.</p>
+                  <p className="mt-3 text-xs leading-relaxed text-ink-secondary">Meeting links are private to each student's booking. Add each link before its meeting.</p>
                 </div>
               </div>
 

@@ -260,6 +260,15 @@ describe('school palette contrast', () => {
     expect(paletteContrast(dark.indicator, dark.soft)).toBeGreaterThanOrEqual(3)
   })
 
+  it.each(['#9c292b', '#0b98d8'])('%s: dark accent text and indicators meet AA on every dark surface', (accent) => {
+    const { dark } = schoolPalette(accent)
+    for (const surface of [...DARK_SURFACES, dark.soft]) {
+      expect(paletteContrast(dark.ink, surface), `text on ${surface}`).toBeGreaterThanOrEqual(4.5)
+      expect(paletteContrast(dark.indicator, surface), `indicator on ${surface}`).toBeGreaterThanOrEqual(3)
+    }
+    expect(paletteContrast(dark.softInk, dark.soft)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('matches the Rails action shade used in school email (School.action_color)', () => {
     expect(schoolPalette('#0b98d8').light.action).toBe('#0874a4')
     expect(schoolPalette('#0f766e').light.action).toBe('#0f766e')

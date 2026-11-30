@@ -303,7 +303,7 @@ export function StaffPrivateMeetings({
         }}
       >
         <View style={styles.sheetBody}>
-          <Text style={styles.fieldLabel}>ZOOM OR MEETING URL</Text>
+          <Text style={styles.fieldLabel}>MEETING URL</Text>
           <TextInput
             keyboardAppearance={scheme}
             accessibilityLabel="Meeting URL"
@@ -313,7 +313,7 @@ export function StaffPrivateMeetings({
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="https://zoom.us/j/..."
+            placeholder="https://…"
             placeholderTextColor={c.text.muted}
             style={styles.input}
           />
