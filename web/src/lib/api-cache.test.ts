@@ -83,3 +83,144 @@ describe('GitHub connection status never uses the offline cache', () => {
     expect(fetchMock.mock.calls.every(([, options]) => options.cache === 'no-store')).toBe(true)
   })
 })
+
+describe('staff answer-key and demotion cache isolation', () => {
+  it('never caches staff lesson solutions/answer keys or serves them on 503 after demotion to student', async () => {
+    vi.useFakeTimers()
+    setAuthTokenGetter(async () => 'token')
+    setApiCacheScope('clerk:user-demoted:school:csg:role:admin')
+
+    const staffLesson = {
+      lesson: {
+        id: 42,
+        title: 'Loops',
+        updated_at: '2026-11-29T10:00:00.000000Z',
+        content_blocks: [
+          { id: 1, block_type: 'exercise', solution: 'SECRET_SOLUTION' },
+          {
+            id: 2,
+            block_type: 'checkpoint',
+            knowledge_check: {
+              id: 5,
+              prompt: 'Pick one',
+              options: ['A', 'B'],
+              correct_option: 0,
+              explanation: 'SECRET_EXPLANATION',
+              learning_objective_id: 9,
+            },
+          },
+        ],
+      },
+    }
+
+    // Even if a proxy stripped Cache-Control or if Cache-Control: no-store is present,
+    // staff-only payloads must never be persisted.
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Cache-Control': 'no-store' }),
+        text: async () => JSON.stringify(staffLesson),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(staffLesson),
+      })
+      .mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: 'Unavailable' }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.getLesson(42)
+    await api.getLesson(42)
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('csg-api-cache:'))).toEqual([])
+
+    // Also simulate a stale/poisoned entry under the old admin or legacy unscoped key
+    localStorage.setItem(
+      'csg-api-cache:clerk:user-demoted:/api/v1/lessons/42',
+      JSON.stringify({ data: staffLesson, savedAt: Date.now() }),
+    )
+    localStorage.setItem(
+      'csg-api-cache:clerk:user-demoted:school:csg:role:admin:/api/v1/lessons/42',
+      JSON.stringify({ data: staffLesson, savedAt: Date.now() }),
+    )
+
+    // Demote to student in the same school: older keys for this account are purged
+    setApiCacheScope('clerk:user-demoted:school:csg:role:student')
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('csg-api-cache:'))).toEqual([])
+
+    // Even if a staff-shaped payload somehow landed under the student key, 503 fallback rejects & deletes it
+    const studentKey = 'csg-api-cache:clerk:user-demoted:school:csg:role:student:/api/v1/lessons/42'
+    localStorage.setItem(studentKey, JSON.stringify({ data: staffLesson, savedAt: Date.now() }))
+
+    const refetchedPromise = api.getLesson(42)
+    await vi.runAllTimersAsync()
+    const refetched = await refetchedPromise
+
+    expect(refetched).toMatchObject({ data: null, error: 'Unavailable', status: 503 })
+    expect(refetched.fromCache).toBeUndefined()
+    expect(localStorage.getItem(studentKey)).toBeNull()
+    expect(JSON.stringify(refetched)).not.toContain('SECRET_SOLUTION')
+    expect(JSON.stringify(refetched)).not.toContain('SECRET_EXPLANATION')
+  })
+
+  it('preserves learner lesson offline cache including post-attempt feedback while keeping staff keys excluded', async () => {
+    vi.useFakeTimers()
+    setAuthTokenGetter(async () => 'token')
+    setApiCacheScope('clerk:learner-1:school:csg:role:student')
+
+    const learnerLesson = {
+      lesson: {
+        id: 43,
+        title: 'Functions',
+        updated_at: '2026-11-29T10:00:00.000000Z',
+        content_blocks: [
+          {
+            id: 10,
+            block_type: 'checkpoint',
+            knowledge_check: {
+              id: 7,
+              prompt: 'Pick one',
+              options: ['A', 'B'],
+              attempt_count: 1,
+              latest_attempt: {
+                id: 99,
+                selected_option: 1,
+                correct: false,
+                correct_option: 0,
+                explanation: 'A is right',
+              },
+            },
+          },
+        ],
+      },
+    }
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify(learnerLesson),
+      })
+      .mockResolvedValue({
+        ok: false,
+        status: 503,
+        json: async () => ({ error: 'Unavailable' }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const live = await api.getLesson(43)
+    expect(live.data).toEqual(learnerLesson)
+
+    const fallbackPromise = api.getLesson(43)
+    await vi.runAllTimersAsync()
+    const fallback = await fallbackPromise
+    expect(fallback.fromCache).toBe(true)
+    expect(fallback.data).toEqual(learnerLesson)
+  })
+})

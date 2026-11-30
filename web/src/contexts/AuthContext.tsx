@@ -72,6 +72,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [sessionErrorCode, setSessionErrorCode] = useState<string | null>(null)
   const [accessDenied, setAccessDenied] = useState(false)
   const clerkUserId = isSignedIn ? userId ?? clerkUser?.id : null
+  const clerkAccountRef = useRef<string | null>(null)
   const cacheScopeRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
   const sessionRequestGenerationRef = useRef(0)
@@ -87,13 +88,23 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   }, [getToken])
 
   useLayoutEffect(() => {
-    const scope = clerkUserId ? `clerk:${clerkUserId}` : null
-    if (!scope && cacheScopeRef.current) {
-      clearApiCache(cacheScopeRef.current)
+    const previousAccount = clerkAccountRef.current
+    if (!clerkUserId) {
+      if (cacheScopeRef.current) clearApiCache(cacheScopeRef.current)
+      if (previousAccount) clearApiCache(`clerk:${previousAccount}`)
+      if (previousAccount || cacheScopeRef.current) forgetViewerSummaries()
+      clerkAccountRef.current = null
+      cacheScopeRef.current = null
+      setApiCacheScope(null)
+    } else if (clerkUserId !== previousAccount) {
+      if (cacheScopeRef.current) clearApiCache(cacheScopeRef.current)
+      if (previousAccount) clearApiCache(`clerk:${previousAccount}`)
+      forgetViewerSummaries()
+      clerkAccountRef.current = clerkUserId
+      // Do not cache responses until syncSession verifies school and effective role.
+      cacheScopeRef.current = null
+      setApiCacheScope(null)
     }
-    if (scope !== cacheScopeRef.current) forgetViewerSummaries()
-    cacheScopeRef.current = scope
-    setApiCacheScope(scope)
     if (isSignedIn) {
       awaitSchoolBrandSession(clerkUserId)
       setIsLoading(true)
@@ -126,6 +137,15 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         // Before the shell renders: this person's school name, logo and accent (or the build brand).
         applySchoolBrand(res.data.school?.brand, res.data.user.clerk_id || clerkUserId)
         setSchoolFeatures(res.data.school?.features || {})
+        const schoolKey = res.data.school?.slug || res.data.school?.brand?.slug || (res.data.school?.id != null ? String(res.data.school.id) : 'default')
+        const effectiveRole = res.data.user.role || 'student'
+        const nextScope = `clerk:${clerkUserId}:school:${schoolKey}:role:${effectiveRole}`
+        if (cacheScopeRef.current && cacheScopeRef.current !== nextScope) {
+          clearApiCache(cacheScopeRef.current)
+          forgetViewerSummaries()
+        }
+        cacheScopeRef.current = nextScope
+        setApiCacheScope(nextScope)
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)
         setUser(res.data.user)
@@ -155,7 +175,12 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setUser(null)
       setEnrollments([])
       setAccessDenied((wasDenied) => denied || wasDenied)
-      if (denied && cacheScopeRef.current) clearApiCache(cacheScopeRef.current)
+      if (denied) {
+        if (cacheScopeRef.current) clearApiCache(cacheScopeRef.current)
+        clearApiCache(`clerk:${clerkUserId}`)
+        cacheScopeRef.current = null
+        setApiCacheScope(null)
+      }
       setSessionErrorCode((prevCode) => (denied ? (res.errorCode ?? null) : prevCode))
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
       return false

@@ -101,6 +101,7 @@ class AuthoringContentClone
     unless @module_id
       copy(CurriculumResource, CurriculumResource.where(curriculum_id: @source.id, ready: true)) do |r|
         r["curriculum_id"] = destination.id
+        r["school_id"] = school_id if r.key?("school_id")
         r["upload_key"] = "course_resource_uploads/curriculum_#{destination.id}/#{SecureRandom.uuid}/#{r['filename']}"
       end
     end

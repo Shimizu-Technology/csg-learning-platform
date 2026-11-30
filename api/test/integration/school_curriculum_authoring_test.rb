@@ -565,7 +565,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     post "/api/v1/rubrics",
       params: { rubric: { curriculum_id: @curriculum.id, title: "Bad Rubric", criteria: [ { title: "C1", description: "D1", learning_objective_id: @foreign_objective.id } ] } },
       headers: auth(@admin, "csg"), as: :json
-    assert_response :unprocessable_entity
+    assert_response :not_found
 
     post "/api/v1/rubrics",
       params: { rubric: { curriculum_id: @curriculum.id, title: "Rubric Two", criteria: [ { title: "C1", description: "D1", learning_objective_id: @objective.id } ] } },
@@ -608,13 +608,11 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     KnowledgeCheckAttempt.create!(user: @student, enrollment: @enrollment, knowledge_check: @check, selected_option: 0, correct: true)
     ExerciseCheckPolicy.create_version!(content_block: @exercise_block, required_checks: [ "rspec" ], created_by: @admin)
 
-    # Foreign cohort & foreign source denied
+    # Foreign cohort & foreign source denied (404)
     get "/api/v1/cohorts/#{@foreign_cohort.id}/curriculum_copy", params: { source_curriculum_id: @foreign_curriculum.id }, headers: auth(@admin, "csg")
     assert_response :not_found
     get "/api/v1/cohorts/#{@cohort.id}/curriculum_copy", params: { source_curriculum_id: @foreign_curriculum.id }, headers: auth(@admin, "csg")
-    assert_response :ok
-    assert_equal false, response.parsed_body.dig("curriculum_copy_preview", "can_copy")
-    assert_equal "source_missing", response.parsed_body.dig("curriculum_copy_preview", "blockers", 0, "code")
+    assert_response :not_found
     post "/api/v1/cohorts/#{@cohort.id}/curriculum_copy", params: { source_curriculum_id: @foreign_curriculum.id }, headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
 
@@ -836,6 +834,13 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_nil response.parsed_body.dig("preview", "existing_curriculum_id")
 
+    # Foreign school CAN import the exact same package key under its own school_id
+    post "/api/v1/course_packages", params: { package: package }, headers: auth(@foreign_admin, "actualize"), as: :json
+    assert_response :created
+    foreign_imported = Curriculum.find(response.parsed_body.dig("import", "curriculum_id"))
+    assert_equal @other.id, foreign_imported.school_id
+    refute_equal imported.id, foreign_imported.id
+
     # CLI / service import without school context under activation raises InvalidPackage
     assert_raises(CoursePackageImporter::InvalidPackage) do
       CoursePackageImporter.new(package).preview
@@ -849,6 +854,196 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     # Dated CSG repair tool refuses non-CSG or missing school slug under activation
     assert_raises(ArgumentError) { CurriculumRepair20261119.new.run }
     assert_raises(ArgumentError) { CurriculumRepair20261119.new(school_slug: "actualize").run }
+  end
+
+  test "copy rejects a partially tagged cohort with 422 and leaves learner work intact" do
+    Cohort.create!(name: "CSG Cohort 2", curriculum: @curriculum, school_id: @csg.id, start_date: Date.current - 2, status: :active)
+    untagged_learner = User.create!(email: "untagged@example.test", clerk_id: "w2p3-untagged", role: :student, first_name: "Untagged")
+    @csg.school_memberships.create!(user: untagged_learner, role: :student, state: :active)
+    untagged_enrollment = @cohort.enrollments.create!(user: untagged_learner, status: :active)
+    untagged_assignment = untagged_enrollment.module_assignments.create!(curriculum_module: @module, unlocked: true)
+    untagged_progress = Progress.create!(user: untagged_learner, enrollment: untagged_enrollment, content_block: @video_block, status: :completed, video_total_watched: 45)
+
+    # Simulate a legacy untagged enrollment inside an otherwise tagged cohort
+    ModuleAssignment.where(id: untagged_assignment.id).update_all(school_id: nil, curriculum_id: nil)
+    Enrollment.where(id: untagged_enrollment.id).update_all(school_id: nil, curriculum_id: nil)
+
+    assert_no_difference [ "Curriculum.count", "CurriculumCopy.count" ] do
+      post "/api/v1/cohorts/#{@cohort.id}/curriculum_copy",
+        params: { source_curriculum_id: @curriculum.id },
+        headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_equal "ownership_incomplete", response.parsed_body["code"]
+    assert_equal @curriculum.id, @cohort.reload.curriculum_id
+    assert_equal @module.id, untagged_assignment.reload.module_id
+    assert_equal @video_block.id, untagged_progress.reload.content_block_id
+  end
+
+  test "staff authoring responses send Cache-Control no-store and view=student omits solutions and keys" do
+    # Staff lesson/module/editor/content/rubric/objective/check_policy all send Cache-Control: no-store
+    ExerciseCheckPolicy.create_version!(content_block: @exercise_block, required_checks: [ "rspec" ], created_by: @admin)
+    [
+      "/api/v1/lessons/#{@lesson.id}",
+      "/api/v1/modules/#{@module.id}",
+      "/api/v1/lessons/#{@lesson.id}/block_editor",
+      "/api/v1/content_blocks/#{@exercise_block.id}",
+      "/api/v1/curricula/#{@curriculum.id}",
+      "/api/v1/rubrics?curriculum_id=#{@curriculum.id}",
+      "/api/v1/learning_objectives?curriculum_id=#{@curriculum.id}",
+      "/api/v1/content_blocks/#{@exercise_block.id}/check_policy"
+    ].each do |path|
+      get path, headers: auth(@admin, "csg")
+      assert_response :ok, "expected 200 for #{path}"
+      assert_equal "no-store", response.headers["Cache-Control"], "expected no-store for #{path}"
+    end
+
+    # View-as-student requests learner-shaped payload from API: no solution, answer key, or inactive rubric/objective
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student" }, headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal "no-store", response.headers["Cache-Control"]
+    refute_includes response.body, "SECRET_STAFF_SOLUTION_CSG"
+    refute_includes response.body, "SECRET_EXPLANATION_CSG"
+    refute_includes response.body, "CSG.OFF"
+    refute_includes response.body, "Draft Rubric"
+    blocks = response.parsed_body.dig("lesson", "content_blocks")
+    blocks.each { |block| refute block.key?("solution"), "student preview must omit solution key" }
+    check_json = blocks.find { |b| b["block_type"] == "checkpoint" }.fetch("knowledge_check")
+    refute check_json.key?("correct_option")
+    refute check_json.key?("explanation")
+    refute check_json.key?("learning_objective_id")
+    assert_equal 0, check_json["attempt_count"]
+
+    # Learner feedback after an incorrect attempt still includes latest_attempt.correct_option and explanation
+    KnowledgeCheckAttempt.create!(user: @student, enrollment: @enrollment, knowledge_check: @check, selected_option: 1, correct: false)
+    get "/api/v1/lessons/#{@lesson.id}", headers: auth(@student, "csg")
+    assert_response :ok
+    student_check = response.parsed_body.dig("lesson", "content_blocks").find { |b| b["block_type"] == "checkpoint" }.fetch("knowledge_check")
+    refute student_check.key?("correct_option")
+    refute student_check.key?("explanation")
+    assert_equal 0, student_check.dig("latest_attempt", "correct_option")
+    assert_equal "SECRET_EXPLANATION_CSG", student_check.dig("latest_attempt", "explanation")
+  end
+
+  test "same admin can reuse a clone client_request_id across two schools and tagged clones stamp target curriculum keys" do
+    # Make @admin an active admin in @other too
+    @other.school_memberships.create!(user: @admin, role: :admin, state: :active)
+
+    post "/api/v1/curricula/#{@curriculum.id}/clone",
+      params: { name: "CSG Shared Key Clone", client_request_id: "cross-school-key-01" },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :created
+    csg_clone_id = response.parsed_body.dig("clone", "id")
+
+    post "/api/v1/curricula/#{@foreign_curriculum.id}/clone",
+      params: { name: "Other Shared Key Clone", client_request_id: "cross-school-key-01" },
+      headers: auth(@admin, "actualize"), as: :json
+    assert_response :created
+    other_clone_id = response.parsed_body.dig("clone", "id")
+
+    assert_equal @csg.id, Curriculum.find(csg_clone_id).school_id
+    assert_equal @other.id, Curriculum.find(other_clone_id).school_id
+    refute_equal csg_clone_id, other_clone_id
+
+    # Cloning a tagged module into a different tagged same-school curriculum stamps target curriculum_id on every copied row
+    target_curriculum = Curriculum.create!(name: "Target CSG Course", school_id: @csg.id, status: :draft)
+    ExerciseCheckPolicy.create_version!(content_block: @exercise_block, required_checks: [ "rspec" ], created_by: @admin)
+    post "/api/v1/modules/#{@module.id}/clone",
+      params: {
+        name: "Moved Copy",
+        curriculum_id: target_curriculum.id, position: 0, client_request_id: "tagged-mod-clone-01"
+      },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :created
+    copied_mod = CurriculumModule.find(response.parsed_body.dig("clone", "id"))
+    assert_equal [ @csg.id, target_curriculum.id ], [ copied_mod.school_id, copied_mod.curriculum_id ]
+    copied_lesson = copied_mod.all_lessons.sole
+    assert_equal [ @csg.id, target_curriculum.id ], [ copied_lesson.school_id, copied_lesson.curriculum_id ]
+    copied_lesson.content_blocks.each do |block|
+      assert_equal [ @csg.id, target_curriculum.id ], [ block.school_id, block.curriculum_id ]
+    end
+    assert_equal [ @csg.id, target_curriculum.id ], KnowledgeCheck.where(curriculum_id: target_curriculum.id).sole.values_at(:school_id, :curriculum_id)
+    assert_equal [ @csg.id, target_curriculum.id ], ExerciseCheckPolicy.where(curriculum_id: target_curriculum.id).sole.values_at(:school_id, :curriculum_id)
+  end
+
+  test "nested boundary gaps return 404 or filter untagged ownership cleanly" do
+    # 1. Reorder rejects an untagged module ID with 404 and leaves positions unchanged
+    untagged_mod = @curriculum.modules.create!(name: "Untagged Mod", position: 2)
+    CurriculumModule.where(id: untagged_mod.id).update_all(school_id: nil)
+    positions_before = @curriculum.modules.order(:id).pluck(:id, :position)
+
+    post "/api/v1/curricula/#{@curriculum.id}/modules/reorder",
+      params: { module_ids: [ @module.id, @module_two.id, untagged_mod.id ] },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :not_found
+    assert_equal positions_before, @curriculum.modules.order(:id).pluck(:id, :position)
+
+    # 2. Foreign nested rubric objective returns 404 on create and update and writes nothing
+    foreign_obj = @foreign_curriculum.learning_objectives.create!(code: "OTH.1", title: "Foreign Obj", success_criteria: "Foreign")
+    assert_no_difference [ "Rubric.count", "RubricCriterion.count" ] do
+      post "/api/v1/rubrics",
+        params: {
+          rubric: {
+            curriculum_id: @curriculum.id, title: "Bad Rubric",
+            criteria: [ { title: "Bad", description: "Cross-school", learning_objective_id: foreign_obj.id } ]
+          }
+        },
+        headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :not_found
+
+    patch "/api/v1/rubrics/#{@rubric.id}",
+      params: {
+        rubric: {
+          title: "Still Bad",
+          criteria: [ { title: "Bad", description: "Cross-school", learning_objective_id: foreign_obj.id } ]
+        }
+      },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :not_found
+    assert_equal "CSG Rubric", @rubric.reload.title
+
+    # 3. Check-policy history filters out untagged policy versions
+    tagged_policy = ExerciseCheckPolicy.create_version!(content_block: @exercise_block, required_checks: [ "rspec" ], created_by: @admin)
+    untagged_policy = ExerciseCheckPolicy.create!(
+      content_block: @exercise_block, version: 2, active: false, required_checks: [ "legacy" ], created_by: @admin
+    )
+    ExerciseCheckPolicy.where(id: untagged_policy.id).update_all(school_id: nil, curriculum_id: nil)
+
+    get "/api/v1/content_blocks/#{@exercise_block.id}/check_policy", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal [ tagged_policy.id ], response.parsed_body.fetch("versions").map { |v| v["id"] }
+  end
+
+  test "dated CSG repair rejects a foreign draft under COPY_KEY and flag-off prework reuses untagged curriculum" do
+    # Foreign school draft holding COPY_KEY must NOT be matched by dated CSG repair
+    foreign_draft = Curriculum.create!(
+      name: "Foreign Draft", status: :draft, school_id: @other.id,
+      course_package_key: CurriculumRepair20261119::COPY_KEY
+    )
+    # Create a CSG source curriculum at SOURCE_ID so verify_csg_scope! passes
+    Curriculum.insert!({
+      id: CurriculumRepair20261119::SOURCE_ID, name: "CSG Source", status: 1,
+      school_id: @csg.id, grading_scale: "letter_abc_redo", created_at: Time.current, updated_at: Time.current
+    }) unless Curriculum.exists?(id: CurriculumRepair20261119::SOURCE_ID)
+    Curriculum.where(id: CurriculumRepair20261119::SOURCE_ID).update_all(school_id: @csg.id)
+
+    assert_raises(ActiveRecord::RecordNotFound) do
+      CurriculumRepair20261119.copy_reference_snapshot(school_slug: "csg")
+    end
+    assert_raises(ActiveRecord::RecordNotFound) do
+      CurriculumRepair20261119.new(school_slug: "csg").run_copy_references(apply: false)
+    end
+    assert foreign_draft.reload.persisted?
+
+    # With flag off, finding the CSG bootcamp curriculum reuses an existing untagged row instead of duplicating
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    untagged_bootcamp = Curriculum.create!(name: "CSG Full-Stack Bootcamp 2026", status: :active)
+    assert_nil untagged_bootcamp.school_id
+    found = (SchoolContext.enabled? ? Curriculum.where(school_id: @csg.id) : Curriculum)
+      .find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026")
+    assert_equal untagged_bootcamp.id, found.id
+    assert_equal 1, Curriculum.where(name: "CSG Full-Stack Bootcamp 2026").count
   end
 
   private

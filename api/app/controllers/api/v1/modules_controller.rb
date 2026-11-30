@@ -6,6 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_staff_response!
       before_action :require_staff!, only: [ :index ]
       before_action :require_admin!, only: [ :create, :update, :destroy, :reorder ]
       before_action :set_curriculum, only: [ :index, :create, :reorder ]
@@ -66,7 +67,7 @@ module Api
       # A parent row lock serializes concurrent reorders. Temporary positions stay
       # above the current range, so swaps also work with a unique position index.
       def reorder
-        @curriculum.reorder_modules!(params[:module_ids])
+        @curriculum.reorder_modules!(params[:module_ids], context: current_school_context)
         head :no_content
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity

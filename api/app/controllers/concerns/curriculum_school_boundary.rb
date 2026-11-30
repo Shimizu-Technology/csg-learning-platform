@@ -60,6 +60,14 @@ module CurriculumSchoolBoundary
     current_school_role == "student"
   end
 
+  def no_store_response!
+    response.headers["Cache-Control"] = "no-store"
+  end
+
+  def no_store_staff_response!
+    no_store_response! if current_school_staff?
+  end
+
   def scoped_lesson_blocks(lesson)
     if current_school_context
       current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)

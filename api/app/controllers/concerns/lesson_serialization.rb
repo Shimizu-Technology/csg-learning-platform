@@ -6,10 +6,10 @@ module LessonSerialization
 
   private
 
-  def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {})
+  def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {}, student_preview: false)
     requires_github = false
     context = current_school_context
-    staff_viewer = current_school_staff?
+    staff_viewer = current_school_staff? && !student_preview
     student_viewer = current_school_role == "student"
     curriculum_id = lesson.curriculum_module.curriculum_id
     lesson_blocks = scoped_blocks_for_serialization(lesson, context)
@@ -81,8 +81,8 @@ module LessonSerialization
           completion_required: completion_block_ids.include?(cb.id),
           objective_ids: lesson_alignments.select { |alignment| alignment.content_block_id == cb.id }
             .map(&:learning_objective_id),
-          rubric: rubric_json(cb.rubric, submission_map[cb.id]&.first, curriculum_id: curriculum_id),
-          knowledge_check: staff_viewer || FeatureSwitches.for(cohort: @lesson_enrollment&.cohort)["knowledge_checks"] ? knowledge_check_json(check, knowledge_check_attempt_map) : nil
+          rubric: rubric_json(cb.rubric, submission_map[cb.id]&.first, curriculum_id: curriculum_id, include_inactive: staff_viewer),
+          knowledge_check: staff_viewer || FeatureSwitches.for(cohort: @lesson_enrollment&.cohort)["knowledge_checks"] ? knowledge_check_json(check, knowledge_check_attempt_map, staff_viewer: staff_viewer) : nil
         }
 
         if staff_viewer
@@ -285,13 +285,13 @@ module LessonSerialization
     end
   end
 
-  def rubric_json(rubric, submission = nil, curriculum_id: nil)
+  def rubric_json(rubric, submission = nil, curriculum_id: nil, include_inactive: current_school_staff?)
     context = current_school_context
     return nil unless rubric
     if context
       return nil unless context.owns?(rubric) && (curriculum_id.nil? || rubric.curriculum_id == curriculum_id)
     end
-    return nil unless rubric.active? || current_school_staff?
+    return nil unless rubric.active? || include_inactive
 
     results = submission&.submission_criterion_results&.index_by(&:rubric_criterion_id) || {}
     criteria = rubric.rubric_criteria.ordered
@@ -325,10 +325,9 @@ module LessonSerialization
     check.attempts.count { |attempt| @staff_attempt_enrollments.include?(attempt.enrollment_id) }
   end
 
-  def knowledge_check_json(check, attempt_map)
+  def knowledge_check_json(check, attempt_map, staff_viewer: current_school_staff?)
     return nil unless check
 
-    staff_viewer = current_school_staff?
     attempt_info = attempt_map[check.id] || {}
     attempt = attempt_info[:attempt]
     json = {

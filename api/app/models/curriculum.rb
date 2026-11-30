@@ -66,9 +66,15 @@ class Curriculum < ApplicationRecord
     where(id: id).lock(mode).pick(:id) || raise(ActiveRecord::RecordNotFound.new("Couldn't find Curriculum with 'id'=#{id}", name, "id", id))
   end
 
-  def reorder_modules!(ids)
+  def reorder_modules!(ids, context: nil)
     with_lock do
-      ordered = modules.to_a
+      ordered = context ? context.scope(modules).to_a : modules.to_a
+      if context && ids.is_a?(Array) && ids.all? { |id| id.is_a?(Integer) }
+        unknown = ids - ordered.map(&:id)
+        if unknown.any?
+          raise ActiveRecord::RecordNotFound.new("Couldn't find CurriculumModule with 'id'=#{unknown.first}", "CurriculumModule", "id", unknown.first)
+        end
+      end
       unless ids.is_a?(Array) && ids.all? { |id| id.is_a?(Integer) } && ids.sort == ordered.map(&:id).sort
         errors.add(:base, "module_ids must contain every module exactly once")
         raise ActiveRecord::RecordInvalid, self

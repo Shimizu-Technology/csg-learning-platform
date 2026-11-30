@@ -343,9 +343,11 @@ class CurriculumCopyForCohort
     end
     @source = curriculum_scope.find(locked_source_id)
     @access = LessonEditAccess.for(@user, @source, lock: true, context: @context)
-    # Lock order steps 3-5 (see the top of this file).
+    # Lock order steps 3-5 (see the top of this file). Lock every enrollment
+    # on the cohort regardless of ownership tag so partially tagged cohorts are
+    # caught under the lock instead of stranding untagged learner work.
     @locked_cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
-    @enrollment_ids = enrollment_scope.where(cohort_id: @locked_cohort.id).order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
+    @enrollment_ids = Enrollment.where(cohort_id: @locked_cohort.id).order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
     @module_ids = module_scope.where(curriculum_id: @source_id).order(:id).lock("FOR SHARE").pluck(:id)
     @lesson_ids = lesson_scope.where(module_id: @module_ids).order(:id).lock("FOR SHARE").pluck(:id)
     @block_ids = content_block_scope.where(lesson_id: @lesson_ids).order(:id).lock("FOR SHARE").pluck(:id)
@@ -420,11 +422,13 @@ class CurriculumCopyForCohort
   def copy_resources!
     resources = copy_rows(CurriculumResource, CurriculumResource.where(curriculum_id: @source_id, ready: true)) do |row|
       row["curriculum_id"] = @copy.id
+      row["school_id"] = @copy.school_id if row.key?("school_id")
       row["upload_key"] = "course_resource_uploads/curriculum_#{@copy.id}/#{SecureRandom.uuid}/#{row['filename']}"
     end
     @counts["curriculum_resources"] = resources.size
     @template_map = copy_rows(CurriculumFile, CurriculumFile.where(curriculum_id: @source_id, ready: true)) do |row|
       row["curriculum_id"] = @copy.id
+      row["school_id"] = @copy.school_id if row.key?("school_id")
       row["upload_key"] = "curriculum_file_uploads/curriculum_#{@copy.id}/#{SecureRandom.uuid}/#{row['filename']}" if row["upload_key"]
     end
     @counts["curriculum_files"] = @template_map.size
@@ -617,6 +621,19 @@ class CurriculumCopyForCohort
   # compared too, on its current curriculum's modules, so a window left on a
   # shared module shows as missing even when no learner has work there.
   def verify!(before, windows_before)
+    actual_enrollment_ids = Enrollment.where(cohort_id: @locked_cohort.id).order(:id).pluck(:id)
+    unless actual_enrollment_ids == @enrollment_ids
+      raise VerificationFailed, "#{@locked_cohort.name}'s enrollment set changed during the copy, so nothing was copied."
+    end
+    if @copy.school_id
+      stranded = Enrollment.where(cohort_id: @locked_cohort.id)
+        .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", @copy.school_id, @copy.id)
+        .exists?
+      if stranded
+        raise VerificationFailed, "#{@locked_cohort.name} has enrollments that were not repointed to the copy, so nothing was copied."
+      end
+    end
+
     windows_before = windows_before.map { |module_id, count, weeks| [ @module_map.fetch(module_id, module_id), count, weeks ] }.sort
     unless windows_before == submission_window_signature(@copy.id)
       raise VerificationFailed, "#{@locked_cohort.name}'s submission deadlines would change, so nothing was copied."
@@ -756,6 +773,10 @@ class CurriculumCopyForCohort
     if curriculum_copy_scope.where(cohort_id: cohort.id, source_curriculum_id: source.id).exists?
       blockers << [ "copied_before", "#{cohort.name} already has a copy of #{display_name(source)}. Move the cohort to that copy instead of making another." ]
     end
+    if incomplete_ownership?(cohort, source)
+      blockers << [ "ownership_incomplete",
+        "#{cohort.name} or #{display_name(source)} has records with incomplete school ownership, so it cannot be copied safely until ownership backfill finishes." ]
+    end
     unclaimed = unclaimed_legacy_rows(cohort, source)
     if unclaimed.positive?
       blockers << [ "unassigned_learner_work",
@@ -763,6 +784,39 @@ class CurriculumCopyForCohort
         "and they aren't linked to a cohort, so they can't be moved safely. Ask an admin to link them to a cohort first." ]
     end
     blockers
+  end
+
+  def incomplete_ownership?(cohort, source)
+    return false unless @scoped || cohort.school_id.present? || source.school_id.present?
+
+    school_id = cohort.school_id
+    return true unless school_id && source.school_id == school_id
+
+    all_enrollments = Enrollment.where(cohort_id: cohort.id)
+    return true if all_enrollments.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if CohortModuleSchedule.where(cohort_id: cohort.id).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if CohortModuleSubmissionWindow.where(cohort_id: cohort.id).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if ModuleAssignment.where(enrollment_id: all_enrollments.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if LessonAssignment.where(enrollment_id: all_enrollments.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+
+    all_modules = CurriculumModule.where(curriculum_id: source.id)
+    return true if all_modules.where("school_id IS DISTINCT FROM ?", school_id).exists?
+
+    all_lessons = Lesson.where(module_id: all_modules.select(:id))
+    return true if all_lessons.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+
+    all_blocks = ContentBlock.where(lesson_id: all_lessons.select(:id))
+    return true if all_blocks.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if KnowledgeCheck.where(content_block_id: all_blocks.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if ExerciseCheckPolicy.where(content_block_id: all_blocks.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if LearningObjective.where(curriculum_id: source.id).where("school_id IS DISTINCT FROM ?", school_id).exists?
+
+    all_rubrics = Rubric.where(curriculum_id: source.id)
+    return true if all_rubrics.where("school_id IS DISTINCT FROM ?", school_id).exists?
+    return true if RubricCriterion.where(rubric_id: all_rubrics.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if ObjectiveAlignment.where(lesson_id: all_lessons.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+
+    false
   end
 
   # Rows with no enrollment, on this curriculum, for learners of the cohort

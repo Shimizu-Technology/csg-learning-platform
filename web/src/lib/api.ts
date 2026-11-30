@@ -139,6 +139,22 @@ export function setAuthTokenGetter(getter: AuthTokenGetter) {
 
 export function setApiCacheScope(scope: string | null) {
   apiCacheScope = scope;
+  if (!scope) return;
+
+  // When a Clerk user's school or effective role changes (including demotion
+  // from staff to student across a reload), drop any cached responses stored
+  // under a different school/role or legacy unscoped key for the same account.
+  const clerkMatch = /^(clerk:[^:]+):/.exec(scope);
+  if (!clerkMatch) return;
+  try {
+    const accountPrefix = `${CACHE_PREFIX}${clerkMatch[1]}:`;
+    const currentPrefix = `${CACHE_PREFIX}${scope}:`;
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith(accountPrefix) && !key.startsWith(currentPrefix))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Storage can be unavailable in private browsing or locked-down WebViews.
+  }
 }
 
 export function clearApiCache(scope = apiCacheScope) {
@@ -287,7 +303,14 @@ async function fetchApi<T>(
         invalidateUnreadCache(cacheScope);
         notifyUnreadChanged();
       }
-      if (canUseCache && shouldCacheResponse(endpoint, data)) writeCachedResponse(cacheScope, endpoint, data);
+      const responseNoStore = /\bno-store\b/i.test(response.headers?.get?.('Cache-Control') || '');
+      if (canUseCache) {
+        if (!responseNoStore && shouldCacheResponse(endpoint, data)) {
+          writeCachedResponse(cacheScope, endpoint, data);
+        } else {
+          removeCachedResponse(cacheScope, endpoint);
+        }
+      }
       return { data, error: null, status: response.status };
     } catch (err) {
       // The caller canceled (a peek card's pointer left): don't retry or fall back to a cached copy.
@@ -451,9 +474,96 @@ function writeCachedResponse<T>(scope: string | null, endpoint: string, data: T)
   }
 }
 
+function removeCachedResponse(scope: string | null, endpoint: string) {
+  if (!scope) return;
+
+  try {
+    localStorage.removeItem(cacheKey(scope, endpoint));
+  } catch {
+    // Storage can be unavailable in private browsing or locked-down WebViews.
+  }
+}
+
+function isStaffOnlyAuthoringEndpoint(endpoint: string) {
+  const path = endpoint.split('?')[0];
+  return (
+    path === '/api/v1/curricula' ||
+    path.startsWith('/api/v1/curricula/') ||
+    path === '/api/v1/authoring_clones' ||
+    path.startsWith('/api/v1/course_packages') ||
+    path === '/api/v1/learning_objectives' ||
+    path.startsWith('/api/v1/learning_objectives/') ||
+    path === '/api/v1/rubrics' ||
+    path.startsWith('/api/v1/rubrics/') ||
+    path.startsWith('/api/v1/content_blocks/') ||
+    /^\/api\/v1\/lessons\/\d+\/(?:block_editor|content_blocks)$/.test(path) ||
+    /^\/api\/v1\/modules\/\d+\/lessons$/.test(path) ||
+    /^\/api\/v1\/cohorts\/\d+\/curriculum_copy$/.test(path)
+  );
+}
+
+function blockHasStaffOnlyFields(block: unknown): boolean {
+  if (!block || typeof block !== 'object') return false;
+  const candidate = block as Record<string, unknown>;
+  // Learner lesson/module payloads omit the solution key entirely; staff responses include it.
+  if (Object.prototype.hasOwnProperty.call(candidate, 'solution')) return true;
+  if (Object.prototype.hasOwnProperty.call(candidate, 's3_video_uploaded_by')) return true;
+  const kc = candidate.knowledge_check;
+  if (kc && typeof kc === 'object') {
+    const check = kc as Record<string, unknown>;
+    // Top-level answer keys are staff-only; latest_attempt feedback stays allowed for learners.
+    if (
+      Object.prototype.hasOwnProperty.call(check, 'correct_option') ||
+      Object.prototype.hasOwnProperty.call(check, 'explanation') ||
+      Object.prototype.hasOwnProperty.call(check, 'learning_objective_id')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function containsStaffOnlyAuthoringFields(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const payload = data as Record<string, unknown>;
+  if (
+    Object.prototype.hasOwnProperty.call(payload, 'block_activity') ||
+    Object.prototype.hasOwnProperty.call(payload, 'completion_impact') ||
+    Object.prototype.hasOwnProperty.call(payload, 'curriculum_copy_preview') ||
+    Object.prototype.hasOwnProperty.call(payload, 'active_policy')
+  ) {
+    return true;
+  }
+  if (blockHasStaffOnlyFields(payload.content_block)) return true;
+  if (Array.isArray(payload.content_blocks) && payload.content_blocks.some(blockHasStaffOnlyFields)) return true;
+
+  const lesson = payload.lesson as Record<string, unknown> | undefined;
+  if (lesson && typeof lesson === 'object') {
+    if (Array.isArray(lesson.content_blocks) && lesson.content_blocks.some(blockHasStaffOnlyFields)) return true;
+  }
+
+  const mod = payload.module as Record<string, unknown> | undefined;
+  if (mod && typeof mod === 'object' && Array.isArray(mod.lessons)) {
+    for (const item of mod.lessons) {
+      if (item && typeof item === 'object' && Array.isArray((item as Record<string, unknown>).content_blocks)) {
+        if (((item as Record<string, unknown>).content_blocks as unknown[]).some(blockHasStaffOnlyFields)) return true;
+      }
+    }
+  }
+
+  const curriculum = payload.curriculum as Record<string, unknown> | undefined;
+  if (curriculum && typeof curriculum === 'object' && Object.prototype.hasOwnProperty.call(curriculum, 'editing')) {
+    return true;
+  }
+
+  return false;
+}
+
 function shouldCacheResponse<T>(endpoint: string, data: T) {
   if (!data || typeof data !== 'object') return false;
   if (endpoint.startsWith('/api/v1/help_requests') || endpoint === '/api/v1/support_queue') return false;
+  if (isStaffOnlyAuthoringEndpoint(endpoint)) return false;
+  if (containsStaffOnlyAuthoringFields(data)) return false;
 
   const path = endpoint.split('?')[0];
 
@@ -472,7 +582,7 @@ function shouldCacheResponse<T>(endpoint: string, data: T) {
     return Array.isArray(response.recordings) || Array.isArray(response.s3_recordings);
   }
 
-  if (/^\/api\/v1\/lessons\/\d+$/.test(endpoint)) {
+  if (/^\/api\/v1\/lessons\/\d+$/.test(path)) {
     const updatedAt = (data as { lesson?: { updated_at?: unknown } }).lesson?.updated_at;
     return typeof updatedAt === 'string' && updatedAt.length > 0;
   }
@@ -481,14 +591,17 @@ function shouldCacheResponse<T>(endpoint: string, data: T) {
 }
 
 function readCachedResponse<T>(scope: string | null, endpoint: string): ApiResponse<T> | null {
-  if (!scope) return null;
+  if (!scope || isStaffOnlyAuthoringEndpoint(endpoint)) return null;
 
   try {
     const raw = localStorage.getItem(cacheKey(scope, endpoint));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { data?: T; savedAt?: number };
     if (!parsed.savedAt || Date.now() - parsed.savedAt > CACHE_MAX_AGE_MS) return null;
-    if (!shouldCacheResponse(endpoint, parsed.data as T)) return null;
+    if (!shouldCacheResponse(endpoint, parsed.data as T)) {
+      removeCachedResponse(scope, endpoint);
+      return null;
+    }
 
     return {
       data: parsed.data ?? null,
@@ -985,8 +1098,11 @@ export const api = {
     fetchApi<ModuleResponse>(`/api/v1/modules/${id}${queryString({ cohort_id: cohortId })}`),
 
   // Lessons
-  getLesson: (id: number, cohortId?: number) =>
-    fetchApi<LessonResponse>(`/api/v1/lessons/${id}${queryString({ cohort_id: cohortId })}`),
+  getLesson: (id: number, cohortId?: number, options?: { view?: 'student' }) =>
+    fetchApi<LessonResponse>(
+      `/api/v1/lessons/${id}${queryString({ cohort_id: cohortId, view: options?.view })}`,
+      options?.view === 'student' ? { cache: 'no-store' } : {},
+    ),
 
   getHelpRequests: (params: { cohort_id?: number; student_id?: number; status?: string; context_type?: HelpContextType } = {}) =>
     fetchApi<HelpRequestsResponse>(`/api/v1/help_requests${queryString(params)}`),

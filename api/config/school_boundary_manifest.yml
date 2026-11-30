@@ -1087,7 +1087,16 @@ api/v1/content_blocks#index:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/content_blocks#show:
   scope: school_scoped
   school_path: curriculum
@@ -1144,6 +1153,14 @@ api/v1/content_blocks#video_progress:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "scoped_active_enrollment_for_lesson: scope.where(cohort_id: params[:cohort_id])"
+      guard: "Optional cohort_id narrows an enrollment relation already scoped to current_school_context.enrollments_for(current_user) and the lesson curriculum."
+    - lookup: "scoped_raise_if_content_moved!: cohorts.where(cohort_id: params[:cohort_id])"
+      guard: "Optional cohort_id narrows active cohort ids already scoped to current_school_context.enrollments_for(current_user)."
+    - lookup: "scoped_raise_if_content_moved!: current_school_context.scope(ContentRedirect)\n      .where(cohort_id: cohorts, record_type: record_type, old_id: id)"
+      guard: "Checks typed content redirects only within the selected school and the current user active enrollments."
+    - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
+      guard: "Rechecks content redirects only within the selected school and locked learner enrollment."
 api/v1/content_blocks#video_stream:
   scope: school_scoped
   school_path: curriculum
@@ -2589,7 +2606,22 @@ api/v1/lesson_block_editors#show:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/lesson_block_editors#update:
   scope: school_scoped
   school_path: curriculum
@@ -2599,7 +2631,22 @@ api/v1/lesson_block_editors#update:
     - "PUT /api/v1/lessons/:lesson_id/block_editor(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/lessons#archive:
   scope: school_scoped
   school_path: curriculum
@@ -2608,7 +2655,20 @@ api/v1/lessons#archive:
     - "PATCH /api/v1/lessons/:id/archive(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#create:
   scope: school_scoped
   school_path: curriculum
@@ -2617,7 +2677,20 @@ api/v1/lessons#create:
     - "POST /api/v1/modules/:module_id/lessons(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#create_exercise:
   scope: school_scoped
   school_path: curriculum
@@ -2626,7 +2699,20 @@ api/v1/lessons#create_exercise:
     - "POST /api/v1/modules/:module_id/exercises(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#destroy:
   scope: school_scoped
   school_path: curriculum
@@ -2644,7 +2730,20 @@ api/v1/lessons#duplicate:
     - "POST /api/v1/lessons/:id/duplicate(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#index:
   scope: school_scoped
   school_path: curriculum
@@ -2654,7 +2753,20 @@ api/v1/lessons#index:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#move:
   scope: school_scoped
   school_path: curriculum
@@ -2664,7 +2776,20 @@ api/v1/lessons#move:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#restore:
   scope: school_scoped
   school_path: curriculum
@@ -2673,7 +2798,20 @@ api/v1/lessons#restore:
     - "PATCH /api/v1/lessons/:id/restore(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#show:
   scope: school_scoped
   school_path: curriculum
@@ -2683,7 +2821,22 @@ api/v1/lessons#show:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/lessons#update:
   scope: school_scoped
   school_path: curriculum
@@ -2693,7 +2846,20 @@ api/v1/lessons#update:
     - "PUT /api/v1/lessons/:id(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
 api/v1/lessons#update_editor:
   scope: school_scoped
   school_path: curriculum
@@ -2702,7 +2868,22 @@ api/v1/lessons#update_editor:
     - "PATCH /api/v1/lessons/:id/editor(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "lesson_json: context.scope(Lesson).where(curriculum_id: curriculum_id)"
+      guard: "Loads sibling lessons only within the authorized lesson curriculum and selected school."
+    - lookup: "objective_json: context.scope(scope).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Loads objective alignments only within the authorized lesson curriculum and selected school."
+    - lookup: "rubric_json: context.scope(criteria).where(curriculum_id: rubric.curriculum_id)"
+      guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/message_attachments#presign:
   scope: legacy_unscoped
   school_path: workspace
@@ -3031,7 +3212,16 @@ api/v1/modules#create:
     - "POST /api/v1/curricula/:curricula_id/modules(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/modules#destroy:
   scope: school_scoped
   school_path: curriculum
@@ -3050,7 +3240,16 @@ api/v1/modules#index:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/modules#reorder:
   scope: school_scoped
   school_path: curriculum
@@ -3069,7 +3268,16 @@ api/v1/modules#show:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/modules#update:
   scope: school_scoped
   school_path: curriculum
@@ -3079,7 +3287,16 @@ api/v1/modules#update:
     - "PUT /api/v1/modules/:id(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "module_json: context.scope(relation).where(curriculum_id: mod.curriculum_id)"
+      guard: "Loads module lessons only within the authorized module curriculum and selected school."
 api/v1/my_works#show:
   scope: cohort_gated
   school_path: enrollment
@@ -3140,7 +3357,16 @@ api/v1/objective_alignments#update:
     - "PUT /api/v1/lessons/:lesson_id/objective_alignments(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
+      guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
 api/v1/office_hours#create:
   scope: cohort_gated
   school_path: cohort

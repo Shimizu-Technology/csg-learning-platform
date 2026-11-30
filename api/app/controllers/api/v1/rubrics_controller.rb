@@ -6,6 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_response!
       include LessonEditAuthorization
       # Instructors with editing access to a curriculum can add to it from the
       # lesson editor; changing or deleting shared items stays admin-only.
@@ -28,6 +29,7 @@ module Api
           curriculum = curriculum_scope.find(rubric_params[:curriculum_id])
           # Re-check under the curriculum and grant locks (LessonEditAccess).
           recheck_lesson_edit_access!(curriculum)
+          verify_criteria_objectives!
           rubric = curriculum.rubrics.build(rubric_params.except(:criteria, :curriculum_id))
           criteria_params.each_with_index do |criterion, position|
             rubric.rubric_criteria.build(criterion.merge(position: position))
@@ -42,7 +44,10 @@ module Api
       def update
         Rubric.transaction do
           @rubric.assign_attributes(rubric_params.except(:criteria, :curriculum_id))
-          replace_criteria! if rubric_params.key?(:criteria)
+          if rubric_params.key?(:criteria)
+            verify_criteria_objectives!
+            replace_criteria!
+          end
           @rubric.save!
         end
         render json: { rubric: rubric_json(@rubric.reload) }
@@ -70,6 +75,17 @@ module Api
 
       def criteria_params
         rubric_params[:criteria] || []
+      end
+
+      def verify_criteria_objectives!
+        return unless current_school_context
+
+        criteria_params.each do |criterion|
+          objective_id = criterion[:learning_objective_id].presence
+          next unless objective_id
+
+          learning_objective_scope.find(objective_id)
+        end
       end
 
       def replace_criteria!

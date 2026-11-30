@@ -6,6 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_staff_response!
       before_action :require_staff!, except: [ :video_stream, :video_progress ]
       before_action :require_student!, only: [ :video_progress ]
       include LessonEditAuthorization

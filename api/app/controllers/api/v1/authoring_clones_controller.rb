@@ -1,10 +1,12 @@
 module Api
   module V1
     class AuthoringClonesController < ApplicationController
+      include CurriculumSchoolBoundary
       self.school_access = :required
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_response!
       before_action :require_admin!
 
       def create

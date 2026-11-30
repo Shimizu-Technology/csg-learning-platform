@@ -9,11 +9,13 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_response!
       before_action :require_staff!
       before_action :set_cohort
 
       # GET /api/v1/cohorts/:cohort_id/curriculum_copy?source_curriculum_id=
       def show
+        curriculum_scope.find(params[:source_curriculum_id]) if current_school_context && params[:source_curriculum_id].present?
         preview = service.preview
         not_allowed = preview[:blockers].find { |blocker| blocker[:code] == "not_allowed" }
         return render_forbidden(not_allowed[:message], code: "not_allowed") if not_allowed

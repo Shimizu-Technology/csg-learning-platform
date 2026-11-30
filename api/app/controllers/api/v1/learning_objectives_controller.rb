@@ -6,6 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_response!
       include LessonEditAuthorization
       # Instructors with editing access to a curriculum can add to it from the
       # lesson editor; changing or deleting shared items stays admin-only.

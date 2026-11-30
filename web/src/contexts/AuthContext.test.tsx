@@ -611,4 +611,37 @@ describe('AuthProvider grading drafts', () => {
     expect(readPlaybackRate(41)).toBe(1)
     expect(readPlaybackRate(77)).toBe(1)
   })
+
+  it('partitions API cache scope by school and effective role and clears prior scope on demotion', async () => {
+    const apiModule = await import('../lib/api')
+    vi.mocked(apiModule.setApiCacheScope).mockClear()
+    vi.mocked(apiModule.clearApiCache).mockClear()
+
+    let triggerSync: (() => Promise<boolean>) | null = null
+    function SyncTrigger() {
+      const { syncSession } = useAuthContext()
+      useEffect(() => { triggerSync = syncSession }, [syncSession])
+      return null
+    }
+
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'admin' }, enrollments: [], school: { slug: 'csg', brand: { slug: 'csg' } } },
+      error: null,
+    })
+
+    container = document.createElement('div')
+    root = createRoot(container)
+    await act(async () => { root?.render(<AuthProvider><SyncTrigger /></AuthProvider>) })
+
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:csg:role:admin')
+
+    createSession.mockResolvedValueOnce({
+      data: { user: { id: 41, clerk_id: 'clerk-user', role: 'student' }, enrollments: [], school: { slug: 'csg', brand: { slug: 'csg' } } },
+      error: null,
+    })
+    await act(async () => { await triggerSync?.() })
+
+    expect(apiModule.clearApiCache).toHaveBeenCalledWith('clerk:clerk-user:school:csg:role:admin')
+    expect(apiModule.setApiCacheScope).toHaveBeenCalledWith('clerk:clerk-user:school:csg:role:student')
+  })
 })

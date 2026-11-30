@@ -5,7 +5,17 @@ namespace :curriculum do
     slug = ENV["SCHOOL_SLUG"].to_s.strip
     abort "Explicit SCHOOL_SLUG=csg is required for CSG curriculum import tasks" unless slug == "csg"
 
-    School.find_by!(slug: slug)
+    SchoolContext.enabled? ? School.find_by!(slug: slug) : School.find_by(slug: slug)
+  end
+
+  def find_or_create_csg_bootcamp_curriculum!(school)
+    scope = SchoolContext.enabled? ? Curriculum.where(school_id: school.id) : Curriculum
+    scope.find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
+      c.school_id = school.id if SchoolContext.enabled?
+      c.description = "Code School of Guam Full-Stack Web Development Bootcamp — prework through capstone"
+      c.total_weeks = 5
+      c.status = :active
+    end
   end
 
   desc "Import prework exercises from JSON exported from csg-prework-grader production"
@@ -25,12 +35,7 @@ namespace :curriculum do
     exercises = JSON.parse(File.read(json_path))
     puts "Importing #{exercises.size} exercises from #{json_path}..."
 
-    curriculum = Curriculum.where(school_id: school.id).find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
-      c.school_id = school.id
-      c.description = "Code School of Guam Full-Stack Web Development Bootcamp — prework through capstone"
-      c.total_weeks = 5
-      c.status = :active
-    end
+    curriculum = find_or_create_csg_bootcamp_curriculum!(school)
     puts "  Curriculum: #{curriculum.name} (id: #{curriculum.id})"
 
     prework = CurriculumModule.find_or_create_by!(curriculum: curriculum, name: "Prework") do |m|
@@ -145,12 +150,7 @@ namespace :curriculum do
 
     puts "Importing from #{csv_path}..."
 
-    curriculum = Curriculum.where(school_id: school.id).find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
-      c.school_id = school.id
-      c.description = "Code School of Guam Full-Stack Web Development Bootcamp — prework through capstone"
-      c.total_weeks = 5
-      c.status = :active
-    end
+    curriculum = find_or_create_csg_bootcamp_curriculum!(school)
     puts "  Curriculum: #{curriculum.name} (id: #{curriculum.id})"
 
     prework = CurriculumModule.find_or_create_by!(curriculum: curriculum, name: "Prework") do |m|

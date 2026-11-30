@@ -105,8 +105,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_231200) do
     t.datetime "updated_at", null: false
     t.jsonb "definition_map", default: {}, null: false
     t.bigint "school_id"
-    t.index ["school_id", "user_id", "client_request_id"], name: "idx_authoring_clones_school_id_user_id_client_request_id", unique: true
-    t.index ["user_id", "client_request_id"], name: "index_authoring_clones_on_user_id_and_client_request_id", unique: true
+    t.index ["school_id", "user_id", "client_request_id"], name: "idx_authoring_clones_school_id_user_id_client_request_id", unique: true, where: "(school_id IS NOT NULL)"
+    t.index ["user_id", "client_request_id"], name: "idx_authoring_clones_legacy_user_request", unique: true, where: "(school_id IS NULL)"
   end
 
   create_table "cable_token_nonces", force: :cascade do |t|
@@ -512,8 +512,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_231200) do
     t.string "grading_scale", default: "letter_abc_redo", null: false
     t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(name, ''::character varying))::text || ' '::text) || COALESCE(description, ''::text)))", name: "index_curricula_search_document", using: :gin
-    t.index ["course_package_key"], name: "index_curricula_on_course_package_key", unique: true
-    t.index ["school_id", "course_package_key"], name: "idx_curricula_school_id_course_package_key", unique: true
+    t.index ["course_package_key"], name: "idx_curricula_legacy_course_package_key", unique: true, where: "((school_id IS NULL) AND (course_package_key IS NOT NULL))"
+    t.index ["school_id", "course_package_key"], name: "idx_curricula_school_id_course_package_key", unique: true, where: "((school_id IS NOT NULL) AND (course_package_key IS NOT NULL))"
     t.index ["school_id", "id"], name: "idx_curricula_school_id_id", unique: true
     t.check_constraint "grading_scale::text = ANY (ARRAY['letter_abc_redo'::character varying::text, 'pass_redo'::character varying::text])", name: "curricula_grading_scale_valid"
   end

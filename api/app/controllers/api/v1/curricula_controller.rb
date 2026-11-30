@@ -6,6 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_response!
       before_action :require_staff!, only: [ :index, :show ]
       before_action :require_admin!, only: [ :create, :update, :destroy ]
       before_action :set_curriculum, only: [ :show, :update, :destroy ]

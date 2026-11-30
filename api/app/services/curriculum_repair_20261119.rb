@@ -69,6 +69,10 @@ class CurriculumRepair20261119
     end
   end
 
+  def self.csg_curricula
+    SchoolContext.enabled? ? Curriculum.where(school_id: School::CSG_ID) : Curriculum.where(school_id: [ nil, School::CSG_ID ])
+  end
+
   def initialize(output: $stdout, school_slug: nil)
     @output = output
     @school_slug = school_slug
@@ -83,7 +87,7 @@ class CurriculumRepair20261119
       # Structure -> enrollments -> plan -> content: no learner writes can race
       # the preservation check. Dry-run takes no locks and issues no writes.
       lock_source! if apply
-      if (copy = Curriculum.find_by(course_package_key: COPY_KEY))
+      if (copy = self.class.csg_curricula.find_by(course_package_key: COPY_KEY))
         @output.puts JSON.generate(status: "already_applied", curriculum_id: copy.id, mapping: JSON.parse(copy.course_package_content_snapshot))
         return copy
       end
@@ -127,7 +131,7 @@ class CurriculumRepair20261119
       ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '5s'")
       ApplicationRecord.connection.execute("SET LOCAL statement_timeout = '60s'")
       lock_source! if apply
-      raise "Apply the primary repair before re-pointing guides" unless Curriculum.exists?(course_package_key: COPY_KEY)
+      raise "Apply the primary repair before re-pointing guides" unless self.class.csg_curricula.exists?(course_package_key: COPY_KEY)
 
       before = self.class.snapshot(school_slug: @school_slug)
       @shared = before.fetch("tables").deep_dup
@@ -174,7 +178,7 @@ class CurriculumRepair20261119
 
   def self.copy_reference_snapshot(school_slug: nil)
     verify_csg_scope!(school_slug: school_slug)
-    copy = Curriculum.find_by!(course_package_key: COPY_KEY)
+    copy = csg_curricula.find_by!(course_package_key: COPY_KEY)
     lessons = Lesson.where(module_id: copy.modules.select(:id))
     snapshot(school_slug: school_slug).merge("copy_tables" => {
       "Curriculum" => [ copy ], "CurriculumModule" => copy.modules.order(:id),
@@ -191,7 +195,7 @@ class CurriculumRepair20261119
       connection.execute("SET LOCAL lock_timeout = '5s'")
       connection.execute("SET LOCAL statement_timeout = '60s'")
       lock_source! if apply
-      copy = Curriculum.find_by!(course_package_key: COPY_KEY)
+      copy = self.class.csg_curricula.find_by!(course_package_key: COPY_KEY)
       copy.lock! if apply
       raise "Reference repair only supports an unassigned draft" unless copy.draft? && !copy.cohorts.exists?
 
@@ -220,7 +224,7 @@ class CurriculumRepair20261119
         change[:fields].each { |key, values| row[key] = values[:after] }
         update_row!(ContentBlock, row)
       end
-      raise "Source or learner records changed; rolling back" unless self.class.snapshot.fetch("tables") == before.fetch("tables")
+      raise "Source or learner records changed; rolling back" unless self.class.snapshot(school_slug: @school_slug).fetch("tables") == before.fetch("tables")
 
       @output.puts JSON.generate(status: "copy_references_applied", curriculum_id: copy.id, changed_blocks: changes.size, source_and_learner_records_unchanged: true)
     end
@@ -557,9 +561,20 @@ class CurriculumRepair20261119
   def persist_copy!
     source = @copy.fetch("Curriculum").sole.except("id", "created_at", "updated_at", "course_package_key", "course_package_digest", "course_package_content_snapshot", "course_package_revision")
     copy = Curriculum.create!(source.merge("name" => COPY_NAME, "status" => "draft", "course_package_key" => COPY_KEY))
-    module_map = insert_copies(CurriculumModule, @copy.fetch("CurriculumModule")) { |row| row["curriculum_id"] = copy.id }
-    lesson_map = insert_copies(Lesson, @copy.fetch("Lesson")) { |row| row["module_id"] = module_map.fetch(row["module_id"]) }
-    block_map = insert_copies(ContentBlock, @copy.fetch("ContentBlock")) { |row| row["lesson_id"] = lesson_map.fetch(row["lesson_id"]) }
+    module_map = insert_copies(CurriculumModule, @copy.fetch("CurriculumModule")) do |row|
+      row["curriculum_id"] = copy.id
+      row["school_id"] = copy.school_id
+    end
+    lesson_map = insert_copies(Lesson, @copy.fetch("Lesson")) do |row|
+      row["module_id"] = module_map.fetch(row["module_id"])
+      row["school_id"] = copy.school_id
+      row["curriculum_id"] = copy.school_id ? copy.id : nil
+    end
+    block_map = insert_copies(ContentBlock, @copy.fetch("ContentBlock")) do |row|
+      row["lesson_id"] = lesson_map.fetch(row["lesson_id"])
+      row["school_id"] = copy.school_id
+      row["curriculum_id"] = copy.school_id ? copy.id : nil
+    end
     # No learner or assignment data is copied; new curriculum stays unassigned.
     ContentBlock.where(id: block_map.values).find_each do |block|
       body = block.body&.gsub(%r{/(lessons|modules)/(\d+)(#block-(\d+))?}) do |match|

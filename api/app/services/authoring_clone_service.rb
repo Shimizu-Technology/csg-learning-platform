@@ -84,6 +84,8 @@ class AuthoringCloneService
       )
       Result.new(record: record, replayed: false)
     end
+  rescue ActiveRecord::RecordNotUnique
+    raise Conflict, "This request ID was already used. Try again."
   rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
     raise Conflict, "Someone is saving changes. Nothing was cloned. Try again."
   end
@@ -194,10 +196,8 @@ class AuthoringCloneService
       rows = scope.where(cohort_id: source.id).order(:id).map do |record|
         row = record.attributes.except("id").merge("cohort_id" => cohort.id, "created_at" => Time.current, "updated_at" => Time.current)
         row["module_id"] = map.fetch(row["module_id"], row["module_id"]) if row.key?("module_id")
-        if model == CohortModuleSubmissionWindow && cohort.school_id
-          row["school_id"] = cohort.school_id
-          row["curriculum_id"] = cohort.curriculum_id
-        end
+        row["school_id"] = cohort.school_id if row.key?("school_id")
+        row["curriculum_id"] = cohort.school_id ? cohort.curriculum_id : nil if row.key?("curriculum_id")
         %w[starts_at ends_at submissions_close_at].each { |key| row[key] = shift_time(row[key], days, row["timezone"]) if row[key] }
         row
       end

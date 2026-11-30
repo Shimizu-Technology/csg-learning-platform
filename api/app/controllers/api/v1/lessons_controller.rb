@@ -6,6 +6,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_staff_lesson_response!
       include LessonSerialization
       include LessonEditAuthorization
       # Lesson structure (create, settings, archive, restore, delete) stays
@@ -64,7 +65,8 @@ module Api
           include_content: true,
           progress_map: progress_map,
           submission_map: submission_map,
-          knowledge_check_attempt_map: knowledge_check_attempt_map
+          knowledge_check_attempt_map: knowledge_check_attempt_map,
+          student_preview: student_preview_request?
         )
         if @lesson_enrollment&.active? && json.dig(:capabilities, :features, "github_app") == true
           github_blocks = json[:content_blocks].select do |block|
@@ -643,6 +645,14 @@ module Api
         return {} unless params[:submission_config].is_a?(ActionController::Parameters)
 
         params[:submission_config].to_unsafe_h
+      end
+
+      def student_preview_request?
+        current_school_staff? && params[:view].to_s == "student"
+      end
+
+      def no_store_staff_lesson_response!
+        no_store_response! if current_school_staff?
       end
     end
   end

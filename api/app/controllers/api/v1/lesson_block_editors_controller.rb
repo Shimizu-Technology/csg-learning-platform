@@ -15,6 +15,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      before_action :no_store_response!
       include LessonSerialization
       include LessonEditAuthorization
       before_action :require_staff!
