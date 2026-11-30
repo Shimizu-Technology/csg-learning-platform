@@ -89,9 +89,9 @@ export default function AppLayout() {
         <ErrorState
           title="Not available for this school"
           message={error || SCHOOL_ACTION_UNAVAILABLE_MESSAGE}
-          retry={requestSchoolSelection}
-          retryLabel="Switch school"
+          retry={() => void refresh()}
         />
+        <Button accessibilityRole="button" onPress={requestSchoolSelection} variant="secondary" label="Switch school" />
         <Button accessibilityRole="button" onPress={() => void signOut()} style={styles.signOut} variant="quiet" label="Use a different account" textStyle={styles.signOutText} />
       </View>
     );

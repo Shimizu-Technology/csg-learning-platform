@@ -438,14 +438,18 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     expect((await loadGradingDraft(7, 55, 'csg'))?.feedback).toBe('Keep my draft');
   });
 
-  it('switches schools from an unconfigured community policy without retrying the blocked session', async () => {
+  it.each([
+    [COMMUNITY_POLICY_NOT_CONFIGURED_CODE, 'Community policy is not configured for this school'],
+    [SCHOOL_ACTION_UNAVAILABLE_CODE, SCHOOL_ACTION_UNAVAILABLE_MESSAGE],
+  ])('offers retry and school switching for %s', async (code, message) => {
     await AsyncStorage.setItem(activeSchoolStorageKey('account-multi'), JSON.stringify({ id: 2, slug: 'actualize', explicit: true }));
-    const message = 'Community policy is not configured for this school';
+    const blockedSession = async () => {
+      expect(mockCurrentSchoolSlug).toBe('actualize');
+      throw new ApiError(message, 403, code);
+    };
     mockSession
-      .mockImplementationOnce(async () => {
-        expect(mockCurrentSchoolSlug).toBe('actualize');
-        throw new ApiError(message, 403, COMMUNITY_POLICY_NOT_CONFIGURED_CODE);
-      })
+      .mockImplementationOnce(blockedSession)
+      .mockImplementationOnce(blockedSession)
       .mockImplementationOnce(async () => {
         expect(mockCurrentSchoolSlug).toBe('csg');
         return csgSessionResponse;
@@ -461,14 +465,17 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     );
 
     expect(await screen.findByText(message)).toBeTruthy();
-    expect(screen.queryByText('Try again')).toBeNull();
+    fireEvent.press(screen.getByText('Try again'));
+    await waitFor(() => expect(mockSession).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(message)).toBeTruthy();
+
     fireEvent.press(screen.getByText('Switch school'));
     expect(await screen.findByTestId('school-picker')).toBeTruthy();
-    expect(mockSession).toHaveBeenCalledTimes(1);
+    expect(mockSession).toHaveBeenCalledTimes(2);
 
     fireEvent.press(screen.getByTestId('school-option-csg'));
     await waitFor(() => expect(screen.queryByTestId('school-picker')).toBeNull());
-    await waitFor(() => expect(mockSession).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockSession).toHaveBeenCalledTimes(3));
     expect(mockCurrentSchoolSlug).toBe('csg');
   });
 
