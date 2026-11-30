@@ -1243,7 +1243,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
   end
 
   test "activated release history shows a refused sender as unavailable and omits shared skips" do
-    today = LearningCalendar.today
+    today = LearningCalendar.today(school_id: @other.id)
     mod = @other_curriculum.modules.create!(name: "Release window", school_id: @other.id, schedule_days: "daily")
     mod.lessons.create!(title: "Today's lesson", school_id: @other.id, curriculum_id: @other_curriculum.id,
       release_day: (today - @other_cohort.start_date).to_i)
