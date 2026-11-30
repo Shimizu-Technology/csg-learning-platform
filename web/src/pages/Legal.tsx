@@ -1,24 +1,37 @@
 import { mailtoHref } from '../lib/mailto'
 import { useAuthContext } from '../contexts/AuthContext'
 import { useStudentExperience } from '../lib/studentExperience'
-import { publicBrand as brand } from '../lib/brand'
+import { HAFA_CLASS_DELETION_SUPPORT, isHafaClassHost, hafaClassBrand, type Brand } from '../lib/brand'
+import { isNonCsgSchool, legalBrandForSchool, publishedPolicyUrl } from '../lib/legalBrand'
+import { useSchoolBrand } from '../lib/schoolBrand'
 import { Link } from 'react-router-dom'
 import { Mail, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { AnchorButton } from '../components/ui/Button'
 import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
-import { PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
 
 const updatedAt = 'August 17, 2026'
-const privacyEmail = brand.privacyEmail
+function useLegalContext() {
+  const { isSignedIn, schoolSlug, user } = useAuthContext()
+  const school = useSchoolBrand()
+  const slug = isSignedIn && user ? schoolSlug : null
+  const nonCsgSchool = isNonCsgSchool(slug)
+  return {
+    brand: legalBrandForSchool(slug, school),
+    nonCsgSchool,
+    policy: nonCsgSchool ? user?.community_policy : undefined,
+    platformDeletion: isHafaClassHost || nonCsgSchool,
+  }
+}
 
-function LegalShell({ eyebrow, title, intro, children }: { eyebrow: string; title: string; intro: string; children: ReactNode }) {
+function LegalShell({ brand, eyebrow, title, intro, children, published }: { brand: Readonly<Brand>; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean }) {
   const { user, isSignedIn, isLoading } = useAuthContext()
   const { v2 } = useStudentExperience()
   const returnToToday = Boolean(!isLoading && isSignedIn && user && (user.is_staff || v2))
   return (
     <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
       <PublicHeader
+        displayBrand={brand}
         actions={
           <nav className="flex flex-wrap justify-end text-sm font-semibold text-ink-secondary" aria-label="Legal navigation">
             <Link className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink sm:px-3" to="/privacy">Privacy</Link>
@@ -34,26 +47,38 @@ function LegalShell({ eyebrow, title, intro, children }: { eyebrow: string; titl
           <p className="brand-eyebrow">{eyebrow}</p>
           <h1 className="mt-4 font-display text-4xl font-medium leading-tight tracking-[-0.02em] sm:text-5xl">{title}</h1>
           <p className="mt-5 max-w-2xl text-lg leading-8 text-ink-secondary">{intro}</p>
-          <p className="mt-4 text-sm font-semibold tabular-nums text-ink-secondary">Effective and last updated {updatedAt}</p>
+          {!published && <p className="mt-4 text-sm font-semibold tabular-nums text-ink-secondary">Effective and last updated {updatedAt}</p>}
         </header>
         <article className="prose prose-tokens max-w-none py-9 prose-headings:font-bold prose-headings:tracking-tight prose-a:text-primary-ink">
           {children}
         </article>
         <p className="flex items-center gap-3 rounded-md border border-brand-line bg-surface-raised p-4 text-sm text-ink-secondary">
           <ShieldCheck className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
-          <span>{brand.operatorName} operates {PRODUCT_NAME} for {SCHOOL_NAME}.</span>
+          <span>{brand.operatorName} operates {brand.productName}{brand !== hafaClassBrand && <> for {brand.schoolName}</>}.</span>
         </p>
       </main>
-      <PublicFooter />
+      <PublicFooter displayBrand={brand} />
     </div>
   )
 }
 
-export function PrivacyPolicyPage() {
+function PublishedPolicy({ brand, eyebrow, title, href }: { brand: Readonly<Brand>; eyebrow: string; title: string; href: string }) {
   return (
-    <LegalShell eyebrow="Privacy" title="Privacy policy" intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
+    <LegalShell brand={brand} eyebrow={eyebrow} title={title} intro={`Read the policy published by ${brand.schoolName}.`} published>
+      <AnchorButton href={href} shape="brand" className="not-prose no-underline">Read {brand.schoolShortName}’s {title.toLowerCase()}</AnchorButton>
+    </LegalShell>
+  )
+}
+
+export function PrivacyPolicyPage() {
+  const { brand, policy, nonCsgSchool } = useLegalContext()
+  const privacyEmail = brand.privacyEmail
+  const href = publishedPolicyUrl(policy?.privacy_url)
+  if (href) return <PublishedPolicy brand={brand} eyebrow="Privacy" title="Privacy policy" href={href} />
+  return (
+    <LegalShell brand={brand} eyebrow="Privacy" title="Privacy policy" intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
       <h2>Who operates {brand.productName}</h2>
-      <p>{brand.operatorName} operates {brand.productName}, on the web and in the {brand.schoolName} mobile app, for {brand.schoolName}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
+      <p>{brand.operatorName} operates {brand.productName}{brand === hafaClassBrand ? ' for participating schools' : <>, on the web and in the {nonCsgSchool ? `${hafaClassBrand.productName} app` : `${brand.schoolName} mobile app`}, for {brand.schoolName}</>}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
 
       <h2>Information we handle</h2>
       <ul>
@@ -78,7 +103,7 @@ export function PrivacyPolicyPage() {
       <p>You can control notification preferences, choose whether to share files or microphone audio, report content or users, block another user, and request account/data deletion. Device permissions can also be changed in Android or iOS settings.</p>
 
       <h2>Younger learners</h2>
-      <p>{brand.productName} is an enrollment-managed educational service and is not directed to children under 13. If a learner is under the age of majority, {brand.schoolName} may coordinate appropriate enrollment and consent with the learner and their parent or guardian.</p>
+      <p>{brand.productName} is an enrollment-managed educational service and is not directed to children under 13. If a learner is under the age of majority, {brand === hafaClassBrand ? 'their school' : brand.schoolName} may coordinate appropriate enrollment and consent with the learner and their parent or guardian.</p>
 
       <h2>Changes</h2>
       <p>Material changes will be reflected by a new effective date. When changes affect community participation, users may be asked to accept the updated terms before sharing new content.</p>
@@ -87,28 +112,33 @@ export function PrivacyPolicyPage() {
 }
 
 export function TermsPage() {
+  const { brand, policy } = useLegalContext()
+  const privacyEmail = brand.privacyEmail
+  const href = publishedPolicyUrl(policy?.terms_url)
+  if (href) return <PublishedPolicy brand={brand} eyebrow="Community & service" title="Terms and community guidelines" href={href} />
+  const schoolName = brand === hafaClassBrand ? 'your school' : brand.schoolName
   return (
-    <LegalShell eyebrow="Community & service" title="Terms and community guidelines" intro={`${brand.productName} is a learning community. These terms keep classroom collaboration useful, respectful, and safe.`}>
+    <LegalShell brand={brand} eyebrow="Community & service" title="Terms and community guidelines" intro={`${brand.productName} is a learning community. These terms keep classroom collaboration useful, respectful, and safe.`}>
       <h2>Authorized educational use</h2>
-      <p>{brand.productName} is provided to invited {brand.schoolName} students, instructors, and administrators. Keep account access private, provide accurate information, and use the service for legitimate learning, teaching, support, and community activities.</p>
+      <p>{brand.productName} is provided to invited {brand === hafaClassBrand ? 'school' : brand.schoolName} students, instructors, and administrators. Keep account access private, provide accurate information, and use the service for legitimate learning, teaching, support, and community activities.</p>
 
       <h2>Community expectations</h2>
       <p>Do not post or send harassment, bullying, threats, hate, sexual or exploitative content, spam, scams, malware, illegal material, another person’s private information, or content that infringes intellectual-property rights. Do not impersonate others, bypass access controls, disrupt the service, or use classroom information outside its intended context.</p>
 
       <h2>Your content</h2>
-      <p>You retain ownership of content you create. You give {brand.operatorName} and {brand.schoolName} the limited permission needed to store, display, transmit, review, and process that content to operate the classroom, provide feedback and support, maintain safety, and comply with law.</p>
+      <p>You retain ownership of content you create. You give {brand.operatorName} and {schoolName} the limited permission needed to store, display, transmit, review, and process that content to operate the classroom, provide feedback and support, maintain safety, and comply with law.</p>
 
       <h2>Reports, blocking, and moderation</h2>
       <p>Use the in-app actions to report a message or user and to block unwanted direct interaction. Reports are reviewed by authorized staff. We may remove content, restrict communication, preserve evidence, suspend access, or take other proportionate action. Blocking does not prevent staff from accessing information needed for instruction, safeguarding, or moderation, and essential updates from staff may still be delivered.</p>
 
       <h2>Learning records and availability</h2>
-      <p>Coursework, feedback, and progress views support instruction but do not replace official decisions communicated by {brand.schoolName}. We work to keep the service reliable, but availability may be interrupted for maintenance, security, or circumstances outside our control.</p>
+      <p>Coursework, feedback, and progress views support instruction but do not replace official decisions communicated by {schoolName}. We work to keep the service reliable, but availability may be interrupted for maintenance, security, or circumstances outside our control.</p>
 
       <h2>Third-party services</h2>
       <p>Some features connect to services such as Clerk, GitHub, YouTube, Apple, Google, and notification or transcription providers. Their own terms may also apply when you use those features.</p>
 
       <h2>Ending access</h2>
-      <p>You may stop using the app or request account deletion. {brand.schoolName} may restrict or end access when enrollment ends, these terms are violated, or action is reasonably necessary to protect the community or service. Applicable learning, safety, and legal records may be retained as described in the Privacy Policy.</p>
+      <p>You may stop using the app or request account deletion. {brand === hafaClassBrand ? 'Your school' : brand.schoolName} may restrict or end access when enrollment ends, these terms are violated, or action is reasonably necessary to protect the community or service. Applicable learning, safety, and legal records may be retained as described in the Privacy Policy.</p>
 
       <h2>Contact</h2>
       <p>Questions or appeals can be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
@@ -117,17 +147,19 @@ export function TermsPage() {
 }
 
 export function AccountDeletionPage() {
+  const { brand, platformDeletion } = useLegalContext()
+  const privacyEmail = platformDeletion ? hafaClassBrand.privacyEmail : brand.privacyEmail
   return (
-    <LegalShell eyebrow="Account control" title="Request account and data deletion" intro={`You can ask us to delete your ${brand.productName} account and associated personal data without needing the app installed.`}>
+    <LegalShell brand={brand} eyebrow="Account control" title="Request account and data deletion" intro={`You can ask us to delete your ${brand.productName} account and associated personal data without needing the app installed.`}>
       <h2>Request from the app</h2>
       <p>Open <strong>You → Privacy & account → Request account deletion</strong>. The app records a pending request for authorized staff to review.</p>
 
       <h2>Request by email</h2>
-      <p>Email us from the address connected to your {brand.schoolAbbreviation} account. Include the full name and email address on the account. Do not send a password, sign-in code, government ID, or other unnecessary sensitive information.</p>
-      <p><AnchorButton variant="primary" size="lg" className="not-prose no-underline" href={mailtoHref(privacyEmail, `${PRODUCT_NAME} account deletion request`)}><Mail className="h-4 w-4" aria-hidden="true" />Email a deletion request</AnchorButton></p>
+      <p>Email {platformDeletion ? HAFA_CLASS_DELETION_SUPPORT : 'us'} from the address connected to your {brand.schoolAbbreviation} account. Include the full name and email address on the account. Do not send a password, sign-in code, government ID, or other unnecessary sensitive information.</p>
+      <p><AnchorButton variant="primary" size="lg" className="not-prose no-underline" href={mailtoHref(privacyEmail, `${brand.productName} account deletion request`)}><Mail className="h-4 w-4" aria-hidden="true" />Email a deletion request</AnchorButton></p>
 
       <h2>What happens next</h2>
-      <p>We will verify account ownership, confirm the scope, and process the request. Personal data associated with the account will be deleted unless a limited record must be retained for academic records, security, fraud prevention, dispute resolution, safeguarding, or another legal obligation. If retention is required, we will explain the category and reason.</p>
+      <p>{platformDeletion ? HAFA_CLASS_DELETION_SUPPORT : 'We'} will verify account ownership, confirm the scope, and process the request. Personal data associated with the account will be deleted unless a limited record must be retained for academic records, security, fraud prevention, dispute resolution, safeguarding, or another legal obligation. If retention is required, we will explain the category and reason.</p>
       <p>Submitting a request does not immediately delete or lock the account, and it does not delete another person’s messages or records.</p>
     </LegalShell>
   )
