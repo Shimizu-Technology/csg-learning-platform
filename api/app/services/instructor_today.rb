@@ -5,7 +5,9 @@ class InstructorToday
     @user, @cohorts, @attention, @now = user, cohorts, attention, now
     @scoped = scoped
     @blocked_ids = user.blocked_relationship_user_ids
-    @review_targets = cohorts.index_by(&:id).transform_values(&:review_sla_business_days)
+    @cohorts_by_id = cohorts.index_by(&:id)
+    @review_slas = {}
+    @review_targets = @cohorts_by_id.transform_values(&:review_sla_business_days)
     school = FeatureSwitches.school
     @features = cohorts.to_h { |cohort| [ cohort.id, FeatureSwitches.for(cohort: cohort, school: school) ] }
   end
@@ -57,8 +59,9 @@ class InstructorToday
     business_days = @review_targets[cohort_id]
     return {} unless business_days
 
-    @review_sla ||= ReviewSla.new(holidays: SchoolSetting.current.review_sla_holidays)
-    target = @review_sla.call(submitted_at: submission.created_at, business_days: business_days, now: @now)
+    school_id = @cohorts_by_id.fetch(cohort_id)[:school_id] if SchoolContext.enabled?
+    sla = @review_slas[school_id] ||= ReviewSla.new(holidays: SchoolSetting.for_school_id(school_id)&.review_sla_holidays || [])
+    target = sla.call(submitted_at: submission.created_at, business_days: business_days, now: @now)
     target[:overdue] ? { overdue: true, expected_review_by: target[:expected_by] } : {}
   end
 

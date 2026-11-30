@@ -36,6 +36,35 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     assert_equal 0, CoursePurchase.count
   end
 
+  test "the public catalog remains CSG-owned during activation" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG,
+      name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    other = School.create!(slug: "catalog-other", name: "Other school", time_zone: "UTC")
+    Curriculum.where(id: @curriculum.id).update_all(school_id: csg.id)
+    @cohort.dup.update!(school_id: csg.id, support_instructor_id: nil, public_slug: "csg-offering")
+    curriculum = Curriculum.create!(school_id: other.id, name: "Foreign curriculum", status: :active)
+    mod = curriculum.modules.create!(name: "Foreign module", position: 0)
+    lesson = mod.lessons.create!(title: "Foreign lesson", position: 0)
+    lesson.content_blocks.create!(block_type: :text, position: 0, body: "Foreign content")
+    foreign = @cohort.dup
+    foreign.update!(school_id: other.id, curriculum: curriculum, support_instructor_id: nil, public_slug: "foreign-offering",
+      content_defaults: { mod.id.to_s => { "assigned" => true } })
+    assert foreign.published_selected_content?
+    SchoolSetting.current.update!(school_id: csg.id, public_catalog_mode: "hidden", review_response_time: "CSG timing")
+    SchoolSetting.create!(school_id: other.id, public_catalog_mode: "always", review_response_time: "Other timing")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,catalog-other"
+
+    get "/api/v1/course_offerings", headers: { "X-School-Slug" => other.slug }
+    assert_response :ok
+    assert_equal "hidden", response.parsed_body.fetch("public_catalog_mode")
+    assert_equal "CSG timing", response.parsed_body.fetch("offerings").sole.fetch("instructor_response_target")
+    get "/api/v1/course_offerings/#{foreign.public_slug}"
+    assert_response :not_found
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
   test "checkout for a missing course returns not found" do
     as_user(@student) do
       post "/api/v1/course_checkouts", params: { cohort_id: 999_999 }, headers: auth_headers, as: :json

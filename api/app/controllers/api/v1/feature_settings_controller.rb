@@ -45,7 +45,7 @@ module Api
               record.update!(features: params.key?(:features) ? features.compact : record.features, public_catalog_mode: mode)
             end
             after = payload(school)
-            history = context ? context.scope(FeatureSwitchChange) : FeatureSwitchChange
+            history = audit_scope(context)
             history.create!(actor: current_user, cohort: cohort, before: before, after: after)
             after
           end
@@ -56,6 +56,13 @@ module Api
       end
 
       private
+
+      def audit_scope(context)
+        return context.scope(FeatureSwitchChange) if context
+        return FeatureSwitchChange unless FeatureSwitchChange.column_names.include?("school_id") && School.csg
+
+        FeatureSwitchChange.where(school_id: School::CSG_ID)
+      end
 
       def require_school_settings_storage!
         return unless current_school_context

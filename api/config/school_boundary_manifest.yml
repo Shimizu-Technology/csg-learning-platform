@@ -1093,14 +1093,14 @@ api/v1/course_checkouts#status:
 api/v1/course_offerings#index:
   scope: public
   school_path: cohort
-  policy: "offerings + Cohort#published_selected_content?"
+  policy: "Public CSG catalog; during activation both cohort and curriculum must belong to CSG."
   routes:
     - "GET /api/v1/course_offerings(.:format)"
   reviewed_lookups: []
 api/v1/course_offerings#show:
   scope: public
   school_path: cohort
-  policy: "offerings + Cohort#published_selected_content?"
+  policy: "Public CSG catalog; during activation both cohort and curriculum must belong to CSG."
   routes:
     - "GET /api/v1/course_offerings/:slug(.:format)"
   reviewed_lookups: []

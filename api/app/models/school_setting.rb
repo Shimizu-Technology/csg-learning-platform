@@ -48,13 +48,17 @@ class SchoolSetting < ApplicationRecord
   end
   private_class_method :load_for_school
 
+  def self.catalog_mode_for(school_id)
+    for_school_id(school_id)&.public_catalog_mode || "hidden"
+  end
+
   def self.find_or_create_for_context!(context)
     return current unless context
 
     if context.csg?
-      find_or_create_by!(id: 1) { |setting| setting.school_id = context.school_id }
+      create_or_find_by!(id: 1) { |setting| setting.school_id = context.school_id }
     else
-      find_or_create_by!(school_id: context.school_id)
+      create_or_find_by!(school_id: context.school_id)
     end
   end
 

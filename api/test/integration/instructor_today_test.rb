@@ -40,6 +40,27 @@ class InstructorTodayTest < ActionDispatch::IntegrationTest
     assert_equal today, fetch_today(@teacher)
   end
 
+  test "review deadlines use the cohort school's holidays during activation" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    other = School.create!(slug: "today-other", name: "Other school", time_zone: "Pacific/Guam")
+    Curriculum.where(id: @curriculum.id).update_all(school_id: other.id)
+    Cohort.where(id: @cohort.id).update_all(school_id: other.id, review_sla_business_days: 1)
+    @cohort.reload
+    holiday = Date.new(2026, 11, 9)
+    SchoolSetting.current.update!(review_sla_holidays: [ holiday ])
+    SchoolSetting.create!(school_id: other.id)
+    attention = AttentionProjection.new(cohort_ids: [ @cohort.id ]).call
+
+    legacy = InstructorToday.new(user: @teacher, cohorts: [ @cohort ], attention: attention).call
+    assert_equal "2026-11-10", legacy[:items].find { |item| item[:kind] == "review" }.fetch(:expected_review_by).slice(0, 10)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = other.slug
+    scoped = InstructorToday.new(user: @teacher, cohorts: [ @cohort ], attention: attention).call
+    assert_equal "2026-11-09", scoped[:items].find { |item| item[:kind] == "review" }.fetch(:expected_review_by).slice(0, 10)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
   test "only assigned cohorts and explicit scope" do
     assert_empty fetch_today(@other)["items"]
     assert_equal 4, fetch_today(@admin)["items"].size

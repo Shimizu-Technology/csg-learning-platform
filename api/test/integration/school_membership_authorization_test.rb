@@ -632,6 +632,45 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal [ @admin.id ], body.fetch("changes").map { |change| change.dig("actor", "id") }
   end
 
+  test "pre-existing settings changes stamped by the migration stay visible to activated CSG only" do
+    require Rails.root.join("db/migrate/20261130120000_scope_school_settings_to_schools").to_s
+    audit = FeatureSwitchChange.create!(actor: @admin, before: { features: { recordings: true } },
+      after: { features: { recordings: false } })
+    assert_nil audit.school_id
+
+    migration = ScopeSchoolSettingsToSchools.new
+    migration.suppress_messages { migration.send(:stamp_csg_ownership) }
+
+    get "/api/v1/feature_settings/changes", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal [ audit.id ], body.fetch("changes").pluck("id")
+    get "/api/v1/feature_settings/changes", headers: auth(@foreign, "actualize")
+    assert_response :ok
+    assert_empty body.fetch("changes")
+  end
+
+  test "activated sessions read their own catalog and inherited review text" do
+    SchoolSetting.current.update!(school_id: @csg.id, public_catalog_mode: "hidden", review_response_time: "CSG timing")
+    curriculum = Curriculum.create!(name: "Actualize curriculum", school_id: @actualize.id)
+    cohort = Cohort.create!(curriculum: curriculum, school_id: @actualize.id, name: "Actualize cohort",
+      start_date: Date.current, status: :active)
+    cohort.enrollments.create!(user: @admin, school_id: @actualize.id)
+    assert_equal SchoolSetting.column_defaults.fetch("review_response_time"), cohort.effective_review_response_time
+
+    patch "/api/v1/feature_settings", headers: auth(@foreign, "actualize"),
+      params: { public_catalog_mode: "always", review_response_time: "Actualize timing" }, as: :json
+    assert_response :ok
+    post "/api/v1/sessions", headers: auth(@admin, "actualize")
+    assert_response :ok
+    assert_equal "always", body.dig("school", "public_catalog_mode")
+    assert_equal "Actualize timing", body.fetch("enrollments").sole.dig("cohort", "review_response_time")
+    assert_equal "Actualize timing", cohort.effective_review_response_time
+
+    post "/api/v1/sessions", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal "hidden", body.dig("school", "public_catalog_mode")
+  end
+
   test "CSG can still read and claim a singleton created without ownership on a fresh install" do
     singleton = SchoolSetting.current
     singleton.update!(features: { "self_paced_peer_space" => true })

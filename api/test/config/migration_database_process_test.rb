@@ -122,7 +122,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         VALUES (1, 'csg', 'CSG', 'Pacific/Guam', NOW(), NOW());
         INSERT INTO school_settings (id, features, public_catalog_mode, review_response_time, created_at, updated_at)
         VALUES (1, '{"self_paced_peer_space":true,"future_key":false}', 'always', 'within 3 days', NOW(), NOW());
+        INSERT INTO feature_switch_changes ("before", "after", created_at, updated_at)
+        VALUES ('{"features":{}}', '{"features":{"self_paced_peer_space":true}}', NOW(), NOW());
       SQL
+      audit_before = db.exec('SELECT id, "before", "after" FROM feature_switch_changes').to_a
       legacy_values = db.exec("SELECT features, public_catalog_mode, review_response_time FROM school_settings").first
       db.transaction do |locked|
         locked.exec("LOCK TABLE school_settings IN ACCESS SHARE MODE")
@@ -131,11 +134,16 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_includes err, "lock timeout"
         assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ SCHOOL_SETTINGS_VERSION ]).ntuples
       end
-      assert_migration_succeeds("db:migrate:up", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+      out, err, status = run_rails("db:migrate:up", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+      assert status.success?, err
+      assert_includes out, "Stamped 1 school_settings row(s) for CSG"
+      assert_includes out, "Stamped 1 feature_switch_changes row(s) for CSG"
       csg = db.exec("SELECT id FROM schools WHERE slug = 'csg'").first.fetch("id")
       assert_equal [ legacy_values.merge("school_id" => csg) ],
         db.exec("SELECT features, public_catalog_mode, review_response_time, school_id FROM school_settings").to_a
 
+      assert_equal audit_before.map { |row| row.merge("school_id" => csg) },
+        db.exec('SELECT id, "before", "after", school_id FROM feature_switch_changes').to_a
       assert_equal 2, db.exec(<<~SQL).ntuples
         SELECT 1 FROM pg_constraint
         WHERE confrelid = 'schools'::regclass AND NOT convalidated
@@ -164,6 +172,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
       rollback_wave2_from(CLAIM_LEASE_VERSION)
       assert_equal [ legacy_values ], db.exec("SELECT features, public_catalog_mode, review_response_time FROM school_settings").to_a
+      assert_equal audit_before, db.exec('SELECT id, "before", "after" FROM feature_switch_changes').to_a
       assert_raises(PG::UndefinedColumn) { db.exec("SELECT school_id FROM school_settings") }
       assert_raises(PG::UndefinedColumn) { db.exec("SELECT school_id FROM feature_switch_changes") }
       assert_raises(PG::CheckViolation) { db.exec("INSERT INTO school_settings (id, created_at, updated_at) VALUES (2, NOW(), NOW())") }
