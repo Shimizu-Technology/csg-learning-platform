@@ -423,7 +423,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
                     href={sanitizeUrl(session.meeting_url)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="pressable rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
+                    className="pressable block rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
                   >
                     <p className="text-sm font-medium text-ink">{session.title}</p>
                     <p className="mt-0.5 text-xs tabular-nums text-ink-muted">{formatShortDateTime(session.starts_at, 'TBD', session.timezone)}</p>
