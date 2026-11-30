@@ -81,7 +81,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(title, ''::character varying))::text || ' '::text) || COALESCE(body, ''::text)))", name: "index_announcements_search_document", using: :gin
     t.index ["audience", "cohort_id"], name: "index_announcements_on_audience_and_cohort_id"
-    t.index ["author_id", "client_request_id"], name: "index_announcements_on_author_and_client_request_id", unique: true, where: "(client_request_id IS NOT NULL)"
+    t.index ["author_id", "client_request_id"], name: "idx_announcements_legacy_author_client_request", unique: true, where: "((school_id IS NULL) AND (client_request_id IS NOT NULL))"
     t.index ["author_id"], name: "index_announcements_on_author_id"
     t.index ["cohort_id"], name: "index_announcements_on_cohort_id"
     t.index ["fanout_requested_at"], name: "index_announcements_on_fanout_pending", where: "((fanout_requested_at IS NOT NULL) AND (fanout_settled_at IS NULL))"

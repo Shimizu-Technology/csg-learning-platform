@@ -89,7 +89,7 @@ class MessageBroadcastService
         channel = message.channel
         workspace = channel.workspace
         cohort = channel.cohort
-        school_features = FeatureSwitches.school
+        school_features = scoped ? FeatureSwitches.for_school_id(school_id) : FeatureSwitches.school
         peer_space_channel = Channel.self_paced_peer_space_enabled?(cohort, school: school_features)
         latest_scope = channel.messages.visible
         latest_scope = latest_scope.where(school_id: school_id) if scoped

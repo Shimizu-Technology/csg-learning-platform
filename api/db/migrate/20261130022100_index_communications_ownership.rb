@@ -11,6 +11,11 @@ class IndexCommunicationsOwnership < ActiveRecord::Migration[8.1]
     [ :messages, %i[school_id direct_conversation_id id], { unique: true, name: "idx_messages_school_id_dm_id_id" } ],
     [ :agent_posting_tokens, %i[school_id id user_id], { unique: true, name: "idx_agent_posting_tokens_school_id_id_user_id" } ],
     [ :announcements, %i[school_id id], { unique: true, name: "idx_announcements_school_id_id" } ],
+    [ :announcements, %i[author_id client_request_id], {
+      unique: true,
+      where: "school_id IS NULL AND client_request_id IS NOT NULL",
+      name: "idx_announcements_legacy_author_client_request"
+    } ],
     [ :announcements, %i[school_id author_id client_request_id], {
       unique: true,
       where: "school_id IS NOT NULL AND client_request_id IS NOT NULL",
@@ -32,18 +37,36 @@ class IndexCommunicationsOwnership < ActiveRecord::Migration[8.1]
     [ :cable_token_nonces, %i[school_id user_id], { name: "idx_cable_token_nonces_school_id_user_id" } ]
   ].freeze
 
+  REPLACED_GLOBAL_INDEXES = [
+    [ :announcements, %i[author_id client_request_id], {
+      unique: true,
+      where: "client_request_id IS NOT NULL",
+      name: "index_announcements_on_author_and_client_request_id"
+    } ]
+  ].freeze
+
   def up
     set_timeouts
     INDEX_SPECS.each do |table, columns, options|
+      next if index_name_exists?(table, options.fetch(:name))
+
       add_index table, columns, **options
+    end
+    REPLACED_GLOBAL_INDEXES.each do |table, _columns, options|
+      remove_index table, name: options.fetch(:name), if_exists: true
     end
   end
 
   def down
     set_timeouts
     assert_no_dependent_foreign_keys!(INDEX_SPECS.map { |_, _, options| options.fetch(:name) })
+    REPLACED_GLOBAL_INDEXES.each do |table, columns, options|
+      next if index_name_exists?(table, options.fetch(:name))
+
+      add_index table, columns, **options
+    end
     INDEX_SPECS.reverse_each do |table, _columns, options|
-      remove_index table, name: options.fetch(:name)
+      remove_index table, name: options.fetch(:name), if_exists: true
     end
   end
 

@@ -105,12 +105,13 @@ class Workspace < ApplicationRecord
     available_users_for(current_user, context: context).where.not(id: current_user.blocked_relationship_user_ids)
   end
 
-  def recipient_users(context: SchoolContext.current)
+  def recipient_users(context: SchoolContext.current, school_features: nil)
     if SchoolContext.enabled?
       sid = effective_school_id(context)
       return User.none unless sid
 
-      if cohort&.self_paced? && Channel.self_paced_peer_space_enabled?(cohort)
+      resolved_features = school_features || FeatureSwitches.for_school_id(sid)
+      if cohort&.self_paced? && Channel.self_paced_peer_space_enabled?(cohort, school: resolved_features)
         return SchoolRecipients.cohort(school: sid, cohort: cohort)
           .or(SchoolRecipients.cohort_staff(school: sid, cohort: cohort))
           .distinct.order(:first_name, :last_name, :email)

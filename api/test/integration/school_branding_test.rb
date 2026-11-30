@@ -9,6 +9,12 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
     @demo = School.create!(name: "Synthetic demo", slug: "synthetic-demo", time_zone: "America/Chicago",
                            accent_color: "#0f766e", support_email: "support@example.com",
                            email_sender_name: "Synthetic demo via Hafa Class")
+    SchoolCommunityPolicy.create!(
+      school: @demo, version: "2026-12-01",
+      privacy_url: "https://demo.example.com/privacy",
+      terms_url: "https://demo.example.com/terms",
+      deletion_url: "https://demo.example.com/account-deletion"
+    )
     @csg_admin = User.create!(clerk_id: "brand_csg_admin", email: "brand-csg-admin@example.com", first_name: "Admin", last_name: "CSG", role: :admin)
     @demo_admin = User.create!(clerk_id: "brand_demo_admin", email: "brand-demo-admin@example.com", first_name: "Admin", last_name: "Demo", role: :admin)
     @csg_student = User.create!(clerk_id: "brand_csg_student", email: "brand-csg-student@example.com", first_name: "Student", last_name: "CSG")

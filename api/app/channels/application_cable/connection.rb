@@ -10,7 +10,8 @@ module ApplicationCable
 
     def connect
       if SchoolContext.enabled?
-        user, context = CableToken.consume_with_context(request.params[:token])
+        requested_selector = request.params[:school].presence || request.headers[SchoolContext::SELECTOR_HEADER].presence
+        user, context = CableToken.consume_with_context(request.params[:token], expected_selector: requested_selector)
         reject_unauthorized_connection unless user && context
 
         self.current_user = user

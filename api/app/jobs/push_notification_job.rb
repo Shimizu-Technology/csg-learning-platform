@@ -9,7 +9,7 @@ class PushNotificationJob < ApplicationJob
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
     return unless notifiable
 
-    notifications = Notification.where(id: notification_ids)
+    notifications = Notification.where(id: notification_ids, notifiable: notifiable)
     case notifiable
     when Announcement
       unless notifiable.published?
@@ -20,8 +20,10 @@ class PushNotificationJob < ApplicationJob
       end
       return if notifiable.fanout_requested_at && !notifiable.fanout_settled_at
       if SchoolContext.enabled?
-        notifications = notifications.where(school_id: notifiable.school_id, user_id: notifiable.recipients.reorder(nil).select(:id))
+        return unless valid_announcement_destination?(notifiable)
       end
+
+      notifications = eligible_announcement_notifications(notifiable, notifications)
       # The push outbox (ScheduledAnnouncementPublisher): each recipient is
       # claimed per provider under the update's row lock before it is sent,
       # so a re-request after a crash, a retry, or two jobs at once push each
@@ -35,9 +37,15 @@ class PushNotificationJob < ApplicationJob
       settle_announcement_push(notifiable) if not_started.empty?
     when Message
       return if notifiable.deleted?
+      if SchoolContext.enabled?
+        return unless valid_message_destination?(notifiable)
+
+        notifications = notifications.where(school_id: notifiable.school_id)
+      end
 
       blocked_user_ids = UserBlock.related_user_ids(notifiable.author_id, notifications.pluck(:user_id))
-      notifications = notifications.where(user_id: notifiable.destination.recipients.reorder(nil).select(:id)).where.not(user_id: blocked_user_ids)
+      recipient_scope = SchoolContext.enabled? ? notifiable.destination.recipients(context: nil) : notifiable.destination.recipients
+      notifications = notifications.where(user_id: recipient_scope.reorder(nil).select(:id)).where.not(user_id: blocked_user_ids)
       not_started = [
         deliver_message_push(WebPushNotificationService, :web_push_attempted_notification_ids, notifiable, notifications),
         deliver_message_push(ExpoPushNotificationService, :expo_push_attempted_notification_ids, notifiable, notifications)
@@ -78,12 +86,15 @@ class PushNotificationJob < ApplicationJob
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
-      admin_ids = if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
-        SchoolRecipients.admins(school: notifiable.try(:school_id)).select(:id)
+      if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
+        school_id = notifiable.try(:school_id)
+        return unless school_id
+
+        admin_ids = SchoolRecipients.admins(school: school_id).select(:id)
+        notifications = notifications.where(school_id: school_id, user_id: admin_ids)
       else
-        User.not_archived.admin.select(:id)
+        notifications = notifications.where(user_id: User.not_archived.admin.select(:id))
       end
-      notifications = notifications.where(user_id: admin_ids)
       deliver(WebPushNotificationService, :admin_alert, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :admin_alert, notifiable, notifications, notification_ids)
     end
@@ -112,14 +123,39 @@ class PushNotificationJob < ApplicationJob
 
   def nudge_now = @clock ? @clock.call : Time.current
 
-  # Marks an update's push done once every notification it has is claimed by
-  # both providers. Other recipients' claims may still be in flight in another
-  # job; that job settles it when it finishes.
+  def valid_announcement_destination?(announcement)
+    return false if announcement.school_id.nil?
+    return true unless announcement.cohort_id.present?
+
+    announcement.cohort&.school_id == announcement.school_id
+  end
+
+  def valid_message_destination?(message)
+    return false if message.school_id.nil?
+
+    destination = message.destination
+    destination.present? && destination.school_id == message.school_id
+  end
+
+  def eligible_announcement_notifications(announcement, scope = Notification.where(notifiable: announcement))
+    return scope unless SchoolContext.enabled?
+    return scope.none unless valid_announcement_destination?(announcement)
+
+    scope.where(
+      notifiable: announcement,
+      school_id: announcement.school_id,
+      user_id: announcement.recipients.reorder(nil).select(:id)
+    )
+  end
+
+  # Marks an update's push done once every eligible notification it has is
+  # claimed by both providers. Other recipients' claims may still be in flight
+  # in another job; that job settles it when it finishes.
   def settle_announcement_push(announcement)
     announcement.with_lock do
       next if announcement.push_settled_at || (announcement.fanout_requested_at && !announcement.fanout_settled_at)
 
-      ids = Notification.where(notifiable: announcement).pluck(:id)
+      ids = eligible_announcement_notifications(announcement).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(announcement.public_send(attribute)).map(&:to_i)).empty?
       end

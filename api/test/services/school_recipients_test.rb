@@ -101,6 +101,29 @@ class SchoolRecipientsTest < ActiveSupport::TestCase
 
     excluded = SchoolRecipients.cohort_staff(school: @csg_context, cohort: @csg_cohort, exclude: @csg_admin).pluck(:id)
     assert_equal [ @csg_instructor.id ], excluded
+
+    # Untaggged cohort fails closed under activation (exact cohort ownership required).
+    untagged_cohort = Cohort.create!(name: "Untagged Cohort", curriculum: @csg_curriculum, start_date: Date.current - 2, status: :active)
+    assert_empty SchoolRecipients.cohort(school: @csg_context, cohort: untagged_cohort).pluck(:id)
+    assert_empty SchoolRecipients.cohort_staff(school: @csg_context, cohort: untagged_cohort).pluck(:id)
+    refute SchoolRecipients.eligible?(school: @csg_context, user: @csg_admin, cohort: untagged_cohort)
+
+    # Missing cohort on cohort_staff raises ArgumentError instead of expanding to school-wide admins.
+    assert_raises(ArgumentError) { SchoolRecipients.cohort_staff(school: @csg_context, cohort: nil) }
+    assert_raises(ArgumentError) { SchoolRecipients.for(audience: :cohort_staff, school: @csg_context) }
+
+    # Empty or unknown role lists raise ArgumentError.
+    assert_raises(ArgumentError) { SchoolRecipients.staff(school: @csg_context, roles: []) }
+    assert_raises(ArgumentError) { SchoolRecipients.internal(school: @csg_context, users: [ @csg_admin ], roles: [ :wizard ]) }
+    assert_raises(ArgumentError) { SchoolRecipients.cohort_staff(school: @csg_context, cohort: @csg_cohort, roles: []) }
+
+    # Role filter intersects after resolving the cohort audience.
+    assert_equal [ @csg_instructor.id ], SchoolRecipients.cohort_staff(school: @csg_context, cohort: @csg_cohort, roles: :instructor).pluck(:id)
+    assert_equal [ @csg_admin.id ], SchoolRecipients.cohort_staff(school: @csg_context, cohort: @csg_cohort, roles: :admin).pluck(:id)
+    assert_empty SchoolRecipients.cohort_staff(school: @csg_context, cohort: @csg_cohort, roles: :student).pluck(:id)
+    assert SchoolRecipients.eligible?(school: @csg_context, user: @csg_student, cohort: @csg_cohort, roles: :student)
+    refute SchoolRecipients.eligible?(school: @csg_context, user: @csg_admin, cohort: @csg_cohort, roles: :student)
+    assert SchoolRecipients.eligible?(school: @csg_context, user: @csg_admin, cohort: @csg_cohort, roles: :admin)
   end
 
   test "internal and user audiences intersect candidates with active school memberships and fail closed without school" do

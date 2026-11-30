@@ -15,6 +15,13 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
 
     @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
     @other = School.create!(slug: "hafa-other", name: "Hafa Academy", short_name: "Hafa", time_zone: "America/Los_Angeles")
+    SchoolCommunityPolicy.create!(
+      school: @other,
+      version: "2026-12-01",
+      privacy_url: "https://hafa-other.example.test/privacy",
+      terms_url: "https://hafa-other.example.test/terms",
+      deletion_url: "https://hafa-other.example.test/account-deletion"
+    )
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,hafa-other"
 
     @csg_admin = make_user("csg-admin", :admin)
@@ -73,44 +80,99 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
-  test "per-school community policy version and acceptance receipt stay isolated across schools" do
-    SchoolCommunityPolicy.create!(school: @other, version: "2026-12-01")
-
-    get "/api/v1/community_policy", headers: auth(@dual_user, "csg")
+  test "per-school community policy, mobile session gate flow, CSG carry-forward, and unconfigured non-CSG refusal" do
+    # 1. CSG legacy acceptance carries forward without forcing re-acceptance.
+    legacy_accepted_at = 3.days.ago.change(usec: 0)
+    @csg_student.update!(community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: legacy_accepted_at)
+    post "/api/v1/sessions", headers: auth(@csg_student, "csg")
     assert_response :ok
-    assert_equal CommunityPolicy::VERSION, json.dig("community_policy", "version")
-    assert_equal false, json.dig("community_policy", "accepted")
+    csg_legacy_policy = json.dig("user", "community_policy")
+    assert_equal true, csg_legacy_policy["accepted"]
+    assert_equal legacy_accepted_at.iso8601(3), csg_legacy_policy["accepted_at"]
+    assert_equal CommunityPolicy::VERSION, csg_legacy_policy["version"]
+    post "/api/v1/channels/#{@csg_channel.id}/messages", params: { body: "Legacy CSG learner posts directly" }, headers: auth(@csg_student, "csg"), as: :json
+    assert_response :created
 
-    get "/api/v1/community_policy", headers: auth(@dual_user, "hafa-other")
+    # 2. Agree -> session refresh -> app entry flow for a new CSG learner and a non-CSG learner.
+    post "/api/v1/sessions", headers: auth(@dual_user, "csg")
     assert_response :ok
-    assert_equal "2026-12-01", json.dig("community_policy", "version")
-    assert_equal false, json.dig("community_policy", "accepted")
+    csg_before = json.dig("user", "community_policy")
+    assert_equal %w[accepted accepted_at deletion_url privacy_url terms_url version], csg_before.keys.sort
+    assert_equal false, csg_before["accepted"]
+    assert_nil csg_before["accepted_at"]
+    assert_equal CommunityPolicy::PRIVACY_URL, csg_before["privacy_url"]
 
-    # Accepting CSG's version does not satisfy Hafa Academy's policy
-    post "/api/v1/community_policy/accept", params: { accepted: true, version: CommunityPolicy::VERSION }, headers: auth(@dual_user, "csg"), as: :json
+    post "/api/v1/community_policy/accept", params: { accepted: true, version: csg_before["version"] }, headers: auth(@dual_user, "csg"), as: :json
     assert_response :ok
     assert_equal true, json.dig("community_policy", "accepted")
 
-    get "/api/v1/community_policy", headers: auth(@dual_user, "hafa-other")
+    post "/api/v1/sessions", headers: auth(@dual_user, "csg")
     assert_response :ok
-    assert_equal false, json.dig("community_policy", "accepted")
+    assert_equal true, json.dig("user", "community_policy", "accepted")
+    assert json.dig("user", "community_policy", "accepted_at").present?
 
-    # Posting in Hafa Academy is blocked until Hafa Academy's version is accepted
+    # Non-CSG session serializes Hafa Academy's own policy & URLs and starts unaccepted.
+    post "/api/v1/sessions", headers: auth(@dual_user, "hafa-other")
+    assert_response :ok
+    other_before = json.dig("user", "community_policy")
+    assert_equal %w[accepted accepted_at deletion_url privacy_url terms_url version], other_before.keys.sort
+    assert_equal "2026-12-01", other_before["version"]
+    assert_equal false, other_before["accepted"]
+    assert_nil other_before["accepted_at"]
+    assert_equal "https://hafa-other.example.test/privacy", other_before["privacy_url"]
+    assert_equal "https://hafa-other.example.test/terms", other_before["terms_url"]
+    assert_equal "https://hafa-other.example.test/account-deletion", other_before["deletion_url"]
+
+    # Posting in Hafa Academy is blocked until Hafa Academy's version is accepted.
     post "/api/v1/channels/#{@other_channel.id}/messages", params: { body: "Before accept" }, headers: auth(@dual_user, "hafa-other"), as: :json
     assert_response :forbidden
     assert_equal "community_terms_required", json["code"]
 
-    # Wrong version rejected for Hafa Academy
+    # Wrong version rejected for Hafa Academy.
     post "/api/v1/community_policy/accept", params: { accepted: true, version: CommunityPolicy::VERSION }, headers: auth(@dual_user, "hafa-other"), as: :json
     assert_response :unprocessable_entity
 
-    # Accepting Hafa Academy's version succeeds and unlocks posting there
+    # Agree -> refresh session -> accepted: true unlocks mobile gate and posting.
     post "/api/v1/community_policy/accept", params: { accepted: true, version: "2026-12-01" }, headers: auth(@dual_user, "hafa-other"), as: :json
     assert_response :ok
     assert_equal true, json.dig("community_policy", "accepted")
 
+    post "/api/v1/sessions", headers: auth(@dual_user, "hafa-other")
+    assert_response :ok
+    other_after = json.dig("user", "community_policy")
+    assert_equal true, other_after["accepted"]
+    assert other_after["accepted_at"].present?
+    assert_equal "2026-12-01", other_after["version"]
+
     post "/api/v1/channels/#{@other_channel.id}/messages", params: { body: "After accept" }, headers: auth(@dual_user, "hafa-other"), as: :json
     assert_response :created
+
+    # 3. Unconfigured non-CSG school fails closed with community_policy_not_configured and never falls back to CSG URLs.
+    unconfigured = School.create!(slug: "unconfigured-school", name: "Unconfigured School", time_zone: "UTC")
+    unconfigured_user = make_user("unconfigured-learner", :student)
+    unconfigured.school_memberships.create!(user: unconfigured_user, role: :student, state: :active)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,hafa-other,unconfigured-school"
+
+    post "/api/v1/sessions", headers: auth(unconfigured_user, "unconfigured-school")
+    assert_response :forbidden
+    assert_equal "community_policy_not_configured", json["code"]
+    refute_includes response.body, "codeschoolofguam.com"
+
+    get "/api/v1/community_policy", headers: auth(unconfigured_user, "unconfigured-school")
+    assert_response :forbidden
+    assert_equal "community_policy_not_configured", json["code"]
+    refute_includes response.body, "codeschoolofguam.com"
+
+    post "/api/v1/community_policy/accept", params: { accepted: true, version: CommunityPolicy::VERSION }, headers: auth(unconfigured_user, "unconfigured-school"), as: :json
+    assert_response :forbidden
+    assert_equal "community_policy_not_configured", json["code"]
+
+    # Partial policy (missing URLs) is also rejected without falling back to CSG URLs.
+    SchoolCommunityPolicy.create!(school: unconfigured, version: "2026-12-01", privacy_url: "https://unconfigured.example.test/privacy")
+    post "/api/v1/sessions", headers: auth(unconfigured_user, "unconfigured-school")
+    assert_response :forbidden
+    assert_equal "community_policy_not_configured", json["code"]
+    refute_includes response.body, "codeschoolofguam.com"
   end
 
   test "announcements isolate school-wide, staff, and cohort audiences, unread counts, and foreign mutations" do
@@ -312,26 +374,49 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_equal @csg_channel.id, pref.channel_id
     assert_nil pref.direct_conversation_id
 
-    # Attachments presign refuses foreign destination and rejects foreign key on message create
+    # Under activation, message attachment upload & presign fail closed with school_action_unavailable
+    # until #411 StorageGrant integration lands, and attachment reads never sign directly via S3Service.
     with_fake_s3 do
-      post "/api/v1/message_attachments/presign", params: { channel_id: @other_channel.id, content_type: "image/png", filename: "a.png" }, headers: auth(@csg_student, "csg"), as: :json
-      assert_response :not_found
-
       post "/api/v1/message_attachments/presign", params: { channel_id: @csg_channel.id, content_type: "image/png", filename: "a.png" }, headers: auth(@csg_student, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", json["code"]
+
+      post "/api/v1/channels/#{@csg_channel.id}/messages",
+        params: { body: "Blocked upload", attachments: [ { s3_key: "message_attachments/channel_#{@csg_channel.id}/abc/a.png", filename: "a.png", content_type: "image/png", byte_size: 120 } ] },
+        headers: auth(@csg_student, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "school_action_unavailable", json["code"]
+
+      existing_msg = @csg_channel.messages.find(csg_msg_id)
+      existing_msg.message_attachments.create!(
+        school_id: @csg.id, uploaded_by: @csg_admin,
+        s3_key: "message_attachments/channel_#{@csg_channel.id}/existing/a.png",
+        filename: "a.png", content_type: "image/png", byte_size: 120
+      )
+      signed_calls = 0
+      S3Service.define_singleton_method(:generate_presigned_url) { |*_a, **_kw| signed_calls += 1; "https://s3.example.test/bad" }
+      get "/api/v1/channels/#{@csg_channel.id}", headers: auth(@csg_student, "csg")
       assert_response :ok
-      valid_key = json.fetch("s3_key")
+      msg_with_att = json.fetch("messages").find { |m| m["id"] == csg_msg_id }
+      assert_equal 1, msg_with_att.fetch("attachments").size
+      refute msg_with_att.dig("attachments", 0).key?("url"), "attachment read must not sign S3 directly under activation"
+      assert_equal 0, signed_calls
+    end
 
-      # Foreign channel key cannot be attached to CSG channel message
-      post "/api/v1/channels/#{@csg_channel.id}/messages",
-        params: { body: "Spoof", attachments: [ { s3_key: "message_attachments/channel_#{@other_channel.id}/abc/a.png", filename: "a.png", content_type: "image/png", byte_size: 120 } ] },
-        headers: auth(@csg_student, "csg"), as: :json
-      assert_response :unprocessable_entity
+    # With flag off, message attachment presign, upload, and signed reads work identically to legacy.
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    @csg_student.update!(community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+    with_fake_s3 do
+      post "/api/v1/message_attachments/presign", params: { channel_id: @csg_channel.id, content_type: "image/png", filename: "legacy.png" }, headers: auth(@csg_student), as: :json
+      assert_response :ok
+      legacy_key = json.fetch("s3_key")
 
       post "/api/v1/channels/#{@csg_channel.id}/messages",
-        params: { body: "Valid upload", attachments: [ { s3_key: valid_key, filename: "a.png", content_type: "image/png", byte_size: 120 } ] },
-        headers: auth(@csg_student, "csg"), as: :json
+        params: { body: "Legacy upload", attachments: [ { s3_key: legacy_key, filename: "legacy.png", content_type: "image/png", byte_size: 120 } ] },
+        headers: auth(@csg_student), as: :json
       assert_response :created
-      assert_equal @csg.id, MessageAttachment.find_by!(s3_key: valid_key).school_id
+      assert_equal "https://s3.example.test/#{legacy_key}", json.dig("message", "attachments", 0, "url")
+      assert_nil MessageAttachment.find_by!(s3_key: legacy_key).school_id
     end
   end
 
@@ -654,6 +739,154 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
       as: :json
     assert_response :created
     assert_nil Message.find(json.dig("message", "id")).school_id
+  end
+
+  test "dual-school announcement client_request_id does not collide across schools and preserves legacy replay" do
+    @csg.school_memberships.find_by!(user: @dual_user).update!(role: :admin)
+
+    post "/api/v1/announcements",
+      params: { title: "CSG Dual Retry", body: "CSG body", audience: "global", client_request_id: "dual-retry-0001" },
+      headers: auth(@dual_user, "csg"), as: :json
+    assert_response :created
+    csg_id = json.dig("announcement", "id")
+
+    post "/api/v1/announcements",
+      params: { title: "Other Dual Retry", body: "Other body", audience: "global", client_request_id: "dual-retry-0001" },
+      headers: auth(@dual_user, "hafa-other"), as: :json
+    assert_response :created
+    other_id = json.dig("announcement", "id")
+    refute_equal csg_id, other_id
+
+    # Replaying in each school returns that school's own announcement.
+    post "/api/v1/announcements",
+      params: { title: "CSG Dual Retry", body: "CSG body", audience: "global", client_request_id: "dual-retry-0001" },
+      headers: auth(@dual_user, "csg"), as: :json
+    assert_response :created
+    assert_equal csg_id, json.dig("announcement", "id")
+
+    post "/api/v1/announcements",
+      params: { title: "Other Dual Retry", body: "Other body", audience: "global", client_request_id: "dual-retry-0001" },
+      headers: auth(@dual_user, "hafa-other"), as: :json
+    assert_response :created
+    assert_equal other_id, json.dig("announcement", "id")
+
+    # Flag-off rollback keeps legacy uniqueness and replay behavior for untagged rows.
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    post "/api/v1/announcements",
+      params: { title: "Legacy Retry", body: "Legacy body", audience: "global", client_request_id: "legacy-retry-0001" },
+      headers: auth(@dual_user), as: :json
+    assert_response :created
+    legacy_id = json.dig("announcement", "id")
+    assert_nil Announcement.find(legacy_id).school_id
+
+    post "/api/v1/announcements",
+      params: { title: "Legacy Retry", body: "Legacy body", audience: "global", client_request_id: "legacy-retry-0001" },
+      headers: auth(@dual_user), as: :json
+    assert_response :created
+    assert_equal legacy_id, json.dig("announcement", "id")
+  end
+
+  test "channel fan-out matches visible_to feature switches resolved from destination school outside request context" do
+    csg_setting = SchoolSetting.new(features: { "class_channels" => true, "self_paced_peer_space" => true })
+    other_setting = SchoolSetting.new(features: { "class_channels" => false, "self_paced_peer_space" => false })
+    requested_school_ids = []
+
+    orig_for_school_id = SchoolSetting.method(:for_school_id)
+    SchoolSetting.define_singleton_method(:for_school_id) do |sid|
+      requested_school_ids << sid
+      sid == @other_id_for_stub ? other_setting : csg_setting
+    end
+    SchoolSetting.instance_variable_set(:@other_id_for_stub, @other.id)
+
+    csg_context = SchoolContext.resolve(user: @csg_admin, selector: "csg")
+    other_student_context = SchoolContext.resolve(user: @other_student, selector: "hafa-other")
+
+    # Ambient context is CSG (class_channels ON), but @other_channel belongs to @other (class_channels OFF).
+    SchoolContext::Request.set(context: csg_context) do
+      refute @other_channel.visible_to?(@other_student, context: other_student_context)
+      recipient_ids = @other_channel.recipients(context: nil).pluck(:id)
+      refute_includes recipient_ids, @other_student.id, "fan-out must not reach learner when class_channels is off in destination school"
+      assert_includes recipient_ids, @other_admin.id
+    end
+    assert_includes requested_school_ids, @other.id
+    refute_includes requested_school_ids, @csg.id, "fan-out must resolve settings from destination school, not ambient CSG context"
+
+    # Outside any request context (SchoolContext.current == nil), self-paced peer space resolves from destination school.
+    self_paced_cohort = Cohort.create!(name: "Other SP", curriculum: @other_curriculum, school_id: @other.id, start_date: Date.current - 2, status: :active, course_delivery: :self_paced, settings: { "features" => { "self_paced_peer_space" => true } })
+    self_paced_cohort.enrollments.create!(user: @other_student, school_id: @other.id, curriculum_id: @other_curriculum.id, status: :active)
+    sp_ws = Workspace.create!(name: "Other SP WS", slug: "other-sp-ws-#{self_paced_cohort.id}", workspace_type: :cohort, cohort: self_paced_cohort, school_id: @other.id)
+    sp_channel = sp_ws.channels.create!(name: "Class Chat", cohort: self_paced_cohort, school_id: @other.id)
+
+    SchoolContext::Request.set(context: nil) do
+      refute sp_channel.visible_to?(@other_student, context: other_student_context)
+      assert_equal [ @other_admin.id, @dual_user.id ].sort, sp_channel.recipients(context: nil).pluck(:id).sort
+    end
+  ensure
+    SchoolSetting.define_singleton_method(:for_school_id, orig_for_school_id) if orig_for_school_id
+  end
+
+  test "push and email jobs bind notifications to exact notifiable and school, settle after revocation, and reject unowned destinations" do
+    # 1. Announcement push settles cleanly even when one notified user loses membership before push runs,
+    #    and ignores a notification ID belonging to another notifiable or another school.
+    ann = Announcement.create!(school_id: @csg.id, author: @csg_admin, title: "Settle Me", body: "Body", audience: :global, status: :published, push_requested_at: Time.current, fanout_settled_at: Time.current)
+    other_ann = Announcement.create!(school_id: @other.id, author: @other_admin, title: "Foreign", body: "Body", audience: :global, status: :published)
+    valid_notif = Notification.create!(school_id: @csg.id, user: @csg_student, actor: @csg_admin, notifiable: ann, notification_type: :announcement, title: ann.title, body: ann.body, path: "/announcements/#{ann.id}")
+    revoked_notif = Notification.create!(school_id: @csg.id, user: @dual_user, actor: @csg_admin, notifiable: ann, notification_type: :announcement, title: ann.title, body: ann.body, path: "/announcements/#{ann.id}")
+    foreign_notif = Notification.create!(school_id: @other.id, user: @other_student, actor: @other_admin, notifiable: other_ann, notification_type: :announcement, title: other_ann.title, body: other_ann.body, path: "/announcements/#{other_ann.id}")
+
+    @csg.school_memberships.find_by!(user: @dual_user).update!(state: :revoked)
+
+    pushed_web = []
+    pushed_expo = []
+    orig_web = WebPushNotificationService.method(:announcement_published)
+    orig_expo = ExpoPushNotificationService.method(:announcement_published)
+    WebPushNotificationService.define_singleton_method(:announcement_published) { |_a, notifs| pushed_web.concat(notifs.pluck(:id)); true }
+    ExpoPushNotificationService.define_singleton_method(:announcement_published) { |_a, notifs| pushed_expo.concat(notifs.pluck(:id)); true }
+    begin
+      PushNotificationJob.perform_now("Announcement", ann.id, [ valid_notif.id, revoked_notif.id, foreign_notif.id ])
+    ensure
+      WebPushNotificationService.define_singleton_method(:announcement_published, orig_web)
+      ExpoPushNotificationService.define_singleton_method(:announcement_published, orig_expo)
+    end
+
+    assert_equal [ valid_notif.id ], pushed_web
+    assert_equal [ valid_notif.id ], pushed_expo
+    assert ann.reload.push_settled_at.present?, "announcement push must settle once all eligible recipients are claimed"
+
+    # 2. Unowned message and mismatched notifications produce zero notifications, pushes, emails, or mentions.
+    unowned_msg = @csg_channel.messages.create!(author: @csg_admin, body: "Untagged @#{@csg_student.full_name}", school_id: nil)
+    assert_empty NotificationDeliveryService.message_created(unowned_msg, push: true)
+
+    csg_msg = @csg_dm.messages.create!(author: @csg_admin, body: "Scoped DM", school_id: @csg.id)
+    other_dm_msg = @other_dm.messages.create!(author: @other_admin, body: "Other DM", school_id: @other.id)
+    valid_dm_notif = Notification.create!(school_id: @csg.id, user: @csg_student, actor: @csg_admin, notifiable: csg_msg, notification_type: :direct_message, title: "DM", body: "Scoped DM", path: "/messages/dm/#{@csg_dm.id}")
+    wrong_source_notif = Notification.create!(school_id: @other.id, user: @other_student, actor: @other_admin, notifiable: other_dm_msg, notification_type: :direct_message, title: "Other", body: "Other DM", path: "/messages/dm/#{@other_dm.id}")
+
+    emailed_ids = []
+    mentioned_ids = []
+    orig_send_dm = NotificationEmailService.method(:send_message_notification)
+    orig_send_mention = NotificationEmailService.method(:send_message_mention)
+    NotificationEmailService.define_singleton_method(:send_message_notification) { |user:, message:, notification:| emailed_ids << [ user.id, message.id, notification.id ] }
+    NotificationEmailService.define_singleton_method(:send_message_mention) { |user:, message:| mentioned_ids << [ user.id, message.id ] }
+    begin
+      MessageNotificationEmailJob.perform_now(csg_msg.id, [ valid_dm_notif.id, wrong_source_notif.id ])
+      MessageNotificationEmailJob.perform_now(unowned_msg.id, [ valid_dm_notif.id ])
+      MessageMentionEmailJob.perform_now(unowned_msg.id, [ @csg_student.id ])
+    ensure
+      NotificationEmailService.define_singleton_method(:send_message_notification, orig_send_dm)
+      NotificationEmailService.define_singleton_method(:send_message_mention, orig_send_mention)
+    end
+
+    assert_equal [ [ @csg_student.id, csg_msg.id, valid_dm_notif.id ] ], emailed_ids
+    assert_empty mentioned_ids
+
+    # 3. Direct WebPushNotificationService.message_created ignores foreign/wrong-source rows and unowned messages.
+    delivered_users = []
+    service = WebPushNotificationService.new
+    service.define_singleton_method(:deliver_to_user) { |user_id, _payload| delivered_users << user_id }
+    service.message_created(csg_msg, [ valid_dm_notif, wrong_source_notif ])
+    service.message_created(unowned_msg, [ valid_dm_notif ])
+    assert_equal [ @csg_student.id ], delivered_users
   end
 
   private

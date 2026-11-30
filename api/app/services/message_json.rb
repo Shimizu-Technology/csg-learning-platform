@@ -70,21 +70,9 @@ class MessageJson
       }
       if stream_url && S3Service.configured?
         if SchoolContext.enabled?
-          if school_id && attachment.school_id == school_id
-            url = if defined?(StorageGrant) && SchoolContext.current&.school_id == school_id
-              StorageGrant.presign_read!(
-                context: SchoolContext.current,
-                actor: viewer,
-                record: attachment,
-                s3_key: attachment.s3_key,
-                purpose: "message_attachment_read",
-                expires_in: 900
-              )
-            else
-              S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
-            end
-            json[:url] = url if url
-          end
+          # TODO(#411): Sign attachment reads via #411's StorageGrant read API
+          # (scoped to the viewer's school context, never the sender's fan-out
+          # context) once PR #411 merges. Never sign S3 directly under activation.
         else
           json[:url] = S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
         end

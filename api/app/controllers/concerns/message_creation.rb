@@ -36,6 +36,12 @@ module MessageCreation
       return
     end
 
+    if SchoolContext.enabled? && attachments.any?
+      # TODO(#411): Verify (StorageGrant.verify!(..., purposes:)) and consume
+      # (StorageGrant.consume!(..., purposes:)) upload grants once PR #411 merges.
+      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+    end
+
     begin
       attachments.each { |attachment| validate_uploaded_attachment!(attachment, destination: destination) }
     rescue ActiveRecord::RecordInvalid => e
@@ -179,16 +185,6 @@ module MessageCreation
 
   def persist_files!(message, attachments)
     attachments.each do |attachment|
-      if SchoolContext.enabled? && defined?(StorageGrant)
-        StorageGrant.consume!(
-          context: current_school_context,
-          actor: current_user,
-          s3_key: attachment[:s3_key].to_s,
-          purpose: "message_attachment_upload",
-          parent: message.destination
-        )
-      end
-
       attributes = {
         uploaded_by: current_user,
         s3_key: attachment[:s3_key],
@@ -205,20 +201,6 @@ module MessageCreation
     key = attachment[:s3_key].to_s
     unless key.start_with?(message_attachment_prefix)
       raise ActiveRecord::RecordInvalid.new(@message || Message.new.tap { |record| record.errors.add(:base, "Attachment path is not allowed") })
-    end
-
-    if SchoolContext.enabled? && defined?(StorageGrant)
-      begin
-        StorageGrant.verify!(
-          context: current_school_context,
-          actor: current_user,
-          s3_key: key,
-          purpose: "message_attachment_upload",
-          parent: destination || @channel || @direct_conversation || @message&.destination
-        )
-      rescue StandardError
-        raise ActiveRecord::RecordInvalid.new(@message || Message.new.tap { |record| record.errors.add(:base, "Attachment upload grant is invalid or expired") })
-      end
     end
 
     return unless S3Service.configured?

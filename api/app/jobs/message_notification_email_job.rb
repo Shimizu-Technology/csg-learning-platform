@@ -15,9 +15,16 @@ class MessageNotificationEmailJob < ApplicationJob
     return unless message
     return if message.deleted?
 
-    notifications = Notification.includes(:user).where(id: notification_ids)
+    notifications = Notification.includes(:user).where(id: notification_ids, notifiable: message)
+    if SchoolContext.enabled?
+      destination = message.destination
+      return if message.school_id.nil? || destination.nil? || destination.school_id != message.school_id
+
+      notifications = notifications.where(school_id: message.school_id)
+    end
     blocked_user_ids = UserBlock.related_user_ids(message.author_id, notifications.pluck(:user_id))
-    notifications = notifications.where(user_id: message.destination.recipients.reorder(nil).select(:id)).where.not(user_id: blocked_user_ids)
+    recipient_scope = SchoolContext.enabled? ? message.destination.recipients(context: nil) : message.destination.recipients
+    notifications = notifications.where(user_id: recipient_scope.reorder(nil).select(:id)).where.not(user_id: blocked_user_ids)
     Rails.logger.info(
       "[MessageEmailJob] started message_id=#{message.id} requested_notifications=#{notification_ids.size}"
     )

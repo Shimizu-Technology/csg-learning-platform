@@ -231,6 +231,80 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
     close(reconnected)
   end
 
+  test "idle revoked PresenceChannel subscriber receives zero events and is closed on next broadcast" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,rt-other"
+    admin_ctx = SchoolContext.resolve(user: @csg_admin, selector: "csg")
+    teacher_ctx = SchoolContext.resolve(user: @csg_teacher, selector: "csg")
+    student_ctx = SchoolContext.resolve(user: @dual_student, selector: "csg")
+
+    admin_conn, admin_socket = open_connection_with_token(CableToken.issue_for(@csg_admin, context: admin_ctx))
+    subscribe(admin_conn, admin_socket, "PresenceChannel")
+
+    teacher_conn, teacher_socket = open_connection_with_token(CableToken.issue_for(@csg_teacher, context: teacher_ctx))
+    subscribe(teacher_conn, teacher_socket, "PresenceChannel")
+
+    # Revoke admin membership and drop teacher cohort assignment directly in DB (bypassing disconnect callbacks)
+    SchoolMembership.where(school_id: @csg.id, user_id: @csg_admin.id).update_all(state: "revoked")
+    CohortInstructorAssignment.where(cohort_id: @csg_cohort.id, user_id: @csg_teacher.id).delete_all
+
+    # Next student heartbeat must NOT be delivered to either stale idle subscriber, and closes both sockets.
+    @dual_student.last_seen_at = Time.current
+    PresenceBroadcastService.user_seen(@dual_student, context: student_ctx)
+    wait_until { admin_socket.closed? && teacher_socket.closed? }
+    wait_for_event_loop
+
+    assert_empty presence_frames(admin_socket), "revoked idle admin must receive no presence events"
+    assert_empty presence_frames(teacher_socket), "unassigned idle instructor must receive no presence events"
+  end
+
+  test "overlapping connects across a school switch cannot let an older token outrace the new school" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,rt-other"
+    csg_ctx = SchoolContext.resolve(user: @dual_student, selector: "csg")
+    other_ctx = SchoolContext.resolve(user: @dual_student, selector: "rt-other")
+
+    # 1. Issue token A for CSG, then switch to rt-other and issue token B.
+    #    Token B connects first; delayed in-flight token A must be rejected without closing B.
+    token_a = CableToken.issue_for(@dual_student, context: csg_ctx)
+    token_b = CableToken.issue_for(@dual_student, context: other_ctx)
+
+    conn_b, socket_b = open_connection_with_token(token_b)
+    assert_equal @other.id, conn_b.current_school_id
+    subscribe(conn_b, socket_b, "UserMessagesChannel")
+
+    stale_conn_a, stale_socket_a = open_connection_with_token(token_a)
+    assert stale_socket_a.closed?, "stale in-flight token from older school must be rejected"
+    assert_nil stale_conn_a.current_school_id
+    wait_for_event_loop
+    refute socket_b.closed?, "rejected older token must not disconnect the newer school connection"
+    close(conn_b)
+
+    # 2. Reversed arrival order: token C for CSG issued, token D for rt-other issued,
+    #    stale token C arrives BEFORE token D connects -> C rejected, D still connects cleanly.
+    token_c = CableToken.issue_for(@dual_student, context: csg_ctx)
+    token_d = CableToken.issue_for(@dual_student, context: other_ctx)
+
+    stale_conn_c, stale_socket_c = open_connection_with_token(token_c)
+    assert stale_socket_c.closed?
+    assert_nil stale_conn_c.current_school_id
+
+    conn_d, socket_d = open_connection_with_token(token_d)
+    assert_equal @other.id, conn_d.current_school_id
+    refute socket_d.closed?
+    close(conn_d)
+
+    # 3. Mismatched explicit school selector on connect is rejected.
+    token_e = CableToken.issue_for(@dual_student, context: csg_ctx)
+    env = Rack::MockRequest.env_for("/cable", params: { token: token_e, school: "rt-other" })
+    mismatched_conn = ApplicationCable::Connection.new(ActionCable.server, env)
+    mismatched_socket = RecordingSocket.new
+    mismatched_conn.instance_variable_set(:@websocket, mismatched_socket)
+    mismatched_conn.send(:handle_open)
+    @connections << mismatched_conn
+    wait_for_event_loop
+    assert mismatched_socket.closed?
+    assert_nil mismatched_conn.current_school_id
+  end
+
   private
 
   def make_user(name, role)

@@ -76,18 +76,29 @@ class Channel < ApplicationRecord
   end
   private_class_method :visible_for_school
 
+  def learners_can_access?(school_features:)
+    return false if staff_only?
+    return true unless cohort
+
+    features = FeatureSwitches.for(cohort: cohort, school: school_features)
+    return false unless features["class_channels"] == true
+    return false if cohort.self_paced? && features["self_paced_peer_space"] != true
+
+    true
+  end
+
   def visible_to?(user, context: SchoolContext.current)
     return false unless user
     if SchoolContext.enabled?
       return false unless context&.for_user?(user) && context.owns?(self)
       return false unless workspace.visible_to?(user, context: context)
-      school_features = FeatureSwitches.for_setting(SchoolSetting.for_context(context))
-      return false if !context.staff? && cohort && !FeatureSwitches.for(cohort: cohort, school: school_features)["class_channels"]
       return false if workspace.paused_for?(user, context: context)
       return false if staff_only? && !context.staff?
-      if cohort&.self_paced? && !context.staff?
-        return false unless self.class.self_paced_peer_space_enabled?(cohort, school: school_features)
-        return false unless context.enrollments_for(user).active.exists?(cohort_id: cohort.id)
+
+      unless context.staff?
+        school_features = FeatureSwitches.for_school_id(context.school_id)
+        return false unless learners_can_access?(school_features: school_features)
+        return false if cohort&.self_paced? && !context.enrollments_for(user).active.exists?(cohort_id: cohort.id)
       end
 
       return true
@@ -161,19 +172,20 @@ class Channel < ApplicationRecord
   def recipients(context: SchoolContext.current)
     if SchoolContext.enabled?
       sid = effective_school_id(context)
-      return User.none unless sid
+      return User.none unless sid && workspace&.active? && workspace.school_id == sid
 
-      if staff_only?
+      school_features = FeatureSwitches.for_school_id(sid)
+      if staff_only? || !learners_can_access?(school_features: school_features)
         return SchoolRecipients.cohort_staff(school: sid, cohort: cohort) if cohort
 
         return SchoolRecipients.internal(
           school: sid,
-          users: workspace.recipient_users(context: context),
+          users: workspace.recipient_users(context: context, school_features: school_features),
           roles: SchoolRecipients::STAFF_ROLES
         )
       end
 
-      return workspace.recipient_users(context: context)
+      return workspace.recipient_users(context: context, school_features: school_features)
     end
 
     if staff_only?
