@@ -245,11 +245,7 @@ class Workspace < ApplicationRecord
   end
 
   def available_users_scope(current_user, context: SchoolContext.current)
-    if AppReviewIsolation.cohort?(cohort)
-      return SchoolRecipients.staff(school: school_id).where("LOWER(users.email) = ?", AppReviewIsolation::STAFF_EMAIL) if SchoolContext.enabled?
-
-      return AppReviewIsolation.staff
-    end
+    return AppReviewIsolation.staff if AppReviewIsolation.cohort?(cohort)
 
     return scoped_available_users_scope(current_user, context) if SchoolContext.enabled?
 

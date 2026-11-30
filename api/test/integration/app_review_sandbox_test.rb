@@ -4,7 +4,7 @@ require "minitest/mock"
 class AppReviewSandboxTest < ActionDispatch::IntegrationTest
   setup do
     CsgSchoolBootstrap.new(apply: true).run
-    @staff = User.create!(email: AppReviewIsolation::STAFF_EMAIL, clerk_id: "sandbox_test_admin", role: :admin)
+    @staff = User.create!(email: "sandbox-test-admin@example.com", clerk_id: "sandbox_test_admin", role: :admin)
     @staff.school_memberships.find_or_create_by!(school: School.csg) do |membership|
       membership.assign_attributes(role: :admin, state: :active)
     end
@@ -70,11 +70,14 @@ class AppReviewSandboxTest < ActionDispatch::IntegrationTest
     assert_equal [ @learner.id ], @real_cohort.roster(context: nil).pluck(:user_id)
   end
 
-  test "reviewer opens their course and can only start a DM with Leon" do
+  test "reviewer opens their course and can only start a DM with active CSG admins" do
     @sandbox.apply
     reviewer = User.find_by!(email: AppReviewSandbox::DEFAULT_EMAIL)
     cohort = Cohort.find_by!(public_slug: AppReviewIsolation::KEY)
     workspace = cohort.workspace
+    second_admin = User.create!(email: "sandbox-second-admin@example.com", clerk_id: "sandbox_second_admin", role: :admin)
+    User.create!(email: "sandbox-archived-admin@example.com", clerk_id: "sandbox_archived_admin", role: :admin, archived_at: Time.current)
+    User.create!(email: "sandbox-instructor@example.com", clerk_id: "sandbox_instructor", role: :instructor)
     exercise = ContentBlock.find_by!(lesson_id: cohort.teaching_lessons(context: nil).select(:id), block_type: :exercise)
     global = Announcement.create!(title: "Fixture global", body: "Fixture", author: @staff, audience: :global)
     assert_includes Announcement.visible_for(@learner).ids, global.id
@@ -84,7 +87,8 @@ class AppReviewSandboxTest < ActionDispatch::IntegrationTest
       assert_equal [ workspace.id ], get_list("/api/v1/workspaces", "workspaces").pluck("id")
       assert_empty get_list("/api/v1/channels", "channels")
       assert_empty get_list("/api/v1/announcements", "announcements")
-      assert_equal [ @staff.id ], get_list("/api/v1/direct_conversations/available_users", "users", workspace_id: workspace.id).pluck("id")
+      assert_equal [ @staff.id, second_admin.id ].sort,
+        get_list("/api/v1/direct_conversations/available_users", "users", workspace_id: workspace.id).pluck("id").sort
       get "/api/v1/course_outline", params: { cohort_id: cohort.id }, headers: headers
       assert_response :success
       assert_includes response.body, "Quick quiz"

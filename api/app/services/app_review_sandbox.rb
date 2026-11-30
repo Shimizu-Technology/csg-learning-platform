@@ -256,7 +256,7 @@ class AppReviewSandbox
   def checks
     return { "All expected sandbox rows and attributes" => false } unless @writes.empty? && @conflicts.empty?
 
-    staff = AppReviewIsolation.staff
+    staff_ids = AppReviewIsolation.staff.ids.sort
     school_features = FeatureSwitches.school(read_only: true)
     features = FeatureSwitches.for(cohort: @cohort, school: school_features)
     lessons = @cohort.teaching_lessons(context: nil)
@@ -274,10 +274,14 @@ class AppReviewSandbox
         Workspace.visible_for(@reviewer).ids == [ @workspace.id ],
       "Real learners cannot reach the cohort, workspace, channels or DM directory" =>
         ownership_intact? && @workspace.cohort? && !@workspace.channels.exists?,
-      "DM directory and delivery limited to Leon and the reviewer" =>
-        staff.one? && @workspace.messageable_users_for(@reviewer).ids == staff.ids &&
-        conversations.all? { |dm| dm.users.ids.sort == (staff.ids + [ @reviewer.id ]).sort &&
-          (dm.recipients.ids - (staff.ids + [ @reviewer.id ])).empty? },
+      "DM directory limited to active CSG admins; conversations limited to the reviewer and those admins" =>
+        staff_ids.any? && @workspace.messageable_users_for(@reviewer).ids.sort == staff_ids &&
+        conversations.all? { |dm|
+          members = dm.users.ids
+          members.include?(@reviewer.id) && members.many? &&
+            (members - staff_ids - [ @reviewer.id ]).empty? &&
+            (dm.recipients.ids - members).empty?
+        },
       "School-wide and other-cohort announcements exclude the reviewer" =>
         !SchoolRecipients.school_wide.exists?(id: @reviewer.id) &&
         !Announcement.new(audience: :global).recipients.exists?(id: @reviewer.id) &&

@@ -3,10 +3,11 @@
 module AppReviewIsolation
   KEY = "app-review-sandbox".freeze
   REVIEWER_LOCAL_ID = "app_review_sandbox".freeze
-  STAFF_EMAIL = "codeschoolofguam@gmail.com".freeze
 
   def self.cohort?(cohort)
-    cohort&.school_id == School::CSG_ID && cohort.public_slug == KEY && cohort.settings[KEY] == true
+    return false unless cohort&.public_slug == KEY && cohort.settings[KEY] == true
+
+    !cohort.has_attribute?(:school_id) || cohort.school_id == School::CSG_ID
   end
 
   def self.reviewer?(user)
@@ -18,7 +19,8 @@ module AppReviewIsolation
   end
 
   def self.staff
-    LegacyCsgMembership.staff_recipients(User.not_archived)
-      .where("LOWER(users.email) = ?", STAFF_EMAIL)
+    return SchoolRecipients.admins(school: School::CSG_ID) if SchoolContext.enabled?
+
+    LegacyCsgMembership.staff_recipients(LegacyCsgMembership.roster(User.not_archived), roles: :admin)
   end
 end
