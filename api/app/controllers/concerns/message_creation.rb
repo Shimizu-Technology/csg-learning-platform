@@ -95,12 +95,12 @@ module MessageCreation
     client_message_id = message_params[:client_message_id].to_s.strip
     return if client_message_id.blank?
 
-    scope = SchoolContext.enabled? ? current_school_context.scope(current_user.messages) : current_user.messages
-    scope.find_by(client_message_id: client_message_id)
+    current_user.messages.find_by(client_message_id: client_message_id)
   end
 
   def render_existing_message(message, destination, attachments, mention_user_ids)
-    unless same_message_intent?(message, destination, attachments, mention_user_ids)
+    if (SchoolContext.enabled? && message.school_id != current_school_context.school_id) ||
+        !same_message_intent?(message, destination, attachments, mention_user_ids)
       render json: { errors: [ "Client message ID has already been used for a different message" ] }, status: :conflict
       return
     end

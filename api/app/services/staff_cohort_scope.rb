@@ -20,7 +20,8 @@ class StaffCohortScope
     @scoped = SchoolContext.enabled?
     @context = context if @scoped && context&.for_user?(viewer)
     @by_curriculum = {}
-    @taught_cohort_ids = taught_cohort_ids.to_a if !@scoped && taught_cohort_ids && viewer&.instructor? && !viewer.archived?
+    instructor = @scoped ? @context&.instructor? : viewer&.instructor? && !viewer.archived?
+    @taught_cohort_ids = taught_cohort_ids.to_a if taught_cohort_ids && instructor
   end
 
   def admin?

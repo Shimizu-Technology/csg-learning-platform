@@ -2,13 +2,17 @@
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
-baseline=$(git rev-parse origin/main)
+baseline=${COMMS_GOLDENS_BASE_SHA:-$(git merge-base origin/main HEAD)}
+[[ "$baseline" =~ ^[0-9a-f]{40}$ ]]
+git cat-file -e "$baseline^{commit}"
+printf 'Capturing flag-off parity from base SHA %s\n' "$baseline"
 database="csg_comms_goldens_$(ruby -rsecurerandom -e 'puts SecureRandom.hex(8)')"
 db_user=${COMMS_GOLDENS_DB_USER:-agent}
 [[ "$db_user" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
 database_url="postgresql://$db_user@127.0.0.1:5432/$database"
 export RAILS_ENV=test PARALLEL_WORKERS=1 DATABASE_URL="$database_url"
 export PRIMARY_DATABASE_URL="$DATABASE_URL"
+export PUBLIC_FRONTEND_URL="http://localhost:5173"
 unset WEB_PUSH_PUBLIC_KEY WEB_PUSH_PRIVATE_KEY WEB_PUSH_SUBJECT
 
 scratch=$(mktemp -d)
