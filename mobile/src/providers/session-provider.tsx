@@ -268,6 +268,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     try {
       const result = await api.session();
       if (!isCurrentRefresh()) return;
+      const hasExplicitSessionSchools = Array.isArray(result.schools) || Array.isArray(result.available_schools);
       const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
       const resolvedSchool = activeSchoolFromSession(result.school, Boolean(selection?.explicit));
       const resolvedScope = normalizeSchoolScope(resolvedSchool);
@@ -283,7 +284,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       confirmedBrandRef.current = true;
       void api.pruneExpiredCohortFilesZips?.();
 
-      if (sessionSchools.length > 0) setAvailableSchools(sessionSchools);
+      if (hasExplicitSessionSchools) setAvailableSchools(sessionSchools);
 
       setSchool(resolvedSchool);
       setSchoolScope(resolvedScope);
@@ -358,6 +359,15 @@ export function SessionProvider({ children }: PropsWithChildren) {
         void clearStoredActiveSchool(refreshSubject);
 
         let choices = requestError.schools ?? [];
+        if (choices.length === 0 && typeof api.mySchools === 'function') {
+          try {
+            const response = await api.mySchools();
+            if (!isCurrentRefresh()) return;
+            choices = parseSelectableSchools(response?.schools);
+          } catch {
+            // Fall through to legacy/manual school code fallback.
+          }
+        }
         if (choices.length === 0 && typeof api.schools === 'function') {
           try {
             const response = await api.schools();

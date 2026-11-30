@@ -265,13 +265,29 @@ export function parseSelectableSchools(value: unknown): SelectableSchool[] {
     if (!slug || !name || seen.has(slug)) continue;
     seen.add(slug);
     const id = typeof record.id === 'number' && Number.isInteger(record.id) && record.id > 0 ? record.id : null;
+    const brand = record.brand && typeof record.brand === 'object' ? (record.brand as Record<string, unknown>) : null;
+    const rawShortName = typeof record.short_name === 'string'
+      ? record.short_name
+      : typeof brand?.short_name === 'string'
+        ? brand.short_name
+        : null;
+    const rawLogoUrl = typeof record.logo_url === 'string'
+      ? record.logo_url
+      : typeof brand?.logo_url === 'string'
+        ? brand.logo_url
+        : null;
+    const rawAccentColor = typeof record.accent_color === 'string'
+      ? record.accent_color
+      : typeof brand?.accent_color === 'string'
+        ? brand.accent_color
+        : null;
     schools.push({
       id,
       slug,
       name,
-      short_name: typeof record.short_name === 'string' ? record.short_name.trim() || null : null,
-      logo_url: typeof record.logo_url === 'string' ? record.logo_url.trim() || null : null,
-      accent_color: typeof record.accent_color === 'string' ? record.accent_color.trim().toLowerCase() || null : null,
+      short_name: rawShortName ? rawShortName.trim() || null : null,
+      logo_url: rawLogoUrl ? rawLogoUrl.trim() || null : null,
+      accent_color: rawAccentColor ? rawAccentColor.trim().toLowerCase() || null : null,
       role: typeof record.role === 'string' ? record.role.trim() || null : null,
     });
   }

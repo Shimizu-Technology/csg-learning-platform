@@ -335,9 +335,10 @@ module ClerkAuthenticatable
     render json: { error: message }, status: :unauthorized
   end
 
-  def render_forbidden(message = "Forbidden", code: nil)
+  def render_forbidden(message = "Forbidden", code: nil, schools: nil)
     payload = { error: message }
     payload[:code] = code if code.present?
+    payload[:schools] = schools unless schools.nil?
     render json: payload, status: :forbidden
   end
 end

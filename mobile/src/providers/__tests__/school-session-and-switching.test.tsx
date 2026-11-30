@@ -18,6 +18,7 @@ const mockAuthState = {
 let mockCurrentSchoolSlug: string | null = null;
 const mockSetSchoolSlug = jest.fn((slug: string | null) => { mockCurrentSchoolSlug = slug; });
 const mockSession = jest.fn();
+const mockMySchools = jest.fn();
 const mockSchools = jest.fn();
 const mockDashboard = jest.fn();
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
@@ -66,6 +67,7 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: (...args: unknown[]) => mockSession(...args),
+    mySchools: (...args: unknown[]) => mockMySchools(...args),
     schools: (...args: unknown[]) => mockSchools(...args),
     dashboard: (...args: unknown[]) => mockDashboard(...args),
     unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
@@ -253,6 +255,7 @@ beforeEach(async () => {
   };
   mockSetSchoolSlug.mockClear();
   mockSession.mockReset();
+  mockMySchools.mockReset();
   mockSchools.mockReset();
   mockDashboard.mockReset();
   mockUnregisterDevice.mockClear();
@@ -563,6 +566,74 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     fireEvent.press(screen.getByTestId('school-slug-submit'));
 
     await waitFor(() => expect(screen.getByText(SCHOOL_ACCESS_REJECTED_MESSAGE)).toBeTruthy());
+    screen.unmount();
+  });
+
+  it('lists returned schools with manual code fallback, falls back to my_schools, and partitions SQLite cache across switches', async () => {
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'admin', brand: csgBrandPayload };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+      brand: actualizeBrandPayload,
+    };
+
+    // First 403 has no inline schools -> falls back to GET /api/v1/my_schools (never needs platform-owner /api/v1/schools).
+    mockSession
+      .mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE))
+      .mockResolvedValueOnce({ ...csgSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce({ ...actualizeSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce({ ...csgSessionResponse, schools: [csgOption] });
+    mockMySchools.mockResolvedValueOnce({ schools: [csgOption, actualizeOption] });
+    mockDashboard
+      .mockResolvedValueOnce({ dashboard: { course: 'CSG Bootcamp' } })
+      .mockResolvedValueOnce({ dashboard: { course: 'Actualize Fullstack' } })
+      .mockResolvedValueOnce({ dashboard: { course: 'CSG Bootcamp' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-option-csg')).toBeTruthy());
+    expect(mockMySchools).toHaveBeenCalledTimes(1);
+    expect(mockSchools).not.toHaveBeenCalled();
+    expect(screen.getByTestId('school-option-actualize')).toBeTruthy();
+
+    // Manual school code entry remains reachable as a fallback when schools are listed.
+    fireEvent.press(screen.getByTestId('school-picker-manual-toggle'));
+    expect(screen.getByTestId('school-slug-input')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('school-slug-input'), 'csg');
+    fireEvent.press(screen.getByTestId('school-slug-submit'));
+
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('CSG Bootcamp'));
+    expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg', 'actualize']);
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'csg'))).toBe(true));
+
+    // Switch to Actualize: clears in-memory QueryClient and writes to partitioned Actualize SQLite key.
+    await act(async () => {
+      await observedSession!.selectSchool('actualize', { id: 2, name: 'Actualize', shortName: 'AC' });
+    });
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('Actualize Fullstack'));
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'actualize'))).toBe(true));
+    expect(mockSqliteRows.get(learningCacheKey(7, 'csg'))).toContain('CSG Bootcamp');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).toContain('Actualize Fullstack');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).not.toContain('CSG Bootcamp');
+
+    // If the second membership is later revoked, session refresh updates availableSchools authoritatively.
+    await act(async () => {
+      await observedSession!.selectSchool('csg', { id: 1, name: 'Code School of Guam', shortName: 'Code School' });
+    });
+    await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg']));
     screen.unmount();
   });
 });

@@ -31,7 +31,7 @@ class ApplicationController < ActionController::API
   VIDEO_MIME_PATTERN = /\Avideo\/[a-z0-9][a-z0-9.\-+]*\z/i
 
   rescue_from SchoolContext::Denied do |error|
-    render_forbidden(error.message, code: error.code)
+    render_forbidden(error.message, code: error.code, schools: error.schools)
   end
 
   private

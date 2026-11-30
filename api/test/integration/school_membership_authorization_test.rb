@@ -37,12 +37,16 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     post "/api/v1/sessions", headers: auth(@admin)
     assert_response :forbidden
     assert_equal "school_selection_required", body["code"]
+    assert_equal %w[csg actualize], body.fetch("schools").pluck("slug")
+    assert_equal [ "admin", "student" ], body.fetch("schools").pluck("role")
+    assert_equal [ "deployment", "school" ], body.fetch("schools").map { |school| school.dig("brand", "source") }
 
     post "/api/v1/sessions", headers: auth(@admin, "csg")
     assert_response :ok
     assert_equal "admin", body.dig("user", "role")
     assert_equal true, body.dig("user", "is_admin")
     assert_equal "csg", body.dig("school", "slug")
+    assert_equal %w[csg actualize], body.fetch("schools").pluck("slug")
 
     post "/api/v1/sessions", headers: auth(@admin, "actualize")
     assert_response :ok
@@ -50,25 +54,99 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal false, body.dig("user", "is_staff")
     assert_equal "America/Chicago", body.dig("school", "time_zone")
     assert_equal [ @actualize.id, "#0f766e" ], body.dig("school", "brand").values_at("school_id", "accent_color")
+    assert_equal %w[csg actualize], body.fetch("schools").pluck("slug")
 
     post "/api/v1/sessions", headers: auth(@foreign)
     assert_response :ok
     assert_equal "actualize", body.dig("school", "slug")
     assert_equal "Actualize", body.dig("school", "name")
+    assert_equal %w[actualize], body.fetch("schools").pluck("slug")
     assert_empty body["enrollments"]
 
     [ "csg", "stale-school", "" ].each do |selector|
       post "/api/v1/sessions", headers: auth(@foreign, selector)
       assert_response :forbidden
       assert_equal "school_access_required", body["code"]
+      refute body.key?("schools")
     end
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     post "/api/v1/sessions", headers: auth(@admin)
     assert_response :ok
     assert_equal "csg", body.dig("school", "slug")
+    assert_equal %w[csg], body.fetch("schools").pluck("slug")
     post "/api/v1/sessions", headers: auth(@admin, "actualize")
     assert_response :forbidden
+    refute body.key?("schools")
+  end
+
+  test "school selection responses and my_schools return only the caller's active enabled memberships" do
+    @actualize.update!(short_name: "AC", logo_url: "https://cdn.actualize.test/logo.png")
+    foreign_only = School.create!(slug: "foreign-only", name: "Foreign Only Academy", time_zone: "America/New_York", accent_color: "#2563eb")
+    paused_school = School.create!(slug: "paused-school", name: "Paused School", time_zone: "America/Denver")
+    revoked_school = School.create!(slug: "revoked-school", name: "Revoked School", time_zone: "America/Phoenix")
+    pending_school = School.create!(slug: "pending-school", name: "Pending School", time_zone: "America/Chicago")
+    disabled_school = School.create!(slug: "disabled-school", name: "Disabled School", time_zone: "America/Los_Angeles")
+
+    paused_school.school_memberships.create!(user: @admin, role: :student, state: :paused)
+    revoked_school.school_memberships.create!(user: @admin, role: :admin, state: :revoked)
+    pending_school.school_memberships.create!(user: @admin, role: :instructor, state: :pending)
+    disabled_school.school_memberships.create!(user: @admin, role: :admin, state: :active)
+    foreign_only.school_memberships.create!(user: @foreign, role: :admin, state: :active)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,foreign-only,paused-school,revoked-school,pending-school"
+
+    post "/api/v1/sessions", headers: auth(@admin)
+    assert_response :forbidden
+    assert_equal "school_selection_required", body["code"]
+    assert_equal %w[csg actualize], body.fetch("schools").pluck("slug")
+
+    actualize_entry = body.fetch("schools").find { |school| school["slug"] == "actualize" }
+    assert_equal @actualize.id, actualize_entry["id"]
+    assert_equal "Actualize", actualize_entry["name"]
+    assert_equal "AC", actualize_entry["short_name"]
+    assert_equal "https://cdn.actualize.test/logo.png", actualize_entry["logo_url"]
+    assert_equal "#0f766e", actualize_entry["accent_color"]
+    assert_equal "student", actualize_entry["role"]
+    assert_equal "school", actualize_entry.dig("brand", "source")
+
+    csg_entry = body.fetch("schools").find { |school| school["slug"] == "csg" }
+    assert_equal @csg.id, csg_entry["id"]
+    assert_equal "Code School of Guam", csg_entry["name"]
+    assert_equal "Code School", csg_entry["short_name"]
+    assert_nil csg_entry["logo_url"]
+    assert_equal "admin", csg_entry["role"]
+    assert_equal "deployment", csg_entry.dig("brand", "source")
+
+    # Account-level my_schools works for non-platform-owner accounts without X-School-Slug
+    # and omits foreign, paused, revoked, pending, and disabled schools.
+    get "/api/v1/my_schools", headers: auth(@admin)
+    assert_response :ok
+    assert_equal body.fetch("schools").pluck("slug"), %w[csg actualize]
+    assert_equal actualize_entry, body.fetch("schools").last
+
+    get "/api/v1/my_schools", headers: auth(@foreign)
+    assert_response :ok
+    assert_equal %w[actualize foreign-only], body.fetch("schools").pluck("slug")
+
+    get "/api/v1/my_schools", headers: auth(@peer)
+    assert_response :ok
+    assert_equal %w[csg], body.fetch("schools").pluck("slug")
+
+    get "/api/v1/my_schools"
+    assert_response :unauthorized
+
+    @peer.archive!
+    get "/api/v1/my_schools", headers: auth(@peer)
+    assert_response :forbidden
+    assert_equal "account_archived", body["code"]
+    refute body.key?("schools")
+
+    # Flag off keeps my_schools empty so legacy clients never enter multi-school mode.
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    get "/api/v1/my_schools", headers: auth(@admin)
+    assert_response :ok
+    assert_equal [], body.fetch("schools")
   end
 
   test "non-active membership and platform owner cannot borrow legacy role" do
@@ -547,14 +625,20 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     legacy_cohort.enrollments.create!(user: @peer)
     travel_to Time.utc(2026, 11, 30, 12) do
       with_fake_handoff do
+        baseline_forbidden = legacy_forbidden_responses(auth(@peer))
         baseline = legacy_api_responses(auth(@foreign))
         [ @admin, @peer, @foreign, @owner ].each do |user|
           @csg.school_memberships.create!(user: user, role: user.role, state: :active)
         end
         assert_equal [ @csg.id ], @foreign.school_memberships.active.pluck(:school_id)
         assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
+        assert_equal baseline_forbidden, legacy_forbidden_responses(auth(@peer, "stale-school"))
         @actualize.school_memberships.create!(user: @foreign, role: :student, state: :active)
+        @actualize.school_memberships.create!(user: @peer, role: :admin, state: :active)
         assert_equal baseline, legacy_api_responses(auth(@foreign, "stale-school"))
+        assert_equal baseline_forbidden, legacy_forbidden_responses(auth(@peer, "stale-school"))
+        refute JSON.parse(baseline.first).key?("schools")
+        baseline_forbidden.each { |raw| refute JSON.parse(raw).key?("schools") }
       end
     end
   end
@@ -912,6 +996,17 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       options = method == :get ? {} : { as: :json }
       public_send(method, path, params: params, headers: headers, **options)
       assert_response :ok
+      response.body.dup
+    end
+  end
+
+  def legacy_forbidden_responses(headers)
+    [
+      [ :get, "/api/v1/users" ],
+      [ :get, "/api/v1/school_identity" ]
+    ].map do |method, path|
+      public_send(method, path, headers: headers)
+      assert_response :forbidden
       response.body.dup
     end
   end

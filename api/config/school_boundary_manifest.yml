@@ -3417,6 +3417,13 @@ api/v1/modules#update:
     - *clerk_legacy_subject
     - lookup: "set_module: CurriculumModule.find(params[:id])"
       guard: "require_admin!"
+api/v1/my_schools#index:
+  scope: platform_global
+  school_path: user
+  policy: "authenticate_user! + SchoolContext.selectable_schools_for(current_user) (own active memberships in enabled schools only)"
+  routes:
+    - "GET /api/v1/my_schools(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/my_works#show:
   scope: cohort_gated
   school_path: enrollment

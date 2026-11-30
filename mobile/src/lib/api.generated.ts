@@ -7016,6 +7016,41 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/my_schools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MySchoolsResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MySchoolsResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{id}/github_sync_health": {
         parameters: {
             query?: never;
@@ -10370,6 +10405,8 @@ export interface components {
             school: components["schemas"]["SchoolConfig"];
             user: components["schemas"]["SessionUser"];
             enrollments: components["schemas"]["SessionEnrollment"][];
+            /** @description Included when multi-school activation is enabled: the signed-in account's own active memberships in enabled schools. */
+            schools?: components["schemas"]["SelectableSchool"][];
         };
         CommunityPolicyResponse: {
             community_policy: components["schemas"]["CommunityPolicy"];
@@ -10445,6 +10482,8 @@ export interface components {
             /** @description Included with code impact_changed: the impact the move would have now. */
             impact?: components["schemas"]["LessonMoveImpact"];
             completion_impact?: components["schemas"]["LessonCompletionImpact"];
+            /** @description Included with code school_selection_required: the signed-in account's own active memberships in enabled schools. */
+            schools?: components["schemas"]["SelectableSchool"][];
         };
         ApiValidationError: {
             errors: string[];
@@ -14567,6 +14606,21 @@ export interface components {
         };
         SchoolResponse: {
             school: components["schemas"]["SchoolBrandRecord"];
+        };
+        /** @description An active school membership the signed-in account can select or switch to. */
+        SelectableSchool: {
+            id: number;
+            slug: string;
+            name: string;
+            short_name: string | null;
+            logo_url: string | null;
+            accent_color: string | null;
+            /** @enum {string} */
+            role: "student" | "instructor" | "admin";
+            brand: components["schemas"]["SchoolBrand"];
+        };
+        MySchoolsResponse: {
+            schools: components["schemas"]["SelectableSchool"][];
         };
         SchoolBrandUpdateRequest: {
             school: {
