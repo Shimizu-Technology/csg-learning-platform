@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/GithubRedo'
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
@@ -22,7 +23,7 @@ import { ContextualHelp } from '../../components/student/ContextualHelp'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
-import { formatShortDateTime, formatSubmissionDeadline } from '../../lib/format'
+import { formatViewerDateTime, formatSubmissionDeadline } from '../../lib/format'
 import { captureProductEvent } from '../../lib/analytics'
 import type { HelpRequest, LessonDetail as LessonData } from '../../types/api'
 import { LearningObjectivesPanel } from '../../components/shared/LearningObjectivesPanel'
@@ -309,11 +310,11 @@ export function LegacyLessonView() {
                 {lesson.submission_window.submissions_closed ? `Week ${lesson.submission_window.week_number} submissions are closed` : `Week ${lesson.submission_window.week_number} submissions close soon`}
               </h2>
               <p className={`mt-1 text-sm ${lesson.submission_window.submissions_closed ? 'text-ink-secondary' : 'text-warning-ink'}`}>
-                {lesson.submission_window.submissions_closed
-                  ? `Submissions closed ${formatShortDateTime(lesson.submission_window.submissions_close_at)}. You can still review videos, readings, and feedback, but new work cannot be submitted.`
+                <ViewerTimeText value={lesson.submission_window.submissions_closed
+                  ? `Submissions closed ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}. You can still review videos, readings, and feedback, but new work cannot be submitted.`
                   : lesson.submission_window.extended
                     ? `${formatSubmissionDeadline(lesson.submission_window)}.`
-                    : `Submissions close ${formatShortDateTime(lesson.submission_window.submissions_close_at)}.`}
+                    : `Submissions close ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}.`} />
               </p>
             </div>
           </div>

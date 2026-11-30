@@ -7,3 +7,10 @@ jest.mock('react-native-reanimated', () => ({
 // Shared CI/dev machines can be heavily loaded; give async UI assertions room
 // before failing instead of relying on the 1s default.
 require('@testing-library/react-native').configure({ asyncUtilTimeout: 5000 });
+
+// Use a fixed device zone for signed-in screens while honoring explicit formatter zones.
+Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
+  construct(target, args, newTarget) {
+    return Reflect.construct(target, args.length ? args : [undefined, { timeZone: 'Pacific/Guam' }], newTarget);
+  },
+});

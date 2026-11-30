@@ -141,11 +141,12 @@ export function SchoolPicker({
             <View style={styles.list}>
               {schools.map((school, index) => {
                 const selected = activeSlug === school.slug;
+                const count = (school.unread_notification_count ?? 0) + (school.unread_dm_count ?? 0);
                 return (
                   <Pressable
                     key={school.slug}
                     accessibilityRole="button"
-                    accessibilityLabel={`Continue to ${school.name}`}
+                    accessibilityLabel={`Continue to ${school.name}${count > 0 ? `, ${count} unread` : ''}`}
                     accessibilityState={{ selected, disabled: loading }}
                     disabled={loading}
                     onPress={() => onSelect({
@@ -169,6 +170,7 @@ export function SchoolPicker({
                         <Text style={styles.schoolSub}>{school.short_name}</Text>
                       ) : null}
                     </View>
+                    {count > 0 ? <Text style={styles.pendingBadge}>{count > 99 ? '99+' : count}</Text> : null}
                     {loading && pendingSlug === school.slug ? (
                       <ActivityIndicator color={c.text.body} size="small" testID={`school-option-loading-${school.slug}`} />
                     ) : selected ? (
@@ -272,6 +274,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
     borderRadius: 10,
   },
   badgeText: { color: c.text.onAction, fontFamily: fonts.extraBold, fontSize: 16 },
+  pendingBadge: { color: c.text.strong, backgroundColor: c.surface.sunken, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, fontFamily: fonts.bold },
   flex: { flex: 1 },
   schoolName: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 15 },
   schoolSub: { color: c.text.body, fontFamily: fonts.regular, fontSize: 13, marginTop: 2 },

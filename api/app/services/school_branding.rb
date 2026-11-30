@@ -124,6 +124,52 @@ module SchoolBranding
   end
   private_class_method :for_membership_school
 
+  # Delivery follows the event's owner. Legacy mail retains its original
+  # recipient-brand behavior while school context is disabled.
+  def for_notification(user, school_id)
+    return self.for(user) unless SchoolContext.enabled?
+
+    for_notification_school(school_id)
+  end
+
+  def for_notification_school(school_id)
+    return deployment unless SchoolContext.enabled? && school_id
+
+    for_school(School.find_by(id: school_id))
+  end
+
+  def notification_slug(brand)
+    brand.slug if SchoolContext.enabled?
+  end
+
+  def multi_school_notification_user_ids(user_ids)
+    return Set.new if user_ids.empty?
+
+    SchoolMembership.active.joins(:school).where(user_id: user_ids, schools: { slug: SchoolContext.active_slugs })
+      .group(:user_id).having("COUNT(*) > 1").pluck(:user_id).to_set
+  end
+
+  def multiple_notification_schools?(user)
+    multi_school_notification_user_ids([ user.id ]).include?(user.id)
+  end
+
+  def notification_title(title, brand, user, multi_school: nil)
+    return title unless SchoolContext.enabled? && brand.slug
+
+    multi_school = multiple_notification_schools?(user) if multi_school.nil?
+    return title unless multi_school
+
+    "[#{email_subject(brand.short_name)}] #{title}"
+  end
+
+  def notification_path(path, slug)
+    return path unless slug && path.present?
+
+    base, fragment = path.split("#", 2)
+    separator = base.include?("?") ? "&" : "?"
+    [ "#{base}#{separator}#{URI.encode_www_form(school_slug: slug)}", fragment ].compact.join("#")
+  end
+
   def for_school(school)
     return deployment(school) if school.nil? || school.csg?
 

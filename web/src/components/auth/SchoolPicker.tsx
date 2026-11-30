@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Building2, Check, ChevronRight } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useToast } from '../../contexts/ToastContext'
 import { useUploadActivity } from '../../contexts/UploadContext'
 import { useNavigateAfterLeave } from '../../lib/useLeaveGuard'
+import { api } from '../../lib/api'
 import { safeLogoUrl } from '../../lib/schoolBrand'
 import { schoolPalette } from '../../lib/schoolPalette'
 import { useTheme } from '../../lib/theme'
@@ -41,6 +42,16 @@ function SchoolPicker({ titleId, onCancel, onChoose, uploadActive = false }: {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState('')
   const busy = useRef(false)
+  const [counts, setCounts] = useState<SelectableSchool[]>([])
+  const schoolCount = schools?.length ?? 0
+  useEffect(() => {
+    if (schoolCount < 2) return
+    let active = true
+    void api.getMySchools().then((result) => {
+      if (active && result.data) setCounts(result.data.schools)
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [schoolCount, schoolSlug])
 
   const choose = async (slug: string) => {
     const select = onChoose ?? selectSchool
@@ -88,22 +99,29 @@ function SchoolPicker({ titleId, onCancel, onChoose, uploadActive = false }: {
           : <h1 id={titleId} className="text-xl font-bold text-ink">Choose a school</h1>}
       </div>
       <ul className="space-y-2" aria-label="Your schools">
-        {schools?.map((school) => (
-          <li key={school.slug}>
-            <Button fullWidth variant="secondary" className="justify-start gap-3 px-3 text-left" aria-current={school.slug === schoolSlug ? 'true' : undefined}
-              aria-disabled={uploadActive || pending !== null || school.slug === schoolSlug} onClick={() => {
-                if (school.slug !== schoolSlug) void choose(school.slug)
-              }}
-            >
-              <SchoolBadge school={school} />
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <span className="block">{school.name}</span>
-                {school.slug === schoolSlug && <span className="block text-xs font-medium text-ink-muted">Current school</span>}
-              </span>
-              {school.slug === schoolSlug ? <Check className="size-4 shrink-0 text-primary-ink" aria-hidden="true" /> : <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden="true" />}
-            </Button>
-          </li>
-        ))}
+        {schools?.map((school) => {
+          const pendingCounts = counts.find((entry) => entry.slug === school.slug)
+          const count = (pendingCounts?.unread_notification_count ?? 0) + (pendingCounts?.unread_dm_count ?? 0)
+          return (
+            <li key={school.slug}>
+              <Button fullWidth variant="secondary" className="justify-start gap-3 px-3 text-left" aria-current={school.slug === schoolSlug ? 'true' : undefined}
+                aria-disabled={uploadActive || pending !== null || school.slug === schoolSlug} onClick={() => {
+                  if (school.slug !== schoolSlug) void choose(school.slug)
+                }}
+              >
+                <SchoolBadge school={school} />
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="block">{school.name}</span>
+                  {school.slug === schoolSlug && <span className="block text-xs font-medium text-ink-muted">Current school</span>}
+                </span>
+                {count > 0 && <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-xs font-bold text-primary-soft-ink">
+                  <span className="sr-only">{count} unread</span><span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+                </span>}
+                {school.slug === schoolSlug ? <Check className="size-4 shrink-0 text-primary-ink" aria-hidden="true" /> : <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden="true" />}
+              </Button>
+            </li>
+          )
+        })}
       </ul>
       {uploadActive && <p className="text-sm text-ink-secondary">{UPLOAD_SWITCH_MESSAGE}</p>}
       {error && <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">{error}</p>}

@@ -1,6 +1,7 @@
+import { ViewerTimeText } from './ViewerTimeText'
 import { CheckCircle2, ChevronDown, ChevronUp, Code, History, Lock, RotateCcw, Send } from 'lucide-react'
 import { activeRunnerChecks, CODE_RUNNER_TIMEOUT_MS } from '../../lib/codeRunner'
-import { formatShortDate, formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { reviewTiming } from '../../lib/reviewCopy'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { Button } from '../ui/Button'
@@ -32,7 +33,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 <div>
                   <p className="text-sm font-semibold text-ink">{lockCopy}</p>
                   <p className="mt-1 text-sm leading-6 text-ink-secondary">
-                    {readOnly ? 'Existing submissions and feedback remain visible. This course is available for review only.' : `Closed ${formatShortDateTime(submissionsCloseAt, 'the close time')}. Existing submissions and feedback remain visible, but new submissions and redo resubmissions are disabled.`}
+                    <ViewerTimeText value={readOnly ? 'Existing submissions and feedback remain visible. This course is available for review only.' : `Closed ${formatViewerDateTime(submissionsCloseAt, 'the close time')}. Existing submissions and feedback remain visible, but new submissions and redo resubmissions are disabled.`} />
                   </p>
                 </div>
               </div>
