@@ -670,23 +670,33 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
   end
 
   test "transient redo email failures back off and stop at the attempt limit without duplicating other delivery" do
+    freeze_time
     with_redo_transport do |requests, responses|
       now = Time.current
-      responses.concat([ [ 429, { "retry-after" => "3600" } ], [ 408, { "retry-after" => (now + 3.hours).httpdate } ], 409, Net::ReadTimeout.new ])
+      retry_at = now + 3.hours
+      responses.concat([
+        [ 429, { "retry-after" => "3600" } ],
+        [ 408, { "retry-after" => retry_at.httpdate } ],
+        [ 409, { "retry-after" => retry_at.httpdate } ],
+        Net::ReadTimeout.new
+      ])
       intent = record_redo("Please revise")
       assert_one_redo_push do
         SubmissionGradeNotificationIntent.deliver!(intent.id, now: now)
         perform_enqueued_jobs only: PushNotificationJob
         assert_equal [ "sent", "pending", 1 ], intent.reload.values_at(:status, :email_status, :email_attempts)
-        assert_in_delta (now + 1.hour).to_f, intent.email_available_at.to_f, 1
+        assert_equal now + 1.hour, intent.email_available_at
         SubmissionGradeNotificationIntent.deliver!(intent.id, now: now + 45.minutes)
         assert_equal 1, requests.size
 
-        travel_to(now + 1.hour + 1.second) { drain_grade_notifications }
-        assert_in_delta (now + 3.hours).to_f, intent.reload.email_available_at.to_f, 2
+        drain_grade_notifications(now: now + 1.hour)
+        assert_equal 2, requests.size
+        assert_equal [ 2, retry_at ], intent.reload.values_at(:email_attempts, :email_available_at)
         drain_grade_notifications(now: now + 2.hours)
         assert_equal 2, requests.size
-        [ 4, 7, 8 ].each { |hours| drain_grade_notifications(now: now + hours.hours) }
+        drain_grade_notifications(now: now + 4.hours)
+        assert_equal [ 3, now + 6.hours ], intent.reload.values_at(:email_attempts, :email_available_at)
+        [ 7, 8 ].each { |hours| drain_grade_notifications(now: now + hours.hours) }
       end
       assert_equal [ "sent", "failed", 4, "transient" ],
         intent.reload.values_at(:status, :email_status, :email_attempts, :email_error)

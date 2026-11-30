@@ -190,10 +190,12 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
     outcome = NotificationEmailService.send_scoped_redo_notification(
       user: user, submission: current, school: brand_school,
       idempotency_key: "submission-grade/#{school_id}/#{submission_id}/#{grade_version}"
-    ) { |delay| retry_after = delay }
+    ) { |hint| retry_after = hint }
     completed_at = [ now, Time.current ].max
     if outcome == :transient && attempt < MAX_EMAIL_ATTEMPTS
-      retry_at = completed_at + [ EMAIL_BACKOFF.fetch(attempt - 1).to_i, retry_after ].compact.max
+      # A delay starts at completion. An HTTP-date already names the retry instant.
+      provider_retry_at = retry_after.is_a?(Integer) ? completed_at + retry_after : retry_after
+      retry_at = [ completed_at + EMAIL_BACKOFF.fetch(attempt - 1), provider_retry_at ].compact.max
       if retry_at >= expires_at
         retry_at = nil
         outcome = :idempotency_window_expired

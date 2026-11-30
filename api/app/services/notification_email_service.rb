@@ -166,7 +166,7 @@ class NotificationEmailService
       return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
       return :sent if (200..299).cover?(code) && provider_message_id(response.parsed_response).present?
 
-      yield retry_after_seconds(response.headers["retry-after"]) if block_given?
+      yield parse_retry_after(response.headers["retry-after"]) if block_given?
       :transient
     rescue StandardError => e
       log_redo_failure(user, submission, e)
@@ -263,12 +263,12 @@ class NotificationEmailService
 
     private
 
-    def retry_after_seconds(value)
+    def parse_retry_after(value)
       header = value.to_s.strip
       return if header.empty?
       return header.to_i if header.match?(/\A[0-9]+\z/)
 
-      Time.httpdate(header) - Time.current
+      Time.httpdate(header)
     rescue ArgumentError
       nil
     end
