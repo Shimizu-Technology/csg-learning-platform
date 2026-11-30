@@ -1243,7 +1243,8 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
   end
 
   test "activated release history shows a refused sender as unavailable and omits shared skips" do
-    today = LearningCalendar.today
+    # Release communications use the school's own calendar date (W3-TZ), not Guam's.
+    today = Time.current.in_time_zone(@other.time_zone).to_date
     mod = @other_curriculum.modules.create!(name: "Release window", school_id: @other.id, schedule_days: "daily")
     mod.lessons.create!(title: "Today's lesson", school_id: @other.id, curriculum_id: @other_curriculum.id,
       release_day: (today - @other_cohort.start_date).to_i)
