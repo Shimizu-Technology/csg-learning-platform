@@ -1,4 +1,6 @@
 class Announcement < ApplicationRecord
+  attr_readonly :school_id
+
   enum :audience, { cohort: 0, global: 1, staff: 2 }
   enum :status, { draft: 0, published: 1, archived: 2 }
 
@@ -26,6 +28,8 @@ class Announcement < ApplicationRecord
   validates :status, presence: true
   validates :cohort, presence: true, if: :cohort?
   validate :cohort_only_for_cohort_audience
+  validate :cohort_belongs_to_school
+  validate :actors_belong_to_school
   validate :audience_fixed_once_posted, on: :update
   validate :posted_updates_stay_posted, on: :update
   validate :archived_updates_stay_archived, on: :update
@@ -58,7 +62,10 @@ class Announcement < ApplicationRecord
   scope :push_pending, -> { where.not(push_requested_at: nil).where(push_settled_at: nil) }
   # Drafts belong to their author until they are posted; admins see every
   # draft. Nobody else, staff included, sees one in a list, detail or search.
-  scope :drafts_visible_to, ->(user) { user&.admin? ? all : where.not(status: :draft).or(where(author_id: user&.id)) }
+  scope :drafts_visible_to, lambda { |user, context: SchoolContext.current|
+    admin = SchoolContext.enabled? ? (context&.for_user?(user) && context.admin?) : user&.admin?
+    admin ? all : where.not(status: :draft).or(where(author_id: user&.id))
+  }
 
   AUDIENCE_LOCKED_MESSAGE = "can't change after an update is posted. Post a new update to reach a different group".freeze
   # How far ahead an update can be scheduled.
@@ -66,9 +73,16 @@ class Announcement < ApplicationRecord
 
   # Scheduled times are chosen and shown in the school's time zone. Cohorts
   # have no zone of their own, so every audience uses the school's.
-  def self.schedule_time_zone = Rails.application.config.x.school.time_zone
+  def self.schedule_time_zone(context: SchoolContext.current)
+    if SchoolContext.enabled? && context
+      return School.where(id: context.school_id).pick(:time_zone) || Rails.application.config.x.school.time_zone
+    end
 
-  def self.visible_for(user)
+    Rails.application.config.x.school.time_zone
+  end
+
+  def self.visible_for(user, context: SchoolContext.current)
+    return visible_for_school(user, context) if SchoolContext.enabled?
     return none unless user
     return visible_for_staff(user) if user.staff?
 
@@ -78,7 +92,8 @@ class Announcement < ApplicationRecord
     )
   end
 
-  def self.visible_for_staff(user)
+  def self.visible_for_staff(user, context: SchoolContext.current)
+    return visible_for_school(user, context) if SchoolContext.enabled?
     return visible_now.where(audience: audiences.values) if user.admin?
 
     visible_now.where(audience: [ :global, :staff ]).or(
@@ -86,7 +101,40 @@ class Announcement < ApplicationRecord
     )
   end
 
-  def recipients
+  def self.visible_for_school(user, context)
+    return none unless context&.for_user?(user)
+
+    base = context.scope(self).visible_now
+    return base.where(audience: audiences.values) if context.admin?
+
+    if context.instructor?
+      return base.where(audience: [ :global, :staff ]).or(
+        base.where(audience: :cohort, cohort_id: context.assignments_for(user).select(:cohort_id))
+      )
+    end
+
+    cohort_ids = context.enrollments_for(user).with_read_access.select(:cohort_id)
+    base.where(audience: :global).or(
+      base.where(audience: :cohort, cohort_id: cohort_ids)
+    )
+  end
+  private_class_method :visible_for_school
+
+  def recipients(context: nil)
+    if SchoolContext.enabled?
+      context_sid = SchoolRecipients.school_id_for(context)
+      return User.none unless school_id.present? && (context_sid.nil? || context_sid == school_id)
+
+      return case audience
+             when "cohort"
+        SchoolRecipients.cohort(school: school_id, cohort: cohort)
+             when "staff"
+        SchoolRecipients.staff(school: school_id)
+             else
+        SchoolRecipients.school_wide(school: school_id)
+             end
+    end
+
     case audience
     when "cohort"
       return User.none unless cohort
@@ -102,7 +150,12 @@ class Announcement < ApplicationRecord
 
   # The author, or an admin, may change a draft or a posted update. Callers
   # also check that the person can still post to its audience.
-  def editable_by?(user)
+  def editable_by?(user, context: SchoolContext.current)
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self) && context.staff?
+
+      return context.admin? || author_id == user.id
+    end
     return false unless user&.staff?
 
     user.admin? || author_id == user.id
@@ -115,7 +168,13 @@ class Announcement < ApplicationRecord
   # Whether `user` may post to this update's audience right now: admins
   # anywhere, instructors in a cohort they teach. The tick asks this of
   # whoever scheduled the update before it posts it.
-  def postable_by?(user)
+  def postable_by?(user, context: SchoolContext.current)
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self) && context.staff?
+      return true if context.admin?
+
+      return cohort? && cohort_id.present? && context.assignments_for(user).exists?(cohort_id: cohort_id)
+    end
     return false unless user&.staff? && !user.archived?
     return true if user.admin?
 
@@ -148,6 +207,24 @@ class Announcement < ApplicationRecord
     return if cohort? || cohort_id.blank?
 
     errors.add(:cohort, "can only be set for cohort announcements")
+  end
+
+  def cohort_belongs_to_school
+    return unless SchoolContext.enabled? && school_id.present? && cohort_id.present?
+    return if cohort&.school_id == school_id
+
+    errors.add(:cohort, "must belong to the same school")
+  end
+
+  def actors_belong_to_school
+    return unless SchoolContext.enabled? && school_id.present?
+
+    if edited_by_id.present? && !SchoolMembership.exists?(school_id: school_id, user_id: edited_by_id)
+      errors.add(:edited_by, "must belong to the same school")
+    end
+    if scheduled_by_id.present? && !SchoolMembership.exists?(school_id: school_id, user_id: scheduled_by_id)
+      errors.add(:scheduled_by, "must belong to the same school")
+    end
   end
 
   # Everyone who was told about the update keeps it; reaching another group

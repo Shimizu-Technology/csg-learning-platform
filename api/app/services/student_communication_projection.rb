@@ -3,26 +3,43 @@
 class StudentCommunicationProjection
   LIMIT = 10
 
-  def initialize(enrollment:, viewer:)
+  def initialize(enrollment:, viewer:, context: SchoolContext.current)
     @enrollment = enrollment
     @viewer = viewer
+    @context = context
   end
 
   def call
     @blocked = @viewer.blocked_relationship_user_ids - [ @viewer.id ]
     can_message = !@blocked.include?(@enrollment.user_id)
-    conversations = DirectConversation.visible_for(@viewer).where(cohort_id: @enrollment.cohort_id)
-      .where(id: DirectConversationMember.where(user_id: @enrollment.user_id).select(:direct_conversation_id))
-    messages = Message.visible.where(direct_conversation_id: conversations.select(:id))
-      .includes(:author, :message_attachments).order(created_at: :desc, id: :desc).limit(LIMIT)
-    channels = Channel.visible_for(@viewer).where(cohort_id: @enrollment.cohort_id)
-    activity = Message.visible.where(channel_id: channels.select(:id), author_id: @enrollment.user_id)
-      .includes(:author, :channel, :message_attachments).order(created_at: :desc, id: :desc).limit(LIMIT)
-    meetings = PrivateMeetingBooking.where(enrollment_id: @enrollment.id)
-    meetings = meetings.where(instructor_id: @viewer.id) unless @viewer.admin?
+    if SchoolContext.enabled?
+      return empty_payload(can_message: false) unless @context&.for_user?(@viewer) && @context.owns?(@enrollment)
+
+      conversations = DirectConversation.visible_for(@viewer, context: @context).where(cohort_id: @enrollment.cohort_id)
+        .where(id: @context.scope(DirectConversationMember).where(user_id: @enrollment.user_id).select(:direct_conversation_id))
+      messages = @context.scope(Message).visible.where(direct_conversation_id: conversations.select(:id))
+        .includes(:author, :message_attachments).order(created_at: :desc, id: :desc).limit(LIMIT)
+      channels = Channel.visible_for(@viewer, context: @context).where(cohort_id: @enrollment.cohort_id)
+      activity = @context.scope(Message).visible.where(channel_id: channels.select(:id), author_id: @enrollment.user_id)
+        .includes(:author, :channel, :message_attachments).order(created_at: :desc, id: :desc).limit(LIMIT)
+      meetings = PrivateMeetingBooking.where(enrollment_id: @enrollment.id)
+      meetings = meetings.where(instructor_id: @viewer.id) unless @context.admin?
+      channel_ids_with_activity = @context.scope(Message).visible.where(author_id: @enrollment.user_id).select(:channel_id)
+    else
+      conversations = DirectConversation.visible_for(@viewer).where(cohort_id: @enrollment.cohort_id)
+        .where(id: DirectConversationMember.where(user_id: @enrollment.user_id).select(:direct_conversation_id))
+      messages = Message.visible.where(direct_conversation_id: conversations.select(:id))
+        .includes(:author, :message_attachments).order(created_at: :desc, id: :desc).limit(LIMIT)
+      channels = Channel.visible_for(@viewer).where(cohort_id: @enrollment.cohort_id)
+      activity = Message.visible.where(channel_id: channels.select(:id), author_id: @enrollment.user_id)
+        .includes(:author, :channel, :message_attachments).order(created_at: :desc, id: :desc).limit(LIMIT)
+      meetings = PrivateMeetingBooking.where(enrollment_id: @enrollment.id)
+      meetings = meetings.where(instructor_id: @viewer.id) unless @viewer.admin?
+      channel_ids_with_activity = Message.visible.where(author_id: @enrollment.user_id).select(:channel_id)
+    end
     {
       can_message: can_message,
-      channels: channels.where(id: Message.visible.where(author_id: @enrollment.user_id).select(:channel_id)).order(:position, :id).map { |channel| { id: channel.id, name: channel.name } },
+      channels: channels.where(id: channel_ids_with_activity).order(:position, :id).map { |channel| { id: channel.id, name: channel.name } },
       messages: messages.map { |message| message_json(message).merge(can_open: can_message) },
       channel_activity: activity.map { |message| message_json(message).merge(can_open: true, channel_name: message.channel.name) },
       meetings: meetings.includes(:instructor).order(starts_at: :desc, id: :desc).limit(LIMIT).map { |meeting|
@@ -32,6 +49,10 @@ class StudentCommunicationProjection
   end
 
   private
+
+  def empty_payload(can_message:)
+    { can_message: can_message, channels: [], messages: [], channel_activity: [], meetings: [] }
+  end
 
   def message_json(message)
     blocked = @blocked.include?(message.author_id)

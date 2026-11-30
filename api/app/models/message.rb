@@ -1,6 +1,8 @@
 class Message < ApplicationRecord
   include ProviderEmailProvenance
 
+  attr_readonly :school_id
+
   PINNED_LIMIT = 25
 
   belongs_to :channel, optional: true
@@ -30,6 +32,7 @@ class Message < ApplicationRecord
   validate :parent_message_is_thread_root
   validate :mention_user_ids_shape
   validate :source_is_attachable, if: :source_changed?
+  validate :pinned_by_belongs_to_school
 
   scope :visible, -> { where(deleted_at: nil) }
   scope :recent, -> { order(created_at: :desc) }
@@ -63,8 +66,13 @@ class Message < ApplicationRecord
     deleted_at.present?
   end
 
-  def editable_by?(user)
+  def editable_by?(user, context: SchoolContext.current)
     return false unless user
+    if SchoolContext.enabled?
+      return false unless context&.for_user?(user) && context.owns?(self)
+
+      return author_id == user.id || context.staff?
+    end
 
     author_id == user.id || user.staff?
   end
@@ -124,7 +132,8 @@ class Message < ApplicationRecord
     return if moved == source_id
 
     self.source_id = moved
-    self.source = Lesson.find_by(id: moved)
+    lesson_scope = SchoolContext.enabled? && school_id.present? ? Lesson.where(school_id: school_id) : Lesson
+    self.source = lesson_scope.find_by(id: moved)
   end
 
   def normalize_client_message_id
@@ -152,7 +161,9 @@ class Message < ApplicationRecord
 
   def parent_message_belongs_to_same_channel
     return if parent_message_id.blank?
-    return if parent_message&.channel_id == channel_id && parent_message&.direct_conversation_id == direct_conversation_id
+    same_destination = parent_message&.channel_id == channel_id && parent_message&.direct_conversation_id == direct_conversation_id
+    same_school = !SchoolContext.enabled? || school_id.nil? || parent_message&.school_id == school_id
+    return if same_destination && same_school
 
     errors.add(:parent_message, "must belong to the same conversation")
   end
@@ -161,5 +172,12 @@ class Message < ApplicationRecord
     return if parent_message_id.blank? || parent_message&.parent_message_id.blank?
 
     errors.add(:parent_message, "must be a thread root")
+  end
+
+  def pinned_by_belongs_to_school
+    return unless SchoolContext.enabled? && school_id.present? && pinned_by_id.present?
+    return if SchoolMembership.exists?(school_id: school_id, user_id: pinned_by_id)
+
+    errors.add(:pinned_by, "must belong to the same school")
   end
 end

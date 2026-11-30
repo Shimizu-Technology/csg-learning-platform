@@ -9,12 +9,21 @@
 # Queries: a fixed few (workspace access, blocks, the allowed people), however
 # many candidates.
 class StaffContact
-  def self.eligible_ids(enrollment, candidate_ids)
+  def self.eligible_ids(enrollment, candidate_ids, context: SchoolContext.current)
     candidates = candidate_ids.compact.uniq
     return [] if candidates.empty?
 
     learner = enrollment.user
     workspace = enrollment.cohort.workspace
+    if SchoolContext.enabled?
+      sid = SchoolRecipients.school_id_for(context) || enrollment.school_id
+      return [] unless sid && enrollment.school_id == sid && workspace&.school_id == sid
+      return [] unless workspace.visible_to?(learner, context: context)
+
+      people = workspace.messageable_users_for(learner, context: context).where(id: candidates)
+      return SchoolRecipients.internal(school: sid, users: people, roles: SchoolRecipients::STAFF_ROLES).reorder(nil).pluck(:id)
+    end
+
     return [] unless workspace&.visible_to?(learner)
 
     people = workspace.messageable_users_for(learner).where(id: candidates)

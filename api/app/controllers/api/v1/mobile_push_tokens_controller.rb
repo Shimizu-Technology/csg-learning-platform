@@ -1,6 +1,8 @@
 module Api
   module V1
     class MobilePushTokensController < ApplicationController
+      self.school_access = :account
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 

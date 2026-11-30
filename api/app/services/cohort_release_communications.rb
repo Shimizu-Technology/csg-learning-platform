@@ -15,22 +15,27 @@ class CohortReleaseCommunications
   CLAIM_RECORDED_NOTE =
     "Digest claim recorded for delivery; per-cohort provider delivery confirmation is not stored.".freeze
 
-  def initialize(cohort:, now: Time.current)
+  def initialize(cohort:, now: Time.current, context: nil)
     @cohort = cohort
     @now = now
-    @time_zone_name = LearningCalendar.time_zone
+    @context = context if SchoolContext.enabled?
+    @school = @context ? School.find_by(id: @context.school_id) : nil
+    @brand = @school ? SchoolBranding.for_school(@school) : nil
+    @time_zone_name = @brand&.time_zone || LearningCalendar.time_zone
     @zone = ActiveSupport::TimeZone[@time_zone_name] || Time.find_zone!(@time_zone_name)
-    @today = LearningCalendar.today(at: @now)
+    @today = @brand ? @now.in_time_zone(@zone).to_date : LearningCalendar.today(at: @now)
     @daily_unlock_hour = ScheduledTick.daily_unlock_hour
-    @school_features = FeatureSwitches.school(read_only: true)
+    @school_features = @context ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true)
   end
 
   def call
-    enrollments = @cohort.enrollments.includes(:user).to_a
+    enrollments_scope = @context ? Enrollment.for_school(context: @context).where(cohort_id: @cohort.id) : @cohort.enrollments
+    enrollments = enrollments_scope.includes(:user).to_a
     recipient_buckets = classify_recipients(enrollments)
     eligible_enrollments = recipient_buckets[:eligible]
     enrollment_ids = enrollments.map(&:id)
-    modules = @cohort.curriculum.modules.ordered.includes(lessons: :content_blocks).to_a
+    modules_scope = @context ? @cohort.teaching_modules(context: @context) : @cohort.curriculum.modules
+    modules = modules_scope.ordered.includes(lessons: :content_blocks).to_a
     cohort_lesson_ids = modules.flat_map { |mod| mod.lessons.map(&:id) }.uniq
 
     digest_rows, lesson_claim_rows = load_recent_attempt_rows(enrollment_ids, eligible_enrollments.map(&:id), cohort_lesson_ids)
@@ -106,6 +111,18 @@ class CohortReleaseCommunications
   end
 
   def parsed_sender
+    if @brand
+      raw = @brand.email_sender.presence
+      return { raw: nil, display_name: @brand.sender_display_name, address: nil } unless raw
+
+      parsed = Mail::Address.new(raw)
+      return {
+        raw: raw,
+        display_name: parsed.display_name.presence || @brand.sender_display_name,
+        address: parsed.address.presence
+      }
+    end
+
     raw = SchoolBrand.email_sender.presence
     return { raw: nil, display_name: SchoolBrand.current.sender_name || SchoolBrand.current.product_name, address: nil } unless raw
 
@@ -116,7 +133,8 @@ class CohortReleaseCommunications
       address: parsed.address.presence
     }
   rescue Mail::Field::ParseError
-    { raw: raw, display_name: SchoolBrand.current.sender_name || SchoolBrand.current.product_name, address: nil }
+    fallback_name = @brand ? @brand.sender_display_name : (SchoolBrand.current.sender_name || SchoolBrand.current.product_name)
+    { raw: raw, display_name: fallback_name, address: nil }
   end
 
   def build_configuration
@@ -396,16 +414,22 @@ class CohortReleaseCommunications
     return nil unless release_date && lessons.present?
 
     count = lessons.size
+    from_sender = @brand ? @brand.email_sender.presence : SchoolBrand.email_sender.presence
+    footer = if @brand
+      "#{@brand.footer_names.join(' · ')} — #{@cohort.name}"
+    else
+      "#{SchoolBrand.current.product_name} · #{SchoolBrand.current.name} — #{@cohort.name}"
+    end
     {
       release_date: release_date,
       subject: NotificationEmailService.daily_unlock_subject,
-      from: SchoolBrand.email_sender.presence,
+      from: from_sender,
       headline: "#{count} new lesson#{count > 1 ? 's' : ''} unlocked!",
       intro: "Hey Student, new content is available in #{@cohort.name}:",
       lessons: lessons.map { |lesson| { id: lesson[:id], title: lesson[:title], deep_link: lesson[:deep_link] } },
       cta_label: "Open Learn",
       cta_url: NotificationEmailService.daily_unlock_cta_url(@cohort),
-      footer: "#{SchoolBrand.current.product_name} · #{SchoolBrand.current.name} — #{@cohort.name}"
+      footer: footer
     }
   end
 

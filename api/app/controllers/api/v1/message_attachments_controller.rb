@@ -1,6 +1,8 @@
 module Api
   module V1
     class MessageAttachmentsController < ApplicationController
+      self.school_access = :required
+
       MAX_MESSAGE_UPLOAD_SIZE = 25.megabytes
       ALLOWED_IMAGE_TYPES = %w[image/jpeg image/png image/webp image/gif].freeze
       ALLOWED_FILE_TYPES = %w[application/pdf text/plain application/zip application/x-zip-compressed].freeze
@@ -19,7 +21,7 @@ module Api
         destination = upload_destination
         return if performed?
 
-        unless destination.can_post?(current_user)
+        unless destination.can_post?(current_user, context: current_school_context)
           render_forbidden("Cannot upload to this conversation")
           return
         end
@@ -32,6 +34,17 @@ module Api
 
         filename = params[:filename].to_s.presence || "attachment"
         key = attachment_key(destination, filename)
+        if SchoolContext.enabled? && defined?(StorageGrant)
+          StorageGrant.issue!(
+            context: current_school_context,
+            actor: current_user,
+            s3_key: key,
+            purpose: "message_attachment_upload",
+            parent: destination,
+            content_type: content_type,
+            max_size: MAX_MESSAGE_UPLOAD_SIZE
+          )
+        end
         post = S3Service.generate_presigned_post(key, content_type, max_size: MAX_MESSAGE_UPLOAD_SIZE)
 
         render json: {
@@ -46,9 +59,11 @@ module Api
 
       def upload_destination
         if params[:channel_id].present?
-          Channel.find(params[:channel_id])
+          scope = SchoolContext.enabled? ? current_school_context.scope(Channel) : Channel
+          scope.find(params[:channel_id])
         elsif params[:direct_conversation_id].present?
-          DirectConversation.find(params[:direct_conversation_id])
+          scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation
+          scope.find(params[:direct_conversation_id])
         else
           render json: { error: "channel_id or direct_conversation_id is required" }, status: :unprocessable_entity
           nil

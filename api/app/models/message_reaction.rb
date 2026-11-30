@@ -1,4 +1,6 @@
 class MessageReaction < ApplicationRecord
+  attr_readonly :school_id
+
   belongs_to :message
   belongs_to :user
 

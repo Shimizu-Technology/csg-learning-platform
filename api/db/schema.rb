@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -43,6 +43,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.datetime "revoked_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "school_id"
+    t.index ["school_id", "id", "user_id"], name: "idx_agent_posting_tokens_school_id_id_user_id", unique: true
+    t.index ["school_id", "user_id"], name: "idx_agent_posting_tokens_school_id_user_id"
     t.index ["token_digest"], name: "index_agent_posting_tokens_on_token_digest", unique: true
     t.index ["user_id"], name: "index_agent_posting_tokens_on_user_id"
     t.check_constraint "scope::text = 'messages:write'::text", name: "agent_posting_tokens_scope_valid"
@@ -75,6 +78,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.datetime "fanout_settled_at"
     t.jsonb "fanout_recipient_ids", default: [], null: false
     t.bigint "fanout_cursor", default: 0, null: false
+    t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(title, ''::character varying))::text || ' '::text) || COALESCE(body, ''::text)))", name: "index_announcements_search_document", using: :gin
     t.index ["audience", "cohort_id"], name: "index_announcements_on_audience_and_cohort_id"
     t.index ["author_id", "client_request_id"], name: "index_announcements_on_author_and_client_request_id", unique: true, where: "(client_request_id IS NOT NULL)"
@@ -83,8 +87,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.index ["fanout_requested_at"], name: "index_announcements_on_fanout_pending", where: "((fanout_requested_at IS NOT NULL) AND (fanout_settled_at IS NULL))"
     t.index ["push_requested_at"], name: "index_announcements_on_push_pending", where: "((push_requested_at IS NOT NULL) AND (push_settled_at IS NULL))"
     t.index ["scheduled_for"], name: "index_announcements_on_scheduled_for_due", where: "((status = 0) AND (scheduled_for IS NOT NULL))"
+    t.index ["school_id", "author_id", "client_request_id"], name: "idx_announcements_school_id_author_client_request", unique: true, where: "((school_id IS NOT NULL) AND (client_request_id IS NOT NULL))"
+    t.index ["school_id", "id"], name: "idx_announcements_school_id_id", unique: true
+    t.index ["school_id", "status", "published_at"], name: "idx_announcements_school_id_status_published_at"
     t.index ["status", "published_at"], name: "index_announcements_on_status_and_published_at"
   end
+
+  add_check_constraint "announcements", "audience = 0 AND cohort_id IS NOT NULL OR (audience = ANY (ARRAY[1, 2])) AND cohort_id IS NULL", name: "announcements_audience_shape", validate: false
 
   create_table "auth_sessions", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -114,8 +123,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.datetime "updated_at", null: false
     t.datetime "used_at"
     t.bigint "user_id", null: false
+    t.bigint "school_id"
     t.index ["expires_at"], name: "index_cable_token_nonces_on_expires_at"
     t.index ["nonce"], name: "index_cable_token_nonces_on_nonce", unique: true
+    t.index ["school_id", "user_id"], name: "idx_cable_token_nonces_school_id_user_id"
     t.index ["user_id"], name: "index_cable_token_nonces_on_user_id"
   end
 
@@ -144,8 +155,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.bigint "last_read_message_id"
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "school_id"
     t.index ["channel_id"], name: "index_channel_read_states_on_channel_id"
     t.index ["last_read_message_id"], name: "index_channel_read_states_on_last_read_message_id"
+    t.index ["school_id", "channel_id"], name: "idx_channel_read_states_school_id_channel_id"
     t.index ["user_id", "channel_id"], name: "index_channel_read_states_on_user_id_and_channel_id", unique: true
     t.index ["user_id"], name: "index_channel_read_states_on_user_id"
   end
@@ -160,8 +173,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.datetime "updated_at", null: false
     t.integer "visibility", default: 0, null: false
     t.bigint "workspace_id", null: false
+    t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(name, ''::character varying))::text || ' '::text) || COALESCE(description, ''::text)))", name: "index_channels_search_document", using: :gin
     t.index ["cohort_id"], name: "index_channels_on_cohort_id"
+    t.index ["school_id", "id"], name: "idx_channels_school_id_id", unique: true
+    t.index ["school_id", "workspace_id"], name: "idx_channels_school_id_workspace_id"
     t.index ["workspace_id", "name"], name: "index_channels_on_workspace_id_and_name", unique: true
     t.index ["workspace_id", "status", "position"], name: "index_channels_on_workspace_id_and_status_and_position"
     t.index ["workspace_id"], name: "index_channels_on_workspace_id"
@@ -384,6 +400,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.check_constraint "self_paced_access_months > 0 AND self_paced_support_weeks > 0", name: "cohort_self_paced_terms_positive"
   end
 
+  create_table "community_policy_acceptances", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.string "version", limit: 32, null: false
+    t.datetime "accepted_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "user_id", "version"], name: "idx_community_policy_acceptances_school_user_version", unique: true
+    t.index ["school_id", "user_id"], name: "idx_community_policy_acceptances_school_user"
+    t.check_constraint "btrim(version::text) <> ''::text", name: "chk_community_policy_acceptances_version_present"
+  end
+
   create_table "content_blocks", force: :cascade do |t|
     t.integer "block_type", default: 0, null: false
     t.text "body"
@@ -589,9 +617,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.bigint "last_read_message_id"
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "school_id"
     t.index ["direct_conversation_id", "user_id"], name: "idx_direct_members_unique", unique: true
     t.index ["direct_conversation_id"], name: "index_direct_conversation_members_on_direct_conversation_id"
     t.index ["last_read_message_id"], name: "index_direct_conversation_members_on_last_read_message_id"
+    t.index ["school_id", "direct_conversation_id"], name: "idx_dm_members_school_id_conversation_id"
     t.index ["user_id", "direct_conversation_id"], name: "idx_direct_members_user_conversation"
     t.index ["user_id"], name: "index_direct_conversation_members_on_user_id"
   end
@@ -603,7 +633,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.integer "status", default: 0, null: false
     t.datetime "updated_at", null: false
     t.bigint "workspace_id", null: false
+    t.bigint "school_id"
     t.index ["cohort_id"], name: "index_direct_conversations_on_cohort_id"
+    t.index ["school_id", "id"], name: "idx_direct_conversations_school_id_id", unique: true
+    t.index ["school_id", "workspace_id"], name: "idx_direct_conversations_school_id_workspace_id"
     t.index ["workspace_id", "member_key"], name: "index_direct_conversations_on_workspace_id_and_member_key", unique: true
     t.index ["workspace_id"], name: "index_direct_conversations_on_workspace_id"
   end
@@ -1134,8 +1167,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.string "s3_key", null: false
     t.datetime "updated_at", null: false
     t.bigint "uploaded_by_id", null: false
+    t.bigint "school_id"
     t.index ["message_id"], name: "index_message_attachments_on_message_id"
     t.index ["s3_key"], name: "index_message_attachments_on_s3_key", unique: true
+    t.index ["school_id", "message_id"], name: "idx_message_attachments_school_id_message_id"
     t.index ["uploaded_by_id"], name: "index_message_attachments_on_uploaded_by_id"
   end
 
@@ -1146,10 +1181,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.string "target_type", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "school_id"
+    t.bigint "channel_id"
+    t.bigint "direct_conversation_id"
+    t.index ["school_id", "user_id"], name: "idx_message_preferences_school_id_user_id"
     t.index ["target_type", "target_id"], name: "index_message_preferences_on_target"
     t.index ["user_id", "target_type", "target_id"], name: "idx_message_preferences_unique", unique: true
     t.index ["user_id"], name: "index_message_preferences_on_user_id"
   end
+
+  add_check_constraint "message_preferences", "school_id IS NULL OR (channel_id IS NOT NULL) <> (direct_conversation_id IS NOT NULL) AND (channel_id IS NOT NULL AND target_type::text = 'Channel'::text AND target_id = channel_id OR direct_conversation_id IS NOT NULL AND target_type::text = 'DirectConversation'::text AND target_id = direct_conversation_id)", name: "message_preferences_one_target", validate: false
 
   create_table "message_reactions", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -1157,8 +1198,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.bigint "message_id", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "school_id"
     t.index ["message_id", "user_id", "emoji"], name: "idx_message_reactions_unique", unique: true
     t.index ["message_id"], name: "index_message_reactions_on_message_id"
+    t.index ["school_id", "message_id"], name: "idx_message_reactions_school_id_message_id"
     t.index ["user_id"], name: "index_message_reactions_on_user_id"
   end
 
@@ -1197,6 +1240,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.string "sent_via_label", limit: 60
     t.string "source_type", limit: 32
     t.bigint "source_id"
+    t.bigint "school_id"
     t.index "to_tsvector('simple'::regconfig, COALESCE(body, ''::text))", name: "index_messages_search_document", using: :gin
     t.index ["agent_posting_token_id"], name: "idx_messages_on_agent_posting_token", where: "(agent_posting_token_id IS NOT NULL)"
     t.index ["author_id", "client_message_id"], name: "idx_messages_on_author_and_client_message_id", unique: true, where: "(client_message_id IS NOT NULL)"
@@ -1210,9 +1254,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.index ["parent_message_id"], name: "index_messages_on_parent_message_id"
     t.index ["pinned_at"], name: "index_messages_on_pinned_at"
     t.index ["pinned_by_id"], name: "index_messages_on_pinned_by_id"
+    t.index ["school_id", "channel_id", "id"], name: "idx_messages_school_id_channel_id_id", unique: true
+    t.index ["school_id", "direct_conversation_id", "id"], name: "idx_messages_school_id_dm_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_messages_school_id_id", unique: true
     t.check_constraint "(source_type IS NULL) = (source_id IS NULL) AND (source_type IS NULL OR (source_type::text = ANY (ARRAY['Lesson'::character varying::text, 'Submission'::character varying::text, 'HelpRequest'::character varying::text, 'Intervention'::character varying::text])))", name: "messages_source_pair"
     t.check_constraint "email_application IS NULL OR email_application::text = 'csg_learn'::text", name: "messages_email_application_valid"
   end
+
+  add_check_constraint "messages", "(channel_id IS NOT NULL) <> (direct_conversation_id IS NOT NULL)", name: "messages_one_destination", validate: false
 
   create_table "mobile_push_tokens", force: :cascade do |t|
     t.string "app_version"
@@ -1279,13 +1328,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.string "title", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "school_id"
     t.index ["actor_id"], name: "index_notifications_on_actor_id"
     t.index ["notifiable_type", "notifiable_id", "user_id"], name: "index_notifications_unique_source_per_user", unique: true
     t.index ["notifiable_type", "notifiable_id"], name: "index_notifications_on_notifiable"
+    t.index ["school_id", "user_id", "read_at", "created_at"], name: "idx_notifications_school_id_user_read_created"
     t.index ["user_id", "read_at", "created_at"], name: "index_notifications_on_user_id_and_read_at_and_created_at"
     t.index ["user_id"], name: "index_notifications_on_user_id"
     t.check_constraint "email_application IS NULL OR email_application::text = 'csg_learn'::text", name: "notifications_email_application_valid"
   end
+
+  add_check_constraint "notifications", "school_id IS NULL OR notification_type <> 10", name: "notifications_scope_shape", validate: false
 
   create_table "objective_alignments", force: :cascade do |t|
     t.bigint "content_block_id"
@@ -1553,6 +1606,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.datetime "last_attempted_at"
     t.jsonb "last_result", default: {}, null: false
     t.index ["name"], name: "index_scheduled_task_runs_on_name", unique: true
+  end
+
+  create_table "school_community_policies", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "version", limit: 32, null: false
+    t.string "privacy_url", limit: 500
+    t.string "terms_url", limit: 500
+    t.string "deletion_url", limit: 500
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id"], name: "idx_school_community_policies_school_id", unique: true
+    t.check_constraint "btrim(version::text) <> ''::text", name: "chk_school_community_policies_version_present"
   end
 
   create_table "school_memberships", force: :cascade do |t|
@@ -1889,6 +1954,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.bigint "workspace_id", null: false
+    t.bigint "school_id"
+    t.index ["school_id", "workspace_id"], name: "idx_workspace_memberships_school_id_workspace_id"
     t.index ["user_id"], name: "index_workspace_memberships_on_user_id"
     t.index ["workspace_id", "user_id"], name: "index_workspace_memberships_on_workspace_id_and_user_id", unique: true
     t.index ["workspace_id"], name: "index_workspace_memberships_on_workspace_id"
@@ -1903,30 +1970,47 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
     t.integer "status", default: 0, null: false
     t.datetime "updated_at", null: false
     t.integer "workspace_type", default: 0, null: false
+    t.bigint "school_id"
     t.index ["cohort_id"], name: "index_workspaces_on_cohort_id"
     t.index ["cohort_id"], name: "index_workspaces_on_cohort_id_unique", unique: true, where: "(cohort_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "id"], name: "idx_workspaces_school_id_cohort_id_id", unique: true
+    t.index ["school_id", "id"], name: "idx_workspaces_school_id_id", unique: true
+    t.index ["school_id", "slug"], name: "idx_workspaces_school_id_slug", unique: true, where: "(school_id IS NOT NULL)"
     t.index ["slug"], name: "index_workspaces_on_slug", unique: true
   end
+
+  add_check_constraint "workspaces", "workspace_type = 0 AND cohort_id IS NOT NULL OR workspace_type = 1 AND cohort_id IS NULL", name: "workspaces_cohort_shape", validate: false
 
   add_foreign_key "activity_events", "cohorts"
   add_foreign_key "activity_events", "users", column: "actor_id"
   add_foreign_key "activity_events", "users", column: "subject_user_id"
+  add_foreign_key "agent_posting_tokens", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_agent_posting_tokens_user_membership", validate: false
+  add_foreign_key "agent_posting_tokens", "schools", name: "fk_agent_posting_tokens_school", validate: false
   add_foreign_key "agent_posting_tokens", "users"
   add_foreign_key "announcements", "cohorts"
+  add_foreign_key "announcements", "school_memberships", column: ["school_id", "author_id"], primary_key: ["school_id", "user_id"], name: "fk_announcements_author_membership", validate: false
+  add_foreign_key "announcements", "schools", name: "fk_announcements_school", validate: false
   add_foreign_key "announcements", "users", column: "author_id"
   add_foreign_key "announcements", "users", column: "edited_by_id", name: "fk_announcements_edited_by", on_delete: :nullify
   add_foreign_key "announcements", "users", column: "scheduled_by_id", name: "fk_announcements_scheduled_by", on_delete: :nullify
   add_foreign_key "auth_sessions", "users"
   add_foreign_key "authoring_clones", "users"
+  add_foreign_key "cable_token_nonces", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cable_token_nonces_user_membership", validate: false
+  add_foreign_key "cable_token_nonces", "schools", name: "fk_cable_token_nonces_school", validate: false
   add_foreign_key "cable_token_nonces", "users"
   add_foreign_key "certificates", "enrollments", on_delete: :cascade
   add_foreign_key "certificates", "users", column: "issued_by_id", on_delete: :nullify
   add_foreign_key "certificates", "users", column: "revoked_by_id", on_delete: :nullify
   add_foreign_key "channel_read_states", "channels"
+  add_foreign_key "channel_read_states", "channels", column: ["school_id", "channel_id"], primary_key: ["school_id", "id"], name: "fk_channel_read_states_channel_school", validate: false
   add_foreign_key "channel_read_states", "messages", column: "last_read_message_id"
+  add_foreign_key "channel_read_states", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_channel_read_states_user_membership", validate: false
   add_foreign_key "channel_read_states", "users"
   add_foreign_key "channels", "cohorts"
+  add_foreign_key "channels", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_channels_cohort_school", validate: false
   add_foreign_key "channels", "workspaces"
+  add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
+  add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
   add_foreign_key "clerk_identities", "users"
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
@@ -1965,6 +2049,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
   add_foreign_key "cohorts", "school_memberships", column: ["school_id", "support_instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_support_instructor_membership", validate: false
   add_foreign_key "cohorts", "schools", name: "fk_cohorts_school", validate: false
   add_foreign_key "cohorts", "users", column: "support_instructor_id"
+  add_foreign_key "community_policy_acceptances", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_community_policy_acceptances_user_membership"
+  add_foreign_key "community_policy_acceptances", "schools", name: "fk_community_policy_acceptances_school"
+  add_foreign_key "community_policy_acceptances", "users", name: "fk_community_policy_acceptances_user"
   add_foreign_key "content_blocks", "lessons"
   add_foreign_key "content_blocks", "lessons", column: ["school_id", "curriculum_id", "lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_blocks_lesson_school", validate: false
   add_foreign_key "content_blocks", "rubrics"
@@ -1990,10 +2077,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
   add_foreign_key "data_deletion_requests", "users"
   add_foreign_key "data_deletion_requests", "users", column: "resolved_by_id"
   add_foreign_key "direct_conversation_members", "direct_conversations"
+  add_foreign_key "direct_conversation_members", "direct_conversations", column: ["school_id", "direct_conversation_id"], primary_key: ["school_id", "id"], name: "fk_dm_members_conversation_school", validate: false
   add_foreign_key "direct_conversation_members", "messages", column: "last_read_message_id"
+  add_foreign_key "direct_conversation_members", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_dm_members_user_membership", validate: false
   add_foreign_key "direct_conversation_members", "users"
   add_foreign_key "direct_conversations", "cohorts"
+  add_foreign_key "direct_conversations", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_dms_cohort_school", validate: false
   add_foreign_key "direct_conversations", "workspaces"
+  add_foreign_key "direct_conversations", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_dms_workspace_cohort_school", validate: false
+  add_foreign_key "direct_conversations", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_dms_workspace_school", validate: false
   add_foreign_key "enrollment_restarts", "cohorts"
   add_foreign_key "enrollment_restarts", "enrollments", on_delete: :nullify
   add_foreign_key "enrollment_restarts", "users", column: "performed_by_id"
@@ -2054,14 +2146,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
   add_foreign_key "lessons", "modules"
   add_foreign_key "lessons", "modules", column: ["school_id", "curriculum_id", "module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lessons_module_school", validate: false
   add_foreign_key "message_attachments", "messages"
+  add_foreign_key "message_attachments", "messages", column: ["school_id", "message_id"], primary_key: ["school_id", "id"], name: "fk_message_attachments_message_school", validate: false
+  add_foreign_key "message_attachments", "school_memberships", column: ["school_id", "uploaded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_message_attachments_uploaded_by_membership", validate: false
   add_foreign_key "message_attachments", "users", column: "uploaded_by_id"
+  add_foreign_key "message_preferences", "channels", column: ["school_id", "channel_id"], primary_key: ["school_id", "id"], name: "fk_message_preferences_channel_school", validate: false
+  add_foreign_key "message_preferences", "direct_conversations", column: ["school_id", "direct_conversation_id"], primary_key: ["school_id", "id"], name: "fk_message_preferences_dm_school", validate: false
+  add_foreign_key "message_preferences", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_message_preferences_user_membership", validate: false
   add_foreign_key "message_preferences", "users"
   add_foreign_key "message_reactions", "messages"
+  add_foreign_key "message_reactions", "messages", column: ["school_id", "message_id"], primary_key: ["school_id", "id"], name: "fk_message_reactions_message_school", validate: false
+  add_foreign_key "message_reactions", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_message_reactions_user_membership", validate: false
   add_foreign_key "message_reactions", "users"
+  add_foreign_key "messages", "agent_posting_tokens", column: ["school_id", "agent_posting_token_id", "author_id"], primary_key: ["school_id", "id", "user_id"], name: "fk_messages_agent_posting_token_school", validate: false
   add_foreign_key "messages", "agent_posting_tokens", on_delete: :nullify
   add_foreign_key "messages", "channels"
+  add_foreign_key "messages", "channels", column: ["school_id", "channel_id"], primary_key: ["school_id", "id"], name: "fk_messages_channel_school", validate: false
   add_foreign_key "messages", "direct_conversations"
+  add_foreign_key "messages", "direct_conversations", column: ["school_id", "direct_conversation_id"], primary_key: ["school_id", "id"], name: "fk_messages_dm_school", validate: false
   add_foreign_key "messages", "messages", column: "parent_message_id"
+  add_foreign_key "messages", "messages", column: ["school_id", "channel_id", "parent_message_id"], primary_key: ["school_id", "channel_id", "id"], name: "fk_messages_parent_channel_school", validate: false
+  add_foreign_key "messages", "messages", column: ["school_id", "direct_conversation_id", "parent_message_id"], primary_key: ["school_id", "direct_conversation_id", "id"], name: "fk_messages_parent_dm_school", validate: false
+  add_foreign_key "messages", "school_memberships", column: ["school_id", "author_id"], primary_key: ["school_id", "user_id"], name: "fk_messages_author_membership", validate: false
   add_foreign_key "messages", "users", column: "author_id"
   add_foreign_key "messages", "users", column: "pinned_by_id"
   add_foreign_key "mobile_push_tokens", "users"
@@ -2071,6 +2176,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
   add_foreign_key "module_assignments", "modules", column: ["school_id", "curriculum_id", "module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_module_assignments_module_school", validate: false
   add_foreign_key "modules", "curricula", column: "curriculum_id"
   add_foreign_key "modules", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_modules_curriculum_school", validate: false
+  add_foreign_key "notifications", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_notifications_user_membership", validate: false
+  add_foreign_key "notifications", "schools", name: "fk_notifications_school", validate: false
   add_foreign_key "notifications", "users"
   add_foreign_key "notifications", "users", column: "actor_id"
   add_foreign_key "objective_alignments", "content_blocks"
@@ -2111,6 +2218,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
   add_foreign_key "rubric_criteria", "rubrics", column: ["school_id", "curriculum_id", "rubric_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_rubric_criteria_rubric_school", validate: false
   add_foreign_key "rubrics", "curricula", column: "curriculum_id"
   add_foreign_key "rubrics", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_rubrics_curriculum_school", validate: false
+  add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
@@ -2136,9 +2244,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_220200) do
   add_foreign_key "user_blocks", "users", column: "blocker_id"
   add_foreign_key "watch_progresses", "recordings"
   add_foreign_key "watch_progresses", "users"
+  add_foreign_key "workspace_memberships", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_workspace_memberships_user_membership", validate: false
   add_foreign_key "workspace_memberships", "users"
   add_foreign_key "workspace_memberships", "workspaces"
+  add_foreign_key "workspace_memberships", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_workspace_memberships_workspace_school", validate: false
   add_foreign_key "workspaces", "cohorts"
+  add_foreign_key "workspaces", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_workspaces_cohort_school", validate: false
+  add_foreign_key "workspaces", "schools", name: "fk_workspaces_school", validate: false
 
   # Schools ID 1 is reserved for CSG and assigned explicitly (schools_csg_is_id_1).
   execute "ALTER SEQUENCE schools_id_seq START WITH 2 RESTART WITH 2"

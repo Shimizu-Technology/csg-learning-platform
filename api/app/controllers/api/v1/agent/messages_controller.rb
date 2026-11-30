@@ -6,6 +6,8 @@ module Api
       # plus the same destination can_post? checks, so agent posts behave and
       # are authorized exactly like messages the owner sends from the app.
       class MessagesController < ApplicationController
+        self.school_access = :required
+
         include MessageCreation
 
         RATE_LIMIT = 30
@@ -29,7 +31,7 @@ module Api
 
         # POST /api/v1/agent/messages
         def create
-          unless @destination.can_post?(current_user)
+          unless @destination.can_post?(current_user, context: current_school_context)
             render_forbidden(@destination.is_a?(Channel) ? "Cannot post in this channel" : "Cannot post in this conversation")
             return
           end
@@ -53,7 +55,16 @@ module Api
           end
 
           @current_user = @agent_posting_token.user
-          authorize_school_request! if SchoolContext.enabled?
+          if SchoolContext.enabled?
+            school = @agent_posting_token.school
+            raise SchoolContext::Denied unless school
+            raise SchoolContext::Denied if !school_selector.nil? && school_selector != school.slug
+
+            context = SchoolContext.resolve(user: @current_user, selector: school.slug)
+            raise SchoolContext::Denied unless context&.school_id == @agent_posting_token.school_id && context.admin?
+
+            SchoolContext::Request.context = context
+          end
           @agent_posting_token.update_column(:last_used_at, Time.current)
         end
 
@@ -87,9 +98,14 @@ module Api
           end
 
           @destination = case keys.first
-          when :channel_id then @channel = Channel.find_by(id: params[:channel_id])
-          when :direct_conversation_id then @direct_conversation = DirectConversation.find_by(id: params[:direct_conversation_id])
-          else @direct_conversation = direct_conversation_with_recipient
+          when :channel_id
+            scope = SchoolContext.enabled? ? current_school_context.scope(Channel) : Channel
+            @channel = scope.find_by(id: params[:channel_id])
+          when :direct_conversation_id
+            scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation
+            @direct_conversation = scope.find_by(id: params[:direct_conversation_id])
+          else
+            @direct_conversation = direct_conversation_with_recipient
           end
           return if performed?
 
@@ -102,9 +118,12 @@ module Api
           recipient_id = params[:recipient_user_id].to_s
           return unless recipient_id.match?(/\A\d+\z/) && recipient_id.to_i != current_user.id
 
-          scope = DirectConversation.visible_for(current_user)
+          scope = DirectConversation.visible_for(current_user, context: current_school_context)
             .where(member_key: DirectConversation.member_key_for([ current_user.id, recipient_id.to_i ]))
-          scope = scope.where(workspace_id: params[:workspace_id]) if params[:workspace_id].present?
+          if params[:workspace_id].present?
+            workspace_filter = SchoolContext.enabled? ? current_school_context.scope(Workspace).where(id: params[:workspace_id]).select(:id) : params[:workspace_id]
+            scope = scope.where(workspace_id: workspace_filter)
+          end
           matches = scope.distinct.limit(2).to_a
           return matches.first if matches.size <= 1
 

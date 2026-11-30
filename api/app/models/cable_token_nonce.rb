@@ -1,5 +1,8 @@
 class CableTokenNonce < ApplicationRecord
+  attr_readonly :school_id
+
   belongs_to :user
+  belongs_to :school, optional: true
 
   validates :nonce, presence: true, uniqueness: true
   validates :expires_at, presence: true
