@@ -1,12 +1,14 @@
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { Text, useColorScheme } from 'react-native';
 
 const mockCapturedNavigationTheme: { current: unknown } = { current: null };
+const mockRouterPush = jest.fn();
+const mockRouterReplace = jest.fn();
 
 jest.mock('expo-application', () => ({ nativeApplicationVersion: '1.0.0' }));
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: mockRouterPush, replace: mockRouterReplace }),
   useFocusEffect: () => undefined,
   DefaultTheme: {
     dark: false,
@@ -120,6 +122,8 @@ const baseUser = {
 
 beforeEach(() => {
   resetSchoolBrand();
+  mockRouterPush.mockClear();
+  mockRouterReplace.mockClear();
   mockSessionValue = {
     api: {
       mobilePushConfig: jest.fn().mockResolvedValue({ notifications_enabled: false, active_device_count: 0 }),
@@ -276,5 +280,68 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     // Resetting back to CSG restores the exact CSG profile tree.
     act(() => { resetSchoolBrand(); });
     expect(profileTree.toJSON()).toMatchSnapshot('csg-profile-screen');
+  });
+
+  it('shows the Profile school switcher only when a user has more than one active school, and returns to Today on switch', () => {
+    const selectSchool = jest.fn().mockResolvedValue(undefined);
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'student' };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+    };
+
+    // Baseline CSG profile tree (no school / flag off).
+    const baselineTree = render(<ThemeProvider><ProfileScreen /></ThemeProvider>);
+    const baselineJson = baselineTree.toJSON();
+    baselineTree.unmount();
+
+    // Single CSG membership: exact CSG Profile with no switcher.
+    mockSessionValue = {
+      ...mockSessionValue,
+      school: { id: 1, slug: 'csg', name: 'Code School of Guam', shortName: 'Code School', explicit: false },
+      schoolScope: 'csg',
+      availableSchools: [csgOption],
+      selectSchool,
+    };
+    const singleCsgTree = render(<ThemeProvider><ProfileScreen /></ThemeProvider>);
+    expect(singleCsgTree.queryByTestId('profile-school-switcher')).toBeNull();
+    expect(singleCsgTree.queryByTestId('profile-school-brand')).toBeNull();
+    expect(JSON.stringify(singleCsgTree.toJSON())).toBe(JSON.stringify(baselineJson));
+    singleCsgTree.unmount();
+
+    // Multi-school membership: shows "School: <name>" with "Switch school" action.
+    mockSessionValue = {
+      ...mockSessionValue,
+      school: { id: 1, slug: 'csg', name: 'Code School of Guam', shortName: 'Code School', explicit: true },
+      schoolScope: 'csg',
+      availableSchools: [csgOption, actualizeOption],
+      selectSchool,
+    };
+    const multiTree = render(<ThemeProvider><ProfileScreen /></ThemeProvider>);
+    expect(multiTree.getByTestId('profile-school-switcher')).toBeTruthy();
+    expect(multiTree.getByText('School: Code School of Guam')).toBeTruthy();
+    expect(multiTree.getByText('Switch school')).toBeTruthy();
+
+    fireEvent.press(multiTree.getByTestId('profile-school-switcher'));
+    expect(multiTree.getByTestId('school-option-csg')).toBeTruthy();
+    expect(multiTree.getByTestId('school-option-actualize')).toBeTruthy();
+    expect(multiTree.getByTestId('school-option-logo-actualize').props.source).toEqual({ uri: 'https://cdn.actualize.edu/logo.png' });
+
+    // Selecting the active school closes the picker without navigating or switching.
+    fireEvent.press(multiTree.getByTestId('school-option-csg'));
+    expect(selectSchool).not.toHaveBeenCalled();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+
+    // Selecting another school switches and returns to Today.
+    fireEvent.press(multiTree.getByTestId('profile-school-switcher'));
+    fireEvent.press(multiTree.getByTestId('school-option-actualize'));
+    expect(mockRouterReplace).toHaveBeenCalledWith('/');
+    expect(selectSchool).toHaveBeenCalledWith('actualize', { id: 2, name: 'Actualize', shortName: 'AC' });
+    multiTree.unmount();
   });
 });

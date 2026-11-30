@@ -2,13 +2,18 @@
 # snapshot carries IDs and frozen values, never a mutable User or membership.
 class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membership_id, :state, :role)
   SELECTOR_HEADER = "X-School-Slug".freeze
+  SELECTABLE_BRAND_FIELDS = %w[
+    source school_id slug name product_name abbreviation short_name
+    support_email logo_url accent_color time_zone time_zone_label platform_name
+  ].freeze
 
   class Denied < StandardError
-    attr_reader :code
+    attr_reader :code, :schools
 
-    def initialize(message = "School access required", code: "school_access_required")
+    def initialize(message = "School access required", code: "school_access_required", schools: nil)
       super(message)
       @code = code
+      @schools = schools
     end
   end
 
@@ -41,11 +46,15 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
       SchoolInvitation.redeem!(user: user, selector: selector, token: invitation, active_slugs: slugs)
     end
 
-    eligible = active_memberships(user, slugs: slugs).includes(:school)
+    eligible = active_memberships(user, slugs: slugs).includes(:school).order("schools.id ASC")
     if selector.nil?
-      memberships = eligible.limit(2).to_a
+      memberships = eligible.to_a
       if memberships.size > 1
-        raise Denied.new("Select a school to continue", code: "school_selection_required")
+        raise Denied.new(
+          "Select a school to continue",
+          code: "school_selection_required",
+          schools: serialize_selectable_schools(memberships)
+        )
       end
       membership = memberships.first
       return if optional && membership.nil?
@@ -57,6 +66,31 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
     new(user_id: user.id, school_id: membership.school_id, school_slug: membership.school.slug.dup.freeze,
       membership_id: membership.id, state: membership.state.dup.freeze, role: membership.role.dup.freeze)
   end
+
+  def self.selectable_schools_for(user, slugs: active_slugs)
+    return [] if slugs.empty?
+    return [] unless user&.persisted? && !user.archived? && School.csg
+
+    serialize_selectable_schools(active_memberships(user, slugs: slugs).includes(:school).order("schools.id ASC"))
+  end
+
+  def self.serialize_selectable_schools(memberships)
+    memberships.map do |membership|
+      school = membership.school
+      brand = SchoolBranding.for_school(school)
+      {
+        id: school.id,
+        slug: school.slug,
+        name: brand.name,
+        short_name: brand.short_name,
+        logo_url: brand.logo_url,
+        accent_color: brand.accent_color,
+        role: membership.role,
+        brand: brand.as_json.slice(*SELECTABLE_BRAND_FIELDS)
+      }
+    end
+  end
+  private_class_method :serialize_selectable_schools
 
   def self.unambiguous_csg?(user)
     active_memberships(user).limit(2).pluck(:school_id) == [ School::CSG_ID ]

@@ -58,7 +58,7 @@ async function readAfterPendingWrites(userId: number, key: string, legacyKey: st
     pending = newestPending === pending ? undefined : newestPending;
   }
   if (!userStorageGenerationIsCurrent(userId, generation)) return null;
-  const value = await readWithLegacyFallback(key, legacyKey, school, {
+  const value = await readWithLegacyFallback(key, legacyKey, userId, school, {
     shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, generation),
     enqueueCopy: (operation) => enqueueStorageWrite(userId, key, operation),
   });
@@ -142,7 +142,7 @@ export async function loadConversationDrafts(
     if (checkLegacyFallback) {
       for (const [legacyKey, { scopedKey, targetId }] of legacyKeyToScoped) {
         if (result.has(targetId)) continue;
-        if (await isScopedKeyFallbackSettled(scopedKey, scope)) continue;
+        if (await isScopedKeyFallbackSettled(scopedKey, userId, scope)) continue;
         const value = values.get(legacyKey);
         if (value?.trim()) result.set(targetId, value);
       }
@@ -163,7 +163,7 @@ export function saveConversationDraft(userId: number, kind: ConversationKind, id
       await AsyncStorage.setItem(key, body);
     } else {
       await AsyncStorage.removeItem(key);
-      await markScopedKeyCleared(key, legacyKey, scope);
+      await markScopedKeyCleared(key, legacyKey, userId, scope);
     }
     notifyDraftChange();
   });
@@ -255,7 +255,7 @@ export function saveThreadDraftState(
     else if (body.trim()) await AsyncStorage.setItem(key, body);
     else {
       await AsyncStorage.removeItem(key);
-      await markScopedKeyCleared(key, legacyKey, scope);
+      await markScopedKeyCleared(key, legacyKey, userId, scope);
     }
   });
 }
@@ -307,7 +307,7 @@ export function saveFailedMessages(userId: number, kind: ConversationKind, id: n
     if (failed.length) await AsyncStorage.setItem(key, JSON.stringify(failed));
     else {
       await AsyncStorage.removeItem(key);
-      await markScopedKeyCleared(key, legacyKey, scope);
+      await markScopedKeyCleared(key, legacyKey, userId, scope);
     }
   });
 }

@@ -51,7 +51,7 @@ export async function loadRecentSearches(userId: number, school?: SchoolScope | 
   const storage = getAsyncStorage();
   if (!storage) return memoryStore.get(key) || [];
   try {
-    const raw = await readWithLegacyFallback(key, legacyKey, scope, {
+    const raw = await readWithLegacyFallback(key, legacyKey, userId, scope, {
       shouldCommitCopy: () => !authoritativeKeys.has(key) && (clearVersions.get(key) ?? 0) === versionAtStart,
     });
     if (authoritativeKeys.has(key) || (clearVersions.get(key) ?? 0) !== versionAtStart) {
@@ -111,10 +111,16 @@ export async function clearRecentSearches(userId: number, school?: SchoolScope |
   if (!storage) return;
   try {
     await storage.removeItem(key);
-    await markScopedKeyCleared(key, legacyKey, scope);
+    await markScopedKeyCleared(key, legacyKey, userId, scope);
   } catch {
     // Persistence is optional; authoritative memory copy stays cleared.
   }
+}
+
+export function resetRecentSearchesMemoryCache(): void {
+  memoryStore.clear();
+  authoritativeKeys.clear();
+  clearVersions.clear();
 }
 
 export async function clearAllUserRecentSearches(userId: number): Promise<void> {

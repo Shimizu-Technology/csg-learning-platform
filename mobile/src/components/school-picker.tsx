@@ -1,12 +1,17 @@
 import { Building2, Check, ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fontScaleLimits, fonts } from '@/constants/csg-theme';
-import { normalizeSchoolSlug, type SelectableSchool } from '@/lib/school-context';
+import { safeLogoUrl, schoolActionColor } from '@/lib/school-brand';
+import {
+  normalizeSchoolSlug,
+  SCHOOL_ACCESS_REJECTED_MESSAGE,
+  type SelectableSchool,
+} from '@/lib/school-context';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
 export interface SchoolPickerProps {
@@ -19,7 +24,35 @@ export interface SchoolPickerProps {
   onCancel?: () => void;
 }
 
-const VALID_HEX = /^#[0-9a-f]{6}$/i;
+function SchoolOptionMark({ school }: { school: SelectableSchool }) {
+  const styles = useStyles();
+  const { colors: c, scheme } = useTheme();
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+  const logoUrl = safeLogoUrl(school.logo_url);
+  const imageFailed = Boolean(logoUrl && failedLogoUrl === logoUrl);
+
+  if (logoUrl && !imageFailed) {
+    return (
+      <Image
+        accessibilityLabel={school.name}
+        accessibilityRole="image"
+        onError={() => setFailedLogoUrl(logoUrl)}
+        resizeMode="contain"
+        source={{ uri: logoUrl }}
+        style={styles.logo}
+        testID={`school-option-logo-${school.slug}`}
+      />
+    );
+  }
+
+  const badgeColor = schoolActionColor(school.accent_color, scheme) ?? c.action.primary;
+  const initial = ((school.short_name || school.name).trim().charAt(0) || 'S').toUpperCase();
+  return (
+    <View style={[styles.badge, { backgroundColor: badgeColor }]}>
+      <Text style={styles.badgeText}>{initial}</Text>
+    </View>
+  );
+}
 
 export function SchoolPicker({
   schools,
@@ -34,6 +67,9 @@ export function SchoolPicker({
   const { colors: c, scheme } = useTheme();
   const [slugInput, setSlugInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
+  const [showManualEntry, setShowManualEntry] = useState(false);
+
+  const showNote = Boolean(error) && (schools.length > 0 || error === SCHOOL_ACCESS_REJECTED_MESSAGE);
 
   const handleManualSubmit = () => {
     const normalized = normalizeSchoolSlug(slugInput);
@@ -44,6 +80,40 @@ export function SchoolPicker({
     setInputError(null);
     onSelect({ slug: normalized });
   };
+
+  const renderManualCard = () => (
+    <View style={styles.manualCard}>
+      <Text style={styles.label}>School code</Text>
+      <TextInput
+        accessibilityLabel="School code"
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!loading}
+        keyboardAppearance={scheme}
+        onChangeText={(value) => {
+          setSlugInput(value);
+          if (inputError) setInputError(null);
+        }}
+        onSubmitEditing={handleManualSubmit}
+        placeholder="e.g. csg"
+        placeholderTextColor={c.text.muted}
+        returnKeyType="go"
+        style={styles.input}
+        testID="school-slug-input"
+        value={slugInput}
+      />
+      {inputError ? <Text style={styles.errorText}>{inputError}</Text> : null}
+      <Button
+        accessibilityRole="button"
+        disabled={loading}
+        label="Continue"
+        loading={loading}
+        onPress={handleManualSubmit}
+        testID="school-slug-submit"
+        variant="primary"
+      />
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.safe} testID="school-picker">
@@ -60,92 +130,70 @@ export function SchoolPicker({
             : 'Your account belongs to more than one school. Enter your school code to continue.'}
         </Text>
 
-        {error ? (
+        {showNote ? (
           <Text accessibilityLiveRegion="polite" style={styles.note}>{error}</Text>
         ) : null}
 
         {schools.length > 0 ? (
-          <View style={styles.list}>
-            {schools.map((school, index) => {
-              const selected = activeSlug === school.slug;
-              const badgeColor = school.accent_color && VALID_HEX.test(school.accent_color)
-                ? school.accent_color
-                : c.surface.inverse;
-              const initial = ((school.short_name || school.name).trim().charAt(0) || 'S').toUpperCase();
-              return (
-                <Pressable
-                  key={school.slug}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Continue to ${school.name}`}
-                  accessibilityState={{ selected, disabled: loading }}
-                  disabled={loading}
-                  onPress={() => onSelect({
-                    slug: school.slug,
-                    id: school.id ?? null,
-                    name: school.name,
-                    shortName: school.short_name ?? null,
-                  })}
-                  style={({ pressed }) => [
-                    styles.row,
-                    index > 0 && styles.rowDivider,
-                    pressed && styles.pressed,
-                    loading && styles.disabled,
-                  ]}
-                  testID={`school-option-${school.slug}`}
-                >
-                  <View style={[styles.badge, { backgroundColor: badgeColor }]}>
-                    <Text style={styles.badgeText}>{initial}</Text>
-                  </View>
-                  <View style={styles.flex}>
-                    <Text style={styles.schoolName}>{school.name}</Text>
-                    {school.short_name && school.short_name !== school.name ? (
-                      <Text style={styles.schoolSub}>{school.short_name}</Text>
-                    ) : null}
-                  </View>
-                  {loading && selected ? (
-                    <ActivityIndicator color={c.text.body} size="small" />
-                  ) : selected ? (
-                    <Check color={c.action.primary} size={18} />
-                  ) : (
-                    <ChevronRight color={c.text.muted} size={18} />
-                  )}
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.manualCard}>
-            <Text style={styles.label}>School code</Text>
-            <TextInput
-              accessibilityLabel="School code"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!loading}
-              keyboardAppearance={scheme}
-              onChangeText={(value) => {
-                setSlugInput(value);
-                if (inputError) setInputError(null);
-              }}
-              onSubmitEditing={handleManualSubmit}
-              placeholder="e.g. csg"
-              placeholderTextColor={c.text.muted}
-              returnKeyType="go"
-              style={styles.input}
-              testID="school-slug-input"
-              value={slugInput}
-            />
-            {inputError ? <Text style={styles.errorText}>{inputError}</Text> : null}
-            <Button
-              accessibilityRole="button"
-              disabled={loading}
-              label="Continue"
-              loading={loading}
-              onPress={handleManualSubmit}
-              testID="school-slug-submit"
-              variant="primary"
-            />
-          </View>
-        )}
+          <>
+            <View style={styles.list}>
+              {schools.map((school, index) => {
+                const selected = activeSlug === school.slug;
+                return (
+                  <Pressable
+                    key={school.slug}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Continue to ${school.name}`}
+                    accessibilityState={{ selected, disabled: loading }}
+                    disabled={loading}
+                    onPress={() => onSelect({
+                      slug: school.slug,
+                      id: school.id ?? null,
+                      name: school.name,
+                      shortName: school.short_name ?? null,
+                    })}
+                    style={({ pressed }) => [
+                      styles.row,
+                      index > 0 && styles.rowDivider,
+                      pressed && styles.pressed,
+                      loading && styles.disabled,
+                    ]}
+                    testID={`school-option-${school.slug}`}
+                  >
+                    <SchoolOptionMark school={school} />
+                    <View style={styles.flex}>
+                      <Text style={styles.schoolName}>{school.name}</Text>
+                      {school.short_name && school.short_name !== school.name ? (
+                        <Text style={styles.schoolSub}>{school.short_name}</Text>
+                      ) : null}
+                    </View>
+                    {loading && selected ? (
+                      <ActivityIndicator color={c.text.body} size="small" />
+                    ) : selected ? (
+                      <Check color={c.action.primary} size={18} />
+                    ) : (
+                      <ChevronRight color={c.text.muted} size={18} />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+            {showManualEntry ? (
+              renderManualCard()
+            ) : (
+              <Button
+                accessibilityRole="button"
+                disabled={loading}
+                label="Enter a school code"
+                onPress={() => setShowManualEntry(true)}
+                style={styles.secondaryAction}
+                testID="school-picker-manual-toggle"
+                textStyle={styles.secondaryText}
+                variant="quiet"
+              />
+            )}
+          </>
+        ) : renderManualCard()}
 
         {onCancel ? (
           <Button
@@ -215,6 +263,11 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  logo: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
   },
   badgeText: { color: c.text.onAction, fontFamily: fonts.extraBold, fontSize: 16 },
   flex: { flex: 1 },

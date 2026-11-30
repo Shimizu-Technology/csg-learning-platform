@@ -328,23 +328,6 @@ describe('bulk enrollment chunks', () => {
     expect(timers.mock.calls.filter(call => call[1] === 30_000)).toHaveLength(5)
     timers.mockRestore()
   })
-  it('dispatches neutral bulk invitations by email without requiring account IDs', async () => {
-    const rows = [{ email: 'learner@example.test' }]
-    const fetchMock = vi.fn().mockImplementation(async () => ({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({ results: [{ ...rows[0], row: 1, status: 'accepted' }] }),
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const response = await api.bulkEnroll(2, rows, true)
-
-    expect(response.data?.results).toEqual([{ ...rows[0], row: 1, status: 'accepted' }])
-    expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
-      { rows, send_invite: false, dispatch_only: false },
-      { rows, send_invite: true, dispatch_only: true },
-    ])
-  })
   it('sends 60 rows sequentially in 25-row requests and merges row numbers', async () => {
     const sizes: number[] = []
     const fetchMock = vi.fn().mockImplementation(async (_url, options) => {

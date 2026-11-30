@@ -833,6 +833,7 @@ api/v1/cohorts#create:
     - "POST /api/v1/cohorts(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
+    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1884,6 +1885,7 @@ api/v1/enrollments#bulk:
     - "POST /api/v1/cohorts/:cohort_id/enrollments/bulk(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
+    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1902,6 +1904,7 @@ api/v1/enrollments#create:
     - "POST /api/v1/cohorts/:cohort_id/enrollments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
+    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -2581,6 +2584,7 @@ api/v1/lesson_assignments#create:
     - "POST /api/v1/enrollments/:enrollment_id/lesson_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
+    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3048,6 +3052,7 @@ api/v1/module_assignments#create:
     - "POST /api/v1/enrollments/:enrollment_id/module_assignments(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
+    - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3204,6 +3209,13 @@ api/v1/modules#update:
     - *clerk_legacy_subject
     - lookup: "set_module: CurriculumModule.find(params[:id])"
       guard: "require_admin!"
+api/v1/my_schools#index:
+  scope: platform_global
+  school_path: user
+  policy: "authenticate_user! + SchoolContext.selectable_schools_for(current_user) (own active memberships in enabled schools only)"
+  routes:
+    - "GET /api/v1/my_schools(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/my_works#show:
   scope: cohort_gated
   school_path: enrollment

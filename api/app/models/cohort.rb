@@ -532,8 +532,8 @@ class Cohort < ApplicationRecord
   end
 
   def curriculum_belongs_to_school
-    return unless school_id
-    return if curriculum&.school_id == school_id
+    return unless self[:school_id]
+    return if curriculum&.[](:school_id) == self[:school_id]
 
     errors.add(:curriculum, "must belong to the same school")
   end
@@ -543,7 +543,7 @@ class Cohort < ApplicationRecord
     return if moving_to_own_copy?
 
     errors.add(:curriculum, "cannot change while students are enrolled") if enrollments.exists?
-    if school_id && (cohort_module_schedules.exists? || cohort_module_submission_windows.exists?)
+    if self[:school_id] && (cohort_module_schedules.exists? || cohort_module_submission_windows.exists?)
       errors.add(:curriculum, "cannot change while modules are scheduled")
     end
     if LessonRecording.where(recording_id: recordings.select(:id)).exists?
@@ -616,13 +616,13 @@ class Cohort < ApplicationRecord
   end
 
   def default_alumni_github_organization
-    return if SchoolContext.enabled? && school_id != School::CSG_ID
+    return if SchoolContext.enabled? && self[:school_id] != School::CSG_ID
 
     self.github_organization_name = CSG_ALUMNI_GITHUB_ORGANIZATION if alumni? && github_organization_name.blank?
   end
 
   def provision_workspace
-    return if school_id && SchoolContext.enabled?
+    return if SchoolContext.enabled? && self[:school_id]
 
     Workspace.find_or_create_for_cohort!(self)
   end

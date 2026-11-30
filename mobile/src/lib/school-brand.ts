@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { components } from './api.generated';
 import { brand, publicBrand } from './brand';
+import { schoolPalette } from './school-palette';
 
 /**
  * Signed-in native school brand store (Hafa Wave 3), matching web/src/lib/schoolBrand.ts.
@@ -32,6 +33,12 @@ export function safeLogoUrl(value: string | null | undefined, appOrigin = public
 
 function validHex(value: string | null | undefined): string | null {
   return value && ACCENT.test(value) ? value.toLowerCase() : null;
+}
+
+/** Contrast-safe action fill for a school's accent hex in light or dark mode, or null if unset/invalid. */
+export function schoolActionColor(accentColor: string | null | undefined, scheme: 'light' | 'dark'): string | null {
+  const hex = validHex(accentColor);
+  return hex ? schoolPalette(hex)[scheme].action : null;
 }
 
 function notify() {
