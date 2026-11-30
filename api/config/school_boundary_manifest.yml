@@ -3750,11 +3750,14 @@ api/v1/team_members#show:
     - lookup: "workload_json: Intervention.active.where(owner_id: member.id)"
       guard: "SchoolContext admin and selected-school cohort/membership filters; legacy CSG only with activation off."
 api/v1/transcriptions#create:
-  scope: platform_global
-  school_path: user
-  policy: "authenticate_user! (school_access = :account) + actor-owned transcription with optional selected-school vocabulary in OpenaiVoiceProvider"
+  scope: school_scoped
+  school_path: membership
+  policy: "authenticate_user! + authorize_school_request! (required) + selected school voice_dictation switch; legacy CSG with activation off"
   routes:
     - "POST /api/v1/transcriptions(.:format)"
+  tests:
+    - test/integration/transcriptions_test.rb
+    - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/uploads#abandon:
   scope: school_scoped

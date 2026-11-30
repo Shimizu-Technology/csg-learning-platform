@@ -35,7 +35,7 @@ module Api
         render json: {
           school: brand.to_h.slice(:name, :product_name, :support_email, :site_url, :time_zone, :time_zone_label).merge(
             brand: brand.as_json,
-            id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features),
+            id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features, scoped_session: true),
             public_catalog_mode: setting&.public_catalog_mode || "hidden"
           ),
           schools: SchoolContext.selectable_schools_for(current_user),
