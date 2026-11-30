@@ -32,7 +32,7 @@ function cohortIdFromLocation(pathname: string, search: string): number | null {
 }
 
 export function CohortProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuthContext()
+  const { user, schoolSlug } = useAuthContext()
   const [switchNotice, setSwitchNotice] = useState<string | null>(null)
   const location = useLocation()
   const navigate = useNavigate()
@@ -46,7 +46,8 @@ export function CohortProvider({ children }: { children: ReactNode }) {
   const previousEffectiveSelection = useRef<{ userId: number | undefined; id: number | null } | null>(null)
   const userId = user?.id
   const isStaff = Boolean(user?.is_staff)
-  const storageKey = userId ? `csg-selected-cohort:${userId}` : null
+  const schoolSuffix = schoolSlug && schoolSlug !== 'csg' ? `:school:${schoolSlug}` : ''
+  const storageKey = userId ? `csg-selected-cohort:${userId}${schoolSuffix}` : null
 
   const refreshCohorts = useCallback(async () => {
     if (!userId) return
@@ -69,16 +70,16 @@ export function CohortProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     syncedExplicitId.current = null
-    if (!userId) { requestGenerationRef.current += 1; setCohorts([]); setCohortsOwnerId(null); setPreferredId(null); return }
+    if (!storageKey) { requestGenerationRef.current += 1; setCohorts([]); setCohortsOwnerId(null); setPreferredId(null); return }
     let stored: number | null = null
     try {
-      if (isStaff) localStorage.removeItem(`csg-selected-cohort:${userId}`)
-      const candidate = isStaff ? 0 : Number(localStorage.getItem(`csg-selected-cohort:${userId}`))
+      if (isStaff) localStorage.removeItem(storageKey)
+      const candidate = isStaff ? 0 : Number(localStorage.getItem(storageKey))
       if (Number.isInteger(candidate) && candidate > 0) stored = candidate
     } catch { /* Storage can be unavailable. */ }
     setPreferredId(stored)
     void refreshCohorts()
-  }, [userId, isStaff, refreshCohorts])
+  }, [storageKey, isStaff, refreshCohorts])
 
   useEffect(() => {
     if (!userId) return

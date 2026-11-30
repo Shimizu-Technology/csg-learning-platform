@@ -39,3 +39,9 @@ afterEach(() => {
   clearViewerGradingDrafts(null)
   resetGradingDraftViewerForTests()
 })
+
+// jsdom models the open attribute without the browser's dialog methods.
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal() { this.open = true }
+  HTMLDialogElement.prototype.close = function close() { this.open = false }
+}

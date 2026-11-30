@@ -328,6 +328,36 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     });
   });
 
+  it('keeps failed switches transactional when a new Clerk subject resolves to the same user ID', async () => {
+    mockSession.mockResolvedValue(csgSessionResponse);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'CSG Foundations' } });
+    const app = () => (
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>
+    );
+    const screen = render(app());
+    await waitFor(() => expect(observedSession?.user?.id).toBe(csgSessionResponse.user.id));
+
+    mockAuthState.current = { ...mockAuthState.current, subject: 'new-clerk-identity' };
+    screen.rerender(app());
+    await waitFor(() => expect(mockSession).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(observedSession?.user?.id).toBe(csgSessionResponse.user.id));
+
+    const denied = new ApiError('School access required', 403, 'school_access_required');
+    mockSession.mockRejectedValueOnce(denied);
+    await act(async () => {
+      await expect(observedSession!.selectSchool('actualize')).rejects.toBe(denied);
+    });
+    expect(mockSession).toHaveBeenLastCalledWith('actualize');
+    expect(observedSession?.user?.id).toBe(csgSessionResponse.user.id);
+    expect(mockCurrentSchoolSlug).toBeNull();
+  });
+
   it('never renders school A data during or after a switch to school B', async () => {
     let resolveActualizeDashboard!: (value: { dashboard: { course: string } }) => void;
     const pendingActualizeDashboard = new Promise<{ dashboard: { course: string } }>((resolve) => {
@@ -336,7 +366,7 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
 
     mockSession
       .mockResolvedValueOnce(csgSessionResponse)
-      .mockResolvedValueOnce(actualizeSessionResponse);
+      .mockResolvedValue(actualizeSessionResponse);
     mockDashboard
       .mockResolvedValueOnce({ dashboard: { course: 'CSG Foundations' } })
       .mockReturnValueOnce(pendingActualizeDashboard);
@@ -355,6 +385,15 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     // CSG-only session sends no X-School-Slug header.
     expect(mockCurrentSchoolSlug).toBeNull();
     expect(brand.source).toBe('deployment');
+
+    const denied = new ApiError('School access required', 403, 'school_access_required');
+    mockSession.mockRejectedValueOnce(denied);
+    await act(async () => {
+      await expect(observedSession!.selectSchool('actualize')).rejects.toBe(denied);
+    });
+    expect(mockSession).toHaveBeenLastCalledWith('actualize');
+    expect(mockCurrentSchoolSlug).toBeNull();
+    expect(screen.getByTestId('course-name').props.children).toBe('CSG Foundations');
 
     // Switch to Actualize; while Actualize's dashboard is still loading, CSG data must NEVER appear.
     await act(async () => {
