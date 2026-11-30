@@ -1,37 +1,60 @@
-# Non-transactional fixtures must be removed after workers have stopped, even
-# when a worker raises or a test fails before releasing its queues.
+# Give workers a chance to stop before deleting non-transactional fixtures.
+# Report cancellation timeouts after the caller has run its fixture cleanup.
 module NonTransactionalTestCleanup
   def self.detach_connections
     ActiveRecord::Base.connection_handler.connection_pool_list(:all).flat_map do |pool|
       pool.synchronize do
-        pool.connections.select { |connection| yield(connection) }.each do |connection|
+        pool.connections.reject(&:pinned).select { |connection| yield(connection) }.each do |connection|
           pool.remove(connection)
         end
       end
     end
   end
 
-  def finish_test_threads(*threads)
+  def finish_test_threads(*threads, timeout: 10)
     threads.flatten.compact.each do |thread|
       begin
-        thread.join(10)
+        thread.join(timeout)
       rescue StandardError
         # Worker errors are asserted in the test body; never skip fixture cleanup.
-      ensure
-        stop_test_thread(thread) if thread.alive?
       end
+      stop_test_thread(thread, timeout) if thread.alive?
+    rescue StandardError => error
+      (@test_worker_cleanup_errors ||= []) << "Test worker cleanup failed: #{error.class}: #{error.message}"
     end
   end
 
-  def stop_test_thread(thread)
-    thread.thread_variable_set(:discard_test_connections, true)
-    # A sticky lease never reaches checkin. Detach any owned adapters before
-    # the worker dies so the reaper cannot probe its interrupted socket.
-    detached = NonTransactionalTestCleanup.detach_connections { |connection| connection.owner.equal?(thread) }
+  def stop_test_thread(thread, timeout)
+    detached = []
+    thread.thread_variable_set(:discard_test_connections, detached)
+    # Register each adapter before removing it so an unwinding worker cannot
+    # check it back in. Detach sticky leases before the reaper can see them.
+    NonTransactionalTestCleanup.detach_connections do |connection|
+      next false unless connection.owner.equal?(thread)
+
+      detached << connection
+      true
+    end
     thread.kill
-    raise "Database test worker did not stop after cancellation" unless thread.join(10)
+    unless thread.join(timeout)
+      (@test_worker_cleanup_errors ||= []) << "Test worker #{thread.inspect} did not exit within #{timeout}s of cancellation"
+    end
   ensure
-    detached&.each(&:disconnect!) unless thread.alive?
+    if thread.alive?
+      # The adapter remains detached while the worker unwinds. Closing the
+      # socket from this thread could race with the worker's query or rollback.
+      Thread.new do
+        begin
+          thread.join
+        rescue StandardError
+          # The test already records the cancellation failure.
+        ensure
+          detached.each(&:disconnect!)
+        end
+      end
+    else
+      detached.each(&:disconnect!)
+    end
   end
   private :stop_test_thread
 
@@ -44,16 +67,14 @@ module NonTransactionalTestCleanup
   end
 end
 
-# A worker can acquire or release a connection while cancellation is in
-# progress. Never put an adapter returned by that worker back in circulation.
+# The cancellation helper owns the detached adapters until the worker exits.
+# All other checkins, including replacements for waiting checkouts, use Rails.
 module DiscardCancelledTestConnections
   def checkin(connection)
-    if Thread.current.thread_variable_get(:discard_test_connections)
-      remove(connection)
-      connection.disconnect!
-    else
-      super
-    end
+    return super if @pinned_connection.equal?(connection)
+    return if Thread.current.thread_variable_get(:discard_test_connections)&.include?(connection)
+
+    super
   end
 end
 
@@ -63,13 +84,34 @@ module NonTransactionalConnectionGuard
   def after_teardown
     super
   ensure
+    report_test_connection_errors($!)
+  end
+
+  private
+
+  def report_test_connection_errors(teardown_error)
+    errors = Array(@test_worker_cleanup_errors)
     unless self.class.use_transactional_tests
       leaks = NonTransactionalTestCleanup.detach_connections do |connection|
         connection.in_use? && !connection.owner.alive?
       end
       leaks.each(&:disconnect!)
-      assert leaks.empty?, "Connections still checked out by dead test threads: #{leaks.map { |connection| connection.pool.db_config.name }.tally.inspect}"
+      if leaks.any?
+        pools = leaks.map { |connection| connection.pool.db_config.name }.tally
+        errors << "Connections still checked out by dead test threads: #{pools.inspect}"
+      end
     end
+    if errors.any?
+      if teardown_error
+        warn errors.join("\n")
+      else
+        flunk errors.join("\n")
+      end
+    end
+  rescue StandardError => error
+    raise unless teardown_error
+
+    warn "Could not check test connection cleanup: #{error.class}: #{error.message}"
   end
 end
 
