@@ -273,7 +273,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     release = Queue.new
     started = Queue.new
     @threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         CurriculumCopyForCohort.stage_hook = lambda do |stage|
           next unless stage == :verified
 
@@ -315,7 +315,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     release = Queue.new
     # An author saving a block of the shared curriculum (FOR NO KEY UPDATE).
     @threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         ApplicationRecord.transaction do
           ContentBlock.lock_for_authoring!([ @block.id ])
           holding << :holding
@@ -346,7 +346,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     request_thread = Thread.current
     started = Queue.new
     AfterLearnerCheck.callback = lambda do
-      @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { copy_holding_until_waited_on(request_thread, started) } }
+      @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { copy_holding_until_waited_on(request_thread, started) } }
       # The learner's early check passed against the shared block; the copy
       # now takes its locks before the learner's write takes the enrollment.
       Timeout.timeout(30) { started.pop }
@@ -370,7 +370,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
   test "a help request asked during the copy waits for it and is saved on the copy" do
     request_thread = Thread.current
     started = Queue.new
-    @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { copy_holding_until_waited_on(request_thread, started) } }
+    @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { copy_holding_until_waited_on(request_thread, started) } }
     Timeout.timeout(30) { started.pop }
 
     ask_for_help
@@ -560,7 +560,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
   # Runs the whole copy on another connection and returns once it committed.
   def run_copy_to_commit
     thread = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         CurriculumCopyForCohort.new(cohort: Cohort.find(@cohort.id), user: User.find(@admin.id), source_curriculum_id: @curriculum.id).copy!
         :committed
       rescue StandardError => error
@@ -594,9 +594,9 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
   # copy on another connection and returns once the copy is waiting on a lock
   # this transaction holds.
   def start_copy_and_wait_until_it_waits_on_this_request
-    learner_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
+    learner_pid = ActiveRecord::Base.with_connection { |connection| connection.select_value("SELECT pg_backend_pid()") }
     @threads << Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         CurriculumCopyForCohort.new(cohort: Cohort.find(@cohort.id), user: User.find(@admin.id), source_curriculum_id: @curriculum.id).copy!
         :committed
       rescue StandardError => error
@@ -609,7 +609,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
   def start_copy_holding_until_waited_on
     request_thread = Thread.current
     started = Queue.new
-    @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { copy_holding_until_waited_on(request_thread, started) } }
+    @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { copy_holding_until_waited_on(request_thread, started) } }
     Timeout.timeout(30) { started.pop }
   end
 
@@ -662,7 +662,7 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     CurriculumCopyForCohort.stage_hook = lambda do |stage|
       next unless stage == :verified
 
-      pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
+      pid = ActiveRecord::Base.with_connection { |connection| connection.select_value("SELECT pg_backend_pid()") }
       started << :holding
       wait_for_lock_waiters(pid, workers: [ request_thread ])
     end

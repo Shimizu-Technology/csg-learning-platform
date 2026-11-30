@@ -39,7 +39,7 @@ class CreateCurriculumCopiesTest < ActiveSupport::TestCase
       IndexCurriculumAuthoringOwnership,
       ConstrainCurriculumAuthoringOwnership
     ].each { |klass| klass.new.tap { |m| m.verbose = false }.migrate(:up) }
-    ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
+    ActiveRecord::Base.with_connection(&:clear_cache!)
     [ Enrollment, CurriculumResource, CurriculumCopy, ContentRedirect ].each(&:reset_column_information)
   end
 end

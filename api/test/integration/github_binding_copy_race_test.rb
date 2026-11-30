@@ -46,13 +46,13 @@ class GithubBindingCopyRaceTest < ActionDispatch::IntegrationTest
     locked, release = Queue.new, Queue.new
     CurriculumCopyForCohort.stage_hook = ->(stage) do
       if stage == :learner_data
-        locked << ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
+        locked << ActiveRecord::Base.with_connection { |connection| connection.select_value("SELECT pg_backend_pid()") }
         release.pop
       end
     end
-    @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { copy! } }
+    @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { copy! } }
     holder = Timeout.timeout(10) { locked.pop }
-    @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { save_binding(@mod.id) } }
+    @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { save_binding(@mod.id) } }
     wait_for_lock_waiters(holder, workers: [ @threads.last ])
     release << true
     Timeout.timeout(10) { @threads.first.value }

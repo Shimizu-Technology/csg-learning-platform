@@ -43,7 +43,7 @@ class CreateGithubAppBindingsTest < ActiveSupport::TestCase
       GuardGithubAppOperations.new.migrate(:up)
       deliveries_migration&.migrate(:up) if had_deliveries_table && !ActiveRecord::Base.connection.table_exists?(:github_issue_deliveries)
       reconciliation_migration&.migrate(:up) if had_reconciliation_table && !ActiveRecord::Base.connection.table_exists?(:github_reconciliation_states)
-      ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+      ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
       [ GithubAppInstallation, GithubRepositoryBinding, GithubIssueDelivery, GithubReconciliationState ].each(&:reset_column_information)
     end
   end

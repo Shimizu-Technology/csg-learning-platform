@@ -4,6 +4,8 @@ require "test_helper"
 # completion and abandon/abort cancellation (must run non-transactionally so
 # worker threads see committed rows across distinct connections).
 class StorageGrantConcurrencyTest < ActiveSupport::TestCase
+  include NonTransactionalTestCleanup
+
   self.use_transactional_tests = false
 
   setup do
@@ -45,7 +47,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     release_s3 = Queue.new
 
     completer = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StorageGrant.complete_multipart!(**attempt, now: claimed_at) do
           entered_s3 << true
           release_s3.pop
@@ -118,7 +120,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     release_s3 = Queue.new
 
     completer = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StorageGrant.complete_multipart!(
           context: @context, actor: @admin, s3_key: key, multipart_upload_id: "mp-race-1"
         ) do
@@ -147,7 +149,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     # Concurrent abandon locks the grant row (no S3 wait!), sees state="completing", and returns 409.
     abandon_error = nil
     abandoner = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         begin
           StorageGrant.cancel!(
             context: @context, actor: @admin, s3_key: key,
@@ -195,8 +197,8 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
       outcomes = {}
 
       t1 = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << [ :t1, ActiveRecord::Base.connection.raw_connection ]
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+          ready << [ :t1, connection.raw_connection ]
           go.pop
           begin
             outcomes[:complete] = StorageGrant.complete_multipart!(
@@ -213,8 +215,8 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
       end
 
       t2 = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << [ :t2, ActiveRecord::Base.connection.raw_connection ]
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+          ready << [ :t2, connection.raw_connection ]
           go.pop
           begin
             StorageGrant.cancel!(
@@ -268,8 +270,8 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
       outcomes = {}
 
       t1 = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << [ :t1, ActiveRecord::Base.connection.raw_connection ]
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+          ready << [ :t1, connection.raw_connection ]
           go.pop
           begin
             S3ObjectGrant.transaction do
@@ -286,8 +288,8 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
       end
 
       t2 = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
-          ready << [ :t2, ActiveRecord::Base.connection.raw_connection ]
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+          ready << [ :t2, connection.raw_connection ]
           go.pop
           begin
             StorageGrant.cancel!(
@@ -330,8 +332,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
       next unless worker.alive?
 
       connections&.fetch(name, nil)&.cancel
-      worker.kill
-      assert worker.join(5), "#{name} remained alive after cancellation"
+      finish_test_threads(worker)
     end
   end
 end

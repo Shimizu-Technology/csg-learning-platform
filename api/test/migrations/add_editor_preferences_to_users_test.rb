@@ -17,7 +17,7 @@ class AddEditorPreferencesToUsersTest < ActiveSupport::TestCase
     assert_nil existing.editor_enter_sends
     assert_raises(ActiveRecord::StatementInvalid) { User.transaction(requires_new: true) { existing.update_column(:editor_mode, "wysiwyg") } }
   ensure
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     User.reset_column_information
   end
 end
