@@ -115,11 +115,14 @@ module Api
                     raise ArgumentError, "Enroll this learner before sending an invitation"
                   end
 
+                  existing_account = user.present?
                   user ||= User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
                     first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip)
                   users[email] = user
                   user.with_lock do
-                    next :accepted unless LegacyCsgMembership.csg_people(User.all).exists?(user.id)
+                    if existing_account && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
+                      next :accepted
+                    end
                     raise ArgumentError, "This email belongs to a staff or archived account" if !user.student? || user.archived?
                     if dispatch_only && !enrollments[user.id]
                       next :accepted if neutral_invites && user.invite_pending?
