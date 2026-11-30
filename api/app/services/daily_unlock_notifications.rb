@@ -25,8 +25,8 @@ class DailyUnlockNotifications
     end.uniq(&:id)
   end
 
-  def candidates_for_enrollments(enrollments, now: Time.current, school: nil, projections: nil)
-    today = LearningCalendar.today(at: now)
+  def candidates_for_enrollments(enrollments, now: Time.current, school: nil, projections: nil, school_date: LearningCalendar.today(at: now))
+    today = school_date
     first_date = today - (CATCH_UP_DAYS - 1)
     date_range = first_date..today
     enrollments = enrollments.to_a
@@ -55,17 +55,17 @@ class DailyUnlockNotifications
     deliveries.reject { |delivery| delivery[:lessons].empty? }
   end
 
-  def preview(now: Time.current, last_date: nil)
-    deliveries = candidates(now)
+  def preview(now: Time.current, last_date: nil, school_id: nil)
+    deliveries = candidates(now, school_id: school_id)
     { recipients: deliveries.size, lessons: deliveries.sum { |delivery| delivery[:lessons].size },
       would_claim: deliveries.sum { |delivery| delivery[:lessons].size }, catch_up_days: CATCH_UP_DAYS }
   end
 
-  def call(now: Time.current, last_date: nil, metrics: {})
+  def call(now: Time.current, last_date: nil, metrics: {}, school_id: nil)
     metrics.merge!(claimed: 0, sent: 0, failed: 0, catch_up_days: CATCH_UP_DAYS)
     raise NotificationEmailService::ConfigurationError, "Daily unlock email is not configured" unless NotificationEmailService.configured?
 
-    deliveries = candidates(now)
+    deliveries = candidates(now, school_id: school_id)
     return if deliveries.empty?
 
     # Resolve every recipient's brand before reserving anything. A failed
@@ -74,7 +74,7 @@ class DailyUnlockNotifications
     # Reserve a recipient/day and its lesson identities in one short primary
     # transaction. A partial task retry must not send newly released content to
     # somebody who already received (or ambiguously attempted) today's digest.
-    today = LearningCalendar.today(at: now)
+    today = LearningCalendar.today(at: now, school_id: school_id)
     claims = ScheduledNotificationAttempt.transaction do
       days = ScheduledNotificationAttempt.insert_all(
         deliveries.map { |delivery| { key: digest_key(delivery[:enrollment], today), created_at: now } },
@@ -124,14 +124,18 @@ class DailyUnlockNotifications
 
   # Personal-pace cohorts (W9.1) open everything at each learner's own start,
   # so there is no daily release to announce; their reminders come in W9.3.
-  def candidates(now)
-    today = LearningCalendar.today(at: now)
+  def candidates(now, school_id: nil)
+    today = LearningCalendar.today(at: now, school_id: school_id)
     enrollments = Enrollment.active(at: now).joins(:cohort, :user)
       .merge(Cohort.active(on: today)).where(cohorts: { course_delivery: %w[program guided], learner_pace_weeks: nil })
-      .where(users: { archived_at: nil }).includes(:user).to_a
+      .where(users: { archived_at: nil }).includes(:user)
+    if school_id
+      members = SchoolRecipients.school_wide(school: school_id, all_members: true)
+      enrollments = enrollments.where(school_id: school_id, user_id: members.select(:id))
+    end
     # Preview must not lazily create SchoolSetting through FeatureSwitches.school.
-    school = FeatureSwitches.school(read_only: true)
-    candidates_for_enrollments(enrollments, now: now, school: school)
+    school = school_id ? FeatureSwitches.for_school_id(school_id) : FeatureSwitches.school(read_only: true)
+    candidates_for_enrollments(enrollments, now: now, school: school, school_date: today)
   end
 
   def digest_key(enrollment, today) = self.class.digest_key(enrollment.id, today)

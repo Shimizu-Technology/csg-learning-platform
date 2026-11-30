@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { ClosedWorkRecovery, closedRequiredWork } from '@/components/closed-work-recovery';
 import { StudentTodayV2 } from '@/components/student-today-v2';
 import { SearchHeaderButton } from '@/components/search-header-button';
@@ -21,7 +22,7 @@ import { ErrorState, LoadingState } from '@/components/screen-states';
 import { WeeklyPlanCard } from '@/components/weekly-plan';
 import { CohortSwitcher } from '@/components/cohort-switcher';
 import { fontScaleLimits, fonts, tabularNums, typography } from '@/constants/csg-theme';
-import { formatCourseDateTime } from '@/lib/course-time';
+import { formatCourseDateTime, formatViewerDateTime } from '@/lib/course-time';
 import { markdownExcerpt } from '@/lib/plain-text';
 import { demoDashboard, demoWeeklyPlan } from '@/lib/demo-learning';
 import { demoStaffDashboardForCohort } from '@/lib/demo-staff';
@@ -41,7 +42,7 @@ export default function TodayScreen() {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.5;
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, school } = useSession();
   const { selectedCohortId, selectedCohort, refresh: refreshCohorts } = useCohort();
   const [openingWebPath, setOpeningWebPath] = useState<string | null>(null);
   const query = useQuery({
@@ -227,7 +228,7 @@ export default function TodayScreen() {
           const meetingCohort = hasUpcomingMeeting ? meetingsQuery.data?.cohorts.find((cohort) => cohort.id === dashboard.cohort?.id) : undefined;
           const booking = meetingCohort?.bookings.filter((item) => item.status === 'confirmed' && Date.parse(item.ends_at) > now)
             .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0];
-          const scheduledTime = booking ? formatCourseDateTime(booking.starts_at, { weekday: true, fallback: '', timeZone: meetingCohort?.timezone }) : '';
+          const scheduledTime = booking ? formatViewerDateTime(booking.starts_at, { weekday: true, fallback: '', timeZone: meetingCohort?.timezone }) : '';
           const title = hasUpcomingMeeting ? 'Your scheduled meeting' : 'Book your weekly meeting';
           const copy = hasUpcomingMeeting ? scheduledTime || 'View, join, or cancel your upcoming one-to-one meeting.' : 'Choose a time for your weekly one-to-one meeting.';
           const hint = hasUpcomingMeeting ? 'View your scheduled meeting in the app' : 'Choose your weekly meeting in the app';
@@ -236,7 +237,7 @@ export default function TodayScreen() {
         })()}
 
         {!dashboard.student_today && !paused && !library && !courseNotOpen && dashboard.continue_lesson && <ClosedWorkRecovery dashboard={dashboard} />}
-        {showWeeklyPlan && weeklyPlan && <WeeklyPlanCard plan={weeklyPlan} />}
+        {showWeeklyPlan && weeklyPlan && <WeeklyPlanCard plan={weeklyPlan} schoolSlug={school?.slug} />}
 
         {showRedoFallback && !!dashboard.action_items?.length && <View style={styles.section}><SectionHeading eyebrow="Needs attention" title="Feedback to act on" /><View style={styles.stack}>{dashboard.action_items.map((item) => <LearningCard key={item.submission_id} onPress={() => router.push(`/lesson/${item.lesson_id}${item.cohort_id || dashboard.cohort?.id ? `?cohort_id=${item.cohort_id || dashboard.cohort!.id}` : ''}${item.content_block_id ? `${item.cohort_id || dashboard.cohort?.id ? '&' : '?'}block_id=${item.content_block_id}` : ''}`)} label={`Open redo for ${item.lesson_title}`}><View style={styles.row}><View style={styles.redoIcon}><RotateCcw color={c.text.body} size={18} /></View><View style={styles.flex}><Text style={styles.cardTitle}>{item.lesson_title}</Text><Text style={styles.cardMeta}>{item.content_block_title}</Text>{item.feedback && <Text numberOfLines={3} style={styles.feedback}>{markdownExcerpt(item.feedback)}</Text>}</View><ArrowRight color={c.text.body} size={18} /></View></LearningCard>)}</View></View>}
 
@@ -247,7 +248,7 @@ export default function TodayScreen() {
 
         {!courseNotOpen && <View style={styles.section}><SectionHeading title="Stay connected" /><View style={[styles.quickGrid, largeText && styles.singleColumn]}><QuickAction icon={MessageSquare} label="Messages" large={largeText} onPress={() => router.push('/messages')} /><QuickAction icon={Megaphone} label={dashboard.cohort?.unread_notifications_count ? `${dashboard.cohort.unread_notifications_count} ${dashboard.cohort.unread_notifications_count === 1 ? 'update' : 'updates'}` : 'Updates'} large={largeText} onPress={() => router.push('/updates')} /></View></View>}
 
-        {dashboard.capabilities?.features?.office_hours !== false && showWeeklyFallback && !!dashboard.office_hours?.length && <View style={styles.section}><SectionHeading eyebrow="Coming up" title="Live schedule" /><LearningCard onPress={dashboard.office_hours[0].meeting_url ? () => void openExternalPage(dashboard.office_hours![0].meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message)) : undefined} label={dashboard.office_hours[0].meeting_url ? `Join ${dashboard.office_hours[0].title || 'session'}` : undefined}><View style={styles.row}><CalendarClock color={c.text.body} size={21} /><View style={styles.flex}><Text style={styles.cardTitle}>{dashboard.office_hours[0].title || 'Live class'}</Text><Text style={styles.cardMeta}>{formatOfficeHours(dashboard.office_hours[0])}</Text></View>{dashboard.office_hours[0].meeting_url && <ArrowRight color={c.text.muted} size={18} />}</View></LearningCard></View>}
+        {dashboard.capabilities?.features?.office_hours !== false && showWeeklyFallback && !!dashboard.office_hours?.length && <View style={styles.section}><SectionHeading eyebrow="Coming up" title="Live schedule" /><LearningCard onPress={dashboard.office_hours[0].meeting_url ? () => void openExternalPage(dashboard.office_hours![0].meeting_url).catch((error) => Alert.alert('Could not open session', (error as Error).message)) : undefined} label={dashboard.office_hours[0].meeting_url ? `Join ${dashboard.office_hours[0].title || 'session'}` : undefined}><View style={styles.row}><CalendarClock color={c.text.body} size={21} /><View style={styles.flex}><Text style={styles.cardTitle}>{dashboard.office_hours[0].title || 'Live class'}</Text><Text style={styles.cardMeta}>{formatOfficeHours(dashboard.office_hours[0])}</Text></View>{dashboard.office_hours[0].meeting_url && <ArrowRight color={c.text.muted} size={18} />}</View></LearningCard><LiveClassCalendar session={dashboard.office_hours[0]} schoolSlug={school?.slug} path={dashboard.cohort?.id ? `/dashboard?cohort_id=${dashboard.cohort.id}` : '/dashboard'} /></View>}
       </ScrollView>
     </SafeAreaView>
   );
@@ -261,7 +262,7 @@ function MetricCard({ icon: Icon, value, label, tone, large = false, onPress }: 
   const { colors: c, statusTones } = useTheme(); const color = tone === 'warning' ? c.status.warning.fg : tone === 'success' ? c.status.success.fg : statusTones.pending.text; const Container = onPress ? Pressable : View; return <Container accessibilityRole={onPress ? 'link' : undefined} {...(onPress ? { onPress } : {})} style={[styles.metricCard, large && styles.metricCardLarge]}><Icon color={color} size={18} /><Text style={styles.metricNumber}>{value}</Text><Text style={styles.metricCardLabel}>{label}</Text></Container>; }
 function firstName(value: string) { return value.trim().split(/\s+/)[0] || 'there'; }
 function dayPart() { const hour = new Date().getHours(); return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'; }
-function formatOfficeHours(value: { starts_at?: string; start_time?: string; location?: string | null }) { const raw = value.starts_at || value.start_time; if (!raw) return value.location || 'Schedule available in your cohort'; return `${formatCourseDateTime(raw, { weekday: true, fallback: raw })}${value.location ? ` · ${value.location}` : ''}`; }
+function formatOfficeHours(value: { starts_at?: string; start_time?: string; location?: string | null; event_kind?: string; timezone?: string }) { const raw = value.starts_at || value.start_time; if (!raw) return value.location || 'Schedule available in your cohort'; const legacy = (zone?: string) => formatCourseDateTime(raw, { weekday: true, fallback: raw, timeZone: zone }); return `${formatViewerDateTime(raw, { timeZone: value.timezone, fallback: raw }, legacy)}${value.location ? ` · ${value.location}` : ''}`; }
 
 const useStyles = makeStyles(({ colors: c, radius, shadow }) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.surface.page },

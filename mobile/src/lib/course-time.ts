@@ -1,4 +1,4 @@
-import { resolveTimeZone, schoolTimeLabel } from './school-time';
+import { formatForViewer, preservesLegacyViewerTime, resolveClassTimeZone, resolveTimeZone, resolveViewerZone, schoolTimeLabel } from './school-time';
 export { schoolTimeZone as COURSE_TIME_ZONE, schoolTimeZoneLabel as COURSE_TIME_ZONE_LABEL } from './school-time';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -29,15 +29,34 @@ export function formatCourseDateTime(value: string | Date | null | undefined, { 
   return `${formatted} ${schoolTimeLabel(date, zone)}`;
 }
 
+export function formatViewerDateTime(
+  value: string | Date | null | undefined,
+  options: Parameters<typeof formatCourseDateTime>[1] = {},
+  legacy = (zone: string) => formatCourseDateTime(value, { ...options, timeZone: zone }),
+  includeDateOutsideWeek = true,
+): string {
+  const date = toDate(value);
+  if (!date) return options.fallback ?? 'TBD';
+  const classZone = resolveClassTimeZone(options.timeZone);
+  const viewerZone = resolveViewerZone() ?? classZone;
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy(classZone);
+  return formatForViewer(date, { classZone, viewerZone, includeDateOutsideWeek });
+}
+
 /** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
 export function formatSubmissionDeadline(
   window: { submissions_close_at?: string | null; submissions_closed?: boolean; extended?: boolean } | null | undefined,
   timeZone?: string | null,
 ): string | null {
   if (!window?.submissions_close_at || window.submissions_closed) return null;
-  const formatted = formatCourseDateTime(window.submissions_close_at, { fallback: '', withYear: true, timeZone });
-  if (!formatted) return null;
-  return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`;
+  const date = toDate(window.submissions_close_at);
+  if (!date) return null;
+  const classZone = resolveClassTimeZone(timeZone);
+  const viewerZone = resolveViewerZone() ?? classZone;
+  const formatted = preservesLegacyViewerTime(classZone, viewerZone)
+    ? `Submission deadline: ${formatCourseDateTime(date, { withYear: true, timeZone: classZone })}`
+    : `Due ${formatForViewer(date, { classZone, viewerZone })}`;
+  return `${formatted}${window.extended ? ' (personal extension)' : ''}`;
 }
 
 /** "Wed 6:00 PM ChST" — a time this week. */
@@ -68,6 +87,19 @@ export function formatCourseTimeRange(start: string | Date | null | undefined, e
   if (day(startDate) !== day(endDate) || startLabel !== schoolTimeLabel(endDate, zone)) return `${formatCourseDateTime(startDate, { weekday: true, timeZone: zone })} – ${formatCourseDateTime(endDate, { weekday: true, timeZone: zone })}`;
   const time = (date: Date) => format(date, { hour: 'numeric', minute: '2-digit' }, zone);
   return `${format(startDate, { weekday: 'short', month: 'short', day: 'numeric' }, zone)}, ${time(startDate)} – ${time(endDate)} ${startLabel}`;
+}
+
+export function formatViewerTimeRange(start: string, end: string, fallback: string, timeZone?: string | null) {
+  const date = toDate(start);
+  if (!date) return fallback;
+  const classZone = resolveClassTimeZone(timeZone);
+  const viewerZone = resolveViewerZone() ?? classZone;
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return formatCourseTimeRange(start, end, fallback, classZone);
+
+  const formatted = formatForViewer(date, { classZone, viewerZone });
+  const endDate = toDate(end);
+  const minutes = endDate ? Math.round((endDate.getTime() - date.getTime()) / 60_000) : 0;
+  return minutes > 0 ? `${formatted} · ${minutes} min` : formatted;
 }
 
 /**

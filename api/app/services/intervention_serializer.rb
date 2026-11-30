@@ -1,5 +1,5 @@
 class InterventionSerializer
-  def self.as_json(intervention, include_notes: false)
+  def self.as_json(intervention, include_notes: false, owner_valid: intervention.owner_valid?)
     enrollment = intervention.enrollment
     payload = {
       id: intervention.id,
@@ -28,7 +28,7 @@ class InterventionSerializer
           name: enrollment.cohort.name
         }
       },
-      owner_valid: intervention.owner_valid?,
+      owner_valid: owner_valid,
       owner: person(intervention.owner),
       created_by: person(intervention.created_by),
       help_request_id: intervention.help_request_id,
@@ -52,9 +52,13 @@ class InterventionSerializer
     cohort_id = enrollment.cohort_id
     links = []
 
+    school_id = SchoolContext.enabled? ? intervention.school_id : nil
+
     submission_ids = Array(snapshot["submission_ids"]).map(&:to_s).grep(/\A[1-9]\d{0,18}\z/).map(&:to_i).first(50)
     if submission_ids.any?
-      found = Submission.where(id: submission_ids, enrollment_id: enrollment.id).pluck(:id).to_set
+      submission_scope = Submission.where(id: submission_ids, enrollment_id: enrollment.id)
+      submission_scope = submission_scope.where(school_id: school_id) if school_id
+      found = submission_scope.pluck(:id).to_set
       submission_ids.each do |id|
         next unless found.include?(id)
 
@@ -64,7 +68,9 @@ class InterventionSerializer
 
     help_request_id = snapshot["help_request_id"].to_s
     if help_request_id.match?(/\A[1-9]\d{0,18}\z/)
-      request = HelpRequest.find_by(id: help_request_id.to_i, cohort_id: cohort_id)
+      request_scope = HelpRequest.where(id: help_request_id.to_i, cohort_id: cohort_id)
+      request_scope = request_scope.where(school_id: school_id) if school_id
+      request = request_scope.first
       if request
         links << { key: "help_request_id", id: request.id, label: request.context_label, destination: RecordDestination.build(kind: "help_request", id: request.id, context: { cohort_id: cohort_id, student_id: request.student_id }) }
         lesson = evidence_lesson(request, enrollment.cohort)
@@ -78,11 +84,18 @@ class InterventionSerializer
 
   # The lesson a help request was asked from, when it's on the cohort's curriculum.
   def self.evidence_lesson(request, cohort)
+    school_id = SchoolContext.enabled? ? cohort.school_id : nil
     lesson = case request.context_type
-    when "lesson" then Lesson.includes(:curriculum_module).find_by(id: request.context_id)
-    when "exercise" then ContentBlock.includes(lesson: :curriculum_module).find_by(id: request.context_id)&.lesson
+    when "lesson"
+      scope = Lesson.includes(:curriculum_module)
+      scope = scope.where(school_id: school_id) if school_id
+      scope.find_by(id: request.context_id)
+    when "exercise"
+      scope = ContentBlock.includes(lesson: :curriculum_module)
+      scope = scope.where(school_id: school_id) if school_id
+      scope.find_by(id: request.context_id)&.lesson
     end
-    lesson if lesson&.curriculum_module&.curriculum_id == cohort.curriculum_id
+    lesson if lesson&.curriculum_module&.curriculum_id == cohort.curriculum_id && (!school_id || lesson.school_id == school_id)
   end
 
   # The recording a help request was asked from, when the cohort still has it.

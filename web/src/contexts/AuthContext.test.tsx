@@ -10,6 +10,7 @@ import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/a
 import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
 import { brand } from '../lib/brand'
 import { applySchoolBrand, identityTag, isSchoolBrandPending, resetSchoolBrand, SCHOOL_BRAND_HINT_KEY, type SessionSchoolBrand } from '../lib/schoolBrand'
+import { resetRealtimeConnection, subscribeToUserMessages } from '../lib/realtime'
 import { readPlaybackRate, rememberPlaybackRate } from '../lib/playbackRate'
 
 const authState = vi.hoisted(() => ({
@@ -19,7 +20,9 @@ const authState = vi.hoisted(() => ({
   authUserId: undefined as string | undefined,
   signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
-const { createSession, getMySchools } = vi.hoisted(() => ({ createSession: vi.fn(), getMySchools: vi.fn() }))
+const { createSession, getMySchools, createCableToken } = vi.hoisted(() => ({
+  createSession: vi.fn(), getMySchools: vi.fn(), createCableToken: vi.fn(),
+}))
 const getToken = vi.hoisted(() => vi.fn().mockResolvedValue('token'))
 
 vi.mock('@clerk/clerk-react', () => ({
@@ -36,7 +39,7 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>()
   return {
-    api: { createSession, getMySchools },
+    api: { createSession, getMySchools, createCableToken },
     clearApiCache: vi.fn(actual.clearApiCache),
     clearApiCacheForAccount: vi.fn(actual.clearApiCacheForAccount),
     setApiCacheScope: vi.fn(actual.setApiCacheScope),
@@ -978,4 +981,52 @@ it('clears the entire account namespace and role marker after a school switch an
   for (const key of [staffKey, otherSchoolKey, outdatedKey, unrelatedKey]) localStorage.setItem(key, 'cached')
   await act(async () => { await probe.current?.signOut?.() })
   expect(authState.signOut).toHaveBeenCalledOnce()
+})
+
+it('closes the old Cable connection on school switch and the new one on sign-out', async () => {
+  const schools = [{ id: 1, slug: 'csg' }, { id: 2, slug: 'example-school' }]
+  const sessionFor = (slug: string) => ({
+    data: { user: { id: 41, role: 'student' }, enrollments: [], schools, school: { slug } },
+  })
+  const probe = { current: null as ReturnType<typeof useAuthContext> | null }
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { probe.current = auth }, [auth])
+    return null
+  }
+
+  const sockets: Array<{ url: string; close: ReturnType<typeof vi.fn> }> = []
+  vi.stubGlobal('WebSocket', class extends EventTarget {
+    close = vi.fn()
+    constructor(url: string) {
+      super()
+      sockets.push({ url, close: this.close })
+    }
+  })
+  try {
+    authState.signOut = vi.fn().mockResolvedValue(undefined)
+    createSession.mockResolvedValueOnce(sessionFor('csg')).mockResolvedValueOnce(sessionFor('example-school'))
+    createCableToken
+      .mockResolvedValueOnce({ data: { token: 'csg-token', expires_in: 90 } })
+      .mockResolvedValueOnce({ data: { token: 'example-token', expires_in: 90 } })
+
+    root = createRoot(document.createElement('div'))
+    await act(async () => { root?.render(<AuthProvider><Probe /></AuthProvider>) })
+    await subscribeToUserMessages(vi.fn())
+    expect(sockets[0].url).toContain('token=csg-token')
+
+    await act(async () => { await expect(probe.current?.selectSchool?.('example-school')).resolves.toBe(true) })
+    expect(sockets[0].close).toHaveBeenCalledOnce()
+    expect(setApiSchoolSlug).toHaveBeenLastCalledWith('example-school')
+
+    await subscribeToUserMessages(vi.fn())
+    expect(sockets[1].url).toContain('token=example-token')
+    await act(async () => { await probe.current?.signOut?.() })
+    expect(sockets[1].close).toHaveBeenCalledOnce()
+    expect(authState.signOut).toHaveBeenCalledOnce()
+  } finally {
+    resetRealtimeConnection()
+    createCableToken.mockReset()
+    vi.unstubAllGlobals()
+  }
 })

@@ -52,7 +52,7 @@ class MessageDeliveryConcurrencyTest < ActiveSupport::TestCase
     threads = 2.times.map do
       Thread.new do
         begin
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             ready << true
             release.pop
             MessageDeliveryService.created(Message.find(reply.id))
@@ -113,7 +113,7 @@ class MessageDeliveryConcurrencyTest < ActiveSupport::TestCase
       threads = 2.times.map do
         Thread.new do
           begin
-            ActiveRecord::Base.connection_pool.with_connection do
+            ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
               ready << true
               release.pop
               MessageDeliveryService.send(stage, Message.find(reply.id))

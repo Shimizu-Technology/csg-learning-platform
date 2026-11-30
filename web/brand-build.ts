@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
-import { createBrand } from './src/lib/brand.ts'
+import { createBrand, neutralHostnames } from './src/lib/brand.ts'
 
 type Brand = ReturnType<typeof createBrand>
 const htmlEscape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-export function renderBrandTemplate(source: string, brand: Brand, kind = 'html'): string {
-  const replace = (text: string, escape: (s: string) => string) => text.replace(/%%(\w+)%%/g, (_, key: keyof Brand) => escape(brand[key]))
+export function renderBrandTemplate(source: string, brand: Brand, kind = 'html', neutralHosts = neutralHostnames()): string {
+  const replace = (text: string, escape: (s: string) => string) => text.replace(/%%(\w+)%%/g, (_, key: string) => escape(key === 'neutralHosts' ? neutralHosts.join(',') : brand[key as keyof Brand]))
   const jsonEscape = (s: string) => JSON.stringify(s).slice(1, -1).replaceAll('<', '\\u003c')
   if (kind === 'js') return replace(source, (s) => jsonEscape(s).replaceAll("'", "\\'"))
   if (kind === 'xml') return replace(source, (s) => htmlEscape(s).replaceAll("'", '&apos;'))
@@ -34,12 +34,13 @@ export function renderBrandTemplate(source: string, brand: Brand, kind = 'html')
 }
 export function schoolBrandPlugin(env: Record<string, string>): Plugin {
   const brand = createBrand(env)
+  const neutralHosts = neutralHostnames(env.VITE_NEUTRAL_HOSTS)
   const dir = resolve(__dirname, 'brand-public')
   const files = execFileSync('git', ['ls-files', '--', 'brand-public'], { cwd: resolve(dir, '..'), encoding: 'utf8' }).trim().split('\n').filter(Boolean).map((path) => path.slice('brand-public/'.length)).filter((name) => !name.split('/').some((part) => part.startsWith('.')))
-  const render = (name: string) => renderBrandTemplate(readFileSync(resolve(dir, name), 'utf8'), brand, name.split('.').pop())
+  const render = (name: string) => renderBrandTemplate(readFileSync(resolve(dir, name), 'utf8'), brand, name.split('.').pop(), neutralHosts)
   return {
     name: 'school-brand',
-    transformIndexHtml: { order: 'pre', handler: (html) => renderBrandTemplate(html, brand) },
+    transformIndexHtml: { order: 'pre', handler: (html) => renderBrandTemplate(html, brand, 'html', neutralHosts) },
     generateBundle() {
       for (const name of files) this.emitFile({ type: 'asset', fileName: name, source: render(name) })
     },

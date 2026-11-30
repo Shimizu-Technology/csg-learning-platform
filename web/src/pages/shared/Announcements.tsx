@@ -1,5 +1,5 @@
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { RecordLink } from '../../components/shared/RecordLink'
-import { brand } from '../../lib/brand'
 import { UnsavedChangesGuard, useUnsavedChangesGuard } from '../../components/shared/UnsavedChangesGuard'
 import { NotificationInbox } from '../../components/shared/NotificationInbox'
 import { UpdatesTabs } from '../../components/shared/UpdatesTabs'
@@ -11,6 +11,7 @@ import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Bell, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, Eye, Megaphone, PenLine, Pin, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { browserPushEnabled, disablePushNotifications, enablePushNotifications, pushConfigurationHint, pushSupported } from '../../lib/pushNotifications'
+import { useSchoolBrand } from '../../lib/schoolBrand'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { useToast } from '../../contexts/ToastContext'
@@ -73,7 +74,7 @@ function EditedMarker({ announcement }: { announcement: Announcement }) {
 /** When it went out, or for a draft when it was last saved. */
 function WhenLabel({ announcement }: { announcement: Announcement }) {
   if (announcement.status === 'draft' && announcement.schedule_failure) return <span className="text-danger-ink">{announcement.schedule_failure}</span>
-  if (isScheduled(announcement)) return <span className="tabular-nums">{sendsAboutLabel(announcement.scheduled_for!, announcement.schedule_time_zone)}</span>
+  if (isScheduled(announcement)) return <span className="tabular-nums"><ViewerTimeText value={sendsAboutLabel(announcement.scheduled_for!, announcement.schedule_time_zone)} /></span>
   if (announcement.status === 'draft') return <>Draft · saved <span className="tabular-nums">{formatShortDateTime(announcement.updated_at, 'just now')}</span></>
   return <span className="tabular-nums">{formatDate(announcement.published_at)}</span>
 }
@@ -161,7 +162,9 @@ function AnnouncementFeed() {
     : { returnTo: `/announcements${feedSearch(location.search)}`, returnLabel: 'Updates' }
   const back = useBackLink(fallback)
   const [searchParams, setSearchParams] = useSearchParams()
-  const { user } = useAuthContext()
+  const { user, schools, schoolSlug } = useAuthContext()
+  const brand = useSchoolBrand()
+  const schoolName = (schools?.length ?? 0) > 1 ? schools?.find((school) => school.slug === schoolSlug)?.name ?? brand.schoolName : undefined
   const { selectedCohortId } = useCohortContext()
   const isStaff = Boolean(user?.is_staff)
   const manageMode = isStaff && searchParams.get('scope') === 'manage'
@@ -503,6 +506,7 @@ function AnnouncementFeed() {
         {selected ? (editing && selected.can_edit ? <>
           <Link to={back.to} state={location.state} className="inline-flex min-h-11 items-center gap-2 font-semibold text-ink" onClick={(event) => { event.preventDefault(); setEditing(false) }}><ChevronLeft size={18} />Back to the update</Link>
           <UpdateComposer
+            schoolName={schoolName}
             form={editForm}
             setForm={setEditForm}
             cohorts={cohorts}
@@ -532,7 +536,7 @@ function AnnouncementFeed() {
           {isScheduled(selected) ? (
             <div className="flex items-start gap-2 rounded-xl border border-info-line bg-info-soft px-3 py-2 text-sm text-info-ink" data-testid="scheduled-notice">
               <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <p><strong>{sendsAboutLabel(selected.scheduled_for!, selected.schedule_time_zone)}.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it, and nobody is notified.</p>
+              <p><strong><ViewerTimeText value={sendsAboutLabel(selected.scheduled_for!, selected.schedule_time_zone)} />.</strong> Scheduled updates go out with the hourly run, not to the minute. Until then only you and admins can see it, and nobody is notified.</p>
             </div>
           ) : selected.status === 'draft' && <p className="text-sm text-ink-secondary">Only you and admins can see this draft. Nobody is notified until you post it.</p>}
           {selected.read_summary && (
@@ -555,6 +559,7 @@ function AnnouncementFeed() {
 
       {manageMode && !selectedId && (
         <UpdateComposer
+          schoolName={schoolName}
           form={form}
           setForm={setForm}
           cohorts={cohorts}

@@ -48,7 +48,7 @@ class LearnerPace
   def choose!(weeks:, actor:, request_started_at: Time.current)
     raise Refused, "Choosing a pace isn't available in this course." unless available?
 
-    staff = actor.staff?
+    staff = SchoolContext.enabled? ? SupportStaffAccess.staff_in_school?(actor, school_id: @cohort.school_id) : actor.staff?
     weeks = Integer(weeks.to_s, exception: false)
     allowed = staff ? Cohort::PACE_WEEK_RANGE : options
     raise Refused, staff ? "Choose a pace from #{allowed.min} to #{allowed.max} weeks." : "Choose one of the paces this course offers." unless weeks && allowed.include?(weeks)

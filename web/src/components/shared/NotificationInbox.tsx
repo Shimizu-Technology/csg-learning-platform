@@ -1,3 +1,4 @@
+import { useAuthContext } from '../../contexts/AuthContext'
 import { useStudentExperience } from '../../lib/studentExperience'
 import { useInsertedKeys } from '../../lib/motion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -51,6 +52,7 @@ function NotificationIcon({ item }: { item: NotificationEntry }) {
 export function NotificationInbox() {
   const { v2 } = useStudentExperience()
   const navigate = useNavigate()
+  const { schoolSlug } = useAuthContext()
   const [params, setParams] = useSearchParams()
   const page = Math.max(1, Number(params.get('inbox_page')) || 1)
   const read = params.get('inbox_read') === 'unread' ? 'unread' : undefined
@@ -90,13 +92,16 @@ export function NotificationInbox() {
   }
   const markRead = async (item: NotificationEntry, open: boolean) => {
     setBusy(true)
-    if (!item.read_at) {
+    const otherSchool = Boolean(item.school_slug && item.school_slug !== schoolSlug)
+    if (!item.read_at && !otherSchool) {
       const result = await api.markNotificationRead(item.id)
       if (result.error) { setError(result.error); setBusy(false); return }
     }
     setBusy(false)
     const path = notificationDestination(item)
-    if (open && path) navigate(path, { state: v2 ? { returnTo: `/announcements?${params}`, returnLabel: 'Notifications' } : { from: `/announcements?${params}` } })
+    const target = path && otherSchool ? new URL(path, window.location.origin) : null
+    if (target && item.school_slug) target.searchParams.set('school_slug', item.school_slug)
+    if (open && path) navigate(target ? target.pathname + target.search + target.hash : path, { state: v2 ? { returnTo: `/announcements?${params}`, returnLabel: 'Notifications' } : { from: `/announcements?${params}` } })
     else await load()
   }
   const visibleNotifications = useMemo(() => data?.notifications || [], [data?.notifications])
@@ -164,7 +169,7 @@ export function NotificationInbox() {
               {item.body && <p className="line-clamp-2 whitespace-pre-wrap text-sm text-ink-secondary [overflow-wrap:anywhere]">{markdownExcerpt(item.body)}</p>}
               <p className="mt-1 text-xs text-ink-muted">{formatShortDateTime(item.created_at)}</p>
               {!destination && <p className="mt-2 text-sm text-ink-secondary">This item is no longer available.</p>}
-              {!item.read_at && <Button variant="quiet" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}
+              {!item.read_at && (!item.school_slug || item.school_slug === schoolSlug) && <Button variant="quiet" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}
             </div>
           </article>
         </div>

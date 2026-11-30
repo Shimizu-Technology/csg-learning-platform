@@ -42,7 +42,7 @@ class GithubSubmittedRevisionRaceTest < ActionDispatch::IntegrationTest
           result
         end
         threads << Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection { sync(fake) }
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { sync(fake) }
         end
         Timeout.timeout(10) { provider_ready.pop }
       end
@@ -74,7 +74,7 @@ class GithubSubmittedRevisionRaceTest < ActionDispatch::IntegrationTest
       resume_provider.pop
       result
     end
-    worker = Thread.new { ActiveRecord::Base.connection_pool.with_connection { sync(fake) } }
+    worker = Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { sync(fake) } }
     Timeout.timeout(10) { provider_ready.pop }
     # No provider calls from grading: the source boundary is the fake above.
     stub_app_method(GithubIssueService, :handle_grade, nil) do

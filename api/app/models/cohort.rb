@@ -289,13 +289,13 @@ class Cohort < ApplicationRecord
   def guided_access_ends_at
     return nil unless guided? && guided_access_ends_on.present?
 
-    (guided_access_ends_on + 1).in_time_zone(LearningCalendar::TIMEZONE)
+    (guided_access_ends_on + 1).in_time_zone(LearningCalendar.time_zone(school_id: school_id))
   end
 
   def guided_support_ends_at
     return nil unless guided? && guided_support_ends_on.present?
 
-    (guided_support_ends_on + 1).in_time_zone(LearningCalendar::TIMEZONE)
+    (guided_support_ends_on + 1).in_time_zone(LearningCalendar.time_zone(school_id: school_id))
   end
 
   def guided_access_window_open?(at: Time.current)

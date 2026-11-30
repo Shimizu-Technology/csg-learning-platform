@@ -5,6 +5,9 @@
 # before staff reply (more detail while they wait) or after (so a question
 # back from the instructor never strands them).
 class HelpRequestReply < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :help_request
+
   CLIENT_REQUEST_ID = /\A[A-Za-z0-9_-]{8,64}\z/
 
   # True when this reply was found by a retried request's client id instead of
@@ -30,7 +33,8 @@ class HelpRequestReply < ApplicationRecord
 
   def author_can_reply
     return unless author
-    return if author.staff?
+    is_staff = SchoolContext.enabled? ? SupportStaffAccess.staff_in_school?(author, school_id: school_id || help_request&.school_id) : author.staff?
+    return if is_staff
     return if from_student? && !resolved_request
 
     errors.add(:author, "must be staff or the learner who asked")

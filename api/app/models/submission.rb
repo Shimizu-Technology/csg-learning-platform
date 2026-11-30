@@ -1,5 +1,7 @@
 class Submission < ApplicationRecord
   include LearnerWorkBlockLock
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, :content_block, curriculum: true
 
   # P is Pass, on Pass / Redo curricula (Curriculum#grading_scale). It passes
   # exactly as A, B and C do; R (Redo) is the only grade that sends work back.
@@ -41,6 +43,8 @@ class Submission < ApplicationRecord
   has_many :github_issue_deliveries, dependent: :destroy
   has_one :submission_grade_suggestion, dependent: :destroy
 
+  validate :grader_must_belong_to_school, if: -> { SchoolContext.enabled? && graded_by_id.present? && (will_save_change_to_graded_by_id? || will_save_change_to_graded_at?) }
+
   normalizes :feedback, with: ->(feedback) { MarkdownText.normalize(feedback) }
 
   # The one definition of "latest attempt": per enrollment, user and block, the
@@ -62,8 +66,9 @@ class Submission < ApplicationRecord
   # Enrollment locks serialize create/grade; this query must run inside that lock
   # when deciding whether a grade may be saved. IDs break equal timestamp ties.
   def latest_attempt
-    Submission.where(enrollment_id: enrollment_id, user_id: user_id, content_block_id: content_block_id)
-      .order(LATEST_FIRST).first
+    scope = Submission.where(enrollment_id: enrollment_id, user_id: user_id, content_block_id: content_block_id)
+    scope = scope.where(school_id: school_id) if SchoolContext.enabled? && school_id.present?
+    scope.order(LATEST_FIRST).first
   end
 
   def attempt_key
@@ -72,10 +77,10 @@ class Submission < ApplicationRecord
 
   # Resolve all attempts, including graded rows hidden by a queue filter. The
   # user key keeps historical enrollment-less records separate as well.
-  def self.latest_attempt_ids_for(submissions)
+  def self.latest_attempt_ids_for(submissions, scope: self)
     return {} if submissions.empty?
 
-    where(enrollment_id: submissions.map(&:enrollment_id).uniq,
+    scope.where(enrollment_id: submissions.map(&:enrollment_id).uniq,
       user_id: submissions.map(&:user_id).uniq,
       content_block_id: submissions.map(&:content_block_id).uniq)
       .latest_attempts
@@ -119,5 +124,12 @@ class Submission < ApplicationRecord
     if %w[github_revision github_repository_id text commit_sha branch github_code_url num_submissions].any? { |field| will_save_change_to_attribute?(field) }
       errors.add(:base, "Submitted GitHub source is immutable; sync changed content as a new attempt")
     end
+  end
+
+  def grader_must_belong_to_school
+    resolved_school_id = school_id || enrollment&.school_id || content_block&.school_id
+    return if SupportStaffAccess.staff_in_school?(grader, school_id: resolved_school_id)
+
+    errors.add(:grader, "must be active staff in this school")
   end
 end

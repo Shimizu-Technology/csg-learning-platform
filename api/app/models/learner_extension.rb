@@ -1,5 +1,8 @@
 # Extensions live outside plans: choosing a new pace never erases a grant.
 class LearnerExtension < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, curriculum: true
+
   belongs_to :enrollment
   belongs_to :lesson, optional: true
   belongs_to :curriculum_module, foreign_key: :module_id, optional: true
@@ -12,6 +15,7 @@ class LearnerExtension < ApplicationRecord
   validate :target_immutable
   validate :deadline_does_not_shorten_window
   validate :final_deadline_is_school_end_of_day
+  validate :granter_must_belong_to_school, if: -> { SchoolContext.enabled? && granted_by_id.present? && (will_save_change_to_granted_by_id? || will_save_change_to_granted_at?) }
 
   # Lesson deletion nullifies the FK while preserving this row and its history.
   # Such a grant has no effective target and must not opt learners into UI.
@@ -48,13 +52,13 @@ class LearnerExtension < ApplicationRecord
       return
     end
 
-    target = enrollment.learner_extensions.reload.select(&:effective?).select { |item| item.scope == "final" }.map { |item| LearningCalendar.today(at: item.submissions_close_at) }.max
+    target = enrollment.learner_extensions.reload.select(&:effective?).select { |item| item.scope == "final" }.map { |item| LearningCalendar.today(at: item.submissions_close_at, school_id: enrollment.school_id) }.max
     shift = (target - plan.target_date).to_i
     return unless shift.positive?
 
     plan.milestones = plan.milestones.map do |milestone|
       date = Date.iso8601(milestone.fetch("due_on"))
-      date >= LearningCalendar.today ? milestone.merge("due_on" => (date + shift).iso8601) : milestone
+      date >= LearningCalendar.today(school_id: enrollment.school_id) ? milestone.merge("due_on" => (date + shift).iso8601) : milestone
     end
     plan.target_date = target
     plan.save!
@@ -68,7 +72,7 @@ class LearnerExtension < ApplicationRecord
 
     return if persisted? && !will_save_change_to_submissions_close_at?
 
-    zone = LearningCalendar.time_zone
+    zone = LearningCalendar.time_zone(school_id: enrollment.school_id)
     local = submissions_close_at.in_time_zone(zone)
     errors.add(:submissions_close_at, "must be end of day (23:59:59) in #{zone} for a final-date grant") unless [ local.hour, local.min, local.sec ] == [ 23, 59, 59 ]
   end
@@ -80,7 +84,8 @@ class LearnerExtension < ApplicationRecord
     context = SubmissionWindowContext.new(enrollment)
     covered = case scope
     when "final" then [ context.final_lesson ].compact
-    when "lesson" then [ lesson ].compact
+    when "lesson"
+      [ SchoolContext.enabled? ? context.lessons.find { |item| item.id == lesson_id } : lesson ].compact
     when "module" then context.lessons.select { |item| item.module_id == module_id && SubmissionWindowStatus.week_number_for_release_day(item.release_day) == week_number }
     else []
     end
@@ -101,12 +106,48 @@ class LearnerExtension < ApplicationRecord
       errors.add(:scope, "cannot have a lesson or module") if lesson_id || module_id || week_number
       errors.add(:scope, "requires personal pace") unless enrollment&.cohort&.personal_pace?
     when "lesson"
-      errors.add(:lesson, "must be assigned to this learner") unless lesson && enrollment && AssignedLearningContent.new(enrollment).then { |content| content.modules.flat_map { |mod| content.lessons_for(mod) } }.any? { |item| item.id == lesson_id }
+      resolved_lesson = resolved_assigned_lesson
+      errors.add(:lesson, "must be assigned to this learner") unless resolved_lesson
       errors.add(:scope, "cannot have a module or week") if module_id || week_number
     when "module"
-      errors.add(:curriculum_module, "must be assigned to this learner") unless enrollment&.module_assignments&.any? { |item| item.module_id == module_id }
-      errors.add(:week_number, "must be within the module") unless week_number && curriculum_module && week_number.between?(1, curriculum_module.week_count)
+      if SchoolContext.enabled?
+        resolved_module = resolved_assigned_module
+        assigned = resolved_module.present?
+      else
+        assigned = enrollment&.module_assignments&.any? { |item| item.module_id == module_id }
+        resolved_module = curriculum_module if week_number
+      end
+      errors.add(:curriculum_module, "must be assigned to this learner") unless assigned
+      errors.add(:week_number, "must be within the module") unless week_number && resolved_module && week_number.between?(1, resolved_module.week_count)
       errors.add(:scope, "cannot have a lesson") if lesson_id
     end
+  end
+
+  def resolved_assigned_lesson
+    return nil unless enrollment && lesson_id
+    return nil unless SchoolContext.enabled? || lesson
+
+    assigned = AssignedLearningContent.new(enrollment)
+    candidate = assigned.modules.flat_map { |mod| assigned.lessons_for(mod) }.find { |item| item.id == lesson_id }
+    return nil unless candidate
+    if SchoolContext.enabled?
+      return nil unless candidate.school_id == enrollment.school_id && candidate.curriculum_id == enrollment.curriculum_id
+    end
+    candidate
+  end
+
+  def resolved_assigned_module
+    return nil unless enrollment && module_id
+
+    assigned_modules = enrollment.module_assignments.where(school_id: enrollment.school_id, curriculum_id: enrollment.curriculum_id)
+    CurriculumModule.where(school_id: enrollment.school_id, curriculum_id: enrollment.curriculum_id, id: assigned_modules.select(:module_id))
+      .find_by(id: module_id)
+  end
+
+  def granter_must_belong_to_school
+    resolved_school_id = school_id || enrollment&.school_id
+    return if SupportStaffAccess.staff_in_school?(granted_by, school_id: resolved_school_id)
+
+    errors.add(:granted_by, "must be active staff in this school")
   end
 end

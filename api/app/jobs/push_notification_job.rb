@@ -5,7 +5,7 @@ class PushNotificationJob < ApplicationJob
 
   attr_writer :clock
 
-  def perform(notifiable_type, notifiable_id, notification_ids)
+  def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil, grade_intent_id: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
     return unless notifiable
 
@@ -62,7 +62,7 @@ class PushNotificationJob < ApplicationJob
       return if notifiable.push_settled_at || !notifiable.push_requested_at
 
       notifications = notifications.where(notifiable_type: "LearnerNudge", notifiable_id: notifiable.id)
-      evaluator = LearnerNudges.new
+      evaluator = LearnerNudges.new(school_id: (notifiable.school_id if SchoolContext.enabled?))
       not_started = [
         deliver_nudge_push(WebPushNotificationService, :web_push_attempted_notification_ids, notifiable, notifications, evaluator),
         deliver_nudge_push(ExpoPushNotificationService, :expo_push_attempted_notification_ids, notifiable, notifications, evaluator)
@@ -72,6 +72,19 @@ class PushNotificationJob < ApplicationJob
       deliver(WebPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
     when Submission
+      if grade_intent_id
+        SubmissionGradeNotificationIntent.find_by(id: grade_intent_id)&.deliver_push!(notifiable, notification_ids)
+        return
+      end
+
+      if school_id
+        return unless SchoolContext.active_slugs.include?(School.where(id: school_id).pick(:slug)) &&
+          notifiable.school_id == school_id && notifiable.graded_at&.iso8601(6) == grade_version &&
+          notifiable.latest_attempt&.id == notifiable.id &&
+          SchoolRecipients.eligible?(school: school_id, user: notifiable.user)
+
+        notifications = notifications.where(school_id: school_id, user_id: notifiable.user_id)
+      end
       deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
     when HelpRequest
@@ -108,11 +121,11 @@ class PushNotificationJob < ApplicationJob
   def deliver_nudge_push(service, attempted_attribute, nudge, notifications, evaluator)
     deliver_claimed_push(service, :system_notice, attempted_attribute, nudge, notifications) do
       now = nudge_now
-      next false if nudge.push_settled_at || LearnerNudges.quiet_hours?(now)
+      next false if nudge.push_settled_at || LearnerNudges.quiet_hours?(now, school_id: (nudge.school_id if SchoolContext.enabled?))
 
       candidate = evaluator.current_candidate(nudge, now: now) if nudge.push_requested_at >= now - LearnerNudges::PUSH_MAX_AGE
       if candidate
-        candidate unless LearnerNudges.quiet_hours?(nudge_now)
+        candidate unless LearnerNudges.quiet_hours?(nudge_now, school_id: (nudge.school_id if SchoolContext.enabled?))
       else
         nudge.update_columns(push_settled_at: now)
         false
@@ -206,7 +219,7 @@ class PushNotificationJob < ApplicationJob
         delivery.each do |notice|
           notice.assign_attributes(title: candidate.title, body: candidate.body, path: candidate.path)
         end
-        if LearnerNudges.quiet_hours?(nudge_now)
+        if LearnerNudges.quiet_hours?(nudge_now, school_id: (record.school_id if SchoolContext.enabled?))
           raise PushDeliveryNotStarted.new(provider: service.name, notification_ids: claimed_ids)
         end
       end

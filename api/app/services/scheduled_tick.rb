@@ -23,15 +23,17 @@ class ScheduledTick
     raise ArgumentError, "SCHEDULED_TICK_DRY_RUN must be empty (real run), 1, true or yes"
   end
 
+  SCHOOL_TASKS = %w[intervention_follow_ups daily_unlocks learner_nudges].freeze
+
   TASKS = [
     # Hourly: scheduled updates go out at the first tick at or after their time (U-3.6).
     Task.new(name: "scheduled_updates", daily_hour: nil, call: ->(now, _last_date, metrics) { ScheduledAnnouncementPublisher.new.call(now: now, metrics: metrics) }),
-    Task.new(name: "intervention_follow_ups", daily_hour: 8, call: ->(now, _last_date, metrics) { InterventionFollowUpJob.perform_now(now, metrics: metrics) }),
-    Task.new(name: "daily_unlocks", daily_hour: daily_unlock_hour, call: ->(now, last_date, metrics) { DailyUnlockNotifications.new.call(now: now, last_date: last_date, metrics: metrics) }),
+    Task.new(name: "intervention_follow_ups", daily_hour: 8, call: ->(now, _last_date, metrics, school) { InterventionFollowUpJob.perform_now(now, metrics: metrics, school_id: school&.id) }),
+    Task.new(name: "daily_unlocks", daily_hour: daily_unlock_hour, call: ->(now, last_date, metrics, school) { DailyUnlockNotifications.new.call(now: now, last_date: last_date, metrics: metrics, school_id: school&.id) }),
     Task.new(name: "expo_push_receipts", daily_hour: nil, call: ->(_now, _last_date, metrics) { ExpoPushReceiptJob.new.drain_due(metrics: metrics) }),
     # Hourly, so a 24h or 48h reminder lands within the hour it becomes due;
     # it sends nothing 21:00-08:00 school time (W9.3).
-    Task.new(name: "learner_nudges", daily_hour: nil, call: ->(now, _last_date, metrics) { LearnerNudges.new.call(now: now, metrics: metrics) }),
+    Task.new(name: "learner_nudges", daily_hour: nil, call: ->(now, _last_date, metrics, school) { LearnerNudges.new.call(now: now, metrics: metrics, school_id: school&.id) }),
     # Hourly: retry stored-object deletions that failed (class and student files).
     # Storage calls run outside the global advisory-lock transaction; each key
     # takes its own short lock in S3ObjectCleanup.
@@ -46,6 +48,12 @@ class ScheduledTick
       daily_hour: nil,
       hold_lock: false,
       call: ->(now, _last_date, metrics) { GithubReconciliationService.new(max_duration: GithubReconciliationService::DEFAULT_MAX_DURATION).call(now: now, metrics: metrics) }
+    ),
+    Task.new(
+      name: "submission_grade_notifications",
+      daily_hour: nil,
+      hold_lock: false,
+      call: ->(now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(now: now, metrics: metrics) }
     ),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
     # Runs outside the global advisory-lock transaction with its own durable row/scope leases
@@ -77,9 +85,11 @@ class ScheduledTick
           if locked
             ran_locked = true
             locked_tasks.each do |task|
-              result = run(task)
-              results << result
-              success = false if result[:status] == "error"
+              schools_for(task).each do |school|
+                result = run(task, school)
+                results << result
+                success = false if result[:status] == "error"
+              end
             end
           else
             results << { name: "tick", status: "overlap", claimed: 0, sent: 0, failed: 0 }
@@ -108,43 +118,51 @@ class ScheduledTick
 
   private
 
-  def run(task)
+  def schools_for(task)
+    return [ nil ] unless SchoolContext.enabled? && SCHOOL_TASKS.include?(task.name)
+
+    @schools ||= School.where(slug: SchoolContext.active_slugs).order(:id).to_a
+  end
+
+  def run(task, school = nil)
     started = monotonic
     metrics = { claimed: 0, sent: 0, failed: 0 }
-    school_now = @now.in_time_zone(Rails.application.config.x.school.time_zone)
-    state = ScheduledTaskRun.find_by(name: task.name)
+    name = ScheduledTaskRun.task_key(task.name, school_id: school&.id)
+    state = ScheduledTaskRun.find_by(name: name)
+    school_now = @now.in_time_zone(school&.time_zone || Rails.application.config.x.school.time_zone)
     due = if task.daily_hour
       school_now.hour >= task.daily_hour && (!state&.last_school_date || state.last_school_date < school_now.to_date)
     else
       !state&.last_succeeded_at || state.last_succeeded_at.to_i / 3600 < @now.to_i / 3600
     end
     status = due ? (@dry_run ? "would_run" : "run") : "skipped"
-    metrics.merge!(preview(task, state)) if @dry_run
+    metrics.merge!(preview(task, state, school)) if @dry_run
     if due && !@dry_run
       # Existing two-argument extension callables remain supported.
-      arguments = [ @now, state&.last_school_date, metrics ]
-      task.call.call(*arguments.take(task.call.arity == 2 ? 2 : 3))
+      arguments = [ @now, state&.last_school_date, metrics, school ]
+      argument_count = [ 2, 4 ].include?(task.call.arity) ? task.call.arity : 3
+      task.call.call(*arguments.take(argument_count))
     end
-    result = { name: task.name, status: status, **metrics, duration_ms: ((monotonic - started) * 1000).round }
-    record_result(task, state, result, succeeded: due) unless @dry_run || !due
+    result = { name: name, status: status, **metrics, duration_ms: ((monotonic - started) * 1000).round }
+    record_result(name, state, result, school_date: school_now.to_date, succeeded: due) unless @dry_run || !due
     result
   rescue StandardError, NotImplementedError => error
-    result = { name: task.name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
+    result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
     begin
-      record_result(task, state, result, succeeded: false) unless @dry_run
+      record_result(name, state, result, school_date: school_now&.to_date, succeeded: false) unless @dry_run
     rescue StandardError
       # A failed checkpoint must not prevent the remaining tasks from running.
     end
     result
   end
 
-  def preview(task, state)
+  def preview(task, state, school)
     case task.name
-    when "intervention_follow_ups" then InterventionFollowUpJob.preview(@now)
-    when "daily_unlocks" then DailyUnlockNotifications.new.preview(now: @now, last_date: state&.last_school_date)
+    when "intervention_follow_ups" then InterventionFollowUpJob.preview(@now, school_id: school&.id)
+    when "daily_unlocks" then DailyUnlockNotifications.new.preview(now: @now, last_date: state&.last_school_date, school_id: school&.id)
     when "scheduled_updates" then ScheduledAnnouncementPublisher.preview(@now)
     when "expo_push_receipts" then { would_claim: ExpoPushReceipt.due.limit(ExpoPushReceiptJob::BATCH_SIZE).count }
-    when "learner_nudges" then LearnerNudges.preview(@now)
+    when "learner_nudges" then LearnerNudges.preview(@now, school_id: school&.id)
     when "github_webhook_retention" then GithubWebhookDelivery.prune_preview(now: @now)
     when "github_reconciliation" then GithubReconciliationService.preview(@now)
     when "github_issue_deliveries" then GithubIssueDeliveryDrain.preview(@now)
@@ -152,10 +170,10 @@ class ScheduledTick
     end
   end
 
-  def record_result(task, state, result, succeeded:)
-    state ||= ScheduledTaskRun.new(name: task.name)
+  def record_result(name, state, result, school_date:, succeeded:)
+    state ||= ScheduledTaskRun.new(name: name)
     attributes = { last_attempted_at: @now, last_result: result }
-    attributes.merge!(last_succeeded_at: @now, last_school_date: @now.in_time_zone(Rails.application.config.x.school.time_zone).to_date) if succeeded
+    attributes.merge!(last_succeeded_at: @now, last_school_date: school_date) if succeeded
     state.update!(attributes)
   end
 
