@@ -1,6 +1,16 @@
 # Non-transactional fixtures must be removed after workers have stopped, even
 # when a worker raises or a test fails before releasing its queues.
 module NonTransactionalTestCleanup
+  def self.detach_connections
+    ActiveRecord::Base.connection_handler.connection_pool_list(:all).flat_map do |pool|
+      pool.synchronize do
+        pool.connections.select { |connection| yield(connection) }.each do |connection|
+          pool.remove(connection)
+        end
+      end
+    end
+  end
+
   def finish_test_threads(*threads)
     threads.flatten.compact.each do |thread|
       begin
@@ -17,13 +27,7 @@ module NonTransactionalTestCleanup
     thread.thread_variable_set(:discard_test_connections, true)
     # A sticky lease never reaches checkin. Detach any owned adapters before
     # the worker dies so the reaper cannot probe its interrupted socket.
-    detached = ActiveRecord::Base.connection_handler.connection_pool_list(:all).flat_map do |pool|
-      pool.synchronize do
-        pool.connections.select { |connection| connection.owner.equal?(thread) }.each do |connection|
-          pool.remove(connection)
-        end
-      end
-    end
+    detached = NonTransactionalTestCleanup.detach_connections { |connection| connection.owner.equal?(thread) }
     thread.kill
     raise "Database test worker did not stop after cancellation" unless thread.join(10)
   ensure
@@ -60,11 +64,11 @@ module NonTransactionalConnectionGuard
     super
   ensure
     unless self.class.use_transactional_tests
-      leaks = ActiveRecord::Base.connection_handler.connection_pool_list(:all).filter_map do |pool|
-        dead = pool.stat.fetch(:dead)
-        "#{pool.db_config.name}: #{dead}" if dead.positive?
+      leaks = NonTransactionalTestCleanup.detach_connections do |connection|
+        connection.in_use? && !connection.owner.alive?
       end
-      assert leaks.empty?, "Connections still checked out by dead test threads: #{leaks.join(', ')}"
+      leaks.each(&:disconnect!)
+      assert leaks.empty?, "Connections still checked out by dead test threads: #{leaks.map { |connection| connection.pool.db_config.name }.tally.inspect}"
     end
   end
 end

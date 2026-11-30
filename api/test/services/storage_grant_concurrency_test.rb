@@ -333,6 +333,7 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
 
       connections&.fetch(name, nil)&.cancel
       finish_test_threads(worker)
+      refute worker.alive?, "#{name} remained alive after cancellation"
     end
   end
 end
