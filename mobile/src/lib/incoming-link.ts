@@ -11,7 +11,7 @@ export function incomingPath(path: string) {
     if (!path.startsWith('/')) {
       const url = new URL(path);
       if (url.protocol === 'https:' && url.origin === new URL(brand.appUrl).origin) value = url.pathname + url.search + url.hash;
-      else if (['csglearn:', 'csgconnect:'].includes(url.protocol)) value = (url.host ? '/' + url.host : '') + url.pathname + url.search + url.hash;
+      else if (['csglearn:', 'csgconnect:', 'hafaclass:'].includes(url.protocol)) value = (url.host ? '/' + url.host : '') + url.pathname + url.search + url.hash;
       else return '/link-unavailable';
     }
     return mobileNotificationPath(value);

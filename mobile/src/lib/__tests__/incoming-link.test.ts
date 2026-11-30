@@ -1,7 +1,7 @@
 import { redirectSystemPath } from '../../app/+native-intent';
 import { incomingPath, queueIncomingLink, takeIncomingLink, subscribeIncomingLink } from '../incoming-link';
 import { requiresStaff, routeForViewer } from '../notification-path';
-it.each(['https://learn.codeschoolofguam.com/lessons/42?cohort_id=2#block-8', 'csglearn://lessons/42?cohort_id=2#block-8', 'csgconnect:///lessons/42?cohort_id=2#block-8'])('maps trusted incoming URL %s', path => {
+it.each(['https://learn.codeschoolofguam.com/lessons/42?cohort_id=2#block-8', 'csglearn://lessons/42?cohort_id=2#block-8', 'csgconnect:///lessons/42?cohort_id=2#block-8', 'hafaclass://lessons/42?cohort_id=2#block-8'])('maps trusted incoming URL %s', path => {
   expect(incomingPath(path)).toBe('/lesson/42?cohort_id=2&block_id=8');
 });
 it.each(['https://evil.test/lessons/42', 'javascript:alert(1)', 'https://learn.codeschoolofguam.com.evil.test/messages'])('rejects untrusted URLs %s', path => expect(incomingPath(path)).toBe('/link-unavailable'));

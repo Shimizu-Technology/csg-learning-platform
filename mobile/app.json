@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "CSG Learn",
+    "name": "Hafa Class",
     "slug": "csg-connect",
     "version": "1.0.0",
     "runtimeVersion": {
@@ -12,23 +12,24 @@
       "fallbackToCacheTimeout": 0
     },
     "orientation": "default",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/hafa-class-placeholder/icon.png",
     "scheme": [
       "csgconnect",
-      "csglearn"
+      "csglearn",
+      "hafaclass"
     ],
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": {
-        "light": "./assets/images/icon-light.png",
-        "dark": "./assets/images/icon-dark.png",
-        "tinted": "./assets/images/icon-tinted.png"
+        "light": "./assets/hafa-class-placeholder/icon-light.png",
+        "dark": "./assets/hafa-class-placeholder/icon-dark.png",
+        "tinted": "./assets/hafa-class-placeholder/icon-tinted.png"
       },
       "bundleIdentifier": "com.codeschoolofguam.connect",
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "CFBundleName": "CSG Learn",
+        "CFBundleName": "Hafa Class",
         "UIViewControllerBasedStatusBarAppearance": true
       },
       "appleTeamId": "4T358A5S74",
@@ -37,11 +38,11 @@
       ]
     },
     "android": {
-      "icon": "./assets/images/icon.png",
+      "icon": "./assets/hafa-class-placeholder/icon.png",
       "adaptiveIcon": {
-        "backgroundColor": "#191920",
-        "foregroundImage": "./assets/images/icon-foreground.png",
-        "monochromeImage": "./assets/images/icon-monochrome.png"
+        "backgroundColor": "#172235",
+        "foregroundImage": "./assets/hafa-class-placeholder/icon-foreground.png",
+        "monochromeImage": "./assets/hafa-class-placeholder/icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "allowBackup": false,
@@ -56,19 +57,19 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/hafa-class-placeholder/favicon.png"
     },
     "plugins": [
       "expo-router",
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#faf7f0",
-          "image": "./assets/images/splash-icon.png",
+          "backgroundColor": "#f5f7fa",
+          "image": "./assets/hafa-class-placeholder/splash-icon.png",
           "imageWidth": 180,
           "dark": {
-            "backgroundColor": "#191920",
-            "image": "./assets/images/splash-icon-dark.png"
+            "backgroundColor": "#172235",
+            "image": "./assets/hafa-class-placeholder/splash-icon-dark.png"
           }
         }
       ],
@@ -77,8 +78,8 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/notification-icon.png",
-          "color": "#9c292b",
+          "icon": "./assets/hafa-class-placeholder/notification-icon.png",
+          "color": "#334c69",
           "defaultChannel": "messages"
         }
       ],
@@ -86,14 +87,14 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "CSG Learn uses only the photos or videos you select for conversations, recordings, or curriculum.",
+          "photosPermission": "Hafa Class uses only the photos or videos you select for conversations, recordings, or curriculum.",
           "cameraPermission": false
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "CSG Learn uses the microphone only when you choose to dictate an editable draft.",
+          "microphonePermission": "Hafa Class uses only audio you choose to record for an editable draft.",
           "recordAudioAndroid": true,
           "enableBackgroundRecording": false
         }
