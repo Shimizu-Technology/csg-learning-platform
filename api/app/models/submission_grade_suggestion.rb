@@ -1,4 +1,6 @@
 class SubmissionGradeSuggestion < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment, :submission, :content_block, curriculum: true
   OUTCOMES = %w[suggest_b suggest_pass review_for_redo no_suggestion stale_evidence].freeze
   # Passing checks suggest B on an A / B / C curriculum and Pass on a Pass / Redo
   # one (Curriculum#grading_scale). Each suggesting outcome names its one grade.
@@ -41,6 +43,7 @@ class SubmissionGradeSuggestion < ApplicationRecord
   validate :suggested_grade_matches_outcome
   validate :evidence_must_be_object
   validate :override_reason_must_not_contain_control_characters
+  validate :decider_must_belong_to_school, if: -> { SchoolContext.enabled? && decided_by_id.present? && (will_save_change_to_decided_by_id? || will_save_change_to_decided_at?) }
 
   # True when the active policy on the exercise has changed since this
   # suggestion was evaluated (added, replaced by a new version, or deactivated).
@@ -124,5 +127,12 @@ class SubmissionGradeSuggestion < ApplicationRecord
     if CONTROL_CHAR_PATTERN.match?(override_reason)
       errors.add(:override_reason, "must not contain control characters")
     end
+  end
+
+  def decider_must_belong_to_school
+    resolved_school_id = school_id || submission&.school_id || content_block&.school_id
+    return if SupportStaffAccess.staff_in_school?(decided_by, school_id: resolved_school_id)
+
+    errors.add(:decided_by, "must be active staff in this school")
   end
 end

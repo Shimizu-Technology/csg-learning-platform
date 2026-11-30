@@ -1,6 +1,8 @@
 module Api
   module V1
     class StaffPrivateMeetingSlotsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
       include PrivateMeetingErrorHandling
 
       before_action :authenticate_user!
@@ -8,7 +10,7 @@ module Api
       before_action :require_staff!
 
       def create
-        config = PrivateMeetingConfig.find_by!(cohort_id: params.require(:cohort_id))
+        config = school_private_meeting_configs.includes(:cohort, :instructor).find_by!(cohort_id: params.require(:cohort_id))
         return render_forbidden("This class belongs to another instructor") unless can_manage?(config)
         unless PrivateMeetingScheduler.cohort_open_for_scheduling?(config.cohort)
           render json: { error: "Meeting times can only be published for upcoming or active cohorts" }, status: :unprocessable_entity
@@ -44,7 +46,7 @@ module Api
       end
 
       def destroy
-        slot = PrivateMeetingSlot.includes(:private_meeting_config).find(params[:id])
+        slot = school_private_meeting_slots.includes(:private_meeting_config).find(params[:id])
         return render_forbidden("This class belongs to another instructor") unless can_manage?(slot.private_meeting_config)
 
         slot.instructor.with_lock do
@@ -59,7 +61,7 @@ module Api
       private
 
       def can_manage?(config)
-        current_user.admin? || (config.instructor_id == current_user.id && current_user.can_teach_cohort?(config.cohort))
+        current_school_admin? || (config.instructor_id == current_user.id && current_user.can_teach_cohort?(config.cohort, context: current_school_context))
       end
     end
   end

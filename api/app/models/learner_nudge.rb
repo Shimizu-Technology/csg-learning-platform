@@ -5,6 +5,9 @@
 # learner's in-app notification and carries the push outbox columns that
 # PushNotificationJob claims per provider, as announcements do.
 class LearnerNudge < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment
+
   KINDS = %w[due_soon inactive support_ending access_ending].freeze
   EMAIL_STATUSES = %w[not_requested pending sent failed not_configured no_address].freeze
 

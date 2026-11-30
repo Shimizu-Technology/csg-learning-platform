@@ -282,7 +282,7 @@ class StudentToday
     {
       mode: capabilities[:support_mode],
       live_support: capabilities[:live_support],
-      ends_on: capabilities[:support_expires_at]&.in_time_zone(LearningCalendar::TIMEZONE)&.to_date,
+      ends_on: capabilities[:support_expires_at]&.in_time_zone(LearningCalendar.time_zone(school_id: @cohort.school_id))&.to_date,
       ended: (@cohort.self_paced? || @cohort.guided?) && capabilities[:support_expires_at].present? && capabilities[:support_expires_at] <= @now
     }
   end

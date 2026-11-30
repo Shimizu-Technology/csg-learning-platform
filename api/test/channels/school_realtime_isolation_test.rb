@@ -229,7 +229,7 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
     close(reconnected)
   end
 
-  test "presence authorization is cached per stream and rechecked after 30 seconds" do
+  test "presence recheck stops the denied stream while leaving authorized messages connected" do
     admin_ctx = SchoolContext.resolve(user: @csg_admin, selector: "csg")
     teacher_ctx = SchoolContext.resolve(user: @csg_teacher, selector: "csg")
     student_ctx = SchoolContext.resolve(user: @dual_student, selector: "csg")
@@ -238,6 +238,7 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
     subscribe(admin_conn, admin_socket, "PresenceChannel")
     teacher_conn, teacher_socket = open_connection_with_token(CableToken.issue_for(@csg_teacher, context: teacher_ctx))
     subscribe(teacher_conn, teacher_socket, "PresenceChannel")
+    subscribe(teacher_conn, teacher_socket, "UserMessagesChannel")
 
     now = Time.current.change(usec: 0)
     travel_to now
@@ -257,9 +258,24 @@ class SchoolRealtimeIsolationTest < ActiveSupport::TestCase
 
     travel_to now + 30.seconds
     PresenceBroadcastService.user_seen(@dual_student, context: student_ctx)
-    wait_until { admin_socket.closed? && teacher_socket.closed? }
+    wait_until { admin_socket.closed? }
     assert_empty presence_frames(admin_socket)
-    assert_empty presence_frames(teacher_socket)
+    teacher_frames = []
+    wait_until { teacher_frames.concat(teacher_socket.drain).any? { |frame| frame.dig("message", "event") == "presence.access_revoked" } }
+    assert_equal [ { "identifier" => { channel: "PresenceChannel" }.to_json, "message" => { "event" => "presence.access_revoked" } } ], teacher_frames.reject { |frame| frame["type"] == "ping" }
+    assert_not teacher_socket.closed?
+    assert_empty streams_for(teacher_conn, PresenceChannel)
+
+    command(teacher_conn, "unsubscribe", "PresenceChannel")
+    message = { event: "created", channel_id: @csg_channel.id }
+    UserMessagesChannel.broadcast_to_user(@csg_teacher, message, school_id: @csg.id)
+    wait_until do
+      teacher_socket.drain.any? do |frame|
+        frame["identifier"] == { channel: "UserMessagesChannel" }.to_json &&
+          frame["message"] == message.stringify_keys
+      end
+    end
+    assert_not teacher_socket.closed?
   end
 
   test "overlapping tokens survive either handshake order and membership revocation resets both connections" do

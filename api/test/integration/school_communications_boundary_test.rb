@@ -249,7 +249,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/cohorts/#{@other_cohort.id}/release_communications", headers: auth(@other_admin, "hafa-other")
     assert_response :ok
-    assert_equal LearningCalendar.time_zone, json.dig("release_communications", "configuration", "school_time_zone")
+    assert_equal @other.time_zone, json.dig("release_communications", "configuration", "school_time_zone")
     assert_equal "platform", json.dig("release_communications", "scheduler_health", "scope")
 
     get "/api/v1/progress/student/#{@csg_student.id}/communication", params: { cohort_id: @csg_cohort.id }, headers: auth(@csg_teacher, "csg")
@@ -1223,6 +1223,23 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     refute ScheduledAnnouncementPublisher.push_due(Time.current).exists?(announcement.id)
   ensure
     originals&.each { |provider, method| provider.define_singleton_method(:announcement_published, method) }
+  end
+
+  test "Chicago release history counts a lesson claimed after nine CDT" do
+    @other.update!(time_zone: "America/Chicago")
+    claimed_at = Time.utc(2027, 3, 14, 15, 15)
+    local_date = Date.new(2027, 3, 14)
+    mod = @other_curriculum.modules.create!(name: "DST releases", school_id: @other.id, schedule_days: "daily")
+    lesson = mod.lessons.create!(title: "DST lesson", school_id: @other.id, curriculum_id: @other_curriculum.id, release_day: 0)
+    ScheduledNotificationAttempt.create!(key: DailyUnlockNotifications.digest_key(@other_enrollment.id, local_date), created_at: claimed_at)
+    ScheduledNotificationAttempt.create!(key: DailyUnlockNotifications.claim_key(@other_enrollment.id, lesson.id), created_at: claimed_at)
+
+    travel_to claimed_at + 1.minute do
+      get "/api/v1/cohorts/#{@other_cohort.id}/release_communications", headers: auth(@other_admin, "hafa-other")
+      assert_response :ok
+      attempted = json.dig("release_communications", "recent_deliveries").find { |entry| entry["date"] == local_date.iso8601 }
+      assert_equal [ "attempted", 1, 1 ], attempted.values_at("status", "recipient_count", "lesson_claim_count")
+    end
   end
 
   test "activated release history shows a refused sender as unavailable and omits shared skips" do

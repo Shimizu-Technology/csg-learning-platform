@@ -42,11 +42,11 @@ class NotificationEmailService
       SchoolBranding.email_subject("New content unlocked - #{brand.name}")
     end
 
-    def daily_unlock_lesson_url(lesson, cohort)
+    def daily_unlock_lesson_url(lesson, cohort, school_slug: nil)
       return nil unless frontend_url.present?
 
       path = RecordDestination.to_web_path(RecordDestination.build(kind: "lesson", id: lesson.id, context: { cohort_id: cohort.id }))
-      frontend_path(path)
+      frontend_path(SchoolBranding.notification_path(path, school_slug))
     end
 
     def daily_unlock_cta_url(cohort)
@@ -59,18 +59,19 @@ class NotificationEmailService
       attempted = false
       raise ConfigurationError, "Daily unlock email is not configured" unless configured?
 
-      school_brand ||= brand(user)
+      school_brand = SchoolContext.enabled? ? SchoolBranding.for_notification(user, cohort.school_id) : (school_brand || brand(user))
       sender = school_brand.email_sender.presence
       raise ConfigurationError, "No safe sender for school_id=#{school_brand.school_id}" unless sender
 
       lessons = lessons.uniq(&:id)
-      lesson_list = lessons.map { |lesson| daily_unlock_lesson_item(lesson, cohort) }.join
+      slug = SchoolBranding.notification_slug(school_brand)
+      lesson_list = lessons.map { |lesson| daily_unlock_lesson_item(lesson, cohort, school_slug: slug) }.join
 
       payload = {
         from: sender,
         tags: [ { name: "application", value: "csg_learn" } ],
         to: user.email,
-        subject: daily_unlock_subject(school_brand),
+        subject: notification_subject(daily_unlock_subject(school_brand), school_brand, user),
         html: school_brand.paint_email(daily_unlock_html(
           user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size, school_brand: school_brand
         ))
@@ -111,7 +112,7 @@ class NotificationEmailService
     def send_learner_nudge(user:, cohort:, title:, body:, path:, essential:)
       return false unless configured?
 
-      school_brand = brand(user)
+      school_brand = SchoolBranding.for_notification(user, cohort.school_id)
       return false unless (sender = sender_for(school_brand))
 
       Resend::Emails.send(
@@ -119,7 +120,7 @@ class NotificationEmailService
           from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
           to: user.email,
-          subject: SchoolBranding.email_subject("#{title} - #{school_brand.name}"),
+          subject: notification_subject("#{title} - #{school_brand.name}", school_brand, user),
           html: school_brand.paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential, school_brand: school_brand))
         }
       )
@@ -133,43 +134,51 @@ class NotificationEmailService
     def send_redo_notification(user:, submission:, feedback:)
       return false unless configured?
 
-      school_brand = brand(user)
-      return false unless (sender = sender_for(school_brand))
+      payload = redo_payload(user: user, submission: submission, feedback: feedback, school_brand: SchoolBranding.for_notification(user, submission.try(:school_id)))
+      return false unless payload
 
-      content_block = submission.content_block
-      lesson = content_block.lesson
-
-      Resend::Emails.send(
-        {
-          from: sender,
-          tags: [ { name: "application", value: "csg_learn" } ],
-          to: user.email,
-          subject: SchoolBranding.email_subject("Redo requested: #{content_block.display_title} - #{school_brand.name}"),
-          html: school_brand.paint_email(redo_html(
-            user: user, lesson: lesson,
-            exercise_title: content_block.display_title,
-            feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
-          ))
-        }
-      )
-
-      Rails.logger.info(
-        "[RedoEmail] delivered recipient_user_id=#{user.id} content_block_id=#{content_block.id}"
-      )
+      Resend::Emails.send(payload)
+      Rails.logger.info("[RedoEmail] delivered recipient_user_id=#{user.id} content_block_id=#{submission.content_block_id}")
       true
     rescue StandardError => e
-      Rails.logger.error(
-        "[RedoEmail] delivery_failed recipient_user_id=#{user.id} " \
-        "content_block_id=#{submission.content_block_id} error_class=#{e.class.name}"
-      )
+      log_redo_failure(user, submission, e)
       false
+    end
+
+    def send_scoped_redo_notification(user:, submission:, school:, idempotency_key:)
+      return :not_configured unless configured?
+
+      payload = redo_payload(user: user, submission: submission, feedback: submission.feedback,
+        school_brand: SchoolBranding.for_school(school))
+      return :no_sender unless payload
+
+      # The pinned Resend SDK does not forward timeout options to HTTParty.
+      response = HTTParty.post(
+        URI.join(Resend::Request::BASE_URL, "emails").to_s,
+        headers: {
+          "Authorization" => "Bearer #{ENV.fetch('RESEND_API_KEY')}",
+          "Content-Type" => "application/json",
+          "Idempotency-Key" => idempotency_key
+        },
+        body: payload.to_json, timeout: 5, follow_redirects: false
+      )
+      code = response.code
+      return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
+      return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+      return :sent if (200..299).cover?(code) && provider_message_id(response.parsed_response).present?
+
+      yield parse_retry_after(response.headers["retry-after"]) if block_given?
+      :transient
+    rescue StandardError => e
+      log_redo_failure(user, submission, e)
+      :transient
     end
 
     def send_message_mention(user:, message:)
       return false unless configured?
       return false if user.email.blank?
 
-      school_brand = brand(user)
+      school_brand = SchoolBranding.for_notification(user, message.school_id)
       return false unless (sender = sender_for(school_brand))
 
       response = Resend::Emails.send(
@@ -177,7 +186,7 @@ class NotificationEmailService
           from: sender,
           **message.provider_application_tags,
           to: user.email,
-          subject: SchoolBranding.email_subject("#{message.author.full_name} mentioned you - #{school_brand.name}"),
+          subject: notification_subject("#{message.author.full_name} mentioned you - #{school_brand.name}", school_brand, user),
           html: school_brand.paint_email(mention_html(user: user, message: message, school_brand: school_brand))
         },
         options: { idempotency_key: "message-mention/#{message.id}/#{user.id}" }
@@ -200,7 +209,7 @@ class NotificationEmailService
       ensure_configured!
       raise ConfigurationError, "recipient email is unavailable" if user.email.blank?
 
-      school_brand = brand(user)
+      school_brand = SchoolBranding.for_notification(user, message.school_id)
       sender = sender_for(school_brand)
       raise ConfigurationError, "school sender is not configured" unless sender
 
@@ -209,7 +218,7 @@ class NotificationEmailService
           from: sender,
           **notification.provider_application_tags,
           to: user.email,
-          subject: SchoolBranding.email_subject("#{notification.title} - #{school_brand.name}"),
+          subject: notification_subject("#{notification.title} - #{school_brand.name}", school_brand, user),
           html: school_brand.paint_email(message_notification_html(user: user, message: message, notification: notification, school_brand: school_brand))
         },
         options: { idempotency_key: "message-notification/#{notification.id}" }
@@ -255,6 +264,39 @@ class NotificationEmailService
 
     private
 
+    def parse_retry_after(value)
+      header = value.to_s.strip
+      return if header.empty?
+      return header.to_i if header.match?(/\A[0-9]+\z/)
+
+      Time.httpdate(header)
+    rescue ArgumentError
+      nil
+    end
+
+    def redo_payload(user:, submission:, feedback:, school_brand:)
+      return unless (sender = sender_for(school_brand))
+
+      block = submission.content_block
+      {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: user.email,
+        subject: notification_subject("Redo requested: #{block.display_title} - #{school_brand.name}", school_brand, user),
+        html: school_brand.paint_email(redo_html(
+          user: user, lesson: block.lesson, exercise_title: block.display_title,
+          feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
+        ))
+      }
+    end
+
+    def log_redo_failure(user, submission, error)
+      Rails.logger.error(
+        "[RedoEmail] delivery_failed recipient_user_id=#{user.id} " \
+        "content_block_id=#{submission.content_block_id} error_class=#{error.class.name}"
+      )
+    end
+
     def ensure_configured!
       raise ConfigurationError, "RESEND_API_KEY is not configured" if ENV["RESEND_API_KEY"].blank?
       raise ConfigurationError, "sender email is not configured" if from_email.blank?
@@ -292,6 +334,29 @@ class NotificationEmailService
       SchoolBranding.for(user)
     end
 
+    def notification_subject(title, school_brand, user)
+      SchoolBranding.email_subject(SchoolBranding.notification_title(title, school_brand, user))
+    end
+
+    def notification_url(path, school_brand)
+      frontend_path(SchoolBranding.notification_path(path, SchoolBranding.notification_slug(school_brand)))
+    end
+
+    def school_email_header(school_brand)
+      return "" if school_brand.deployment? || !SchoolContext.enabled?
+
+      logo = school_brand.logo_url
+      logo = frontend_path(logo) if logo&.start_with?("/")
+      html = logo.present? ? %(<img src="#{h(logo)}" alt="" width="40" height="40" style="object-fit: contain; margin-bottom: 8px;">) : ""
+      %(#{html}<p style="margin: 0 0 8px; color: #842225; font-size: 14px; font-weight: 700;">#{h(school_brand.product_name)}</p>)
+    end
+
+    def school_email_support(school_brand)
+      return "" if school_brand.deployment? || !SchoolContext.enabled? || school_brand.support_email.blank?
+
+      %(<br><a href="mailto:#{h(school_brand.support_email)}" style="color: #842225;">Contact #{h(school_brand.name)} support</a>)
+    end
+
     def frontend_url
       FrontendUrlResolver.resolve
     end
@@ -305,8 +370,8 @@ class NotificationEmailService
     end
 
     # Each lesson opens in this cohort (L-3.7). Absolute, so it works from any mail client.
-    def daily_unlock_lesson_item(lesson, cohort)
-      %(<li style="margin-bottom: 8px;"><a href="#{h(daily_unlock_lesson_url(lesson, cohort))}" target="_blank" style="color: #9c292b; font-weight: 600; text-decoration: underline;">#{h(lesson.title)}</a></li>)
+    def daily_unlock_lesson_item(lesson, cohort, school_slug:)
+      %(<li style="margin-bottom: 8px;"><a href="#{h(daily_unlock_lesson_url(lesson, cohort, school_slug: school_slug))}" target="_blank" style="color: #9c292b; font-weight: 600; text-decoration: underline;">#{h(lesson.title)}</a></li>)
     end
 
     def daily_unlock_html(user:, cohort:, lesson_list:, count:, school_brand: brand(user))
@@ -320,7 +385,7 @@ class NotificationEmailService
               <tr><td align="center" style="padding: 40px 16px;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 500px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
                   <tr><td style="height: 4px; background-color: #9c292b; font-size: 0;">&nbsp;</td></tr>
-                  <tr><td style="padding: 32px 32px 0; text-align: center;">
+                  <tr><td style="padding: 32px 32px 0; text-align: center;">#{school_email_header(school_brand)}
                     <p style="margin: 0 0 8px; color: #842225; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700;">New Content</p>
                     <h1 style="margin: 0; color: #0f172a; font-size: 22px; font-weight: 700;">
                       #{count} new lesson#{count > 1 ? "s" : ""} unlocked!
@@ -343,7 +408,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;" align="center">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(frontend_path("/materials?cohort_id=#{cohort.id}"))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
+                        <a href="#{h(notification_url("/materials?cohort_id=#{cohort.id}", school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
                           Open Learn
                         </a>
                       </td></tr>
@@ -354,7 +419,7 @@ class NotificationEmailService
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
                     <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8; text-align: center;">
-                      #{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")} &mdash; #{h(cohort.name)}
+                      #{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")} &mdash; #{h(cohort.name)}#{school_email_support(school_brand)}
                     </p>
                   </td></tr>
                 </table>
@@ -381,7 +446,7 @@ class NotificationEmailService
               <tr><td align="center" style="padding: 40px 16px;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 500px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
                   <tr><td style="height: 4px; background-color: #9c292b; font-size: 0;">&nbsp;</td></tr>
-                  <tr><td style="padding: 32px 32px 0;">
+                  <tr><td style="padding: 32px 32px 0;">#{school_email_header(school_brand)}
                     <p style="margin: 0 0 8px; color: #842225; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700;">#{h(cohort.name)}</p>
                     <h1 style="margin: 0; color: #0f172a; font-size: 22px; font-weight: 700;">#{h(title)}</h1>
                   </td></tr>
@@ -392,7 +457,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(frontend_path(path))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">Open Learn</a>
+                        <a href="#{h(notification_url(path, school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">Open Learn</a>
                       </td></tr>
                     </table>
                   </td></tr>
@@ -400,7 +465,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8;">#{footer}</p>
+                    <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8;">#{footer}#{school_email_support(school_brand)}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -421,7 +486,7 @@ class NotificationEmailService
               <tr><td align="center" style="padding: 40px 16px;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 500px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
                   <tr><td style="height: 4px; background-color: #9c292b; font-size: 0;">&nbsp;</td></tr>
-                  <tr><td style="padding: 32px 32px 0; text-align: center;">
+                  <tr><td style="padding: 32px 32px 0; text-align: center;">#{school_email_header(school_brand)}
                     <p style="margin: 0 0 8px; color: #92400e; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700;">Redo Requested</p>
                     <h1 style="margin: 0; color: #0f172a; font-size: 22px; font-weight: 700;">
                       #{h(exercise_title)}
@@ -436,7 +501,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;" align="center">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(frontend_path(destination))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
+                        <a href="#{h(notification_url(destination, school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">
                           View Exercise
                         </a>
                       </td></tr>
@@ -446,7 +511,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
+                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")}#{school_email_support(school_brand)}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -474,7 +539,7 @@ class NotificationEmailService
       sender = h(message.author.full_name)
       context = h(message_context_label(message))
       preview = h(mention_preview(message))
-      path = h(frontend_path(message_path(message)))
+      path = h(notification_url(message_path(message), school_brand))
 
       <<~HTML
         <!doctype html>
@@ -485,7 +550,7 @@ class NotificationEmailService
               <tr><td align="center" style="padding: 40px 16px;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 500px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
                   <tr><td style="height: 4px; background-color: #9c292b; font-size: 0;">&nbsp;</td></tr>
-                  <tr><td style="padding: 32px 32px 0; text-align: center;">
+                  <tr><td style="padding: 32px 32px 0; text-align: center;">#{school_email_header(school_brand)}
                     <p style="margin: 0 0 8px; color: #842225; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700;">New Mention</p>
                     <h1 style="margin: 0; color: #0f172a; font-size: 22px; font-weight: 700;">#{sender} mentioned you</h1>
                   </td></tr>
@@ -515,7 +580,7 @@ class NotificationEmailService
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
-                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")}</p>
+                    <p style="margin: 16px 0 0; font-size: 12px; color: #5f6b7f; text-align: center;">#{school_brand.footer_names.map { |part| h(part) }.join(" &middot; ")}#{school_email_support(school_brand)}</p>
                   </td></tr>
                 </table>
               </td></tr>
@@ -539,7 +604,7 @@ class NotificationEmailService
       context = h(message_context_label(message))
       title = h(notification.title)
       preview = h(strip_markdown(notification.body.presence || mention_preview(message)))
-      path = h(frontend_path(message_path(message)))
+      path = h(notification_url(message_path(message), school_brand))
 
       <<~HTML
         <!doctype html>
@@ -550,7 +615,7 @@ class NotificationEmailService
               <tr><td align="center" style="padding: 40px 16px;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 500px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
                   <tr><td style="height: 4px; background-color: #9c292b; font-size: 0;">&nbsp;</td></tr>
-                  <tr><td style="padding: 32px 32px 0; text-align: center;">
+                  <tr><td style="padding: 32px 32px 0; text-align: center;">#{school_email_header(school_brand)}
                     <p style="margin: 0 0 8px; color: #842225; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700;">New Message</p>
                     <h1 style="margin: 0; color: #0f172a; font-size: 22px; font-weight: 700;">#{title}</h1>
                   </td></tr>
@@ -581,7 +646,7 @@ class NotificationEmailService
                       <tr><td style="height: 1px; background-color: #e2e8f0; font-size: 0;">&nbsp;</td></tr>
                     </table>
                     <p style="margin: 16px 0 0; font-size: 11px; color: #94a3b8; text-align: center;">
-                      You are receiving this because message notifications are enabled in #{h(school_brand.product_name)}.
+                      You are receiving this because message notifications are enabled in #{h(school_brand.product_name)}.#{school_email_support(school_brand)}
                     </p>
                   </td></tr>
                 </table>

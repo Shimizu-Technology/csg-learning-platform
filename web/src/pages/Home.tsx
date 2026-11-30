@@ -1,5 +1,5 @@
 import { mailtoHref } from '../lib/mailto'
-import { publicBrand as brand } from '../lib/brand'
+import { publicBrand as brand, hafaClassBrand, isHafaClassHost } from '../lib/brand'
 import { Link } from 'react-router-dom'
 import { ArrowRight, ArrowUpRight, CalendarDays, Users } from 'lucide-react'
 import { useState } from 'react'
@@ -39,6 +39,37 @@ function LearningOverview() {
 }
 
 export function HomePage() {
+  return isHafaClassHost ? <HafaClassHome /> : <CsgHome />
+}
+
+function HafaClassHome() {
+  const { isSignedIn, accessDenied, user } = useAuthContext()
+  const dashboardPath = user?.is_staff ? '/admin' : '/dashboard'
+  return (
+    <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
+      <PublicHeader />
+      <main className="safe-px mx-auto w-full max-w-[1200px] flex-1 py-16 lg:py-24">
+        <h1 className="font-display text-5xl font-medium leading-tight tracking-tight sm:text-6xl">{hafaClassBrand.productName}</h1>
+        <p className="mt-5 max-w-xl text-lg leading-8 text-ink-secondary">
+          Follow your lessons, submit your work, and stay in touch with your instructors in one place.
+        </p>
+        <div className="mt-8 flex flex-wrap gap-3">
+          {isSignedIn && !accessDenied ? (
+            <LinkButton to={dashboardPath} size="lg" shape="brand">Open {hafaClassBrand.productName}</LinkButton>
+          ) : (
+            <>
+              <LinkButton to="/sign-in" size="lg" shape="brand">Sign in</LinkButton>
+              <LinkButton to="/sign-up" size="lg" shape="brand" variant="secondary">I have an invitation</LinkButton>
+            </>
+          )}
+        </div>
+      </main>
+      <PublicFooter />
+    </div>
+  )
+}
+
+function CsgHome() {
   const { isSignedIn, accessDenied, user } = useAuthContext()
   const [courses, setCourses] = useState<PublicCourse[]>([])
   const { available: catalogAvailable, loading: catalogLoading } = usePublicCatalogState(setCourses)

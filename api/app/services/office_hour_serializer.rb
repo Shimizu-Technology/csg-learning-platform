@@ -1,10 +1,15 @@
 class OfficeHourSerializer
   class << self
-    def active_for(cohort)
+    def active_for(cohort, context: SchoolContext.current)
+      school_id = SchoolContext.enabled? ? (context&.school_id || cohort.school_id) : nil
       if cohort.office_hours.loaded?
-        cohort.office_hours.select(&:active?).sort_by(&:starts_at)
+        rows = cohort.office_hours.select(&:active?)
+        rows = rows.select { |row| row.school_id == school_id } if school_id
+        rows.sort_by(&:starts_at)
       else
-        cohort.office_hours.active.ordered.includes(:created_by).to_a
+        scope = cohort.office_hours.active.ordered.includes(:created_by)
+        scope = scope.where(school_id: school_id) if school_id
+        scope.to_a
       end
     end
 

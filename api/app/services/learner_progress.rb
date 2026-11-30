@@ -107,8 +107,13 @@ class LearnerProgress
 
     ActiveRecord::Associations::Preloader.new(records: enrollments, associations: PRELOAD).call
     ids = enrollments.map(&:id)
-    progress = Progress.joins(:enrollment).where(enrollment_id: ids).where("progresses.user_id = enrollments.user_id").to_a.group_by(&:enrollment_id)
+    progress_relation = Progress.joins(:enrollment).where(enrollment_id: ids).where("progresses.user_id = enrollments.user_id")
     owned = Submission.joins(:enrollment).where(enrollment_id: ids).where("submissions.user_id = enrollments.user_id")
+    if SchoolContext.enabled?
+      progress_relation = progress_relation.where("enrollments.school_id IS NULL OR progresses.school_id = enrollments.school_id")
+      owned = owned.where("enrollments.school_id IS NULL OR submissions.school_id = enrollments.school_id")
+    end
+    progress = progress_relation.to_a.group_by(&:enrollment_id)
     submissions = owned.latest_attempts.to_a.group_by(&:enrollment_id)
     school = school_features || FeatureSwitches.school
     enrollments.to_h do |enrollment|
@@ -146,7 +151,9 @@ class LearnerProgress
     @progress = if progress
       progress.select { |record| @blocks.key?(record.content_block_id) }.index_by(&:content_block_id)
     else
-      Progress.where(enrollment_id: enrollment.id, user_id: enrollment.user_id, content_block_id: @blocks.keys).index_by(&:content_block_id)
+      scope = Progress.where(enrollment_id: enrollment.id, user_id: enrollment.user_id, content_block_id: @blocks.keys)
+      scope = scope.where(school_id: enrollment.school_id) if SchoolContext.enabled? && enrollment.school_id.present?
+      scope.index_by(&:content_block_id)
     end
     @latest_submissions = submissions ? attach_blocks(submissions.select { |record| @blocks.key?(record.content_block_id) }) : load_latest_submissions
     @lesson_progress = {}
@@ -518,6 +525,7 @@ class LearnerProgress
     return {} if @blocks.empty?
 
     scope = Submission.where(enrollment_id: @enrollment.id, user_id: @enrollment.user_id, content_block_id: @blocks.keys)
+    scope = scope.where(school_id: @enrollment.school_id) if SchoolContext.enabled? && @enrollment.school_id.present?
     attach_blocks(scope.latest_attempts.to_a)
   end
 

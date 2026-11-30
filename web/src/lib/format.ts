@@ -1,4 +1,4 @@
-import { schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
+import { formatForViewer, preservesLegacyViewerTime, resolveClassTimeZone, resolveTimeZone, resolveViewerZone, schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
 export { schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
 
 const ZONE_LABELS: Record<string, string> = {
@@ -27,16 +27,6 @@ export function timeZoneLabel(timeZone: string = COURSE_TIME_ZONE, at: Date = ne
   }
 }
 
-function safeZone(timeZone: string | null | undefined) {
-  if (!timeZone) return COURSE_TIME_ZONE
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
-    return timeZone
-  } catch {
-    return COURSE_TIME_ZONE
-  }
-}
-
 /** "Oct 21, 2026, 6:00 PM ChST" — a course time with its zone. */
 export function formatShortDateTime(
   value: string | Date | null | undefined,
@@ -45,7 +35,7 @@ export function formatShortDateTime(
 ): string {
   const date = toDate(value)
   if (!date) return fallback
-  const zone = safeZone(timeZone)
+  const zone = resolveTimeZone(timeZone)
   const formatted = date.toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -57,22 +47,42 @@ export function formatShortDateTime(
   return `${formatted} ${timeZoneLabel(zone, date)}`
 }
 
+export function formatViewerDateTime(
+  value: string | Date | null | undefined,
+  fallback = 'TBD',
+  timeZone?: string | null,
+  legacy = (zone: string) => formatShortDateTime(value, fallback, zone),
+  includeDateOutsideWeek = true,
+): string {
+  const date = toDate(value)
+  if (!date) return fallback
+  const classZone = resolveClassTimeZone(timeZone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy(classZone)
+  return formatForViewer(date, { classZone, viewerZone, includeDateOutsideWeek })
+}
+
 /** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
 export function formatSubmissionDeadline(
   window: { submissions_close_at?: string | null; submissions_closed?: boolean; extended?: boolean } | null | undefined,
   timeZone?: string | null,
 ): string | null {
   if (!window?.submissions_close_at || window.submissions_closed) return null
-  const formatted = formatShortDateTime(window.submissions_close_at, '', timeZone)
-  if (!formatted) return null
-  return `Submission deadline: ${formatted}${window.extended ? ' (personal extension)' : ''}`
+  const date = toDate(window.submissions_close_at)
+  if (!date) return null
+  const classZone = resolveClassTimeZone(timeZone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  const formatted = preservesLegacyViewerTime(classZone, viewerZone)
+    ? `Submission deadline: ${formatShortDateTime(date, '', classZone)}`
+    : `Due ${formatForViewer(date, { classZone, viewerZone })}`
+  return `${formatted}${window.extended ? ' (personal extension)' : ''}`
 }
 
 /** "6:00 PM ChST" */
 export function formatTime(value: string | Date | null | undefined, fallback = 'TBD', timeZone?: string | null): string {
   const date = toDate(value)
   if (!date) return fallback
-  const zone = safeZone(timeZone)
+  const zone = resolveTimeZone(timeZone)
   return `${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} ${timeZoneLabel(zone, date)}`
 }
 
@@ -87,7 +97,7 @@ export function formatDateTimeRange(
   if (!startDate) return fallback
   const endDate = toDate(end)
   if (!endDate) return formatShortDateTime(startDate, fallback, timeZone)
-  const zone = safeZone(timeZone)
+  const zone = resolveTimeZone(timeZone)
   const day = (date: Date) => date.toLocaleDateString('en-CA', { timeZone: zone })
   const startLabel = timeZoneLabel(zone, startDate)
   if (day(startDate) !== day(endDate) || startLabel !== timeZoneLabel(zone, endDate)) {
@@ -96,6 +106,25 @@ export function formatDateTimeRange(
   const datePart = startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: zone })
   const time = (date: Date) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })
   return `${datePart}, ${time(startDate)} – ${time(endDate)} ${startLabel}`
+}
+
+/** Show the meeting start in each relevant zone and retain the scheduled duration. */
+export function formatViewerDateTimeRange(
+  start: string | Date | null | undefined,
+  end: string | Date | null | undefined,
+  fallback: string,
+  timeZone?: string | null,
+): string {
+  const date = toDate(start)
+  if (!date) return fallback
+  const classZone = resolveClassTimeZone(timeZone)
+  const viewerZone = resolveViewerZone() ?? classZone
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return formatDateTimeRange(start, end, fallback, classZone)
+
+  const formatted = formatForViewer(date, { classZone, viewerZone, includeDateOutsideWeek: true })
+  const endDate = toDate(end)
+  const minutes = endDate ? Math.round((endDate.getTime() - date.getTime()) / 60_000) : 0
+  return minutes > 0 ? `${formatted} · ${minutes} min` : formatted
 }
 
 /**
@@ -117,7 +146,7 @@ export function formatShortDate(
     day: 'numeric',
     ...(withYear ? { year: 'numeric' } : {}),
     ...(weekday ? { weekday: 'short' } : {}),
-    timeZone: dateOnly ? 'UTC' : safeZone(timeZone),
+    timeZone: dateOnly ? 'UTC' : resolveTimeZone(timeZone),
   })
 }
 

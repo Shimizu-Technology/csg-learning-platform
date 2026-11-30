@@ -170,8 +170,9 @@ module Api
         # Content audit events (lesson editing grants) describe staff, not
         # learning; feeds built around learners only show them when asked.
         scope = scope.where.not(event_type: ActivityEvent::CONTENT_TYPES) unless @filters[:category] || @filters[:event_type]
-        scope = scope.where("activity_events.created_at >= ?", @filters[:since].in_time_zone(LearningCalendar::TIMEZONE)) if @filters[:since]
-        scope = scope.where("activity_events.created_at < ?", (@filters[:until] + 1).in_time_zone(LearningCalendar::TIMEZONE)) if @filters[:until]
+        zone = LearningCalendar.time_zone(school_id: current_school_context&.school_id) if @filters[:since] || @filters[:until]
+        scope = scope.where("activity_events.created_at >= ?", @filters[:since].in_time_zone(zone)) if @filters[:since]
+        scope = scope.where("activity_events.created_at < ?", (@filters[:until] + 1).in_time_zone(zone)) if @filters[:until]
         scope = scope.where("activity_events.id < ?", @filters[:before_id]) if @filters[:before_id]
         scope
       end
