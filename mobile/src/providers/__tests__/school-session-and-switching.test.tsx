@@ -18,6 +18,7 @@ const mockAuthState = {
 let mockCurrentSchoolSlug: string | null = null;
 const mockSetSchoolSlug = jest.fn((slug: string | null) => { mockCurrentSchoolSlug = slug; });
 const mockSession = jest.fn();
+const mockMySchools = jest.fn();
 const mockSchools = jest.fn();
 const mockDashboard = jest.fn();
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
@@ -66,6 +67,7 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: (...args: unknown[]) => mockSession(...args),
+    mySchools: (...args: unknown[]) => mockMySchools(...args),
     schools: (...args: unknown[]) => mockSchools(...args),
     dashboard: (...args: unknown[]) => mockDashboard(...args),
     unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
@@ -269,6 +271,7 @@ beforeEach(async () => {
   };
   mockSetSchoolSlug.mockClear();
   mockSession.mockReset();
+  mockMySchools.mockReset();
   mockSchools.mockReset();
   mockDashboard.mockReset();
   mockUnregisterDevice.mockClear();
@@ -584,6 +587,74 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     screen.unmount();
   });
 
+  it('lists returned schools with manual code fallback, falls back to my_schools, and partitions SQLite cache across switches', async () => {
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'admin', brand: csgBrandPayload };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+      brand: actualizeBrandPayload,
+    };
+
+    // First 403 has no inline schools -> falls back to GET /api/v1/my_schools (never needs platform-owner /api/v1/schools).
+    mockSession
+      .mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE))
+      .mockResolvedValueOnce({ ...csgSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce({ ...actualizeSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce({ ...csgSessionResponse, schools: [csgOption] });
+    mockMySchools.mockResolvedValueOnce({ schools: [csgOption, actualizeOption] });
+    mockDashboard
+      .mockResolvedValueOnce({ dashboard: { course: 'CSG Bootcamp' } })
+      .mockResolvedValueOnce({ dashboard: { course: 'Actualize Fullstack' } })
+      .mockResolvedValueOnce({ dashboard: { course: 'CSG Bootcamp' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-option-csg')).toBeTruthy());
+    expect(mockMySchools).toHaveBeenCalledTimes(1);
+    expect(mockSchools).not.toHaveBeenCalled();
+    expect(screen.getByTestId('school-option-actualize')).toBeTruthy();
+
+    // Manual school code entry remains reachable as a fallback when schools are listed.
+    fireEvent.press(screen.getByTestId('school-picker-manual-toggle'));
+    expect(screen.getByTestId('school-slug-input')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('school-slug-input'), 'csg');
+    fireEvent.press(screen.getByTestId('school-slug-submit'));
+
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('CSG Bootcamp'));
+    expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg', 'actualize']);
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'csg'))).toBe(true));
+
+    // Switch to Actualize: clears in-memory QueryClient and writes to partitioned Actualize SQLite key.
+    await act(async () => {
+      await observedSession!.selectSchool('actualize', { id: 2, name: 'Actualize', shortName: 'AC' });
+    });
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('Actualize Fullstack'));
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'actualize'))).toBe(true));
+    expect(mockSqliteRows.get(learningCacheKey(7, 'csg'))).toContain('CSG Bootcamp');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).toContain('Actualize Fullstack');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).not.toContain('CSG Bootcamp');
+
+    // If the second membership is later revoked, session refresh updates availableSchools authoritatively.
+    await act(async () => {
+      await observedSession!.selectSchool('csg', { id: 1, name: 'Code School of Guam', shortName: 'Code School' });
+    });
+    await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg']));
+    screen.unmount();
+  });
+
   it('does not resurrect cleared non-CSG recent searches after the same user signs out and signs back in', async () => {
     await AsyncStorage.setItem(legacyRecentSearchesKey(7), JSON.stringify(['ruby loops']));
     mockSession.mockResolvedValue(actualizeSessionResponse);
@@ -704,6 +775,90 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
 
     expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('');
     expect(await loadConversationDrafts(42, [{ kind: 'channel', id: 3 }], 'actualize')).toEqual(new Map());
+    screen.unmount();
+  });
+
+  it('clears availableSchools and active school state when a refresh rolls back to a legacy flag-off CSG session', async () => {
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'admin', brand: csgBrandPayload };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+      brand: actualizeBrandPayload,
+    };
+    const legacyFlagOffCsgSession = {
+      user,
+      enrollments: [],
+      school: {
+        name: 'Code School of Guam',
+        product_name: 'CSG Learn',
+        support_email: 'codeschoolofguam@gmail.com',
+        site_url: 'https://codeschoolofguam.com/',
+        time_zone: 'Pacific/Guam',
+        time_zone_label: 'ChST',
+        features: {},
+        public_catalog_mode: 'automatic',
+        brand: { ...csgBrandPayload, school_id: null, slug: null },
+      },
+    };
+
+    mockSession
+      .mockResolvedValueOnce({ ...actualizeSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce(legacyFlagOffCsgSession);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'CSG Foundations' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg', 'actualize']));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    await act(async () => { await observedSession!.refresh(); });
+
+    await waitFor(() => expect(observedSession?.availableSchools).toEqual([]));
+    expect(observedSession?.school).toBeNull();
+    expect(observedSession?.schoolScope).toBe('csg');
+    expect(mockCurrentSchoolSlug).toBeNull();
+    expect(brand.source).toBe('deployment');
+    screen.unmount();
+  });
+
+  it('honors an empty my_schools list with manual code entry and never falls through to the platform /schools directory', async () => {
+    mockSession.mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE));
+    mockMySchools.mockResolvedValueOnce({ schools: [] });
+    mockSchools.mockResolvedValueOnce({
+      schools: [
+        { id: 1, slug: 'csg', name: 'Code School of Guam' },
+        { id: 99, slug: 'foreign-school', name: 'Foreign School' },
+      ],
+    });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-slug-input')).toBeTruthy());
+    expect(mockMySchools).toHaveBeenCalledTimes(1);
+    expect(mockSchools).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('school-option-foreign-school')).toBeNull();
+    expect(screen.queryByTestId('school-option-csg')).toBeNull();
     screen.unmount();
   });
 });

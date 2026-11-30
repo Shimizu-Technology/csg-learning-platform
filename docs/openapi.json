@@ -5920,6 +5920,22 @@
         ]
       }
     },
+    "/api/v1/my_schools": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "MySchoolsResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySchoolsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{id}/github_sync_health": {
       "get": {
         "parameters": [
@@ -15515,6 +15531,13 @@
             "items": {
               "$ref": "#/components/schemas/SessionEnrollment"
             }
+          },
+          "schools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectableSchool"
+            },
+            "description": "Included when multi-school activation is enabled: the signed-in account's own active memberships in enabled schools."
           }
         },
         "required": [
@@ -15810,6 +15833,13 @@
           },
           "completion_impact": {
             "$ref": "#/components/schemas/LessonCompletionImpact"
+          },
+          "schools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectableSchool"
+            },
+            "description": "Included with code school_selection_required: the signed-in account's own active memberships in enabled schools."
           }
         },
         "required": [
@@ -34472,6 +34502,153 @@
         },
         "required": [
           "school"
+        ],
+        "additionalProperties": false
+      },
+      "SelectableSchoolBrand": {
+        "type": "object",
+        "description": "School identity brand fields exposed on selectable school memberships (matching school_identity brand fields).",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "deployment",
+              "school"
+            ]
+          },
+          "school_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_name": {
+            "type": "string"
+          },
+          "abbreviation": {
+            "type": "string"
+          },
+          "short_name": {
+            "type": "string"
+          },
+          "support_email": {
+            "type": "string"
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "time_zone_label": {
+            "type": "string"
+          },
+          "platform_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "school_id",
+          "slug",
+          "name",
+          "product_name",
+          "abbreviation",
+          "short_name",
+          "support_email",
+          "logo_url",
+          "accent_color",
+          "time_zone",
+          "time_zone_label",
+          "platform_name"
+        ],
+        "additionalProperties": false
+      },
+      "SelectableSchool": {
+        "type": "object",
+        "description": "An active school membership the signed-in account can select or switch to.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "short_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "student",
+              "instructor",
+              "admin"
+            ]
+          },
+          "brand": {
+            "$ref": "#/components/schemas/SelectableSchoolBrand"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "short_name",
+          "logo_url",
+          "accent_color",
+          "role",
+          "brand"
+        ],
+        "additionalProperties": false
+      },
+      "MySchoolsResponse": {
+        "type": "object",
+        "properties": {
+          "schools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectableSchool"
+            }
+          }
+        },
+        "required": [
+          "schools"
         ],
         "additionalProperties": false
       },
