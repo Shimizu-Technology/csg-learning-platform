@@ -111,8 +111,8 @@ async function signIn(screen: ReturnType<typeof render>, subject = 'account-a', 
   screen.rerender(tree());
   await act(async () => { await observedSession!.refresh(); });
 }
-it('keeps a cold signed-out lesson link through Clerk loading and the real session refresh', async () => {
-  queueIncomingLink('/lessons/42?cohort_id=2');
+it.each(['', '&school_slug=actualize', '&school_slug=old%20school'])('keeps a cold lesson link through sign-in with query suffix %s', async suffix => {
+  queueIncomingLink(`/lessons/42?cohort_id=2${suffix}`);
   const screen = render(tree());
   await signedOutRefresh(screen);
   expect(peekIncomingLink()).toBe('/lesson/42?cohort_id=2');

@@ -294,6 +294,7 @@ export type VideoProgressInput = components['schemas']['VideoProgressInput'] & {
 export type ContentVideoProgress = components['schemas']['VideoProgressEntry'];
 
 export interface OfficeHourOccurrence {
+  office_hour_id?: number;
   id?: number | string;
   title?: string;
   starts_at?: string;

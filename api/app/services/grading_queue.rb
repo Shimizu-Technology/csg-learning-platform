@@ -161,7 +161,7 @@ class GradingQueue
 
   def review_sla
     setting = @scoped ? SchoolSetting.for_context(@context) : SchoolSetting.current
-    @review_sla ||= ReviewSla.new(holidays: setting&.review_sla_holidays || [])
+    @review_sla ||= ReviewSla.new(holidays: setting&.review_sla_holidays || [], school_id: @context&.school_id || @cohort&.school_id)
   end
 
   def overdue_count(ungraded)

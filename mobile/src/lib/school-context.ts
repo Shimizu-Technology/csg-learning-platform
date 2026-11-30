@@ -54,6 +54,7 @@ export interface ActiveSchool {
   slug: string | null;
   name?: string | null;
   shortName?: string | null;
+  voiceDictation?: boolean;
   /** True when the user explicitly chose this school (picker or switcher). */
   explicit: boolean;
 }
@@ -71,6 +72,7 @@ export interface SelectableSchool {
 }
 
 export interface SchoolIdentityLike {
+  features?: Record<string, boolean> | null;
   id?: number | null;
   slug?: string | null;
   name?: string | null;
@@ -199,7 +201,8 @@ export function activeSchoolFromSession(
       ? school.brand.short_name.trim()
       : null;
   if (id === null && slug === null && !explicit) return null;
-  return { id, slug, name, shortName, explicit };
+  const voiceDictation = school.features?.voice_dictation;
+  return { id, slug, name, shortName, explicit, ...(typeof voiceDictation === 'boolean' ? { voiceDictation } : {}) };
 }
 
 export function activeSchoolStorageKey(subject: string): string {

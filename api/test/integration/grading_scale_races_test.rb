@@ -65,7 +65,7 @@ class GradingScaleRacesTest < ActionDispatch::IntegrationTest
   private
 
   def send_grade(params)
-    ActiveRecord::Base.connection_pool.with_connection do
+    ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
       session = ActionDispatch::Integration::Session.new(Rails.application)
       session.patch "/api/v1/submissions/#{@submission.id}/grade", params: params, headers: { "Authorization" => "Bearer test_token" }, as: :json
       [ session.response.status, session.response.parsed_body ]

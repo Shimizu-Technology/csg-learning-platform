@@ -6,6 +6,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
   setup do
     @previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     @previous_voice_enabled = ENV["VOICE_TRANSCRIPTION_ENABLED"]
+    @previous_dictation_slugs = ENV.delete("VOICE_DICTATION_SCHOOL_SLUGS")
     @verify = ClerkAuth.method(:verify)
     ClerkAuth.define_singleton_method(:verify) do |token|
       user = User.find_by!(clerk_id: token)
@@ -77,6 +78,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
     ENV["VOICE_TRANSCRIPTION_ENABLED"] = @previous_voice_enabled
+    ENV["VOICE_DICTATION_SCHOOL_SLUGS"] = @previous_dictation_slugs
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
@@ -538,7 +540,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "actor-only device, preference, and transcription endpoints work without school membership and transcription uses selected school vocabulary" do
+  test "device and preference endpoints stay actor-only while transcription requires an enabled school" do
     # User with zero school memberships can still manage account-level push/nudge prefs
     get "/api/v1/push_subscriptions/config", headers: auth(@no_school_user)
     assert_response :ok
@@ -563,7 +565,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     refute_includes neutral_vocab, "Guam"
     refute_includes neutral_vocab, "Hafa Academy"
 
-    # TranscriptionsController passes selected school to OpenaiVoiceProvider and still works actor-only
+    # Dictation defaults to on for CSG and requires an explicit setting elsewhere.
     ENV["VOICE_TRANSCRIPTION_ENABLED"] = "true"
     captured_vocabularies = []
     original_new = OpenaiVoiceProvider.method(:new)
@@ -577,7 +579,10 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     end
 
     begin
-      [ [ @dual_user, "csg" ], [ @dual_user, "hafa-other" ], [ @no_school_user, nil ], [ @no_school_user, "hafa-other" ] ].each do |user, slug|
+      [ [ @dual_user, "csg", :ok ], [ @dual_user, "hafa-other", :forbidden ],
+        [ @no_school_user, nil, :forbidden ], [ @no_school_user, "hafa-other", :forbidden ],
+        [ @dual_user, "hafa-other", :ok ] ].each_with_index do |(user, slug, status), index|
+        ENV["VOICE_DICTATION_SCHOOL_SLUGS"] = @other.slug if index == 4
         Tempfile.create([ "voice", ".m4a" ]) do |file|
           file.binmode
           file.write(m4a_bytes(duration_seconds: 5))
@@ -586,18 +591,18 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
           post "/api/v1/transcriptions",
             params: { audio: upload, surface: "message", cleanup: "conservative", duration_seconds: 5 },
             headers: auth(user, slug)
-          assert_response :ok
+          assert_response status
+          assert_equal "voice_dictation_disabled", response.parsed_body["code"] if index == 1
         end
       end
     ensure
       OpenaiVoiceProvider.define_singleton_method(:new, original_new)
     end
 
+    assert_equal 2, captured_vocabularies.length
     assert_includes captured_vocabularies[0], "Guam"
     assert_includes captured_vocabularies[1], "Hafa Academy"
     refute_includes captured_vocabularies[1], "Guam"
-    refute_includes captured_vocabularies[2], "Guam"
-    refute_includes captured_vocabularies[3], "Hafa Academy", "unauthorized selector must not leak foreign school vocabulary"
   end
 
   test "no push, email, or mention crosses schools even after a job retry" do
@@ -1243,7 +1248,8 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
   end
 
   test "activated release history shows a refused sender as unavailable and omits shared skips" do
-    today = LearningCalendar.today(school_id: @other.id)
+    # Release communications use the school's own calendar date (W3-TZ), not Guam's.
+    today = Time.current.in_time_zone(@other.time_zone).to_date
     mod = @other_curriculum.modules.create!(name: "Release window", school_id: @other.id, schedule_days: "daily")
     mod.lessons.create!(title: "Today's lesson", school_id: @other.id, curriculum_id: @other_curriculum.id,
       release_day: (today - @other_cohort.start_date).to_i)

@@ -61,7 +61,7 @@ class LearnerWriteAfterMoveConcurrencyTest < ActionDispatch::IntegrationTest
 
   test "a move committed after the learner's check refuses the save" do
     AfterLearnerCheck.callback = lambda do
-      @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { move! } }
+      @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { move! } }
       Timeout.timeout(30) { @threads.last.value }
     end
 
@@ -78,9 +78,9 @@ class LearnerWriteAfterMoveConcurrencyTest < ActionDispatch::IntegrationTest
     request_thread = Thread.current
     AfterLearnerCheck.callback = lambda do
       @threads << Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
           Lesson.transaction do
-            pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
+            pid = connection.select_value("SELECT pg_backend_pid()")
             move!
             moved << :moved
             # Commit only once the learner's save is waiting on the blocks.

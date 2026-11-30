@@ -37,7 +37,7 @@ class AddGuidedRelativeTermsAndReviewSlaTest < ActiveSupport::TestCase
   private
 
   def reset_models
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     [ Cohort, SchoolSetting ].each(&:reset_column_information)
   end
 end

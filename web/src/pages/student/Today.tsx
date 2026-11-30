@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
@@ -167,7 +168,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
           <RecentlyGraded today={today} paths={paths} myWorkPath={myWorkPath} />
         </div>
         <aside className="min-w-0 space-y-5" aria-label="This week and your instructor">
-          {today.next_session && <NextSession session={today.next_session} />}
+          {today.next_session && <NextSession session={today.next_session} cohortId={cohortId} />}
           {today.this_week && today.this_week.total > 0 && (
             <section className="app-surface p-5" aria-labelledby="today-week">
               <h2 id="today-week" className="text-base font-semibold text-ink">This week</h2>
@@ -510,15 +511,16 @@ function RecentlyGraded({ today, paths, myWorkPath }: { today: StudentToday; pat
   )
 }
 
-function NextSession({ session }: { session: NonNullable<StudentToday['next_session']> }) {
+function NextSession({ session, cohortId }: { session: NonNullable<StudentToday['next_session']>; cohortId: number | null }) {
   const url = sanitizeUrl(session.meeting_url)
   const legacyTime = (zone = session.timezone) => `${formatShortDate(session.starts_at, 'TBD', { withYear: false, weekday: true, timeZone: zone })} · ${formatTime(session.starts_at, 'TBD', zone)}`
   return (
     <section className="app-surface p-5" aria-labelledby="today-session" data-region="next-session">
       <h2 id="today-session" className="text-base font-semibold text-ink">{session.optional_check_in ? TERMS.optionalCheckIn : session.event_kind === 'live_class' ? 'Next live class' : 'Office hours'}</h2>
-      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime) : legacyTime()} /></p>
+      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime)} /></p>
       <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">{session.title}</p>
       {session.description && <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{session.description}</p>}
+      <LiveClassCalendar session={session} path={`/dashboard${cohortQuery(cohortId)}`} />
       {url && <AnchorButton href={url} target="_blank" rel="noopener noreferrer" variant="primary" className="mt-3">Join<ExternalLink className="h-4 w-4" aria-hidden="true" /></AnchorButton>}
     </section>
   )

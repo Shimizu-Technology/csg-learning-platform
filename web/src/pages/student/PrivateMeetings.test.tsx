@@ -83,7 +83,7 @@ describe('learner meetings week order', () => {
     expect(past.textContent).toContain('Week 1')
     expect(past.textContent).toContain('Completed')
     // A finished meeting offers no Join button.
-    expect(past.textContent).not.toContain('Join on Zoom')
+    expect(past.textContent).not.toContain('Join meeting')
   })
   it('uses the linked cohort instructor for both page-level message actions', async () => {
     const response = await state.getPrivateMeetings()
@@ -129,10 +129,10 @@ describe('learner meetings week order', () => {
     await act(async () => root.render(<MemoryRouter><PrivateMeetings /></MemoryRouter>))
     expect(container.textContent).toContain('Central Time (CT)')
     expect(container.textContent).not.toContain('CT time (CT)')
-    expect(container.textContent).toContain('10:00 AM CDT')
-    const slotButton = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('10:00 AM CDT'))!
+    expect(container.textContent).toContain('10:00 AM class time (CT)')
+    const slotButton = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('10:00 AM class time (CT)'))!
     await act(async () => slotButton.click())
-    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining('10:00 AM CDT') }))
+    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining('10:00 AM class time (CT)') }))
 
     // 2. Chicago school + Guam cohort
     configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CST' })
@@ -262,7 +262,7 @@ describe('learner meetings week order', () => {
     expect(container.textContent).toContain('Week 2')
     expect(container.textContent).not.toContain('Week 1')
     expect(container.textContent).not.toContain('Week 3')
-    expect(container.querySelector('a[href="https://zoom.example.com/j/existing"]')?.textContent).toContain('Join on Zoom')
+    expect(container.querySelector('a[href="https://zoom.example.com/j/existing"]')?.textContent).toContain('Join meeting')
     expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Cancel meeting')).toBe(true)
     expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Reschedule')).toBe(false)
     expect(container.textContent).toContain('New bookings are currently turned off for this course.')

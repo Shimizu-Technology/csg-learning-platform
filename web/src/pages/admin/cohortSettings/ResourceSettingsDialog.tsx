@@ -125,7 +125,7 @@ export function ResourceSettingsDialog({ settings }: { settings: CohortSettingsC
                               prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)),
                             )
                           }
-                          placeholder="For example: Class Zoom link"
+                          placeholder="For example: Class meeting link"
                           className="app-control w-full"
                         />
                       </div>

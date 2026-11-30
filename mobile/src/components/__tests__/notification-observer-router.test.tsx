@@ -7,12 +7,13 @@ import { Pressable, Text } from 'react-native';
 import { NotificationObserver, HELD_NOTIFICATION_KEY } from '../notification-observer';
 const mockSchool = createContext('csg');
 const mockSchoolSwitch = jest.fn();
+let mockTargetRole = 'student';
 const mockGate = createContext({ signedIn: true, loading: false, accepted: true, id: 1 });
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ loaded: true, ...require('react').useContext(mockGate) }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => {
   const gate = require('react').useContext(mockGate);
   const slug = require('react').useContext(mockSchool);
-  return { school: { slug }, availableSchools: [{ slug: 'actualize', id: 2, name: 'Actualize' }], selectSchool: mockSchoolSwitch, loading: gate.loading, accessDenied: false, user: gate.signedIn ? { id: gate.id, community_policy: { accepted: gate.accepted } } : null };
+  return { school: { slug }, availableSchools: [{ slug: 'actualize', id: 2, name: 'Actualize', role: mockTargetRole }], selectSchool: mockSchoolSwitch, loading: gate.loading, accessDenied: false, user: gate.signedIn ? { id: gate.id, community_policy: { accepted: gate.accepted } } : null };
 } }));
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 let mockLast: unknown;
@@ -41,7 +42,7 @@ function Target() { return <Text>Lesson {useLocalSearchParams().id}</Text>; }
 function mount() {
   return renderRouter({ _layout: Layout, '(app)/_layout': AppLayout, '(app)/(tabs)/_layout': () => <Tabs />, '(app)/(tabs)/index': () => <Text>Today home</Text>, '(app)/lesson/[id]': Target, '(auth)/_layout': AuthLayout, '(auth)/sign-in': () => <Text>Sign in</Text> }, { initialUrl: '/' });
 }
-beforeEach(async () => { jest.clearAllMocks(); await AsyncStorage.clear(); await AsyncStorage.setItem('csg.notification.last-user.v1', '1'); mockLast = null; });
+beforeEach(async () => { jest.clearAllMocks(); mockTargetRole = 'student'; await AsyncStorage.clear(); await AsyncStorage.setItem('csg.notification.last-user.v1', '1'); mockLast = null; });
 it.each(['sign-in', 'session', 'policy'])('finishes %s, arrives, clears and does not replay on relaunch', async gate => {
   initial = { signedIn: gate !== 'sign-in', loading: gate === 'session', accepted: gate !== 'policy', id: 1 };
   mockLast = tap;
@@ -69,10 +70,8 @@ it('does not carry a signed-out tap from A to B', async () => {
 
 it('waits for a tapped push to activate its school before opening the target', async () => {
   initial = { signedIn: true, loading: false, accepted: true, id: 1 };
-  mockSchoolSwitch.mockImplementation(async (slug: string) => {
-    expect(screen.getByText('Today home')).toBeTruthy();
-    expect(slug).toBe('actualize');
-  });
+  let completeSwitch!: () => void;
+  mockSchoolSwitch.mockImplementation(() => new Promise<void>(resolve => { completeSwitch = resolve; }));
   const result = mount();
   await act(async () => mockReceive({ notification: { request: { identifier: 'cross-school', content: {
     data: { school_slug: 'actualize', recipient_user_id: 1, path: '/lesson/42' },
@@ -81,7 +80,36 @@ it('waits for a tapped push to activate its school before opening the target', a
   expect(mockSchoolSwitch).toHaveBeenCalledWith('actualize', { id: 2, name: 'Actualize', shortName: undefined });
   expect(result.getPathname()).toBe('/');
   fireEvent.press(screen.getByLabelText('Finish school switch'));
+  await act(async () => completeSwitch());
   await waitFor(() => expect(result.getPathname()).toBe('/lesson/42'));
   await waitFor(() => expect(mockClear).toHaveBeenCalled());
+  result.unmount();
+});
+
+it('discards a push when selection resolves without changing schools', async () => {
+  initial = { signedIn: true, loading: false, accepted: true, id: 1 };
+  mockSchoolSwitch.mockResolvedValue(undefined);
+  const result = mount();
+  await act(async () => mockReceive({ notification: { request: { identifier: 'unchanged-school', content: {
+    data: { school_slug: 'actualize', recipient_user_id: 1, path: '/lesson/42' },
+  } } } }));
+  await waitFor(() => expect(mockClear).toHaveBeenCalled());
+  await waitFor(async () => expect(await AsyncStorage.getItem(HELD_NOTIFICATION_KEY)).toBeNull());
+  expect(mockSchoolSwitch).toHaveBeenCalledTimes(1);
+  expect(result.getPathname()).toBe('/');
+  result.unmount();
+});
+
+
+it('discards a push to a school where the recipient is now an observer', async () => {
+  initial = { signedIn: true, loading: false, accepted: true, id: 1 };
+  mockTargetRole = 'observer';
+  const result = mount();
+  await act(async () => mockReceive({ notification: { request: { identifier: 'observer-school', content: {
+    data: { school_slug: 'actualize', recipient_user_id: 1, path: '/lesson/42' },
+  } } } }));
+  await waitFor(() => expect(mockClear).toHaveBeenCalled());
+  expect(mockSchoolSwitch).not.toHaveBeenCalled();
+  expect(result.getPathname()).toBe('/');
   result.unmount();
 });

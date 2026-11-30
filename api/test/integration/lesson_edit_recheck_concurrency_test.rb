@@ -96,7 +96,7 @@ class LessonEditRecheckConcurrencyTest < ActionDispatch::IntegrationTest
       test "#{write_label}: #{change_label} committed after the early check is refused in the transaction" do
         before = snapshot
         AfterEarlyCheck.callback = lambda do
-          @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { change.call(self) } }
+          @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { change.call(self) } }
           Timeout.timeout(30) { @threads.last.value }
         end
 

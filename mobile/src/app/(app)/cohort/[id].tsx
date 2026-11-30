@@ -1,3 +1,4 @@
+import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { BackButton } from '@/components/back-button';
 import { brand } from '../../../lib/brand'
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
@@ -21,7 +22,7 @@ import { useCsgAuth } from '@/providers/auth-provider';
 import { useCohort } from '@/providers/cohort-provider';
 import { useSession } from '@/providers/session-provider';
 import { useWorkspace } from '@/providers/workspace-provider';
-import { formatCourseDate, formatCourseDateTime } from '@/lib/course-time';
+import { formatCourseDate, formatCourseDateTime, formatViewerDateTime } from '@/lib/course-time';
 
 function demoHome(id: number, staff: boolean): CohortHome {
   const staffCohort = demoStaffDashboard.cohorts.find((item) => item.cohort.id === id);
@@ -45,7 +46,7 @@ export default function CohortHomeScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
   const auth = useCsgAuth();
-  const { api, user, schoolScope: sessionSchoolScope } = useSession();
+  const { api, user, school, schoolScope: sessionSchoolScope } = useSession();
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { cohorts, selectedCohortId, selectCohort } = useCohort();
   const syncedRouteId = useRef<number | null>(null);
@@ -106,7 +107,7 @@ export default function CohortHomeScreen() {
         <View style={styles.actionStack}><Action label="Continue learning" icon={BookOpen} onPress={() => router.dismissTo('/learn')} /><Action label="Class messages" icon={MessageSquare} onPress={openMessages} /><Action label="Updates" icon={Bell} onPress={() => router.dismissTo('/updates')} /></View>
       </>}
 
-      <View style={styles.section}><Text style={styles.sectionLabel}>SCHEDULE</Text><Text style={styles.sectionTitle}>Coming up</Text>{home.upcoming_events.length ? home.upcoming_events.slice(0, 3).map((event) => <View key={`${event.office_hour_id}:${event.starts_at}`} style={styles.event}><View style={styles.eventIcon}><CalendarDays color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.eventTitle}>{event.title}</Text><Text style={styles.eventTime}>{dateTime(event.starts_at)} · {event.event_kind === 'live_class' ? 'Live class' : event.event_kind === 'office_hours' ? 'Office hours' : 'Session'}</Text></View></View>) : <Text style={styles.emptyText}>No upcoming sessions have been scheduled.</Text>}{staff && home.permissions.can_manage_schedule && <Action label="Schedule" icon={Clock3} onPress={openSchedule} />}</View>
+      <View style={styles.section}><Text style={styles.sectionLabel}>SCHEDULE</Text><Text style={styles.sectionTitle}>Coming up</Text>{home.upcoming_events.length ? home.upcoming_events.slice(0, 3).map((event) => <View key={`${event.office_hour_id}:${event.starts_at}`} style={styles.event}><View style={styles.eventIcon}><CalendarDays color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.eventTitle}>{event.title}</Text><Text style={styles.eventTime}>{formatViewerDateTime(event.starts_at, { weekday: true, fallback: event.starts_at, timeZone: event.timezone })} · {event.event_kind === 'live_class' ? 'Live class' : event.event_kind === 'office_hours' ? 'Office hours' : 'Session'}</Text><LiveClassCalendar session={event} schoolSlug={school?.slug} path={user?.is_staff ? `/admin/cohorts/${cohortId}` : `/cohorts/${cohortId}`} /></View></View>) : <Text style={styles.emptyText}>No upcoming sessions have been scheduled.</Text>}{staff && home.permissions.can_manage_schedule && <Action label="Schedule" icon={Clock3} onPress={openSchedule} />}</View>
       <View style={styles.section}><Text style={styles.sectionLabel}>COMMUNICATION</Text><Text style={styles.sectionTitle}>Latest updates</Text>{home.recent_announcements.length ? home.recent_announcements.slice(0, 3).map((announcement) => <Pressable key={announcement.id} accessibilityRole="button" onPress={() => router.dismissTo({ pathname: '/updates', params: { cohort_id: String(cohortId), announcement_id: String(announcement.id) } })} style={styles.announcement}><Bell color={c.text.body} size={17} /><View style={styles.flex}><Text style={styles.eventTitle}>{announcement.title}</Text><Text style={styles.eventTime}>{announcement.published_at ? dateTime(announcement.published_at) : 'Draft'}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>) : <Text style={styles.emptyText}>Updates for this cohort will appear here.</Text>}</View>
       {user?.role === 'admin' && home.permissions.can_manage_learning_schedule && <Action label="Learning schedule and releases" icon={BookOpen} onPress={() => router.dismissTo('/learn' as Href)} />}
     </ScrollView>

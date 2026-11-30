@@ -12,7 +12,7 @@ import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fonts } from '@/constants/csg-theme';
 import { themedAlert as Alert } from '@/lib/alerts';
 import type { components } from '@/lib/api.generated';
-import { formatCourseDateTime } from '@/lib/course-time';
+import { formatViewerDateTime } from '@/lib/course-time';
 import { haptic } from '@/lib/haptics';
 import { safeExternalUrl } from '@/lib/learning';
 import { resolveSchoolScope } from '@/lib/school-context';
@@ -303,7 +303,7 @@ export function StaffPrivateMeetings({
         }}
       >
         <View style={styles.sheetBody}>
-          <Text style={styles.fieldLabel}>ZOOM OR MEETING URL</Text>
+          <Text style={styles.fieldLabel}>MEETING URL</Text>
           <TextInput
             keyboardAppearance={scheme}
             accessibilityLabel="Meeting URL"
@@ -313,7 +313,7 @@ export function StaffPrivateMeetings({
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="https://zoom.us/j/..."
+            placeholder="https://…"
             placeholderTextColor={c.text.muted}
             style={styles.input}
           />
@@ -398,7 +398,7 @@ function StaffCohortSection({
                 <View style={styles.flex}>
                   <Text style={styles.studentName}>{booking.student_name}</Text>
                   <Text style={styles.meta}>
-                    Week {booking.week_number} · {formatCourseDateTime(booking.starts_at, { fallback: booking.starts_at })}
+                    Week {booking.week_number} · {formatViewerDateTime(booking.starts_at, { fallback: booking.starts_at, timeZone: cohort.timezone })}
                   </Text>
                 </View>
               </View>
@@ -465,7 +465,7 @@ function StaffCohortSection({
           {canceledBookings.slice(0, 3).map((booking) => (
             <Text key={booking.id} style={styles.meta}>
               {booking.student_name} · Week {booking.week_number} ·{' '}
-              {formatCourseDateTime(booking.starts_at, { fallback: booking.starts_at })}
+              {formatViewerDateTime(booking.starts_at, { fallback: booking.starts_at, timeZone: cohort.timezone })}
             </Text>
           ))}
         </View>
