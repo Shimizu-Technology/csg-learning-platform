@@ -1,4 +1,4 @@
-import { brand } from '../../lib/brand'
+import { platformBrand } from '@/lib/platform-brand';
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
@@ -13,7 +13,7 @@ import { fonts } from '@/constants/csg-theme';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
-const SUPPORT_MAILTO = `mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} account access help`)}`;
+const SUPPORT_MAILTO = `mailto:${platformBrand.supportEmail}?subject=${encodeURIComponent(`${platformBrand.productName} account access help`)}`;
 
 export default function AccessDeniedScreen() {
   const styles = useStyles();
@@ -21,7 +21,7 @@ export default function AccessDeniedScreen() {
   const router = useRouter();
   const { loaded, signedIn } = useCsgAuth();
   const { user: clerkUser } = useUser();
-  const { error, loading, refresh, signOut } = useSession();
+  const { loading, refresh, signOut } = useSession();
   const [signingOut, setSigningOut] = useState(false);
   const [supportFallback, setSupportFallback] = useState(false);
   const email = clerkUser?.primaryEmailAddress?.emailAddress;
@@ -50,7 +50,7 @@ export default function AccessDeniedScreen() {
         <View style={styles.icon}><ShieldX color={c.text.body} size={30} strokeWidth={2.1} /></View>
         <Text style={styles.eyebrow}>ACCOUNT ACCESS NEEDED</Text>
         <Text style={styles.title}>No access</Text>
-        <Text style={styles.copy}>{error || `Ask a ${brand.schoolShortName} administrator to invite the email address you use to sign in.`}</Text>
+        <Text style={styles.copy}>{`This account doesn’t have access to ${platformBrand.productName}. Ask your school administrator to check your access.`}</Text>
 
         {email && (
           <View style={styles.account}>
@@ -67,12 +67,12 @@ export default function AccessDeniedScreen() {
           {signingOut ? <ActivityIndicator color={c.text.body} /> : <LogOut color={c.text.body} size={18} />}
           <Text style={styles.secondaryText}>{signingOut ? 'Signing out…' : 'Use a different account'}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityHint={`Opens your email app to contact ${brand.schoolName} support`} onPress={handleContactSupport} style={({ pressed }) => [styles.supportRow, pressed && styles.pressed]}>
+        <Pressable accessibilityRole="button" accessibilityHint={`Opens your email app to contact ${platformBrand.productName} support`} onPress={handleContactSupport} style={({ pressed }) => [styles.supportRow, pressed && styles.pressed]}>
           <Mail color={c.text.body} size={17} />
-          <Text style={styles.supportText}>Contact support ({brand.supportEmail})</Text>
+          <Text style={styles.supportText}>Contact support ({platformBrand.supportEmail})</Text>
         </Pressable>
-        {supportFallback && <Text accessibilityLiveRegion="polite" selectable style={styles.note}>No email app opened. Email {brand.supportEmail} for help.</Text>}
-        <Text style={styles.note}>Use the exact email address from your {brand.schoolShortName} invitation.</Text>
+        {supportFallback && <Text accessibilityLiveRegion="polite" selectable style={styles.note}>No email app opened. Email {platformBrand.supportEmail} for help.</Text>}
+        <Text style={styles.note}>Use the exact email address from your school invitation.</Text>
       </View>
     </SafeAreaView>
   );

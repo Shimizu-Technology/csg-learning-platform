@@ -32,9 +32,9 @@ it('ignores the development launcher URL instead of showing the link fallback', 
   expect(takeIncomingLink()).toBeNull();
 });
 
-it('does not let the Clerk callback overwrite the content link held during sign-in', () => {
+it.each(['csgconnect', 'csglearn', 'hafaclass'])('preserves held content through a %s OAuth callback', (scheme) => {
   queueIncomingLink('/lessons/42');
-  expect(redirectSystemPath({ path: 'csgconnect://oauth-callback?code=test', initial: false })).toBe('/');
+  expect(redirectSystemPath({ path: `${scheme}://oauth-callback?code=test`, initial: false })).toBe('/');
   expect(takeIncomingLink()).toBe('/lesson/42');
 });
 

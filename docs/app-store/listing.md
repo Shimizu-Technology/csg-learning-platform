@@ -7,8 +7,8 @@
 | Promotional text | Find your lessons, replay class recordings, and keep up with messages and updates from your school. Sign in with your school account. |
 | Keywords (85 characters) | school,classroom,lessons,coursework,learning,assignments,feedback,recordings,messages |
 | Primary category | Education |
-| Support URL | Proposed `https://learn.codeschoolofguam.com/support`. Create and verify the page before submitting. Use `support@shimizu-technology.com` as the contact on that page. |
-| Privacy policy URL | [Existing privacy policy](https://learn.codeschoolofguam.com/privacy). Update the policy's school and operator scope for a multi-school release. |
+| Support URL | Proposed `https://class.shimizu-technology.com/support`. Create the page and verify it after the W3-PUB DNS step, before submitting. Use `support@shimizu-technology.com` as the contact on that page. |
+| Privacy policy URL | [Privacy policy](https://class.shimizu-technology.com/privacy). The neutral host goes live after the W3-PUB DNS step. Verify the page and its multi-school policy before submitting. |
 
 ## Description
 

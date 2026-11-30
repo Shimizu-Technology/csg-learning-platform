@@ -19,6 +19,6 @@ Hafa Class brings lessons, class updates, and school conversations into one app.
 
 Use **Use email and password** with `[DEMO_ACCOUNT_EMAIL]` and `[DEMO_ACCOUNT_PASSWORD]`. The reviewer account is enrolled in the synthetic Harbor Demo School with sample lessons, messages and updates.
 
-Hafa Class requires an existing school-provisioned education account, and public sign-up is unavailable. Google only authenticates the existing school account. Email and password are always available as a sign-in option. The existing education account exception is described in [App Review Guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services).
+Hafa Class has no public sign-up screen. Google uses standard OAuth through Clerk. In the invitation-only configuration, school access is limited to verified emails that the school has already invited or provisioned, even if Google authentication succeeds. Account holders without a password can set one using **Use email and password → Forgot password?**. We request review under the existing education account exception in [App Review Guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services).
 
-Open Today, a sample lesson and the seeded class conversation to review the main flows. Find deletion requests under **Profile → Privacy & safety → Request account deletion**.
+Open Today, a sample lesson and the seeded class conversation to review the main flows. Find deletion requests under **You → Privacy & safety → Request account deletion**.

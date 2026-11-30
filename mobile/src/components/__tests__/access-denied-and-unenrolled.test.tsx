@@ -11,7 +11,11 @@ const mockRouterNavigate = jest.fn();
 const mockCohortRefresh = jest.fn().mockResolvedValue(undefined);
 const mockSignOut = jest.fn().mockResolvedValue(undefined);
 const mockAuthState = { demo: false, loaded: true, signedIn: true };
-const mockSessionState = { loading: false, accessDenied: true };
+const mockSessionState = {
+  loading: false,
+  accessDenied: true,
+  error: 'This account does not have access to CSG Learn yet. Ask a Code School of Guam administrator to invite this email address.',
+};
 let mockPathname = '/access-denied';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
@@ -51,7 +55,7 @@ jest.mock('@/providers/session-provider', () => ({
     api: { dashboard: mockDashboard, weeklyPlan: jest.fn().mockResolvedValue({ weekly_plan: null }) },
     user: { id: 7, full_name: 'Maria', email: 'maria@example.com', role: 'student', is_staff: false, is_admin: false },
     enrollments: [],
-    error: 'Your verified email could not be confirmed.',
+    error: mockSessionState.error,
     loading: mockSessionState.loading,
     accessDenied: mockSessionState.accessDenied,
     refresh: jest.fn(),
@@ -88,10 +92,14 @@ describe('AccessDeniedScreen', () => {
     const screen = render(<AccessDeniedScreen />);
 
     expect(screen.getByText('locked@example.com')).toBeTruthy();
-    const supportBtn = screen.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/);
+    expect(screen.getByText(/doesn’t have access to Hafa Class/)).toBeTruthy();
+    expect(screen.queryByText(/CSG Learn|Code School of Guam/)).toBeNull();
+    expect(screen.toJSON()).toMatchSnapshot('school-neutral access denial');
+    const supportBtn = screen.getByText(/Contact support \(support@shimizu-technology\.com\)/);
     fireEvent.press(supportBtn);
+    expect(Linking.openURL).toHaveBeenCalledWith('mailto:support@shimizu-technology.com?subject=Hafa%20Class%20account%20access%20help');
 
-    await waitFor(() => expect(screen.getByText(/No email app opened\. Email codeschoolofguam@gmail\.com/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/No email app opened\. Email support@shimizu-technology\.com/)).toBeTruthy());
   });
 
   it('routes directly back to sign-in after signing out to switch accounts', async () => {
