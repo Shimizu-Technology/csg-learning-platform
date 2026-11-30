@@ -13,7 +13,7 @@ class Recording < ApplicationRecord
 
   enum :status, { draft: 0, published: 1 }, default: :draft, validate: true
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
 
   validates :title, presence: true
   validates :source_kind, inclusion: { in: SOURCE_KINDS }
@@ -110,7 +110,7 @@ class Recording < ApplicationRecord
   def delete_stored_video
     return unless uploaded? && s3_key.present?
 
-    if school_id
+    if SchoolContext.enabled? && school_id
       S3ObjectCleanup.delete_if_unreferenced(s3_key, school_id: school_id)
     else
       S3ObjectCleanup.delete_if_unreferenced(s3_key)

@@ -92,6 +92,9 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
         [ :get, "/api/v1/cohorts/#{cohort.id}/recordings/#{recording.id}", student ],
         [ :get, "/api/v1/cohorts/#{cohort.id}/recordings/#{recording.id}/stream_url", student ],
         [ :get, "/api/v1/recordings", student ],
+        [ :post, "/api/v1/uploads/multipart/initiate", teacher, { cohort_id: cohort.id, filename: "day2.mp4", content_type: "video/mp4", file_size: 2048 } ],
+        [ :post, "/api/v1/uploads/multipart/initiate", teacher, { content_block_id: block.id, filename: "block.mp4", content_type: "video/mp4", file_size: 2048 } ],
+        [ :post, "/api/v1/uploads/multipart/initiate", teacher, { lesson_id: 999_999_999, filename: "stale_lesson.mp4", content_type: "video/mp4", file_size: 2048 } ],
         [ :post, "/api/v1/uploads/multipart/part_url", teacher, { s3_key: rec_s3_key, upload_id: "mp-legacy", part_number: 1 } ],
         [ :patch, "/api/v1/watch_progress", student, { recording_id: recording.id, last_position_seconds: 120, total_watched_seconds: 120, duration_seconds: 600 } ],
         [ :get, "/api/v1/watch_progress/student/#{student.id}", admin ],
@@ -108,6 +111,9 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
         assert_equal "https://s3.csg.test/#{file_s3_key}?expires_in=#{CohortFile::DOWNLOAD_EXPIRY}&disposition=attachment%3B+filename%3D%22syllabus.pdf%22", cohort_dl["url"]
         rec_stream = JSON.parse(baseline[17][1])
         assert_equal "https://s3.csg.test/#{rec_s3_key}?expires_in=#{S3Service::VIDEO_STREAM_EXPIRY}", rec_stream["stream_url"]
+        # Stale lesson_id is ignored when flag is off, returning 200 with a generic content_videos key.
+        stale_mp = JSON.parse(baseline[21][1])
+        assert_equal "content_videos/00000000-0000-0000-0000-000000000099/stale_lesson.mp4", stale_mp["s3_key"]
         assert_equal 0, S3ObjectGrant.count
 
         other = School.create!(name: "Other school", slug: "other", time_zone: "UTC")
@@ -121,6 +127,116 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
         assert_equal 0, S3ObjectGrant.count
       end
     end
+  end
+
+  test "flag-off writes on school-owned fixtures leave ownership columns null so non-member global admins and students still succeed" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    # Global admin and student have NO SchoolMembership rows (e.g. after a flag-off rollback).
+    global_admin = User.create!(email: "p5-nomem-admin@example.test", clerk_id: "p5-nomem-admin", first_name: "Global", last_name: "Admin", role: :admin)
+    global_student = User.create!(email: "p5-nomem-student@example.test", clerk_id: "p5-nomem-student", first_name: "Global", last_name: "Student", role: :student)
+    member_owner = User.create!(email: "p5-member-owner@example.test", clerk_id: "p5-member-owner", first_name: "Member", last_name: "Owner", role: :admin)
+    member_student = User.create!(email: "p5-member-student@example.test", clerk_id: "p5-member-student", first_name: "Member", last_name: "Student", role: :student)
+    school.school_memberships.create!(user: member_owner, role: :admin, state: :active)
+    school.school_memberships.create!(user: member_student, role: :student, state: :active)
+
+    curriculum = Curriculum.create!(name: "Owned Curriculum", school_id: school.id, status: :draft)
+    mod = curriculum.modules.create!(name: "Week 1", school_id: school.id, position: 0)
+    lesson = mod.lessons.create!(title: "Lesson 1", school_id: school.id, curriculum_id: curriculum.id, release_day: 1, position: 0)
+    cohort = Cohort.create!(name: "Owned Cohort", curriculum: curriculum, school_id: school.id, start_date: Date.current - 1)
+    cohort.enrollments.create!(user: global_student)
+    cohort.enrollments.create!(user: member_student, school_id: school.id, curriculum_id: curriculum.id)
+
+    # 1. Global admin without membership creates a recording linked to a lesson on a school-owned cohort.
+    post "/api/v1/cohorts/#{cohort.id}/recordings",
+      params: { title: "Flag-Off Rec", source_url: "https://youtube.com/watch?v=flagoff", lesson_ids: [ lesson.id ], publish_immediately: true },
+      headers: { "Authorization" => "Bearer #{global_admin.clerk_id}" }, as: :json
+    assert_response :created
+    rec = Recording.find(response.parsed_body.dig("recording", "id"))
+    assert_nil rec.school_id
+    link = rec.lesson_recordings.first
+    assert_nil link.school_id
+    assert_nil link.cohort_id
+    assert_nil link.curriculum_id
+
+    # 2. Global student without membership records watch progress on a school-owned recording.
+    owned_rec = cohort.recordings.create!(school_id: school.id, uploaded_by: member_owner, title: "Owned Rec",
+      source_kind: "youtube", source_url: "https://youtube.com/watch?v=owned", duration_seconds: 120, status: :published)
+    patch "/api/v1/watch_progress",
+      params: { recording_id: owned_rec.id, last_position_seconds: 40, total_watched_seconds: 40, duration_seconds: 120 },
+      headers: { "Authorization" => "Bearer #{global_student.clerk_id}" }, as: :json
+    assert_response :ok
+    wp = WatchProgress.find_by!(user: global_student, recording: owned_rec)
+    assert_nil wp.school_id
+
+    # 3. Global admin without membership imports templates, comments on, and edits a school-owned student doc.
+    owned_tpl = curriculum.curriculum_files.create!(school_id: school.id, uploaded_by: member_owner, kind: "link",
+      title: "Owned Template", external_url: "https://example.com/tpl", ready: true)
+    post "/api/v1/cohorts/#{cohort.id}/files/import_curriculum",
+      headers: { "Authorization" => "Bearer #{global_admin.clerk_id}" }, as: :json
+    assert_response :ok
+    imported = cohort.cohort_files.find_by!(source_curriculum_file_id: owned_tpl.id)
+    assert_nil imported.school_id
+    assert_nil imported.curriculum_id
+
+    owned_student_doc = cohort.cohort_files.create!(school_id: school.id, student: member_student, uploaded_by: member_owner,
+      kind: "doc", title: "Owned Doc", doc_content: "# V1", doc_updated_at: Time.current, doc_updated_by: member_owner, ready: true)
+    post "/api/v1/cohorts/#{cohort.id}/files/#{owned_student_doc.id}/comments",
+      params: { body: "Flag-off comment" },
+      headers: { "Authorization" => "Bearer #{global_admin.clerk_id}" }, as: :json
+    assert_response :created
+    assert_nil owned_student_doc.comments.last.school_id
+
+    patch "/api/v1/cohorts/#{cohort.id}/files/#{owned_student_doc.id}/doc",
+      params: { doc_content: "# V2", base_doc_version: owned_student_doc.doc_version, save_revision: true },
+      headers: { "Authorization" => "Bearer #{member_owner.clerk_id}" }, as: :json
+    assert_response :ok
+    assert_nil owned_student_doc.doc_revisions.last.school_id
+
+    post "/api/v1/cohorts/#{cohort.id}/files",
+      params: { kind: "doc", title: "Flag-off Admin Doc", doc_content: "# Draft" },
+      headers: { "Authorization" => "Bearer #{global_admin.clerk_id}" }, as: :json
+    assert_response :created
+    new_doc = CohortFile.find(response.parsed_body.dig("file", "id"))
+    assert_nil new_doc.school_id
+    patch "/api/v1/cohorts/#{cohort.id}/files/#{new_doc.id}/doc",
+      params: { doc_content: "# Edited", base_doc_version: new_doc.doc_version, save_revision: true },
+      headers: { "Authorization" => "Bearer #{global_admin.clerk_id}" }, as: :json
+    assert_response :ok
+    assert_nil new_doc.doc_revisions.last.school_id
+  end
+
+  test "flag-off CurriculumCopyForCohort succeeds on school-owned fixtures and remaps recording links and imported templates" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    admin = User.create!(email: "p5-copy-admin@example.test", clerk_id: "p5-copy-admin", first_name: "Copy", last_name: "Admin", role: :admin)
+    school.school_memberships.create!(user: admin, role: :admin, state: :active)
+
+    curriculum = Curriculum.create!(name: "Shared Owned Curriculum", school_id: school.id, status: :active)
+    mod = curriculum.modules.create!(name: "Week 1", school_id: school.id, position: 0)
+    lesson = mod.lessons.create!(title: "Lesson 1", school_id: school.id, curriculum_id: curriculum.id, release_day: 1, position: 0)
+    cohort = Cohort.create!(name: "Cohort A", curriculum: curriculum, school_id: school.id, start_date: Date.current - 7)
+    Cohort.create!(name: "Cohort B", curriculum: curriculum, school_id: school.id, start_date: Date.current - 7)
+
+    recording = cohort.recordings.create!(school_id: school.id, uploaded_by: admin, title: "Day 1",
+      source_kind: "youtube", source_url: "https://youtube.com/watch?v=copy1", status: :published)
+    link = recording.lesson_recordings.create!(school_id: school.id, cohort_id: cohort.id, curriculum_id: curriculum.id, lesson: lesson, position: 0)
+
+    template = curriculum.curriculum_files.create!(school_id: school.id, uploaded_by: admin, kind: "link",
+      title: "Shared Template", external_url: "https://example.com/shared", ready: true)
+    imported = cohort.cohort_files.create!(school_id: school.id, curriculum_id: curriculum.id, source_curriculum_file: template,
+      uploaded_by: admin, kind: "link", title: "Shared Template", external_url: "https://example.com/shared", ready: true)
+
+    result = CurriculumCopyForCohort.new(cohort: cohort, user: admin, source_curriculum_id: curriculum.id).copy!
+    copy_curriculum = result.copy.copy_curriculum
+    assert_equal copy_curriculum.id, cohort.reload.curriculum_id
+
+    link.reload
+    assert_equal copy_curriculum.id, link.curriculum_id
+    assert_equal result.lesson_ids.fetch(lesson.id.to_s), link.lesson_id
+
+    imported.reload
+    assert_equal copy_curriculum.id, imported.curriculum_id
+    copied_template = copy_curriculum.curriculum_files.find(imported.source_curriculum_file_id)
+    assert_equal copy_curriculum.id, copied_template.curriculum_id
   end
 
   test "flag-off rollback abandons and deletes an orphaned object even when an unexpired grant row survives" do
@@ -166,10 +282,15 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
   end
 
   def with_deterministic_s3(objects)
-    originals = %i[configured? generate_presigned_url generate_presigned_upload_part_url read_prefix object_exists?].index_with { |m| S3Service.method(m) }
+    originals = %i[configured? generate_presigned_url create_multipart_upload generate_presigned_upload_part_url read_prefix object_exists?].index_with { |m| S3Service.method(m) }
+    orig_uuid = SecureRandom.method(:uuid)
+    orig_hex = SecureRandom.method(:hex)
+    SecureRandom.define_singleton_method(:uuid) { "00000000-0000-0000-0000-000000000099" }
+    SecureRandom.define_singleton_method(:hex) { |n = 16| "a" * (n * 2) }
     S3Service.define_singleton_method(:configured?) { true }
     S3Service.define_singleton_method(:object_exists?) { |key| objects.key?(key) }
     S3Service.define_singleton_method(:read_prefix) { |key, bytes: 512, **_opts| objects[key]&.byteslice(0, bytes) }
+    S3Service.define_singleton_method(:create_multipart_upload) { |key, content_type| "mp-#{key}-#{content_type}" }
     S3Service.define_singleton_method(:generate_presigned_url) do |key, expires_in: S3Service::PRESIGN_EXPIRY, response_content_disposition: nil, response_content_type: nil|
       query = [ "expires_in=#{expires_in}" ]
       query << "disposition=#{CGI.escape(response_content_disposition)}" if response_content_disposition
@@ -182,5 +303,7 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
     yield
   ensure
     originals.each { |name, method| S3Service.define_singleton_method(name, method) }
+    SecureRandom.define_singleton_method(:uuid, orig_uuid)
+    SecureRandom.define_singleton_method(:hex, orig_hex)
   end
 end

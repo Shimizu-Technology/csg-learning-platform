@@ -8,7 +8,7 @@ class CurriculumResource < ApplicationRecord
   belongs_to :curriculum
   scope :ready, -> { where(ready: true) }
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   validates :title, presence: true, length: { maximum: 160 }
   validates :filename, format: { with: /\A[a-zA-Z0-9._-]+\.zip\z/i }, length: { maximum: 180 }
   validates :file_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_FILE_SIZE }

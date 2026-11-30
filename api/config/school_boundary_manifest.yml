@@ -4239,11 +4239,12 @@ api/v1/uploads#multipart_complete:
 api/v1/uploads#multipart_initiate:
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock + StorageGrant multipart/abandon binding and school deletion gate"
+  policy: "authorize_school_request! (required) + school staff + context.cohorts/ContentBlock/Lesson + StorageGrant multipart/abandon binding and school deletion gate"
   routes:
     - "POST /api/v1/uploads/multipart/initiate(.:format)"
   tests:
     - test/integration/school_files_and_recordings_test.rb
+    - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -4254,6 +4255,8 @@ api/v1/uploads#multipart_initiate:
     - *clerk_legacy_subject
     - lookup: "authorize_curriculum_upload!: Cohort.find(cohort_id)"
       guard: "Flag-off CSG compatibility branch only; activated requests scope cohort_id through cohort_scope and bind the new S3ObjectGrant to school and actor."
+    - lookup: "build_multipart_target: current_school_context.scope(Lesson).find(params[:lesson_id])"
+      guard: "Activated new-lesson-video initiation only; scoped to current_school_context and checked with require_lesson_edit_access! before issuing a Lesson-bound grant."
 api/v1/uploads#multipart_part_url:
   scope: school_scoped
   school_path: cohort

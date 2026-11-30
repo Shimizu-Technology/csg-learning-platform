@@ -17,7 +17,7 @@ class CurriculumFile < ApplicationRecord
   scope :ready, -> { where(ready: true) }
 
   include CabinetItem
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   # Locks the row, clears cohort_files template links without nullifying school_id,
   # and queues both stored keys in the deleting transaction.
   before_destroy :queue_stored_objects, prepend: true
@@ -88,12 +88,12 @@ class CurriculumFile < ApplicationRecord
     @stored_keys_to_delete = (locked || self).stored_keys
     if @stored_keys_to_delete.any?
       now = Time.current
-      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued uploaded]).update_all(state: "aborted", aborted_at: now, updated_at: now)
+      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued completing uploaded cancelled]).update_all(state: "aborted", aborted_at: now, updated_at: now)
     end
-    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "curriculum_file_destroyed", school_id: school_id)
+    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "curriculum_file_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 
   def delete_stored_objects
-    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete), school_id: school_id)
+    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete), school_id: (school_id if SchoolContext.enabled?))
   end
 end

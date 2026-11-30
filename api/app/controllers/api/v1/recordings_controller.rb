@@ -360,15 +360,12 @@ module Api
         recording = Cohort.transaction do
           cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(@cohort.id)
           if current_school_context && source_attributes[:source_kind] == "uploaded"
-            consumed = StorageGrant.consume!(context: current_school_context, actor: current_user,
+            StorageGrant.consume!(context: current_school_context, actor: current_user,
               s3_key: source_attributes[:s3_key], purposes: %w[recording_upload recording_multipart_upload],
               parent: cohort, allow_states: %w[issued uploaded])
-            if consumed.purpose == "recording_multipart_upload" && consumed.state_before_last_save != "uploaded"
-              raise StorageGrant::Denied.new("Multipart upload must be completed before creating the recording", code: "storage_grant_incomplete")
-            end
           end
           recording = cohort.recordings.build(
-            school_id: cohort.school_id,
+            school_id: current_school_context&.school_id,
             title: params[:title],
             description: params[:description],
             duration_seconds: params[:duration_seconds],
@@ -393,9 +390,9 @@ module Api
           recording.lesson_recordings.delete_all
           lessons.each_with_index do |lesson, position|
             recording.lesson_recordings.create!(
-              school_id: recording.school_id,
-              cohort_id: (recording.cohort_id if recording.school_id),
-              curriculum_id: (recording.cohort.curriculum_id if recording.school_id),
+              school_id: current_school_context&.school_id,
+              cohort_id: (recording.cohort_id if current_school_context),
+              curriculum_id: (recording.cohort.curriculum_id if current_school_context),
               lesson: lesson,
               position: position
             )

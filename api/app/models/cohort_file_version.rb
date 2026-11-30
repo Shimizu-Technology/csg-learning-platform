@@ -11,7 +11,7 @@ class CohortFileVersion < ApplicationRecord
 
   scope :ready, -> { where(ready: true) }
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   before_validation :normalize_note
   before_save :record_ready_date
   before_destroy :queue_stored_objects
@@ -82,15 +82,15 @@ class CohortFileVersion < ApplicationRecord
     keys = [ upload_key, s3_key ].compact_blank.uniq
     if keys.any?
       now = Time.current
-      S3ObjectGrant.where(s3_key: keys, state: %w[issued uploaded]).update_all(state: "aborted", aborted_at: now, updated_at: now)
+      S3ObjectGrant.where(s3_key: keys, state: %w[issued completing uploaded cancelled]).update_all(state: "aborted", aborted_at: now, updated_at: now)
     end
-    PendingS3Deletion.enqueue_all!(keys, reason: "cohort_file_version_destroyed", school_id: school_id)
+    PendingS3Deletion.enqueue_all!(keys, reason: "cohort_file_version_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 
   def delete_stored_objects
     return if destroyed_by_association
 
-    PendingS3Deletion.attempt_now!([ upload_key, s3_key ], school_id: school_id)
+    PendingS3Deletion.attempt_now!([ upload_key, s3_key ], school_id: (school_id if SchoolContext.enabled?))
   end
 
   def allowed_file_type

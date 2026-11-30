@@ -1,3 +1,5 @@
+require "digest"
+
 # Single entry point for school-scoped S3 storage grants, read/signing checks,
 # and deletion routing. Shared by Wave 2 slices 3 (content blocks), 5 (files,
 # resources, uploads, recordings), and 6 (message attachments).
@@ -10,12 +12,12 @@
 # - issue! binds (school, actor, s3_key, purpose, parent, expires_at, and
 #   multipart_upload_id when applicable) in s3_object_grants.
 # - verify!, complete_multipart!, consume!, consume_new_lesson_video!,
-#   verify_completed_retry!, and abort! re-check the grant, actor, parent
-#   ownership, expiration, and multipart ID before storage operations.
+#   verify_completed_retry!, cancel!, and abort! re-check the grant, actor,
+#   parent ownership, expiration, and multipart ID before storage operations.
 # - New lesson videos uploaded before a ContentBlock exists use purpose
 #   "lesson_video_new" / "lesson_video_new_multipart" bound to the target
-#   Lesson (preferred; binds lesson + curriculum + school) or School, and
-#   re-bind to the created ContentBlock on consume_new_lesson_video! / consume!.
+#   Lesson (binds lesson + curriculum + school), and re-bind to the created
+#   ContentBlock on consume_new_lesson_video! / consume!.
 # - Message attachments bind both destination type ("channel" vs "dm") and ID.
 # - authorize_read! and presign_read! verify active school membership, school
 #   ownership of the record, and the approved CSG key-to-record mapping before
@@ -27,6 +29,10 @@
 #   attachment validation so one school can never read, attach, or delete
 #   another school's objects.
 class StorageGrant
+  RECONCILIATION_WINDOW = 24.hours
+  MD5_HEX_PATTERN = /\A[0-9a-f]{32}\z/i
+  MULTIPART_ETAG_PATTERN = /\A[0-9a-f]{32}-([1-9]\d*)\z/i
+
   class Denied < StandardError
     attr_reader :code, :status
 
@@ -115,44 +121,94 @@ class StorageGrant
       grant
     end
 
-    # Serializes multipart completion under the grant row lock so concurrent
-    # retries cannot both race into S3. If a prior attempt completed in S3 but
-    # failed to persist state="uploaded", catches Aws::S3::Errors::NoSuchUpload
-    # and reconciles via HEAD (matching size or ETag) before marking uploaded.
-    def complete_multipart!(context:, actor:, s3_key:, multipart_upload_id:, purposes: S3ObjectGrant::MULTIPART_PURPOSES, expected_size: nil, expected_etag: nil, now: Time.current)
+    # Serializes multipart completion via short row-locked state transitions
+    # with all S3 calls strictly outside DB locks so completion and cancellation
+    # cannot race or deadlock on grant/storage locks.
+    #
+    # - Unexpired grants transition issued -> completing -> uploaded.
+    # - If a prior attempt completed in S3 but failed to persist state="uploaded",
+    #   catches Aws::S3::Errors::NoSuchUpload and reconciles via HEAD.
+    # - Expired grants within RECONCILIATION_WINDOW (24h) enter a bounded
+    #   reconciliation-only path that performs HEAD only and never calls
+    #   CompleteMultipartUpload.
+    def complete_multipart!(context:, actor:, s3_key:, multipart_upload_id:, parts: nil, purposes: S3ObjectGrant::MULTIPART_PURPOSES, now: Time.current)
       unless SchoolContext.enabled?
         yield
         return :completed
       end
 
       validate_context_and_actor!(context, actor)
+
+      phase = nil
+      grant_snapshot = nil
       S3ObjectGrant.transaction do
         grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
         verify_grant_record!(grant, context: context, actor: actor, purposes: purposes,
-          multipart_upload_id: multipart_upload_id, allow_states: %w[issued uploaded], require_actor: true,
-          check_expiry: true, now: now)
-        return :already_uploaded if grant.uploaded?
+          multipart_upload_id: multipart_upload_id,
+          allow_states: %w[issued completing uploaded completed cancelled aborted],
+          require_actor: true, check_expiry: false, now: now)
 
-        begin
-          yield
-        rescue Aws::S3::Errors::NoSuchUpload
-          metadata = S3Service.object_metadata(grant.s3_key)
-          unless reconcile_completed_multipart?(grant, metadata, expected_size: expected_size, expected_etag: expected_etag)
-            raise
+        if grant.uploaded? || grant.completed?
+          phase = :already_uploaded
+        elsif grant.cancelled? || grant.aborted?
+          raise Denied.new("Storage grant has been cancelled", code: "storage_grant_cancelled", status: :conflict)
+        elsif grant.expired?(now)
+          if now <= grant.expires_at + RECONCILIATION_WINDOW
+            phase = :reconcile_only
+            grant_snapshot = grant.dup
+          else
+            raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
           end
+        elsif grant.issued?
+          grant.update!(state: "completing")
+          phase = :complete
+          grant_snapshot = grant.dup
+        else
+          phase = :retry_completing
+          grant_snapshot = grant.dup
+        end
+      end
 
-          grant.update!(state: "uploaded")
-          return :reconciled
+      return :already_uploaded if phase == :already_uploaded
+
+      if phase == :reconcile_only
+        metadata = S3Service.object_metadata(grant_snapshot.s3_key)
+        unless reconcile_completed_multipart?(grant_snapshot, metadata, parts: parts)
+          raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
         end
 
-        grant.update!(state: "uploaded")
-        :completed
+        return finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :reconciled)
       end
+
+      if phase == :retry_completing
+        metadata = S3Service.object_metadata(grant_snapshot.s3_key)
+        if reconcile_completed_multipart?(grant_snapshot, metadata, parts: parts)
+          return finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :reconciled)
+        end
+      end
+
+      begin
+        yield
+      rescue Aws::S3::Errors::NoSuchUpload
+        metadata = S3Service.object_metadata(grant_snapshot.s3_key)
+        if reconcile_completed_multipart?(grant_snapshot, metadata, parts: parts)
+          return finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :reconciled)
+        end
+
+        revert_completing_grant!(context: context, s3_key: grant_snapshot.s3_key)
+        raise
+      rescue StandardError
+        revert_completing_grant!(context: context, s3_key: grant_snapshot.s3_key)
+        raise
+      end
+
+      finalize_multipart_upload!(context: context, s3_key: grant_snapshot.s3_key, result: :completed)
     end
 
     # Finalizes an upload grant when its DB record is published/attached.
     # Call inside the saving transaction when locking the target record.
-    # Also handles re-binding a new-lesson-video grant (Lesson/School -> ContentBlock).
+    # Enforces multipart completion state ("uploaded") for all multipart
+    # purposes and re-binds new-lesson-video grants (Lesson -> ContentBlock).
     def consume!(context:, actor:, s3_key:, purposes:, parent:, allow_states: %w[issued], allow_completed: false, now: Time.current)
       return nil unless SchoolContext.enabled?
 
@@ -161,12 +217,21 @@ class StorageGrant
 
       grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
       purpose_list = Array(purposes).map(&:to_s)
-      if grant && parent.is_a?(ContentBlock) && S3ObjectGrant::NEW_LESSON_VIDEO_PURPOSES.include?(grant.purpose) && purpose_list.include?(grant.purpose)
-        return finalize_new_lesson_video_grant!(grant, context: context, actor: actor, content_block: parent,
-          allow_states: allow_states, allow_completed: allow_completed, now: now)
+      if grant && S3ObjectGrant::MULTIPART_PURPOSES.include?(grant.purpose) && purpose_list.include?(grant.purpose)
+        if grant.issued? || grant.completing?
+          raise Denied.new("Multipart upload must be completed before attaching", code: "storage_grant_incomplete")
+        end
+        effective_allow_states = %w[uploaded]
+      else
+        effective_allow_states = Array(allow_states)
       end
 
-      states = allow_completed ? (Array(allow_states) + [ "completed" ]).uniq : Array(allow_states)
+      if grant && parent.is_a?(ContentBlock) && S3ObjectGrant::NEW_LESSON_VIDEO_PURPOSES.include?(grant.purpose) && purpose_list.include?(grant.purpose)
+        return finalize_new_lesson_video_grant!(grant, context: context, actor: actor, content_block: parent,
+          allow_states: effective_allow_states, allow_completed: allow_completed, now: now)
+      end
+
+      states = allow_completed ? (effective_allow_states + [ "completed" ]).uniq : effective_allow_states
       verify_grant_record!(grant, context: context, actor: actor, purposes: purposes, parent: parent,
         allow_states: states, require_actor: true, check_expiry: !grant&.completed?, now: now)
 
@@ -178,8 +243,8 @@ class StorageGrant
 
     # Dedicated entry point for slice 3 when attaching a video uploaded before
     # the ContentBlock existed (purpose "lesson_video_new" or
-    # "lesson_video_new_multipart"). Verifies Lesson (lesson + curriculum) or
-    # School binding and re-binds the grant to the created ContentBlock.
+    # "lesson_video_new_multipart"). Verifies Lesson (lesson + curriculum)
+    # binding and re-binds the grant to the created ContentBlock.
     def consume_new_lesson_video!(context:, actor:, s3_key:, content_block:, allow_completed: false, now: Time.current)
       return nil unless SchoolContext.enabled?
 
@@ -191,6 +256,10 @@ class StorageGrant
 
       grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
       raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
+
+      if grant.purpose == "lesson_video_new_multipart" && (grant.issued? || grant.completing?)
+        raise Denied.new("Multipart upload must be completed before attaching", code: "storage_grant_incomplete")
+      end
 
       allowed_states = grant.purpose == "lesson_video_new_multipart" ? %w[uploaded] : %w[issued]
       finalize_new_lesson_video_grant!(grant, context: context, actor: actor, content_block: content_block,
@@ -219,6 +288,69 @@ class StorageGrant
       grant
     end
 
+    # Row-locked cancellation decision for upload abandon and multipart abort.
+    # Authorizes actor/admin, purpose, multipart ID, live parent, and optional
+    # DB-only caller block BEFORE mutating. Returns 409 Conflict if completion
+    # is in progress or already published. Persists state="cancelled" (never
+    # active/referenced) and optional PendingS3Deletion in the SAME transaction,
+    # committing before the caller performs any S3 delete/abort outside the lock.
+    def cancel!(context:, actor:, s3_key:, purposes: nil, multipart_upload_id: :unspecified, allow_admin: false, allow_missing_parent: false, enqueue_deletion: false, deletion_reason: "upload_abandon", now: Time.current)
+      return nil unless SchoolContext.enabled?
+
+      validate_context_and_actor!(context, actor)
+      S3ObjectGrant.transaction do
+        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+        raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
+
+        actor_allowed = grant.actor_id == actor.id || (allow_admin && context.admin?)
+        raise Denied.new("Storage grant belongs to another user", code: "storage_grant_wrong_actor") unless actor_allowed
+        if purposes.present? && !Array(purposes).map(&:to_s).include?(grant.purpose)
+          raise Denied.new("Storage grant purpose mismatch", code: "storage_grant_purpose_mismatch")
+        end
+        if multipart_upload_id != :unspecified && grant.multipart_upload_id != multipart_upload_id.to_s
+          raise Denied.new("Multipart upload ID mismatch", code: "storage_grant_multipart_mismatch")
+        end
+        if !allow_missing_parent && live_parent(grant).nil?
+          raise Denied.new("Storage grant target is no longer available", code: "storage_grant_parent_missing")
+        end
+
+        if block_given? && !yield(grant)
+          raise ActiveRecord::Rollback
+        end
+
+        if grant.completed?
+          raise Denied.new("Completed storage grant cannot be cancelled", code: "storage_grant_completed", status: :conflict)
+        end
+        if grant.completing?
+          raise Denied.new("Upload completion is already in progress", code: "storage_grant_in_progress", status: :conflict)
+        end
+        if enqueue_deletion && (Recording.exists?(s3_key: grant.s3_key) || ContentBlock.exists?(s3_video_key: grant.s3_key))
+          raise Denied.new("S3 key is still referenced by a row", code: "storage_grant_completed", status: :conflict)
+        end
+
+        unless grant.cancelled? || grant.aborted?
+          grant.update!(state: "cancelled", aborted_at: now)
+        end
+
+        if enqueue_deletion && !grant.aborted?
+          PendingS3Deletion.enqueue_all!([ grant.s3_key ], reason: deletion_reason, school_id: context.school_id, now: now)
+        end
+
+        grant
+      end
+    end
+
+    # Marks a cancelled grant as aborted after storage deletion/abort succeeds.
+    def mark_aborted!(context:, s3_key:, now: Time.current)
+      return nil unless SchoolContext.enabled? && context
+
+      S3ObjectGrant.transaction do
+        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+        grant.update!(state: "aborted", aborted_at: grant.aborted_at || now) if grant&.cancelled?
+        grant
+      end
+    end
+
     # Aborts an uncompleted grant. When allow_admin is true, a school admin may
     # abort/clean up a grant even after the original uploader or parent was removed.
     def abort!(context:, actor:, s3_key:, purposes: nil, multipart_upload_id: :unspecified, allow_admin: false, now: Time.current)
@@ -236,11 +368,11 @@ class StorageGrant
       if multipart_upload_id != :unspecified && grant.multipart_upload_id != multipart_upload_id.to_s
         raise Denied.new("Multipart upload ID mismatch", code: "storage_grant_multipart_mismatch")
       end
-      if grant.completed?
-        raise Denied.new("Completed storage grant cannot be aborted", code: "storage_grant_completed")
+      if grant.completed? || grant.completing?
+        raise Denied.new("Completed or in-progress storage grant cannot be aborted", code: "storage_grant_completed", status: :conflict)
       end
 
-      grant.update!(state: "aborted", aborted_at: now) unless grant.aborted?
+      grant.update!(state: "aborted", aborted_at: grant.aborted_at || now) unless grant.aborted?
       grant
     end
 
@@ -303,8 +435,6 @@ class StorageGrant
       return nil unless grant
 
       case grant.parent_type
-      when "School"
-        School.find_by(id: grant.parent_id)
       when *S3ObjectGrant::PARENT_TYPES
         klass = grant.parent_type.constantize
         if klass.column_names.include?("school_id")
@@ -359,24 +489,60 @@ class StorageGrant
 
     private
 
-    def reconcile_completed_multipart?(grant, metadata, expected_size:, expected_etag:)
-      return false unless metadata.present? && metadata[:content_length].to_i.positive?
+    def finalize_multipart_upload!(context:, s3_key:, result:)
+      S3ObjectGrant.transaction do
+        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+        raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
+        return :already_uploaded if grant.uploaded? || grant.completed?
+        if grant.cancelled? || grant.aborted?
+          raise Denied.new("Storage grant has been cancelled", code: "storage_grant_cancelled", status: :conflict)
+        end
 
-      if grant.content_type.present? && metadata[:content_type].present?
-        actual_mime = metadata[:content_type].to_s.split(";").first.to_s.strip.downcase
-        expected_mime = grant.content_type.to_s.split(";").first.to_s.strip.downcase
-        return false unless actual_mime == expected_mime
+        grant.update!(state: "uploaded")
+        result
+      end
+    end
+
+    def revert_completing_grant!(context:, s3_key:)
+      S3ObjectGrant.transaction do
+        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+        grant.update!(state: "issued") if grant&.completing?
+      end
+    end
+
+    # Strictly reconciles an already-completed S3 multipart object against the
+    # grant's declared size, MIME type (missing MIME fails), and upload-bound
+    # multipart metadata (upload ID if present, exact S3 multipart ETag from
+    # part MD5s when available, or strict multipart ETag format). Never accepts
+    # a caller-supplied ETag.
+    def reconcile_completed_multipart?(grant, metadata, parts: nil)
+      return false unless metadata.present?
+      return false unless grant.max_size.present? && grant.max_size.to_i.positive?
+      return false unless metadata[:content_length].to_i == grant.max_size.to_i
+
+      return false unless grant.content_type.present? && metadata[:content_type].present?
+      actual_mime = metadata[:content_type].to_s.split(";").first.to_s.strip.downcase
+      expected_mime = grant.content_type.to_s.split(";").first.to_s.strip.downcase
+      return false unless actual_mime.present? && actual_mime == expected_mime
+
+      object_upload_id = metadata[:upload_id].presence || metadata.dig(:metadata, "upload_id").presence
+      return false if object_upload_id && object_upload_id.to_s != grant.multipart_upload_id.to_s
+
+      actual_etag = metadata[:etag].to_s.delete('"').strip
+      return false if actual_etag.blank?
+
+      sorted_parts = Array(parts).sort_by { |part| (part[:part_number] || part["part_number"]).to_i }
+      if sorted_parts.any?
+        part_etags = sorted_parts.map { |part| (part[:etag] || part["etag"]).to_s.delete('"').strip }
+        if part_etags.all? { |etag| etag.match?(MD5_HEX_PATTERN) }
+          expected_etag = "#{Digest::MD5.hexdigest(part_etags.map { |etag| [ etag ].pack('H*') }.join)}-#{part_etags.size}"
+          return actual_etag.casecmp?(expected_etag)
+        end
+
+        return actual_etag.match?(/\A[0-9a-f]{32}-#{sorted_parts.size}\z/i)
       end
 
-      if expected_etag.present?
-        actual_etag = metadata[:etag].to_s.delete('"')
-        return false unless actual_etag.present? && actual_etag == expected_etag.to_s.delete('"')
-      end
-
-      size_target = expected_size.presence || grant.max_size
-      return metadata[:content_length].to_i == size_target.to_i if size_target.present? && size_target.to_i.positive?
-
-      expected_etag.present?
+      actual_etag.match?(MULTIPART_ETAG_PATTERN)
     end
 
     def finalize_new_lesson_video_grant!(grant, context:, actor:, content_block:, allow_states:, allow_completed:, now:)
@@ -405,10 +571,6 @@ class StorageGrant
         live_lesson = Lesson.find_by(id: grant.parent_id, school_id: context.school_id)
         raise Denied.new("Storage grant target is no longer available", code: "storage_grant_parent_missing") unless live_lesson
         unless live_lesson.id == content_block.lesson_id && live_lesson.curriculum_id == content_block.curriculum_id
-          raise Denied.new("Storage grant target mismatch", code: "storage_grant_parent_mismatch")
-        end
-      when "School"
-        unless grant.parent_id == context.school_id
           raise Denied.new("Storage grant target mismatch", code: "storage_grant_parent_mismatch")
         end
       when "ContentBlock"
@@ -441,12 +603,7 @@ class StorageGrant
     end
 
     def validate_parent_ownership!(context, parent)
-      owned = if parent.is_a?(School)
-        parent.id == context.school_id
-      else
-        context.owns?(parent)
-      end
-      raise Denied.new("Target does not belong to this school", code: "storage_parent_foreign") unless owned
+      raise Denied.new("Target does not belong to this school", code: "storage_parent_foreign") unless context.owns?(parent)
     end
 
     def validate_key_for_purpose!(s3_key, purpose, parent)
@@ -465,8 +622,8 @@ class StorageGrant
         raise Denied.new("Object key does not match target parent", code: "storage_key_parent_mismatch") unless valid
         return
       when "lesson_video_new", "lesson_video_new_multipart"
-        unless parent.is_a?(Lesson) || parent.is_a?(School)
-          raise Denied.new("New lesson video grant must bind a Lesson or School", code: "storage_key_parent_mismatch")
+        unless parent.is_a?(Lesson)
+          raise Denied.new("New lesson video grant must bind a Lesson", code: "storage_key_parent_mismatch")
         end
         return
       when "content_video_upload", "content_video_multipart_upload"

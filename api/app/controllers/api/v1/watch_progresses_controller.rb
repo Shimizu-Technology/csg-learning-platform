@@ -307,7 +307,7 @@ module Api
         else
           current_user.watch_progresses.find_or_initialize_by(recording: recording)
         end
-        progress.school_id ||= recording.school_id if recording.school_id
+        progress.school_id ||= current_school_context.school_id if current_school_context
 
         progress.duration_seconds = recording.duration_for_playback(params[:duration_seconds])
         new_position = params[:last_position_seconds].to_i

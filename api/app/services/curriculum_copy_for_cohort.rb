@@ -123,6 +123,14 @@
 # at most one copy of a given curriculum.
 class CurriculumCopyForCohort
   MAX_ATTEMPTS = 3
+  # PR 5 (hafa-w2-files): deferrable composite ownership FKs on lesson_recordings
+  # and cohort_files; merge into #410's deferred constraint list on rebase.
+  PR5_DEFERRED_CONSTRAINTS = %w[
+    fk_cohort_files_cohort_curriculum_school
+    fk_cohort_files_source_curriculum_file_school
+    fk_lesson_recordings_cohort_school
+    fk_lesson_recordings_lesson_school
+  ].freeze
   # Sized for Neon: a copy waits at most this long on any one lock (an
   # author's save, a learner write in flight) before it gives up and asks the
   # user to try again, and no single statement runs longer than the second.
@@ -332,13 +340,18 @@ class CurriculumCopyForCohort
     @criterion_map = copy_rows(RubricCriterion, RubricCriterion.where(rubric_id: @rubric_map.keys)) do |row|
       row["rubric_id"] = @rubric_map.fetch(row["rubric_id"])
       row["learning_objective_id"] = @objective_map.fetch(row["learning_objective_id"], row["learning_objective_id"])
+      row["curriculum_id"] = @copy.id if row["curriculum_id"] # PR 5 (hafa-w2-files)
     end
     @module_map = copy_rows(CurriculumModule, CurriculumModule.where(id: @module_ids)) { |row| row["curriculum_id"] = @copy.id }
-    @lesson_map = copy_rows(Lesson, Lesson.where(id: @lesson_ids)) { |row| row["module_id"] = @module_map.fetch(row["module_id"]) }
+    @lesson_map = copy_rows(Lesson, Lesson.where(id: @lesson_ids)) do |row|
+      row["module_id"] = @module_map.fetch(row["module_id"])
+      row["curriculum_id"] = @copy.id if row["curriculum_id"] # PR 5 (hafa-w2-files)
+    end
     @block_map = allocate_map(ContentBlock, @block_ids)
     @block_map = copy_rows(ContentBlock, ContentBlock.where(id: @block_ids), map: @block_map) do |row|
       row["lesson_id"] = @lesson_map.fetch(row["lesson_id"])
       row["rubric_id"] = @rubric_map.fetch(row["rubric_id"], row["rubric_id"])
+      row["curriculum_id"] = @copy.id if row["curriculum_id"] # PR 5 (hafa-w2-files)
       row["body"] = rewrite_links(row["body"])
       row["solution"] = rewrite_links(row["solution"])
     end
@@ -353,6 +366,7 @@ class CurriculumCopyForCohort
       row["lesson_id"] = @lesson_map.fetch(row["lesson_id"])
       row["content_block_id"] = @block_map.fetch(row["content_block_id"]) if row["content_block_id"]
       row["learning_objective_id"] = @objective_map.fetch(row["learning_objective_id"], row["learning_objective_id"])
+      row["curriculum_id"] = @copy.id if row["curriculum_id"] # PR 5 (hafa-w2-files)
     end
 
     @counts.merge!(
@@ -384,6 +398,9 @@ class CurriculumCopyForCohort
   # everywhere else) and keeps the remapped content_defaults instead of
   # Cohort's reset to all-assigned defaults for a new curriculum.
   def move_cohort!(cohort)
+    # PR 5 (hafa-w2-files): defer composite ownership FKs until cohort,
+    # lesson_recordings, and imported cohort_files all point at @copy.
+    ApplicationRecord.connection.execute("SET CONSTRAINTS #{PR5_DEFERRED_CONSTRAINTS.join(', ')} DEFERRED") if cohort.school_id
     begin
       cohort.moving_to_copy_of = @source_id
       cohort.update!(curriculum_id: @copy.id, content_defaults: remap_module_keys(cohort.content_defaults))
@@ -394,9 +411,12 @@ class CurriculumCopyForCohort
     cohort.update_columns(settings: settings) if settings != cohort.settings
     @counts["cohorts"] = 1
     @counts["lesson_recordings"] = remap_column(LessonRecording.where(recording_id: cohort.recordings.select(:id)), :lesson_id, @lesson_map)
+    # PR 5 (hafa-w2-files): keep school-owned recording links and imported templates aligned with @copy.
+    LessonRecording.where(recording_id: cohort.recordings.select(:id)).where.not(school_id: nil).update_all(curriculum_id: @copy.id)
     @counts["cohort_module_schedules"] = remap_column(CohortModuleSchedule.where(cohort_id: cohort.id), :module_id, @module_map)
     @counts["cohort_module_submission_windows"] = remap_column(CohortModuleSubmissionWindow.where(cohort_id: cohort.id), :module_id, @module_map)
     remap_column(CohortFile.where(cohort_id: cohort.id), :source_curriculum_file_id, @template_map)
+    CohortFile.where(cohort_id: cohort.id).where.not(school_id: nil, curriculum_id: nil).update_all(curriculum_id: @copy.id)
   end
 
   def remap_learner_data!

@@ -145,7 +145,7 @@ class CohortFile < ApplicationRecord
 
   # Title, folder, kind, type, link and Markdown rules, shared with CurriculumFile.
   include CabinetItem
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   before_save :record_shared_date
   after_destroy_commit :delete_stored_objects
 
@@ -344,7 +344,7 @@ class CohortFile < ApplicationRecord
     saved_at = doc_updated_at || created_at
     return latest if latest && latest.created_at >= saved_at && latest.content == doc_content.to_s && latest.title == title
 
-    doc_revisions.create!(school_id: school_id, revision_number: (latest&.revision_number || 0) + 1, title: title, content: doc_content.to_s,
+    doc_revisions.create!(school_id: (school_id if SchoolContext.enabled?), revision_number: (latest&.revision_number || 0) + 1, title: title, content: doc_content.to_s,
       edited_by_id: doc_updated_by_id, summary: summary, created_at: saved_at)
   end
 
@@ -369,7 +369,7 @@ class CohortFile < ApplicationRecord
   # item, whatever their status (a completed enrollment can still be paused).
   def reader_enrollments
     readers = Enrollment.where(cohort_id: cohort_id)
-    readers = readers.where(school_id: school_id) if school_id
+    readers = readers.where(school_id: school_id) if SchoolContext.enabled? && school_id
     student_id ? readers.where(user_id: student_id) : readers
   end
 
@@ -440,7 +440,7 @@ class CohortFile < ApplicationRecord
     return false if doc_updated_at.nil?
 
     readers = Enrollment.where(cohort_id: cohort_id, status: Enrollment.statuses.fetch("paused"))
-    readers = readers.where(school_id: school_id) if school_id
+    readers = readers.where(school_id: school_id) if SchoolContext.enabled? && school_id
     readers = readers.where(user_id: student_id) if student_id
     readers.where("COALESCE(enrollments.paused_at, enrollments.read_cutoff_at) >= ?", doc_updated_at).exists?
   end
@@ -465,22 +465,22 @@ class CohortFile < ApplicationRecord
     @stored_keys_to_delete = (locked || self).stored_keys
     if @stored_keys_to_delete.any?
       now = Time.current
-      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued uploaded]).update_all(state: "aborted", aborted_at: now, updated_at: now)
+      S3ObjectGrant.where(s3_key: @stored_keys_to_delete, state: %w[issued completing uploaded cancelled]).update_all(state: "aborted", aborted_at: now, updated_at: now)
     end
-    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "cohort_file_destroyed", school_id: school_id)
+    PendingS3Deletion.enqueue_all!(@stored_keys_to_delete, reason: "cohort_file_destroyed", school_id: (school_id if SchoolContext.enabled?))
   end
 
   # Runs after the deletion commits: tries each queued key now and clears
   # its queue row; a failed delete stays queued for ScheduledTick to retry.
   def delete_stored_objects
-    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete), school_id: school_id)
+    PendingS3Deletion.attempt_now!(Array(@stored_keys_to_delete), school_id: (school_id if SchoolContext.enabled?))
   end
 
   def student_enrolled_in_cohort
     return if student_id.nil? || cohort_id.nil?
 
     scope = Enrollment.where(cohort_id: cohort_id, user_id: student_id)
-    scope = scope.where(school_id: school_id) if school_id
+    scope = scope.where(school_id: school_id) if SchoolContext.enabled? && school_id
     errors.add(:student, "is not enrolled in this cohort") unless scope.exists?
   end
 

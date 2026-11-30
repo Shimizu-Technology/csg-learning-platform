@@ -9,7 +9,7 @@ class CohortDocRevision < ApplicationRecord
   belongs_to :cohort_file
   belongs_to :edited_by, class_name: "User", optional: true
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   before_validation :normalize_text
 
   validates :revision_number, numericality: { only_integer: true, greater_than: 0 }

@@ -115,11 +115,11 @@ module Api
           end
         rescue NotEditable, StorageGrant::Denied
           # Archived, deleted, or grant invalidated while the copy ran.
-          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned", school_id: file.school_id)
+          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned", school_id: current_school_context&.school_id)
           raise
         end
         unless published
-          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned", school_id: file.school_id)
+          S3ObjectCleanup.delete_or_enqueue(file.s3_key, reason: "curriculum_file_publish_abandoned", school_id: current_school_context&.school_id)
           return render json: { error: "This upload was removed; start a new upload" }, status: :not_found
         end
         delete_staging_upload(published)

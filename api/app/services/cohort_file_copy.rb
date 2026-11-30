@@ -95,8 +95,9 @@ class CohortFileCopy
         raise StorageGrant::Denied.new("Source file does not belong to this school", code: "storage_record_unowned")
       end
 
+      target_school_id = context&.school_id || (source.school_id if SchoolContext.enabled?)
       attributes = {
-        school_id: source.school_id,
+        school_id: target_school_id,
         kind: source.kind, student_id: student_id, uploaded_by_id: actor&.id || source.uploaded_by_id, source_file: source,
         title: source.title, description: source.description, folder: folder, visibility: "students", ready: true
       }
@@ -108,8 +109,8 @@ class CohortFileCopy
       if context
         StorageGrant.authorize_read!(context: context, actor: actor, record: source, s3_key: source.s3_key,
           purpose: "cohort_file_copy", require_actor: actor.present?)
-      elsif SchoolContext.enabled? && source.school_id
-        unless StorageGrant.key_allowed_for_school?(source.s3_key, school_id: source.school_id, record: source)
+      elsif target_school_id
+        unless StorageGrant.key_allowed_for_school?(source.s3_key, school_id: target_school_id, record: source)
           raise StorageGrant::Denied.new("Source object key is not authorized for this school", code: "storage_key_foreign")
         end
       end
@@ -125,10 +126,10 @@ class CohortFileCopy
       begin
         S3Service.copy_object(source.s3_key, copy.s3_key)
         saved = insert(source, enrollment_id, copy, auto)
-        remove_copied_object(copy.s3_key, school_id: source.school_id) unless saved
+        remove_copied_object(copy.s3_key, school_id: target_school_id) unless saved
         saved
       rescue StandardError
-        remove_copied_object(copy.s3_key, school_id: source.school_id)
+        remove_copied_object(copy.s3_key, school_id: target_school_id)
         raise
       end
     end
@@ -143,19 +144,20 @@ class CohortFileCopy
     # storage was copying wins. nil otherwise, or when a concurrent copy got
     # there first.
     def insert(source, enrollment_id, copy, auto)
+      school_id = copy.is_a?(Hash) ? copy[:school_id] : copy.school_id
       Enrollment.transaction do
         recipient = Enrollment.lock.find_by(id: enrollment_id)
         next nil unless recipient&.active?
-        if source.school_id && recipient.school_id != source.school_id
+        if school_id && recipient.school_id != school_id
           next nil
         end
-        if SchoolContext.enabled? && source.school_id
-          next nil unless SchoolMembership.active.exists?(school_id: source.school_id, user_id: recipient.user_id)
+        if school_id
+          next nil unless SchoolMembership.active.exists?(school_id: school_id, user_id: recipient.user_id)
         end
 
         current = CohortFile.lock("FOR SHARE").find_by(id: source.id)
         next nil unless current && copyable?(current) && (!auto || current.auto_copy_to_students?)
-        next nil if source.school_id && current.school_id != source.school_id
+        next nil if school_id && current.school_id != school_id
 
         copy = source.cohort.cohort_files.new(copy) if copy.is_a?(Hash)
         copy.save!

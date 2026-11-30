@@ -5,7 +5,7 @@ class LessonRecording < ApplicationRecord
   belongs_to :recording
   belongs_to :lesson
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
 
   validates :lesson_id, uniqueness: { scope: :recording_id }
   validates :position, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
@@ -23,7 +23,7 @@ class LessonRecording < ApplicationRecord
 
   def lesson_belongs_to_recording_curriculum
     return unless lesson && recording&.cohort
-    if recording.school_id && lesson.school_id != recording.school_id
+    if SchoolContext.enabled? && recording.school_id && lesson.school_id != recording.school_id
       errors.add(:lesson, "must belong to the recording's school")
       return
     end

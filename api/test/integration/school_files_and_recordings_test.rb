@@ -553,7 +553,8 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
       assert_equal "issued", S3ObjectGrant.find_by!(s3_key: lost_key).state
       assert store.objects.key?(lost_key), "object must not be deleted on 403"
 
-      # 2. Storage delete failure returns 502, keeps the grant intact, and enqueues PendingS3Deletion.
+      # 2. Storage delete failure returns 502, commits state="cancelled" together with PendingS3Deletion,
+      #    and when storage recovers PendingS3Deletion.drain! deletes the object and clears the queue row.
       original_delete = S3Service.method(:delete_object)
       S3Service.define_singleton_method(:delete_object) { |_key| false }
       begin
@@ -561,11 +562,19 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
           delete "/api/v1/uploads/abandon", params: { s3_key: lost_key }, headers: headers_for(@csg_admin, "csg"), as: :json
           assert_response :bad_gateway
         end
-        assert_equal "issued", S3ObjectGrant.find_by!(s3_key: lost_key).state
+        assert_equal "cancelled", S3ObjectGrant.find_by!(s3_key: lost_key).state
         assert_equal @csg.id, PendingS3Deletion.find_by!(key: lost_key).school_id
+        assert store.objects.key?(lost_key), "object is still in S3 until storage recovers"
       ensure
         S3Service.define_singleton_method(:delete_object, original_delete)
       end
+
+      PendingS3Deletion.where(key: lost_key).update_all(next_attempt_at: 1.minute.ago)
+      drain_metrics = {}
+      assert_equal 1, PendingS3Deletion.drain!(metrics: drain_metrics, school_id: @csg.id)
+      assert_includes store.deleted, lost_key
+      refute store.objects.key?(lost_key), "worker must delete the object once storage recovers"
+      refute PendingS3Deletion.exists?(key: lost_key)
 
       # 3. Same-school admin can abort multipart AND abandon after the cohort has been deleted.
       temp_cohort = Cohort.create!(school_id: @csg.id, name: "Temp Cohort", curriculum: @csg_curriculum, start_date: Date.current - 1)
@@ -591,7 +600,7 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
       assert_includes store.deleted, orphan_key
       refute store.objects.key?(orphan_key)
 
-      # Clean up the earlier lost_key too once delete_object is restored.
+      # Clean up the earlier lost_key multipart upload too once delete_object is restored.
       delete "/api/v1/uploads/multipart/abort",
         params: { s3_key: lost_key, upload_id: lost_upload_id },
         headers: headers_for(@csg_admin, "csg"), as: :json
@@ -697,8 +706,14 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     assert_equal "application/zip", response.media_type
   end
 
-  test "multipart_initiate with lesson_id issues lesson_video_new_multipart bound to the Lesson for slice 3" do
+  test "multipart_initiate requires Lesson (no School fallback) under activation and binds lesson_video_new_multipart for slice 3" do
     with_fake_storage do |_store|
+      # Omitting cohort_id, content_block_id, and lesson_id returns 422 under activation.
+      post "/api/v1/uploads/multipart/initiate",
+        params: { filename: "untargeted.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :unprocessable_entity
+
       # Foreign lesson_id returns 404.
       post "/api/v1/uploads/multipart/initiate",
         params: { lesson_id: @hafa_lesson.id, filename: "new.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
@@ -730,6 +745,49 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
       assert_equal "completed", consumed.state
       assert_equal "ContentBlock", consumed.parent_type
       assert_equal new_block.id, consumed.parent_id
+
+      # Abandoning a completed grant returns 409 Conflict and leaves the grant intact.
+      delete "/api/v1/uploads/abandon", params: { s3_key: key }, headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :conflict
+      assert_equal "completed", grant.reload.state
+    end
+  end
+
+  test "multipart_complete reconciles expired grant within 24h via HEAD only and rejects mismatched metadata" do
+    with_fake_storage do |store|
+      post "/api/v1/uploads/multipart/initiate",
+        params: { cohort_id: @csg_cohort.id, filename: "late.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :ok
+      key = response.parsed_body["s3_key"]
+      upload_id = response.parsed_body["upload_id"]
+      grant = S3ObjectGrant.find_by!(s3_key: key)
+      grant.update!(expires_at: 2.hours.ago)
+
+      part_md5 = Digest::MD5.hexdigest(MP4_BYTES)
+      mp_etag = "\"#{Digest::MD5.hexdigest([ part_md5 ].pack('H*'))}-1\""
+      store.objects[key] = { bytes: MP4_BYTES, content_type: "video/mp4", etag: mp_etag }
+
+      complete_calls = 0
+      S3Service.define_singleton_method(:complete_multipart_upload) { |_k, _u, _p| complete_calls += 1; true }
+
+      # Missing MIME fails without calling CompleteMultipartUpload.
+      store.objects[key][:content_type] = nil
+      post "/api/v1/uploads/multipart/complete",
+        params: { s3_key: key, upload_id: upload_id, parts: [ { part_number: 1, etag: "\"#{part_md5}\"" } ] },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_expired", response.parsed_body["code"]
+      assert_equal 0, complete_calls
+
+      # Matching size + MIME + part-derived multipart ETag succeeds via HEAD only.
+      store.objects[key][:content_type] = "video/mp4"
+      post "/api/v1/uploads/multipart/complete",
+        params: { s3_key: key, upload_id: upload_id, parts: [ { part_number: 1, etag: "\"#{part_md5}\"" } ] },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :no_content
+      assert_equal 0, complete_calls
+      assert_equal "uploaded", grant.reload.state
     end
   end
 

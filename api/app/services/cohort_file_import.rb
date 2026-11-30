@@ -46,7 +46,7 @@ class CohortFileImport
       if context && !(context.owns?(cohort) && context.owns?(source_cohort))
         raise StorageGrant::Denied.new("Source cohort does not belong to this school", code: "storage_record_unowned")
       end
-      if cohort.school_id && source_cohort.school_id != cohort.school_id
+      if SchoolContext.enabled? && cohort.school_id && source_cohort.school_id != cohort.school_id
         raise StorageGrant::Denied.new("Cannot copy files across schools", code: "storage_record_unowned")
       end
 
@@ -99,9 +99,10 @@ class CohortFileImport
     # The new class item, or nil when it was already there or the cohort is
     # gone. Raises StorageUnavailable for an upload without storage.
     def import_one(cohort, source, links, actor, context: nil)
+      target_school_id = context&.school_id || (cohort.school_id if SchoolContext.enabled?)
       attributes = links.merge(
-        school_id: cohort.school_id,
-        curriculum_id: (cohort.curriculum_id if cohort.school_id && links[:source_curriculum_file_id].present?),
+        school_id: target_school_id,
+        curriculum_id: (cohort.curriculum_id if target_school_id && links[:source_curriculum_file_id].present?),
         kind: source.kind, student_id: nil, uploaded_by_id: actor&.id || source.uploaded_by_id,
         title: source.title, description: source.description, folder: source.folder, visibility: source.visibility,
         auto_copy_to_students: source.auto_copy_to_students? && !source.staff_only?, ready: true
@@ -111,11 +112,11 @@ class CohortFileImport
       elsif source.doc?
         insert(cohort, links, attributes.merge(doc_content: source.doc_content.to_s, doc_updated_at: Time.current, doc_updated_by_id: actor&.id))
       else
-        import_stored_file(cohort, source, links, attributes, actor: actor, context: context)
+        import_stored_file(cohort, source, links, attributes, actor: actor, context: context, school_id: target_school_id)
       end
     end
 
-    def import_stored_file(cohort, source, links, attributes, actor: nil, context: nil)
+    def import_stored_file(cohort, source, links, attributes, actor: nil, context: nil, school_id: nil)
       raise StorageUnavailable unless S3Service.configured?
 
       if context
@@ -133,10 +134,10 @@ class CohortFileImport
       begin
         S3Service.copy_object(source.s3_key, key)
         file = insert(cohort, links, attributes)
-        remove_copied_object(key, school_id: cohort.school_id) unless file
+        remove_copied_object(key, school_id: school_id) unless file
         file
       rescue StandardError
-        remove_copied_object(key, school_id: cohort.school_id)
+        remove_copied_object(key, school_id: school_id)
         raise
       end
     end

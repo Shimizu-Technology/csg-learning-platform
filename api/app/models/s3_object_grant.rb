@@ -30,7 +30,7 @@ class S3ObjectGrant < ApplicationRecord
     lesson_video_new_multipart
   ].freeze
 
-  STATES = %w[issued uploaded completed aborted].freeze
+  STATES = %w[issued completing uploaded completed cancelled aborted].freeze
 
   PARENT_TYPES = %w[
     Cohort
@@ -43,7 +43,6 @@ class S3ObjectGrant < ApplicationRecord
     ContentBlock
     Channel
     DirectConversation
-    School
   ].freeze
 
   belongs_to :school
@@ -59,11 +58,18 @@ class S3ObjectGrant < ApplicationRecord
   validates :expires_at, presence: true
   validate :multipart_binding_matches_purpose
 
-  scope :active, ->(now = Time.current) { where(state: %w[issued uploaded]).where("expires_at > ?", now) }
+  # Cancelled and aborted grants are never active, so S3ObjectCleanup treats them
+  # as unreferenced and PendingS3Deletion.drain! can delete their objects.
+  scope :active, ->(now = Time.current) {
+    where(state: %w[issued uploaded]).where("expires_at > ?", now)
+      .or(where(state: "completing").where("expires_at > ?", now - StorageGrant::RECONCILIATION_WINDOW))
+  }
 
   def issued? = state == "issued"
+  def completing? = state == "completing"
   def uploaded? = state == "uploaded"
   def completed? = state == "completed"
+  def cancelled? = state == "cancelled"
   def aborted? = state == "aborted"
   def expired?(now = Time.current) = expires_at <= now
 

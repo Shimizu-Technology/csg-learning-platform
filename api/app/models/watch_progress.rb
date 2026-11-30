@@ -5,7 +5,7 @@ class WatchProgress < ApplicationRecord
   belongs_to :user
   belongs_to :recording
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
 
   validates :recording_id, uniqueness: { scope: :user_id }
   validates :last_position_seconds, numericality: { only_integer: true, greater_than_or_equal_to: 0 }

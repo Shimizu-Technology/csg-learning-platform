@@ -232,7 +232,7 @@ module Api
         owner = file.student_id ? "student_#{file.student_id}" : "shared"
         version = file.with_lock do
           created = file.versions.create!(
-            school_id: file.school_id,
+            school_id: current_school_context&.school_id,
             version_number: [ file.version_number, file.versions.maximum(:version_number).to_i ].max + 1,
             uploaded_by: current_user, note: params[:note], filename: filename, content_type: content_type, file_size: params[:file_size],
             s3_key: "cohort_files/cohort_#{@cohort.id}/#{owner}/#{token}/#{filename}",
@@ -558,7 +558,7 @@ module Api
 
         comment = nil
         with_feedback_lock(file) do
-          comment = file.comments.create!(school_id: file.school_id, user: current_user, body: params[:body])
+          comment = file.comments.create!(school_id: current_school_context&.school_id, user: current_user, body: params[:body])
           dispatch_context = current_school_context
           notify_after_commit { DriveNotificationDispatch.commented(comment, context: dispatch_context) }
         end
@@ -981,7 +981,7 @@ module Api
         return if file.versions.exists?(version_number: 1)
 
         file.versions.create!(
-          school_id: file.school_id,
+          school_id: current_school_context&.school_id,
           version_number: 1, ready: true, ready_at: file.ready_at || file.created_at, uploaded_by_id: file.uploaded_by_id,
           filename: file.filename, content_type: file.content_type, file_size: file.file_size,
           s3_key: file.s3_key, upload_key: file.upload_key, upload_expires_at: file.upload_expires_at

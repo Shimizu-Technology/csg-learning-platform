@@ -161,7 +161,7 @@ class FileAndRecordingConstraintsTest < ActiveSupport::TestCase
     end
 
     # Deleting a template or source cohort file clears only the source edge, preserving school_id.
-    imported = @cohort.cohort_files.create!(school_id: @school.id, source_curriculum_file: template,
+    imported = @cohort.cohort_files.create!(school_id: @school.id, curriculum_id: @curriculum.id, source_curriculum_file: template,
       kind: "link", title: "Imported", external_url: "https://example.com/t", uploaded_by: @admin, ready: true)
     assert_equal @curriculum.id, imported.curriculum_id
     template.destroy!

@@ -31,45 +31,45 @@ module Api
           return
         end
 
-        grant = nil
         if current_school_context
-          grant = StorageGrant.verify!(
+          StorageGrant.cancel!(
             context: current_school_context,
             actor: current_user,
             s3_key: key,
             purposes: S3ObjectGrant::PURPOSES,
-            allow_states: %w[issued uploaded aborted],
-            require_actor: !current_school_admin?,
-            check_expiry: false,
-            allow_missing_parent: current_school_admin?
-          )
-          return unless authorize_grant_parent!(grant, allow_missing_for_admin: true)
-        end
+            allow_admin: true,
+            allow_missing_parent: current_school_admin?,
+            enqueue_deletion: true,
+            deletion_reason: "upload_abandon"
+          ) { |grant| authorize_grant_parent!(grant, allow_missing_for_admin: true) }
+          return if performed?
 
-        # Refuse if the key is still referenced by a live row — that's not an
-        # orphan, that's the canonical attachment for some recording or
-        # content block, and silently deleting it would break playback.
-        if Recording.exists?(s3_key: key) || ContentBlock.exists?(s3_video_key: key)
-          render json: { error: "S3 key is still referenced by a row" }, status: :unprocessable_entity
-          return
-        end
-
-        if current_school_context
-          status = S3ObjectCleanup.delete_unreferenced(key, school_id: current_school_context.school_id, ignore_grant_id: grant&.id)
+          # Delete from S3 strictly after committing state="cancelled" and the
+          # PendingS3Deletion row, outside any grant row lock.
+          status = S3ObjectCleanup.delete_unreferenced(key, school_id: current_school_context.school_id)
           case status
+          when :deleted, :skipped
+            PendingS3Deletion.where(key: key, school_id: current_school_context.school_id).delete_all
+            StorageGrant.mark_aborted!(context: current_school_context, s3_key: key)
           when :failed
-            PendingS3Deletion.enqueue!(key, reason: "upload_abandon", school_id: current_school_context.school_id)
             render json: { error: "Could not delete uploaded object. Please try again." }, status: :bad_gateway
             return
           when :rejected
             raise StorageGrant::Denied.new("Object cleanup is not allowed for this school", code: "storage_cleanup_denied")
           when :referenced
+            PendingS3Deletion.where(key: key, school_id: current_school_context.school_id).delete_all
+            render json: { error: "S3 key is still referenced by a row" }, status: :conflict
+            return
+          end
+        else
+          # Refuse if the key is still referenced by a live row — that's not an
+          # orphan, that's the canonical attachment for some recording or
+          # content block, and silently deleting it would break playback.
+          if Recording.exists?(s3_key: key) || ContentBlock.exists?(s3_video_key: key)
             render json: { error: "S3 key is still referenced by a row" }, status: :unprocessable_entity
             return
           end
 
-          StorageGrant.abort!(context: current_school_context, actor: current_user, s3_key: key, allow_admin: true)
-        else
           S3ObjectCleanup.delete_if_unreferenced(key)
         end
         head :no_content
@@ -148,11 +148,12 @@ module Api
 
         if current_school_context
           grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
-            purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id, allow_states: %w[issued uploaded])
+            purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id,
+            allow_states: %w[issued completing uploaded completed cancelled aborted], check_expiry: false)
           return unless authorize_grant_parent!(grant)
 
           StorageGrant.complete_multipart!(context: current_school_context, actor: current_user,
-            s3_key: params[:s3_key], multipart_upload_id: upload_id) do
+            s3_key: params[:s3_key], multipart_upload_id: upload_id, parts: parts) do
             S3Service.complete_multipart_upload(params[:s3_key], upload_id, parts)
           end
         else
@@ -174,18 +175,21 @@ module Api
         end
 
         if current_school_context
-          grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
-            purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id,
-            allow_states: %w[issued uploaded aborted], require_actor: !current_school_admin?,
-            check_expiry: false, allow_missing_parent: current_school_admin?)
-          return unless authorize_grant_parent!(grant, allow_missing_for_admin: true)
+          StorageGrant.cancel!(
+            context: current_school_context,
+            actor: current_user,
+            s3_key: params[:s3_key],
+            purposes: S3ObjectGrant::MULTIPART_PURPOSES,
+            multipart_upload_id: upload_id,
+            allow_admin: true,
+            allow_missing_parent: current_school_admin?,
+            enqueue_deletion: false
+          ) { |grant| authorize_grant_parent!(grant, allow_missing_for_admin: true) }
+          return if performed?
         end
 
         if S3Service.abort_multipart_upload(params[:s3_key], upload_id)
-          if current_school_context
-            StorageGrant.abort!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
-              purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id, allow_admin: true)
-          end
+          StorageGrant.mark_aborted!(context: current_school_context, s3_key: params[:s3_key]) if current_school_context
           head :no_content
         else
           render json: { error: "Could not abort multipart upload. Please try again." }, status: :bad_gateway
@@ -226,9 +230,6 @@ module Api
           !performed?
         when ContentBlock
           require_lesson_edit_access!(parent.lesson.curriculum_module.curriculum)
-          !performed?
-        when School
-          require_lesson_media_upload_access!
           !performed?
         else
           true
@@ -274,17 +275,20 @@ module Api
           return [ "content_videos/block_#{content_block.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}", "content_video_multipart_upload", content_block ]
         end
 
-        if params[:lesson_id].present?
-          lesson = (current_school_context ? current_school_context.scope(Lesson) : Lesson).find(params[:lesson_id])
-          if current_school_context
-            require_lesson_edit_access!(lesson.curriculum_module.curriculum)
-            return nil if performed?
+        if current_school_context
+          if params[:lesson_id].blank?
+            render json: { error: "lesson_id is required for a new lesson video upload" }, status: :unprocessable_entity
+            return nil
           end
+
+          lesson = current_school_context.scope(Lesson).find(params[:lesson_id])
+          require_lesson_edit_access!(lesson.curriculum_module.curriculum)
+          return nil if performed?
+
           return [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "lesson_video_new_multipart", lesson ]
         end
 
-        school = School.find(current_school_context.school_id) if current_school_context
-        [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "lesson_video_new_multipart", school ]
+        [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "lesson_video_new_multipart", nil ]
       rescue ActiveRecord::RecordNotFound
         render json: { error: "Upload target not found" }, status: :not_found
         nil

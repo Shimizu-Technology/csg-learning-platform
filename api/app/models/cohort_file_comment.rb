@@ -9,7 +9,7 @@ class CohortFileComment < ApplicationRecord
   belongs_to :cohort_file
   belongs_to :user
 
-  before_validation :derive_school_ownership
+  before_validation :derive_school_ownership, if: -> { SchoolContext.enabled? }
   before_validation :normalize_body
 
   validates :body, presence: true, length: { maximum: MAX_BODY_LENGTH }
