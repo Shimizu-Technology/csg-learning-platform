@@ -1093,14 +1093,14 @@ api/v1/course_checkouts#status:
 api/v1/course_offerings#index:
   scope: public
   school_path: cohort
-  policy: "offerings + Cohort#published_selected_content?"
+  policy: "Public CSG catalog; during activation both cohort and curriculum must belong to CSG."
   routes:
     - "GET /api/v1/course_offerings(.:format)"
   reviewed_lookups: []
 api/v1/course_offerings#show:
   scope: public
   school_path: cohort
-  policy: "offerings + Cohort#published_selected_content?"
+  policy: "Public CSG catalog; during activation both cohort and curriculum must belong to CSG."
   routes:
     - "GET /api/v1/course_offerings/:slug(.:format)"
   reviewed_lookups: []
@@ -1660,12 +1660,10 @@ api/v1/exercise_check_policies#update:
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/feature_settings#changes:
-  scope: legacy_unscoped
-  school_path: cohort
-  policy: "SchoolContext admin and owned cohort; scoped requests require school settings and audit storage"
+  scope: school_scoped
+  school_path: membership
+  policy: "Selected school admin; settings and audit rows are scoped to the selected school, and cohort overrides require an owned cohort."
   tests: ["test/integration/school_membership_authorization_test.rb"]
-  activation_denied: true
-  reason: "Wave 2 slice 1 follow-up requires school_settings.school_id and feature_switch_changes.school_id. The CSG singleton and untagged audit rows are available only with activation off."
   routes:
     - "GET /api/v1/cohorts/:cohort_id/feature_settings/changes(.:format)"
     - "GET /api/v1/feature_settings/changes(.:format)"
@@ -1682,12 +1680,10 @@ api/v1/feature_settings#changes:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
 api/v1/feature_settings#show:
-  scope: legacy_unscoped
-  school_path: cohort
-  policy: "SchoolContext admin and owned cohort; scoped requests require school settings and audit storage"
+  scope: school_scoped
+  school_path: membership
+  policy: "Selected school admin; settings and audit rows are scoped to the selected school, and cohort overrides require an owned cohort."
   tests: ["test/integration/school_membership_authorization_test.rb"]
-  activation_denied: true
-  reason: "Wave 2 slice 1 follow-up requires school_settings.school_id and feature_switch_changes.school_id. The CSG singleton and untagged audit rows are available only with activation off."
   routes:
     - "GET /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
     - "GET /api/v1/feature_settings(.:format)"
@@ -1704,12 +1700,10 @@ api/v1/feature_settings#show:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
 api/v1/feature_settings#update:
-  scope: legacy_unscoped
-  school_path: cohort
-  policy: "SchoolContext admin and owned cohort; scoped requests require school settings and audit storage"
+  scope: school_scoped
+  school_path: membership
+  policy: "Selected school admin; settings and audit rows are scoped to the selected school, and cohort overrides require an owned cohort."
   tests: ["test/integration/school_membership_authorization_test.rb"]
-  activation_denied: true
-  reason: "Wave 2 slice 1 follow-up requires school_settings.school_id and feature_switch_changes.school_id. The CSG singleton and untagged audit rows are available only with activation off."
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
     - "PATCH /api/v1/feature_settings(.:format)"

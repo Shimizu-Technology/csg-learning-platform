@@ -2,7 +2,7 @@ module Api
   module V1
     class CourseOfferingsController < ApplicationController
       def index
-        render json: { public_catalog_mode: SchoolSetting.current.public_catalog_mode,
+        render json: { public_catalog_mode: SchoolSetting.catalog_mode_for(School::CSG_ID),
           offerings: offerings.where(unlisted: false).select(&:published_selected_content?).map { |cohort| PublicCourseSerializer.call(cohort) } }
       end
 
@@ -19,10 +19,13 @@ module Api
       private
 
       def offerings
-        Cohort.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true)
+        scope = Cohort.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true)
           .where.not(cohort_type: :alumni)
           .where.not(public_slug: nil)
           .joins(:curriculum).merge(Curriculum.active).includes(:curriculum, :support_instructor).order(:id)
+        return scope unless SchoolContext.enabled?
+
+        scope.where(school_id: School::CSG_ID, curricula: { school_id: School::CSG_ID })
       end
     end
   end

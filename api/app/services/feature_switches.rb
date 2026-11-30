@@ -90,8 +90,8 @@ class FeatureSwitches
     overrides = (setting&.features || {}).slice(*KEYS)
     return DEFAULTS.merge(overrides.except("voice_dictation")) unless SchoolContext.enabled?
 
-    # Main still ships singleton school settings. Allow a deployment to opt in
-    # named schools until scoped settings are available, then honor overrides.
+    # Keep deployment opt-ins as defaults for named schools. A saved school
+    # override takes precedence during activation.
     enabled_slugs = ENV.fetch("VOICE_DICTATION_SCHOOL_SLUGS", "").split(",").map(&:strip)
     voice_default = school_id == School::CSG_ID || enabled_slugs.include?(school_slug)
     DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)

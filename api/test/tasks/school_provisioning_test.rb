@@ -22,7 +22,7 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
   teardown { ENV.replace(@previous_env) }
 
   test "dry run is stable and shows the exact planned attributes without writing" do
-    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { User.count }, -> { SchoolMembership.count } ] do
+    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { SchoolSetting.count }, -> { User.count }, -> { SchoolMembership.count } ] do
       output = invoke("schools:provision")
       assert_equal output, invoke("schools:provision")
       report = JSON.parse(output)
@@ -37,12 +37,12 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
     end
   end
 
-  test "apply is idempotent and readiness reports passes and the settings blocker" do
+  test "apply is idempotent and readiness passes with the default settings row" do
     ENV.update(APPLY)
     before = counts
     invoke("schools:provision")
     assert_equal before.map { |count| count + 1 }, counts
-    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { User.count }, -> { SchoolMembership.count } ] do
+    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { SchoolSetting.count }, -> { User.count }, -> { SchoolMembership.count } ] do
       ENV.update("NAME" => "Ignored", "POLICY_VERSION" => "ignored")
       report = JSON.parse(invoke("schools:provision"))
       assert_empty report.fetch("writes")
@@ -51,15 +51,16 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
       assert_equal "student", report.dig("existing", "admin_account", "role")
     end
 
-    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { User.count }, -> { SchoolMembership.count } ] do
+    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { SchoolSetting.count }, -> { User.count }, -> { SchoolMembership.count } ] do
       readiness = JSON.parse(invoke("schools:readiness", INPUTS.fetch("SLUG"))).fetch("readiness")
       %w[brand_fields time_zone policy_version_and_urls admin_membership activation].each do |item|
         assert_equal "PASS", readiness.dig(item, "status"), item
       end
       assert_equal "pending", readiness.dig("admin_membership", "detail")
       assert_equal "SKIP", readiness.dig("logo_reachable", "status")
-      assert_equal "FAIL", readiness.dig("per_school_settings", "status")
-      assert_includes readiness.dig("per_school_settings", "detail"), "school_settings.school_id"
+      assert_equal "PASS", readiness.dig("per_school_settings", "status")
+      school_id = School.find_by!(slug: INPUTS.fetch("SLUG")).id
+      assert_empty SchoolSetting.find_by!(school_id: school_id).features
       assert_nil ENV["ACTIVE_SCHOOL_SLUGS"]
     end
   end
@@ -86,7 +87,7 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
       connection.add_check_constraint :school_memberships, "role <> 'admin'", name: "provision_test_no_admins", validate: false
     end
 
-    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { User.count }, -> { SchoolMembership.count } ] do
+    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { SchoolSetting.count }, -> { User.count }, -> { SchoolMembership.count } ] do
       assert_raises(ActiveRecord::StatementInvalid) { invoke("schools:provision") }
     end
     assert_nil School.find_by(slug: INPUTS.fetch("SLUG"))
@@ -94,7 +95,7 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
   end
 
   test "guards CSG active slugs confirmation and invalid inputs" do
-    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { User.count }, -> { SchoolMembership.count } ] do
+    assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { SchoolSetting.count }, -> { User.count }, -> { SchoolMembership.count } ] do
       assert_refused({ "SLUG" => "csg" }, "CSG is reserved")
       assert_refused({ "SLUG" => "1" }, "CSG is reserved")
       assert_refused({ "ACTIVE_SCHOOL_SLUGS" => "another-school, provision-test" }, "already active")
@@ -157,6 +158,6 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
   end
 
   def counts
-    [ School.count, SchoolCommunityPolicy.count, User.count, SchoolMembership.count ]
+    [ School.count, SchoolCommunityPolicy.count, SchoolSetting.count, User.count, SchoolMembership.count ]
   end
 end
