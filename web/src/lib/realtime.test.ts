@@ -258,4 +258,152 @@ describe('shared Action Cable connection', () => {
     expect(socket.readyState).toBe(FakeWebSocket.OPEN)
     current()
   })
+
+  it('backs off after token failures and resets the delay after confirmation', async () => {
+    vi.useFakeTimers()
+    const mint = vi.mocked(api.createCableToken)
+    for (let attempt = 0; attempt < 5; attempt++) mint.mockResolvedValueOnce({ data: null, error: 'Unavailable' })
+    await subscribeToUserMessages(vi.fn())
+    for (const [index, delay] of [1000, 2500, 5000, 10000, 10000].entries()) {
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(mint).toHaveBeenCalledTimes(index + 1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mint).toHaveBeenCalledTimes(index + 2)
+    }
+    const [socket] = FakeWebSocket.instances
+    socket.frame({ type: 'welcome' })
+    socket.frame({ type: 'confirm_subscription', identifier: userIdentifier })
+    socket.emit('close')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mint).toHaveBeenCalledTimes(7)
+  })
+
+  it('unsubscribes only issued subscriptions, even before confirmation after a token failure', async () => {
+    vi.useFakeTimers()
+    vi.mocked(api.createCableToken).mockResolvedValueOnce({ data: null, error: 'Unavailable' })
+    const leaveBeforeWelcome = await subscribeToStaffPresence(vi.fn())
+    const leaveBeforeConfirmation = await subscribeToUserMessages(vi.fn())
+    await vi.advanceTimersByTimeAsync(1000)
+    const [socket] = FakeWebSocket.instances
+    leaveBeforeWelcome()
+    expect(socket.sent).toEqual([])
+    socket.frame({ type: 'welcome' })
+    const presence = await subscribeToStaffPresence(vi.fn())
+    const status = vi.fn()
+    const sibling = await subscribeToUserMessages(vi.fn(), status)
+    expect(status).not.toHaveBeenCalled()
+    sibling()
+    leaveBeforeConfirmation()
+    const replacement = await subscribeToUserMessages(vi.fn(), status)
+    expect(socket.sent.map((value) => JSON.parse(value))).toEqual([
+      { command: 'subscribe', identifier: userIdentifier },
+      { command: 'subscribe', identifier: presenceIdentifier },
+      { command: 'unsubscribe', identifier: userIdentifier },
+      { command: 'subscribe', identifier: userIdentifier },
+    ])
+    expect(replacement.perform('typing')).toBe(false)
+    socket.frame({ type: 'confirm_subscription', identifier: userIdentifier })
+    expect(replacement.perform('typing')).toBe(true)
+    presence()
+    replacement()
+  })
+
+  it.each(['rejected', 'revoked'])('isolates a %s presence subscription from messages', async (reason) => {
+    const messageListener = vi.fn()
+    const presenceListener = vi.fn()
+    const presenceStatus = vi.fn()
+    const messages = await subscribeToUserMessages(messageListener)
+    const presence = await subscribeToStaffPresence(presenceListener, presenceStatus)
+    const [socket] = FakeWebSocket.instances
+    socket.frame({ type: 'welcome' })
+    socket.frame({ type: 'confirm_subscription', identifier: userIdentifier })
+    if (reason === 'rejected') {
+      socket.frame({ type: 'reject_subscription', identifier: presenceIdentifier })
+    } else {
+      socket.frame({ type: 'confirm_subscription', identifier: presenceIdentifier })
+      socket.frame({ identifier: presenceIdentifier, message: { event: 'presence.access_revoked' } })
+    }
+    expect(presenceStatus).toHaveBeenLastCalledWith('error')
+    expect(presence.perform('action')).toBe(false)
+    socket.frame({ identifier: presenceIdentifier, message: { event: 'presence.updated', user_id: 3, last_seen_at: '2026-11-30' } })
+    expect(presenceListener).not.toHaveBeenCalled()
+
+    presence()
+    expect(socket.sent.map((value) => JSON.parse(value)).filter(({ command }) => command === 'unsubscribe')).toEqual(
+      reason === 'revoked' ? [{ command: 'unsubscribe', identifier: presenceIdentifier }] : [],
+    )
+    socket.frame({ identifier: userIdentifier, message: { event: 'created' } })
+    expect(messageListener).toHaveBeenCalledWith({ event: 'created' })
+    expect(messages.perform('typing')).toBe(true)
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN)
+    expect(api.createCableToken).toHaveBeenCalledOnce()
+  })
+
+  it('isolates throwing callbacks and reconnects after a token failure and socket close', async () => {
+    vi.useFakeTimers()
+    const report = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const fail = () => { throw new Error('Listener failure') }
+    vi.mocked(api.createCableToken).mockResolvedValueOnce({ data: null, error: 'Unavailable' })
+    await subscribeToUserMessages(fail, fail)
+    const message = vi.fn()
+    const status = vi.fn()
+    await subscribeToUserMessages(message, status)
+    await vi.advanceTimersByTimeAsync(1000)
+    const [socket] = FakeWebSocket.instances
+    socket.frame({ type: 'welcome' })
+    socket.frame({ type: 'confirm_subscription', identifier: userIdentifier })
+    socket.frame({ identifier: userIdentifier, message: { event: 'created' } })
+    expect(message).toHaveBeenCalledWith({ event: 'created' })
+    socket.emit('close')
+    expect(status.mock.calls).toEqual([['error'], ['connected'], ['disconnected']])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(report).toHaveBeenCalledTimes(4)
+  })
+
+  it('reconnects with the subscriptions still active after listener churn', async () => {
+    vi.useFakeTimers()
+    const leave = await subscribeToUserMessages(vi.fn())
+    await subscribeToStaffPresence(vi.fn())
+    const [first] = FakeWebSocket.instances
+    first.emit('close')
+    leave()
+    const receive = vi.fn()
+    const rejoin = await subscribeToStaffPresence(receive)
+    await vi.advanceTimersByTimeAsync(1000)
+    const second = FakeWebSocket.instances[1]
+    second.frame({ type: 'welcome' })
+    expect(second.sent.map((value) => JSON.parse(value))).toEqual([{ command: 'subscribe', identifier: presenceIdentifier }])
+    const event = { event: 'presence.updated', user_id: 3, last_seen_at: '2026-11-30' }
+    second.frame({ identifier: presenceIdentifier, message: event })
+    expect(receive).toHaveBeenCalledWith(event)
+    rejoin()
+    expect(second.readyState).toBe(FakeWebSocket.OPEN)
+  })
+
+  it('cancels pending reconnects and ignores old-school frames after reset', async () => {
+    vi.useFakeTimers()
+    const oldReceive = vi.fn()
+    const old = await subscribeToUserMessages(oldReceive)
+    const [first] = FakeWebSocket.instances
+    first.frame({ type: 'welcome' })
+    first.emit('close')
+    expect(vi.getTimerCount()).toBe(1)
+    resetRealtimeConnection()
+    expect(vi.getTimerCount()).toBe(0)
+
+    const currentReceive = vi.fn()
+    await subscribeToUserMessages(currentReceive)
+    const second = FakeWebSocket.instances[1]
+    const event = { identifier: userIdentifier, message: { event: 'created' } }
+    first.frame(event)
+    second.frame({ type: 'welcome' })
+    second.frame(event)
+    old()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(api.createCableToken).toHaveBeenCalledTimes(2)
+    expect(oldReceive).not.toHaveBeenCalled()
+    expect(currentReceive).toHaveBeenCalledWith(event.message)
+    expect(second.readyState).toBe(FakeWebSocket.OPEN)
+  })
 })

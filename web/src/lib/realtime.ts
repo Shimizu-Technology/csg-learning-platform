@@ -95,6 +95,7 @@ type Listener = {
 type SubscriptionGroup = {
   listeners: Set<Listener>
   status?: RealtimeStatus
+  rejected?: boolean
 }
 
 type CableFrame = {
@@ -124,13 +125,13 @@ class CableConnection {
     listeners.add(listener)
     if (isNew && this.welcomed) this.send('subscribe', identifier)
     const status = group.status ?? (this.stopped ? 'disconnected' : undefined)
-    if (status) listener.onStatus?.(status)
+    if (status) this.notifyStatus(listener, status)
 
     const unsubscribe = (() => {
       if (!listeners.delete(listener) || listeners.size > 0) return
 
       this.groups.delete(identifier)
-      if (this.welcomed && group.status !== 'error') this.send('unsubscribe', identifier)
+      if (this.welcomed && !group.rejected) this.send('unsubscribe', identifier)
       if (this.groups.size === 0) resetRealtimeConnection()
     }) as RealtimeSubscription
     unsubscribe.perform = (action, data = {}) =>
@@ -161,8 +162,8 @@ class CableConnection {
       })
     } catch {
       if (this.stopped) return
-      this.reportStatus('error')
       this.scheduleReconnect()
+      this.reportStatus('error')
     }
   }
 
@@ -196,7 +197,11 @@ class CableConnection {
     if (frame.type === 'welcome' && !this.welcomed) {
       this.welcomed = true
       this.watchHeartbeat()
-      for (const identifier of this.groups.keys()) this.send('subscribe', identifier)
+      for (const [identifier, group] of this.groups) {
+        group.status = undefined
+        group.rejected = false
+        this.send('subscribe', identifier)
+      }
       return
     }
     if (!this.welcomed) return
@@ -206,21 +211,40 @@ class CableConnection {
     }
 
     const group = frame.identifier && this.groups.get(frame.identifier)
-    if (!group) return
+    if (!group || group.rejected) return
     if (frame.type === 'confirm_subscription') {
       this.reconnectAttempts = 0
       this.reportStatus('connected', [group])
-    } else if (frame.type === 'reject_subscription') {
+    } else if (frame.type === 'reject_subscription' ||
+      (frame.message as { event?: string } | undefined)?.event === 'presence.access_revoked') {
+      // Rails removes rejected subscriptions. A live presence revocation stops
+      // its streams, then asks this client to remove that subscription.
+      group.rejected = true
+      if (frame.type !== 'reject_subscription' && frame.identifier) this.send('unsubscribe', frame.identifier)
       this.reportStatus('error', [group])
     } else if (frame.message) {
-      for (const listener of group.listeners) listener.onMessage(frame.message)
+      for (const listener of group.listeners) {
+        try {
+          listener.onMessage(frame.message)
+        } catch (error) {
+          console.error('Realtime message listener failed', error)
+        }
+      }
     }
   }
 
   private reportStatus(status: RealtimeStatus, groups: Iterable<SubscriptionGroup> = this.groups.values()) {
     for (const group of groups) {
       group.status = status
-      for (const listener of group.listeners) listener.onStatus?.(status)
+      for (const listener of group.listeners) this.notifyStatus(listener, status)
+    }
+  }
+
+  private notifyStatus(listener: Listener, status: RealtimeStatus) {
+    try {
+      listener.onStatus?.(status)
+    } catch (error) {
+      console.error('Realtime status listener failed', error)
     }
   }
 
@@ -240,8 +264,9 @@ class CableConnection {
   private disconnect(reconnect: boolean) {
     this.stopped = !reconnect
     this.closeSocket()
-    this.reportStatus('disconnected')
+    for (const group of this.groups.values()) group.rejected = false
     this.scheduleReconnect()
+    this.reportStatus('disconnected')
   }
 
   private scheduleReconnect() {
