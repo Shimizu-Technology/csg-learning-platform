@@ -317,6 +317,36 @@ class CohortGradeProgressExportTest < ActionDispatch::IntegrationTest
     Rails.application.config.x.school.time_zone = zone if zone
   end
 
+  test "an activated Chicago cohort exports spring DST timestamps and its local filename date" do
+    active_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    school = School.create!(name: "Actualize CSV", slug: "actualize-csv", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+    curriculum = Curriculum.create!(name: "Chicago curriculum", school_id: school.id)
+    mod = curriculum.modules.create!(name: "Ruby", position: 0, day_offset: 0, schedule_days: "daily")
+    lesson = mod.lessons.create!(title: "Arrays", position: 0, release_day: 0)
+    item = gradeable_item(lesson, "First", 0)
+    cohort = Cohort.create!(curriculum: curriculum, school_id: school.id, name: "Chicago CSV",
+      start_date: Date.new(2027, 3, 10), status: :active)
+    school.school_memberships.create!(user: @student, role: :student, state: :active)
+    school.school_memberships.create!(user: @admin, role: :admin, state: :active)
+    enrollment = Enrollment.create!(user: @student, cohort: cohort, status: :active)
+    enrollment.module_assignments.create!(curriculum_module: mod, unlocked: true)
+    submit(enrollment, item, grade: "A", created_at: Time.utc(2027, 3, 14, 7, 59), graded_at: Time.utc(2027, 3, 14, 8))
+    cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 1,
+      submissions_close_at: Time.utc(2027, 3, 15, 4, 59), created_by: @admin)
+
+    export = CohortGradeProgressExport.new(cohort, school_features: FeatureSwitches::DEFAULTS, now: Time.utc(2027, 3, 15, 4, 59))
+    assert_equal "chicago-csv-grades-2027-03-14.csv", export.filename
+    row = CSV.parse(export.each.to_a.join.delete_prefix("\uFEFF"), headers: true).first
+    assert_equal [
+      "2027-03-14 01:59", "2027-03-14 03:00", "2027-03-14 23:59", school.time_zone,
+      "2027-03-14T07:59:00Z", "2027-03-14T08:00:00Z", "2027-03-15T04:59:00Z", "2027-03-15T04:59:00Z"
+    ], row.values_at("Submitted at", "Graded", "Due", "School time zone",
+      "Submitted at (UTC)", "Graded (UTC)", "Due (UTC)", "Exported at (UTC)")
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = active_slugs
+  end
+
   test "neutralizes spreadsheet formula prefixes in text including names and feedback" do
     enable_export
     @student.update!(first_name: "  =Learner", email: "+learner@example.invalid")

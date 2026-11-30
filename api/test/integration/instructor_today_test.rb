@@ -40,9 +40,9 @@ class InstructorTodayTest < ActionDispatch::IntegrationTest
     assert_equal today, fetch_today(@teacher)
   end
 
-  test "review deadlines use the cohort school's holidays during activation" do
+  test "review deadlines use the cohort school's holidays and time zone during activation" do
     original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
-    other = School.create!(slug: "today-other", name: "Other school", time_zone: "Pacific/Guam")
+    other = School.create!(slug: "today-other", name: "Other school", time_zone: "America/Los_Angeles")
     Curriculum.where(id: @curriculum.id).update_all(school_id: other.id)
     Cohort.where(id: @cohort.id).update_all(school_id: other.id, review_sla_business_days: 1)
     @cohort.reload
@@ -56,7 +56,9 @@ class InstructorTodayTest < ActionDispatch::IntegrationTest
 
     ENV["ACTIVE_SCHOOL_SLUGS"] = other.slug
     scoped = InstructorToday.new(user: @teacher, cohorts: [ @cohort ], attention: attention).call
-    assert_equal "2026-11-09", scoped[:items].find { |item| item[:kind] == "review" }.fetch(:expected_review_by).slice(0, 10)
+    deadline = Time.iso8601(scoped[:items].find { |item| item[:kind] == "review" }.fetch(:expected_review_by))
+    assert_equal Date.new(2026, 11, 9), deadline.to_date
+    assert_equal(-8.hours, deadline.utc_offset)
   ensure
     ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
   end

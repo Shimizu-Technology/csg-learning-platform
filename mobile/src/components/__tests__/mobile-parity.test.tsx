@@ -55,6 +55,7 @@ test('Today shows welcome and GitHub setup before pace, and routes the redo and 
   fireEvent.press(screen.getByText('Fix your redo'));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/lesson/[id]', params: { id: '42', cohort_id: '3' } });
   expect(screen.getByText('Catch up on closed work')).toBeTruthy();
+  expect(screen.getByText('Closed exercise · Closed Nov 22, 2026, 3:00 PM ChST')).toBeTruthy();
   expect(screen.getByText('Ask for a catch-up plan')).toBeTruthy();
   expect(screen.queryByText(/caught up/i)).toBeNull();
 });
@@ -109,11 +110,12 @@ test('the My cohort button can grow to fit its label', () => {
 
 test.each([
   ['Pacific/Guam', 'ChST', '2027-01-15T13:59:00Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
-  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:00Z', false, 'Due Sun, Mar 14, 3:59 PM your time · Sat, Mar 13, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:00Z', false, 'Due Mon, Mar 15, 2:59 PM your time · Sun, Mar 14, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:00Z', false, 'Due Sun, Nov 7, 2:59 PM your time · Sat, Nov 6, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:00Z', true, 'Due Mon, Nov 8, 3:59 PM your time · Sun, Nov 7, 11:59 PM class time (CT) (personal extension)'],
 ])('Today shows official and extended submission deadlines in %s across DST', (time_zone, time_zone_label, submissions_close_at, extended, expected) => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-01T00:00:00Z'))
   configureSchoolTime({ time_zone, time_zone_label });
   try {
     const dashboard = {
@@ -135,7 +137,7 @@ test.each([
     const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
     expect(screen.getByText(expected)).toBeTruthy();
   } finally {
-    configureSchoolTime();
+    now.mockRestore(); configureSchoolTime();
   }
 });
 

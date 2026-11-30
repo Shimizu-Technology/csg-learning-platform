@@ -203,7 +203,7 @@ class NotificationDeliveryService
       return [] unless sid.present? && submission.school_id == sid && SchoolRecipients.eligible?(school: sid, user: submission.user)
     end
 
-    reviewer = submission.grader&.full_name || "#{SchoolBrand.current.abbreviation} staff"
+    reviewer = submission.grader&.full_name || "#{SchoolBranding.for_notification_school(sid).abbreviation} staff"
     title = if submission.grade == "R"
       "#{reviewer} requested a redo on #{submission.content_block.display_title}"
     else

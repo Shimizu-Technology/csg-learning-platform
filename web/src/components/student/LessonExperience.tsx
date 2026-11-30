@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../shared/ViewerTimeText'
 import { formatSubmissionDeadline } from '../../lib/format'
 import { useBackLink } from '../../lib/recordOrigin'
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
@@ -331,7 +332,7 @@ export function LessonExperience({
         </div>
       </header>
       <LearningObjectivesPanel objectives={lesson.objectives || []} />
-      {submissionDeadline && <p className="text-sm text-ink-secondary">{submissionDeadline}</p>}
+      {submissionDeadline && <p className="text-sm text-ink-secondary"><ViewerTimeText value={submissionDeadline} /></p>}
       {lesson.submission_window?.submissions_closed && (
         <p className="rounded-xl border border-line bg-surface-sunken p-4 text-sm text-ink-secondary">
           Submissions are closed for this week. Your work and feedback are saved.
