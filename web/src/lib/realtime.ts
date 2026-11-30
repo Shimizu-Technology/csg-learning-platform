@@ -83,108 +83,212 @@ function isPresenceUpdateEvent(payload: unknown): payload is PresenceUpdateEvent
     typeof event.last_seen_at === 'string'
 }
 
-async function subscribe(
-  identifier: string,
-  onMessage: (payload: unknown) => void,
-  onStatus?: (status: RealtimeStatus) => void,
-) {
-  let closing = false
-  let reconnectAttempts = 0
-  let socket: WebSocket | null = null
-  let reconnectTimer: number | null = null
+// Action Cable sends a ping every three seconds. Allow delayed heartbeats
+// while still recovering a socket that never receives welcome or stops receiving pings.
+const HEARTBEAT_TIMEOUT = 10_000
 
-  const clearReconnect = () => {
-    if (reconnectTimer) window.clearTimeout(reconnectTimer)
-    reconnectTimer = null
+type Listener = {
+  onMessage: (payload: unknown) => void
+  onStatus?: (status: RealtimeStatus) => void
+}
+
+type SubscriptionGroup = {
+  listeners: Set<Listener>
+  status?: RealtimeStatus
+  rejected?: boolean
+}
+
+type CableFrame = {
+  type?: string
+  identifier?: string
+  message?: unknown
+  reconnect?: boolean
+}
+
+class CableConnection {
+  private groups = new Map<string, SubscriptionGroup>()
+  private socket: WebSocket | null = null
+  private welcomed = false
+  private stopped = false
+  private reconnectAttempts = 0
+  private reconnectTimer?: number
+  private heartbeatTimer?: number
+
+  add(identifier: string, listener: Listener): RealtimeSubscription {
+    let group = this.groups.get(identifier)
+    const isNew = !group
+    if (!group) {
+      group = { listeners: new Set() }
+      this.groups.set(identifier, group)
+    }
+    const { listeners } = group
+    listeners.add(listener)
+    if (isNew && this.welcomed) this.send('subscribe', identifier)
+    const status = group.status ?? (this.stopped ? 'disconnected' : undefined)
+    if (status) this.notifyStatus(listener, status)
+
+    const unsubscribe = (() => {
+      if (!listeners.delete(listener) || listeners.size > 0) return
+
+      this.groups.delete(identifier)
+      if (this.welcomed && !group.rejected) this.send('unsubscribe', identifier)
+      if (this.groups.size === 0) resetRealtimeConnection()
+    }) as RealtimeSubscription
+    unsubscribe.perform = (action, data = {}) =>
+      listeners.has(listener) && group.status === 'connected' &&
+      this.send('message', identifier, JSON.stringify({ action, ...data }))
+    return unsubscribe
   }
 
-  const scheduleReconnect = () => {
-    if (closing || reconnectTimer) return
+  async connect() {
+    try {
+      const { data } = await api.createCableToken()
+      if (this.stopped) return
+      if (!data?.token) throw new Error('Missing Cable token')
 
-    const delay = RECONNECT_DELAYS[Math.min(reconnectAttempts, RECONNECT_DELAYS.length - 1)]
-    reconnectAttempts += 1
-    reconnectTimer = window.setTimeout(() => {
-      reconnectTimer = null
-      connect().catch(() => {
-        onStatus?.('error')
-        scheduleReconnect()
+      const socket = new WebSocket(cableUrl(data.token))
+      this.socket = socket
+      this.watchHeartbeat()
+      socket.addEventListener('message', (event) => {
+        if (this.socket === socket) this.receive(event.data)
       })
-    }, delay)
+      socket.addEventListener('error', () => {
+        if (this.socket !== socket) return
+        this.reportStatus('error')
+        if (this.socket === socket) this.disconnect(true)
+      })
+      socket.addEventListener('close', () => {
+        if (this.socket === socket) this.disconnect(true)
+      })
+    } catch {
+      if (this.stopped) return
+      this.scheduleReconnect()
+      this.reportStatus('error')
+    }
   }
 
-  const connect = async () => {
-    const tokenResponse = await api.createCableToken()
-    const token = tokenResponse.data?.token
-    if (!token || closing) {
-      onStatus?.('error')
-      scheduleReconnect()
-      return
-    }
-
-    socket = new WebSocket(cableUrl(token))
-
-    socket.addEventListener('open', () => {
-      if (closing) {
-        socket?.close()
-        return
-      }
-      socket?.send(JSON.stringify({ command: 'subscribe', identifier }))
-    })
-
-    socket.addEventListener('message', (event) => {
-      let payload: { type?: string; identifier?: string; message?: unknown }
-      try {
-        payload = JSON.parse(event.data) as typeof payload
-      } catch {
-        return
-      }
-      if (payload.type === 'confirm_subscription' && payload.identifier === identifier) {
-        reconnectAttempts = 0
-        onStatus?.('connected')
-        return
-      }
-      if (payload.type === 'reject_subscription' && payload.identifier === identifier) {
-        onStatus?.('error')
-        return
-      }
-      if (!payload.message) return
-
-      onMessage(payload.message)
-    })
-
-    socket.addEventListener('error', () => {
-      onStatus?.('error')
-    })
-
-    socket.addEventListener('close', () => {
-      if (closing) return
-
-      onStatus?.('disconnected')
-      scheduleReconnect()
-    })
+  dispose() {
+    this.stopped = true
+    window.clearTimeout(this.reconnectTimer)
+    this.closeSocket()
+    for (const { listeners } of this.groups.values()) listeners.clear()
+    this.groups.clear()
   }
 
-  await connect()
-
-  const unsubscribe = (() => {
-    closing = true
-    clearReconnect()
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ command: 'unsubscribe', identifier }))
-      socket.close()
-      return
-    }
-    socket?.close()
-  }) as RealtimeSubscription
-  unsubscribe.perform = (action, data = {}) => {
-    if (closing || socket?.readyState !== WebSocket.OPEN) return false
-    socket.send(JSON.stringify({
-      command: 'message',
-      identifier,
-      data: JSON.stringify({ action, ...data }),
-    }))
+  private send(command: string, identifier: string, data?: string) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false
+    this.socket.send(JSON.stringify({ command, identifier, data }))
     return true
   }
 
-  return unsubscribe
+  private receive(data: string) {
+    let frame: CableFrame
+    try {
+      frame = JSON.parse(data) as CableFrame
+    } catch {
+      return
+    }
+    if (!frame || typeof frame !== 'object') return
+
+    if (frame.type === 'disconnect') {
+      this.disconnect(frame.reconnect !== false)
+      return
+    }
+    if (frame.type === 'welcome' && !this.welcomed) {
+      this.welcomed = true
+      this.watchHeartbeat()
+      for (const [identifier, group] of this.groups) {
+        group.status = undefined
+        group.rejected = false
+        this.send('subscribe', identifier)
+      }
+      return
+    }
+    if (!this.welcomed) return
+    if (frame.type === 'ping') {
+      this.watchHeartbeat()
+      return
+    }
+
+    const group = frame.identifier && this.groups.get(frame.identifier)
+    if (!group || group.rejected) return
+    if (frame.type === 'confirm_subscription') {
+      this.reconnectAttempts = 0
+      this.reportStatus('connected', [group])
+    } else if (frame.type === 'reject_subscription' ||
+      (frame.message as { event?: string } | undefined)?.event === 'presence.access_revoked') {
+      // Rails removes rejected subscriptions. A live presence revocation stops
+      // its streams, then asks this client to remove that subscription.
+      group.rejected = true
+      if (frame.type !== 'reject_subscription' && frame.identifier) this.send('unsubscribe', frame.identifier)
+      this.reportStatus('error', [group])
+    } else if (frame.message) {
+      for (const listener of group.listeners) {
+        try {
+          listener.onMessage(frame.message)
+        } catch (error) {
+          console.error('Realtime message listener failed', error)
+        }
+      }
+    }
+  }
+
+  private reportStatus(status: RealtimeStatus, groups: Iterable<SubscriptionGroup> = this.groups.values()) {
+    for (const group of groups) {
+      group.status = status
+      for (const listener of group.listeners) this.notifyStatus(listener, status)
+    }
+  }
+
+  private notifyStatus(listener: Listener, status: RealtimeStatus) {
+    try {
+      listener.onStatus?.(status)
+    } catch (error) {
+      console.error('Realtime status listener failed', error)
+    }
+  }
+
+  private watchHeartbeat() {
+    window.clearTimeout(this.heartbeatTimer)
+    this.heartbeatTimer = window.setTimeout(() => this.disconnect(true), HEARTBEAT_TIMEOUT)
+  }
+
+  private closeSocket() {
+    window.clearTimeout(this.heartbeatTimer)
+    const socket = this.socket
+    this.socket = null
+    this.welcomed = false
+    socket?.close()
+  }
+
+  private disconnect(reconnect: boolean) {
+    this.stopped = !reconnect
+    this.closeSocket()
+    for (const group of this.groups.values()) group.rejected = false
+    this.scheduleReconnect()
+    this.reportStatus('disconnected')
+  }
+
+  private scheduleReconnect() {
+    if (this.stopped) return
+    const delay = RECONNECT_DELAYS[Math.min(this.reconnectAttempts++, RECONNECT_DELAYS.length - 1)]
+    this.reconnectTimer = window.setTimeout(() => void this.connect(), delay)
+  }
+}
+
+let connection: CableConnection | null = null
+
+export function resetRealtimeConnection() {
+  const previous = connection
+  connection = null
+  previous?.dispose()
+}
+
+function subscribe(identifier: string, onMessage: Listener['onMessage'], onStatus?: Listener['onStatus']) {
+  if (connection) return connection.add(identifier, { onMessage, onStatus })
+
+  connection = new CableConnection()
+  const subscription = connection.add(identifier, { onMessage, onStatus })
+  void connection.connect()
+  return subscription
 }
