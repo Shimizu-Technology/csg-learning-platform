@@ -140,13 +140,8 @@ class PushNotificationJob < ApplicationJob
 
   def eligible_announcement_notifications(announcement, scope = Notification.where(notifiable: announcement))
     return scope.none unless valid_announcement_destination?(announcement)
-    return scope unless SchoolContext.enabled?
-
-    scope.where(
-      notifiable: announcement,
-      school_id: announcement.school_id,
-      user_id: announcement.recipients.reorder(nil).select(:id)
-    )
+    scope = scope.where(school_id: announcement.school_id) if SchoolContext.enabled?
+    scope.where(notifiable: announcement, user_id: announcement.recipients.reorder(nil).select(:id))
   end
 
   # Marks an update's push done once every eligible notification it has is

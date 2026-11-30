@@ -1099,6 +1099,98 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     UserMessagesChannel.define_singleton_method(:broadcast_to_user, original_broadcast) if original_broadcast
   end
 
+  test "legacy fanout retry skips a stored recipient enrolled only outside CSG" do
+    announcement = Announcement.create!(school_id: @csg.id, author: @csg_admin, title: "CSG update", body: "Words", audience: :global, status: :published)
+    snapshot = [ @csg_student.id, @other_student.id ].sort
+    announcement.update_columns(fanout_requested_at: 10.minutes.ago, fanout_recipient_ids: snapshot)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    2.times { AnnouncementFanoutJob.perform_now(announcement.id) }
+
+    assert_equal [ @csg_student.id ], announcement.notifications.pluck(:user_id)
+    assert_equal snapshot.last, announcement.reload.fanout_cursor
+    assert_empty announcement.fanout_recipient_ids
+    assert_not_nil announcement.fanout_settled_at
+  end
+
+  test "legacy push retry skips foreign-only recipients already in the outbox and settles" do
+    announcement = Announcement.create!(school_id: @csg.id, author: @csg_admin, title: "CSG update", body: "Words", audience: :global, status: :published)
+    announcement.update_columns(push_requested_at: 10.minutes.ago)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    notices = [ @csg_student, @other_student ].map do |recipient|
+      announcement.notifications.create!(user: recipient, notification_type: :announcement, title: announcement.title, path: "/announcements/#{announcement.id}")
+    end
+    providers = [ WebPushNotificationService, ExpoPushNotificationService ]
+    originals = providers.to_h { |provider| [ provider, provider.method(:announcement_published) ] }
+    deliveries = []
+    providers.each do |provider|
+      provider.define_singleton_method(:announcement_published) do |_announcement, eligible|
+        deliveries << [ provider, eligible.pluck(:user_id) ]
+      end
+    end
+
+    2.times { PushNotificationJob.perform_now("Announcement", announcement.id, notices.map(&:id)) }
+
+    assert_equal providers.map { |provider| [ provider, [ @csg_student.id ] ] }, deliveries
+    assert_not_nil announcement.reload.push_settled_at
+    assert_equal [ notices.first.id ], announcement.web_push_attempted_notification_ids
+    assert_equal [ notices.first.id ], announcement.expo_push_attempted_notification_ids
+    refute ScheduledAnnouncementPublisher.push_due(Time.current).exists?(announcement.id)
+  ensure
+    originals&.each { |provider, method| provider.define_singleton_method(:announcement_published, method) }
+  end
+
+  test "activated release history shows a refused sender as unavailable and omits shared skips" do
+    today = LearningCalendar.today
+    mod = @other_curriculum.modules.create!(name: "Release window", school_id: @other.id, schedule_days: "daily")
+    mod.lessons.create!(title: "Today's lesson", school_id: @other.id, curriculum_id: @other_curriculum.id,
+      release_day: (today - @other_cohort.start_date).to_i)
+    ModuleAssignment.find_or_create_by!(enrollment: @other_enrollment, curriculum_module: mod) { |assignment| assignment.unlocked = true }
+    ScheduledTaskRun.create!(name: "daily_unlocks", last_school_date: today, last_attempted_at: Time.current, last_succeeded_at: Time.current)
+    assert_nil SchoolBranding.for_school(@other).email_sender
+
+    get "/api/v1/cohorts/#{@other_cohort.id}/release_communications", headers: auth(@other_admin, "hafa-other")
+    assert_response :ok
+    recent = json.dig("release_communications", "recent_deliveries")
+    assert_equal [ "unavailable" ], recent.pluck("status")
+    assert_nil recent.first["attempted_at"]
+    assert_equal "Sender not configured for this school.", recent.first["note"]
+
+    @other_cohort.update!(status: :completed)
+    get "/api/v1/cohorts/#{@other_cohort.id}/release_communications", headers: auth(@other_admin, "hafa-other")
+    assert_response :ok
+    assert_empty json.dig("release_communications", "recent_deliveries")
+    assert_equal "platform", json.dig("release_communications", "scheduler_health", "scope")
+  end
+
+  test "message authors with inactive school memberships render as students" do
+    message = @csg_channel.messages.create!(school_id: @csg.id, author: @csg_teacher, body: "Earlier staff message")
+    @csg.school_memberships.find_by!(user: @csg_teacher).update!(state: :revoked)
+    payload = MessageJson.render(message, current_user: @csg_admin, school_id: @csg.id, school_roles: {})
+    assert_equal "student", payload.dig(:author, :role)
+  end
+
+  test "lesson attachment and both source reads use the explicit school context" do
+    mod = @other_curriculum.modules.create!(name: "Hafa module", school_id: @other.id)
+    lesson = mod.lessons.create!(title: "Hafa lesson", school_id: @other.id, curriculum_id: @other_curriculum.id, release_day: 1)
+    ModuleAssignment.find_or_create_by!(enrollment: @other_enrollment, curriculum_module: mod) { |assignment| assignment.unlocked = true }
+    context = SchoolContext.resolve(user: @other_student, selector: "hafa-other")
+    message = SchoolContext::Request.set(context: context) do
+      @other_dm.messages.create!(school_id: @other.id, author: @other_student, source: lesson, body: "Hafa lesson question")
+    end
+
+    [ nil, SchoolContext.resolve(user: @csg_student, selector: "csg") ].each do |ambient|
+      SchoolContext::Request.set(context: ambient) do
+        assert MessageSource.attachable?(lesson, author: @other_student, conversation: @other_dm, context: context)
+
+        preloaded = MessageSource.preload([ message ], viewer: @other_student, context: context)
+        assert preloaded.lesson_access.fetch([ lesson.id, @other_cohort.id ])
+        assert_equal lesson.id, MessageSource.json(message, viewer: @other_student, preloaded: preloaded, context: context).fetch(:id)
+        assert_equal lesson.id, MessageSource.json(message, viewer: @other_student, context: context).fetch(:id)
+      end
+    end
+  end
+
   private
 
   def make_user(name, role)

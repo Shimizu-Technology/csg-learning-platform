@@ -42,6 +42,7 @@ const DELIVERY_STATUS_META: Record<
   attempted: { label: 'Attempted (claim recorded)', tone: 'info' },
   skipped: { label: 'Skipped', tone: 'neutral' },
   pending: { label: 'Pending', tone: 'warning' },
+  unavailable: { label: 'Unavailable', tone: 'warning' },
 }
 
 const SCHEDULER_HEALTH_META: Record<

@@ -16,9 +16,10 @@ class AnnouncementFanoutJob < ApplicationJob
 
         ids = announcement.fanout_recipient_ids.drop_while { |user_id| user_id <= announcement.fanout_cursor }
           .first(NotificationDeliveryService::ANNOUNCEMENT_BATCH_SIZE)
-        # Deleted/archived accounts are skipped, while the immutable publication
-        # snapshot prevents later enrollments from receiving an old alert.
-        active_ids = User.not_archived.where(id: ids).pluck(:id)
+        # Intersect the publication snapshot with current legacy eligibility.
+        # Advance the cursor for skipped IDs so a retry cannot get stuck.
+        recipients = SchoolContext.enabled? ? User.not_archived : announcement.recipients
+        active_ids = recipients.where(id: ids).reorder(nil).pluck(:id)
         NotificationDeliveryService.new.announcement_batch(announcement, active_ids)
         finished = ids.size < NotificationDeliveryService::ANNOUNCEMENT_BATCH_SIZE
         changes = { fanout_cursor: ids.last || announcement.fanout_cursor }

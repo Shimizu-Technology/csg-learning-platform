@@ -468,8 +468,8 @@ class CohortReleaseCommunications
       }
     end
 
-    # Show skipped status for cohorts where daily unlock emails do not apply.
-    if !daily_unlocks_apply? && deliveries.empty? && task_run&.last_school_date.present?
+    # The shared checkpoint cannot attest to an activated cohort's delivery.
+    if !@context && !daily_unlocks_apply? && deliveries.empty? && task_run&.last_school_date.present?
       date_str = task_run.last_school_date.iso8601
       deliveries << {
         date: date_str,
@@ -485,15 +485,20 @@ class CohortReleaseCommunications
     # Show today as pending when remaining unclaimed eligible deliveries exist for today.
     today_release = upcoming_releases.find { |item| item[:is_today] }
     if daily_unlocks_apply? && today_release && today_release[:eligible_recipient_count].positive?
+      sender_unavailable = @brand && @brand.email_sender.blank?
       deliveries.unshift(
         {
           date: @today.iso8601,
           key: "daily_unlock_digest/cohort/#{@cohort.id}/#{@today.iso8601}",
-          status: "pending",
+          status: sender_unavailable ? "unavailable" : "pending",
           recipient_count: today_release[:eligible_recipient_count],
           lesson_claim_count: today_release[:lessons].size * today_release[:eligible_recipient_count],
           attempted_at: nil,
-          note: "Unclaimed deliveries scheduled for #{formatted_unlock_hour} #{time_zone_label(scheduled_time_on(@today))}."
+          note: if sender_unavailable
+            "Sender not configured for this school."
+                else
+            "Unclaimed deliveries scheduled for #{formatted_unlock_hour} #{time_zone_label(scheduled_time_on(@today))}."
+                end
         }
       )
     end

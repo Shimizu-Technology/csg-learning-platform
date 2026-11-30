@@ -33781,7 +33781,8 @@
             "enum": [
               "attempted",
               "skipped",
-              "pending"
+              "pending",
+              "unavailable"
             ]
           },
           "recipient_count": {
