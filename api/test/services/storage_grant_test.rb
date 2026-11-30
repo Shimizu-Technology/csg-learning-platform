@@ -151,21 +151,21 @@ class StorageGrantTest < ActiveSupport::TestCase
     end
   end
 
-  test "DriveNotificationDispatch isolates recipients to the owning school and defers safely under activation" do
+  test "DriveNotificationDispatch delivers to eligible staff in the owning school" do
     file = @csg_cohort.cohort_files.create!(
       school_id: @csg.id, student: @student, uploaded_by: @student, kind: "link",
       title: "Student Link", external_url: "https://example.com/s", ready: true
     )
     student_context = SchoolContext.resolve(user: @student, selector: "csg")
 
-    recipients = DriveNotificationDispatch.staff_recipients_for(file, actor: @student, context: student_context).pluck(:id)
-    assert_includes recipients, @admin.id
-    assert_includes recipients, @peer.id
-    refute_includes recipients, @other_admin.id
+    expected_ids = [ @admin.id, @peer.id ].sort
+    recipients = DriveNotificationDispatch.staff_recipients_for(file, actor: @student, context: student_context).order(:id).pluck(:id)
+    assert_equal expected_ids, recipients
 
-    assert_no_difference "Notification.count" do
-      DriveNotificationDispatch.review_requested(file, actor: @student, context: student_context)
-    end
+    DriveNotificationDispatch.review_requested(file, actor: @student, context: student_context)
+
+    notices = Notification.where(notifiable: file).order(:user_id).pluck(:user_id, :school_id)
+    assert_equal expected_ids.map { |id| [ id, @csg.id ] }, notices
   end
 
   test "complete_multipart! runs S3 outside DB lock, reconciles NoSuchUpload and bounded post-expiry retries via HEAD only, and rejects mismatches" do
