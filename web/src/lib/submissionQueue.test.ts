@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isBlankFeedback, orderSubmissionQueue, submissionWhereLabel } from './submissionQueue'
+import { isBlankFeedback, orderSubmissionQueue, submissionBlockLabel, submissionWhereLabel } from './submissionQueue'
 
 const submissions = [
   { id: 1, user_id: 4, content_block_id: 8, grade: 'R', created_at: '2026-01-01T00:00:00Z' },
@@ -19,6 +19,10 @@ describe('submissionWhereLabel', () => {
     expect(submissionWhereLabel('Lesson 7 — plan the expense summary', 'Project plan')).toBe('Lesson 7 — plan the expense summary · Project plan')
     expect(submissionWhereLabel('Orientation', '')).toBe('Orientation')
     expect(submissionWhereLabel(null, 'Exercise')).toBe('Exercise')
+    expect(submissionWhereLabel(' Orientation ', '  ')).toBe('Orientation')
+    expect(submissionWhereLabel('  ', null)).toBe('')
+    expect(submissionBlockLabel(' Orientation ', 'orientation')).toBe('')
+    expect(submissionBlockLabel('Orientation', ' Practice ')).toBe('Practice')
   })
 })
 

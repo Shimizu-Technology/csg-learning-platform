@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 /*
  * W7 PR 7.3 affected-flow QA: the Grading workbench and the module grading grid,
  * as instructor and admin, in light and dark, at the project's width (1280 and 390).
- * Grade A then Next lands at the top; Redo without feedback is blocked in the pinned
+ * Grade A then Next lands at the top; Redo without feedback is blocked in the grade
  * bar; Markdown renders; filters survive a reload; the grid opens on the first week
  * with ungraded work; links and Back work.
  * Needs scripts/qa/grading-fixtures.rb after scripts/qa/run start (each run grades one item).
@@ -47,7 +47,7 @@ async function record(page: Page, name: string, theme: string, project: string, 
   expect(serious, `${name} serious axe violations`).toEqual([])
 }
 
-/** The element's box is inside the viewport (the pinned grade bar, a validation message). */
+/** The element's box is inside the viewport. */
 async function inView(page: Page, selector: string) {
   const box = await page.locator(selector).first().boundingBox()
   const height = page.viewportSize()!.height
@@ -77,16 +77,18 @@ for (const theme of ['light', 'dark'] as const) {
       const answer = page.locator('[aria-label="Submission review"]')
       await expect(answer.locator('strong', { hasText: 'one' })).toBeVisible()
       await expect(answer.locator('li', { hasText: 'Tested exactly 12' })).toBeVisible()
-      const pinned = await inView(page, '[data-grade-bar]')
       if (phone) await expect(page.locator('[aria-label="Grading queue"]')).toBeHidden()
-      await record(page, 'review-markdown', theme, info.project.name, { gradeBarInView: pinned })
-      expect(pinned, 'grade bar pinned in view').toBe(true)
+      await record(page, 'review-markdown', theme, info.project.name)
+      await page.getByRole('button', { name: 'Jump to feedback' }).click()
+      await expect(answer.getByRole('textbox', { name: 'Overall feedback' })).toBeFocused()
+      expect(await inView(page, '[data-grade-bar]'), 'jump brings the grade bar into view').toBe(true)
 
-      // Redo with no feedback: blocked, message in the pinned bar.
+      // Redo with no feedback: blocked, message in the grade bar.
       const before = submissionParam(page)
       let graded = 0
       page.on('request', (request) => { if (request.method() === 'PATCH' && request.url().includes('/grade')) graded += 1 })
       await page.locator('[data-grade-bar] button', { hasText: /^Redo$/ }).click()
+      await page.getByRole('button', { name: /^Save (grade|and next)$/ }).click()
       const alert = page.locator('[data-grade-bar] [role="alert"]')
       await expect(alert).toContainText('Write feedback before choosing Redo, so the student knows what to change.')
       expect(graded).toBe(0)
@@ -104,6 +106,7 @@ for (const theme of ['light', 'dark'] as const) {
       // Scroll to the bottom of the long review first, as a grader would.
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
       await page.locator('[data-grade-bar] button', { hasText: /^A$/ }).click()
+      await page.getByRole('button', { name: 'Save and next' }).click()
       await expect.poll(() => submissionParam(page)).not.toBe(before)
       await expect.poll(() => graded).toBe(1)
       await page.waitForLoadState('networkidle')
