@@ -129,7 +129,7 @@ const CACHE_PREFIX = 'csg-api-cache:';
 const CACHE_ROLE_PREFIX = 'csg-api-cache-role:';
 const CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
 
-type AuthTokenGetter = (forceRefresh?: boolean) => Promise<string | null>;
+type AuthTokenGetter = (forceRefresh?: boolean, reportFailure?: boolean) => Promise<string | null>;
 
 let getAuthToken: AuthTokenGetter | null = null;
 let apiCacheScope: string | null = null;
@@ -276,10 +276,11 @@ async function fetchApi<T>(
   options: RequestInit = {},
   requireAuth: boolean = true,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
-  forceTokenRefresh = false
+  forceTokenRefresh = false,
+  bootstrap = false
 ): Promise<ApiResponse<T>> {
   const method = (options.method || 'GET').toUpperCase();
-  const canRetry = method === 'GET' || method === 'HEAD';
+  const canRetry = !bootstrap && (method === 'GET' || method === 'HEAD');
   const cacheScope = apiCacheScope;
   const cacheGeneration = apiCacheGeneration;
   const usesCache = requireAuth && method === 'GET' && options.cache !== 'no-store' && cacheScope !== null;
@@ -294,36 +295,45 @@ async function fetchApi<T>(
   let didRetryUnauthorized = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (options.signal?.aborted) return canceledRequest();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string>),
     };
 
-    if (requireAuth && getAuthToken) {
-      const token = await getAuthToken(shouldForceTokenRefresh);
-      shouldForceTokenRefresh = false;
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-      try {
-        const cohortId = globalThis.localStorage?.getItem('csg-selected-course-id');
-        if (cohortId && /^\d+$/.test(cohortId)) headers['X-CSG-Cohort-Id'] = cohortId;
-      } catch {
-        // Storage may be unavailable in a private browser.
-      }
-    }
-
+    let tokenFailed = false;
+    let receivedResponse = false;
     try {
+      if (requireAuth && getAuthToken) {
+        const token = await getAuthToken(shouldForceTokenRefresh, bootstrap).catch((error: unknown) => {
+          if (bootstrap && isTokenNetworkFailure(error)) {
+            tokenFailed = true;
+            throw error;
+          }
+          if (bootstrap) return null;
+          throw error;
+        });
+        shouldForceTokenRefresh = false;
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        try {
+          const cohortId = globalThis.localStorage?.getItem('csg-selected-course-id');
+          if (cohortId && /^\d+$/.test(cohortId)) headers['X-CSG-Cohort-Id'] = cohortId;
+        } catch {
+          // Storage may be unavailable in a private browser.
+        }
+      }
+      if (options.signal?.aborted) return canceledRequest();
       const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
         ...options,
         headers,
       }, timeoutMs);
+      receivedResponse = true;
 
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
         const error = errorMessage(errorBody, response.status);
         const errorCode = apiErrorCode(errorBody);
-        const retryUnauthorized = response.status === 401 && !didRetryUnauthorized;
+        const retryUnauthorized = !bootstrap && response.status === 401 && !didRetryUnauthorized;
         const retryTransient = canRetry && RETRYABLE_STATUSES.has(response.status);
 
         if (retryUnauthorized && attempt < maxAttempts) {
@@ -390,9 +400,14 @@ async function fetchApi<T>(
       return { data, error: null, status: response.status };
     } catch (err) {
       // The caller canceled (a peek card's pointer left): don't retry or fall back to a cached copy.
-      if (options.signal?.aborted) return { data: null, error: 'Request canceled', errorKind: 'unknown' };
+      if (options.signal?.aborted) return canceledRequest();
       const kind = err instanceof DOMException && err.name === 'AbortError' ? 'timeout' : 'network';
       const message = kind === 'timeout' ? 'Request timed out. Check your connection and try again.' : networkErrorMessage(err);
+
+      if (bootstrap && !receivedResponse && (tokenFailed || err instanceof TypeError) && attempt === 1) {
+        await waitForBootstrapRetry(options.signal);
+        continue;
+      }
 
       if (canRetry && attempt < maxAttempts) {
         await waitForRetry(attempt);
@@ -507,6 +522,29 @@ function networkErrorMessage(err: unknown) {
   }
 
   return err instanceof Error ? err.message : 'Network error';
+}
+
+function isTokenNetworkFailure(error: unknown) {
+  if (error instanceof Error && error.name === 'AbortError') return false;
+  // Clerk API errors carry the HTTP status. Transport errors may have status 0.
+  const status = (error as { status?: number } | null)?.status;
+  return !status;
+}
+
+function canceledRequest(): ApiResponse<never> {
+  return { data: null, error: 'Request canceled', errorKind: 'unknown' };
+}
+
+function waitForBootstrapRetry(signal?: AbortSignal | null) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = globalThis.setTimeout(finish, 1_000);
+    signal?.addEventListener('abort', finish, { once: true });
+  });
 }
 
 function waitForRetry(attempt: number) {
@@ -778,8 +816,8 @@ export const api = {
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number) =>
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
-  createSession: ({ forceTokenRefresh = false } = {}) =>
-    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST' }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh),
+  createSession: ({ forceTokenRefresh = false, signal }: { forceTokenRefresh?: boolean; signal?: AbortSignal } = {}) =>
+    fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST', signal }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, true),
   updatePresence: () =>
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),
 
@@ -1443,8 +1481,8 @@ export const api = {
   // Admin — Cohorts
   getCohorts: () =>
     fetchApi<CohortsListResponse>('/api/v1/cohorts'),
-  getAccessibleCohorts: () =>
-    fetchApi<AccessibleCohortsResponse>('/api/v1/cohorts/accessible'),
+  getAccessibleCohorts: ({ bootstrapSignal }: { bootstrapSignal?: AbortSignal } = {}) =>
+    fetchApi<AccessibleCohortsResponse>('/api/v1/cohorts/accessible', { signal: bootstrapSignal }, true, REQUEST_TIMEOUT_MS, false, Boolean(bootstrapSignal)),
   getCohort: (id: number, signal?: AbortSignal) =>
     fetchApi<CohortResponse>(`/api/v1/cohorts/${id}`, signal ? { signal } : {}),
   getCohortHome: (id: number) =>

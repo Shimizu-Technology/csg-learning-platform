@@ -48,12 +48,12 @@ export function CohortProvider({ children }: { children: ReactNode }) {
   const isStaff = Boolean(user?.is_staff)
   const storageKey = userId ? `csg-selected-cohort:${userId}` : null
 
-  const refreshCohorts = useCallback(async () => {
+  const loadCohorts = useCallback(async (bootstrapSignal?: AbortSignal) => {
     if (!userId) return
     const requestGeneration = ++requestGenerationRef.current
     setLoading(true)
-    const result = await api.getAccessibleCohorts()
-    if (requestGeneration !== requestGenerationRef.current) return
+    const result = await api.getAccessibleCohorts({ bootstrapSignal })
+    if (bootstrapSignal?.aborted || requestGeneration !== requestGenerationRef.current) return
     if (result.data && !result.error && !result.fromCache) {
       setCohorts(result.data.cohorts)
       setCohortsOwnerId(userId)
@@ -66,6 +66,7 @@ export function CohortProvider({ children }: { children: ReactNode }) {
     }
     setLoading(false)
   }, [userId])
+  const refreshCohorts = useCallback(() => loadCohorts(), [loadCohorts])
 
   useEffect(() => {
     syncedExplicitId.current = null
@@ -77,8 +78,10 @@ export function CohortProvider({ children }: { children: ReactNode }) {
       if (Number.isInteger(candidate) && candidate > 0) stored = candidate
     } catch { /* Storage can be unavailable. */ }
     setPreferredId(stored)
-    void refreshCohorts()
-  }, [userId, isStaff, refreshCohorts])
+    const controller = new AbortController()
+    void loadCohorts(controller.signal)
+    return () => controller.abort()
+  }, [userId, isStaff, loadCohorts])
 
   useEffect(() => {
     if (!userId) return

@@ -16,6 +16,21 @@ afterEach(() => {
   setApiCacheScope(null)
 })
 
+describe('accessible cohorts bootstrap', () => {
+  it('retries a failed fetch once with the shared bootstrap delay', async () => {
+    vi.useFakeTimers()
+    const fetchMock = successfulFetch().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const request = api.getAccessibleCohorts({ bootstrapSignal: new AbortController().signal })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await request).toMatchObject({ status: 200, error: null })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('course-scoped response cache', () => {
   it('does not cache error-shaped dashboard or resources payloads with cohort query strings', async () => {
     const stored = new Map<string, string>()
