@@ -71,7 +71,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       markScopedKeyWritten(key);
       if (workspaceId === null) {
         await AsyncStorage.removeItem(key);
-        await markScopedKeyCleared(key, legacyKey, schoolScope);
+        await markScopedKeyCleared(key, legacyKey, userId, schoolScope);
       } else {
         await AsyncStorage.setItem(key, String(workspaceId));
       }
@@ -122,7 +122,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     try {
       const nextWorkspaces = auth.demo ? demoWorkspaces : (await api.workspaces()).workspaces;
       if (!isCurrentContext()) return;
-      const storedId = Number(await readWithLegacyFallback(activeKey, legacyActiveKey, schoolScope, { shouldCommitCopy: isCurrentContext })) || null;
+      const storedId = Number(await readWithLegacyFallback(activeKey, legacyActiveKey, userId, schoolScope, { shouldCommitCopy: isCurrentContext })) || null;
       if (!isCurrentContext()) return;
       const nextActiveId = resolveCurrentWorkspace(nextWorkspaces, storedId);
       setWorkspaces(nextWorkspaces);
@@ -135,8 +135,8 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     } catch (requestError) {
       if (!isCurrentContext()) return;
       const [cachedList, cachedActive] = await Promise.all([
-        readWithLegacyFallback(listKey, legacyListKey, schoolScope, { shouldCommitCopy: isCurrentContext }),
-        readWithLegacyFallback(activeKey, legacyActiveKey, schoolScope, { shouldCommitCopy: isCurrentContext }),
+        readWithLegacyFallback(listKey, legacyListKey, userId, schoolScope, { shouldCommitCopy: isCurrentContext }),
+        readWithLegacyFallback(activeKey, legacyActiveKey, userId, schoolScope, { shouldCommitCopy: isCurrentContext }),
       ]);
       if (!isCurrentContext()) return;
       if (cachedList) {

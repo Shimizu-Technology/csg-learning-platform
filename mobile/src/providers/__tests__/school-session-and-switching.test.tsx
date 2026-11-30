@@ -18,6 +18,7 @@ const mockAuthState = {
 let mockCurrentSchoolSlug: string | null = null;
 const mockSetSchoolSlug = jest.fn((slug: string | null) => { mockCurrentSchoolSlug = slug; });
 const mockSession = jest.fn();
+const mockMySchools = jest.fn();
 const mockSchools = jest.fn();
 const mockDashboard = jest.fn();
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
@@ -66,6 +67,7 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: (...args: unknown[]) => mockSession(...args),
+    mySchools: (...args: unknown[]) => mockMySchools(...args),
     schools: (...args: unknown[]) => mockSchools(...args),
     dashboard: (...args: unknown[]) => mockDashboard(...args),
     unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
@@ -82,6 +84,13 @@ import { ApiError } from '@/lib/api';
 // eslint-disable-next-line import/first
 import { brand } from '@/lib/brand';
 // eslint-disable-next-line import/first
+import {
+  clearConversationDraftAfterSend,
+  legacyConversationDraftKey,
+  loadConversationDraft,
+  loadConversationDrafts,
+} from '@/lib/conversation-storage';
+// eslint-disable-next-line import/first
 import { contentVideoCleanupKey, queueContentVideoCleanup } from '@/lib/content-video-cleanup';
 // eslint-disable-next-line import/first
 import { learningCacheKey } from '@/lib/learning-cache';
@@ -93,6 +102,7 @@ import { resetSchoolBrand } from '@/lib/school-brand';
 import {
   activeSchoolStorageKey,
   getActiveSchoolScope,
+  legacyFallbackSettledStorageKey,
   resetActiveSchoolScope,
   SCHOOL_ACCESS_REJECTED_MESSAGE,
   SCHOOL_ACCESS_REQUIRED_CODE,
@@ -101,7 +111,14 @@ import {
   SCHOOL_SELECTION_REQUIRED_CODE,
 } from '@/lib/school-context';
 // eslint-disable-next-line import/first
-import { recentSearchesKey, saveRecentSearches } from '@/lib/search-history';
+import {
+  clearRecentSearches,
+  legacyRecentSearchesKey,
+  loadRecentSearches,
+  recentSearchesKey,
+  resetRecentSearchesMemoryCache,
+  saveRecentSearches,
+} from '@/lib/search-history';
 // eslint-disable-next-line import/first
 import { saveGradingDraft, loadGradingDraft } from '@/lib/submission-storage';
 // eslint-disable-next-line import/first
@@ -242,6 +259,7 @@ beforeEach(async () => {
   mockSqliteRows.clear();
   resetActiveSchoolScope();
   resetSchoolBrand();
+  resetRecentSearchesMemoryCache();
   await AsyncStorage.clear();
   mockAuthState.current = {
     loaded: true,
@@ -253,6 +271,7 @@ beforeEach(async () => {
   };
   mockSetSchoolSlug.mockClear();
   mockSession.mockReset();
+  mockMySchools.mockReset();
   mockSchools.mockReset();
   mockDashboard.mockReset();
   mockUnregisterDevice.mockClear();
@@ -283,6 +302,7 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     );
 
     await waitFor(() => expect(screen.getByTestId('school-picker')).toBeTruthy());
+    expect(screen.getByText('Select a school to continue')).toBeTruthy();
     expect(brand.source).toBe('deployment');
     expect(brand.schoolName).toBe('Code School of Guam');
 
@@ -559,10 +579,286 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     );
 
     await waitFor(() => expect(screen.getByTestId('school-slug-input')).toBeTruthy());
+    expect(screen.queryByText('Select a school to continue')).toBeNull();
     fireEvent.changeText(screen.getByTestId('school-slug-input'), 'wrong-school');
     fireEvent.press(screen.getByTestId('school-slug-submit'));
 
     await waitFor(() => expect(screen.getByText(SCHOOL_ACCESS_REJECTED_MESSAGE)).toBeTruthy());
+    screen.unmount();
+  });
+
+  it('lists returned schools with manual code fallback, falls back to my_schools, and partitions SQLite cache across switches', async () => {
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'admin', brand: csgBrandPayload };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+      brand: actualizeBrandPayload,
+    };
+
+    // First 403 has no inline schools -> falls back to GET /api/v1/my_schools (never needs platform-owner /api/v1/schools).
+    mockSession
+      .mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE))
+      .mockResolvedValueOnce({ ...csgSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce({ ...actualizeSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce({ ...csgSessionResponse, schools: [csgOption] });
+    mockMySchools.mockResolvedValueOnce({ schools: [csgOption, actualizeOption] });
+    mockDashboard
+      .mockResolvedValueOnce({ dashboard: { course: 'CSG Bootcamp' } })
+      .mockResolvedValueOnce({ dashboard: { course: 'Actualize Fullstack' } })
+      .mockResolvedValueOnce({ dashboard: { course: 'CSG Bootcamp' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-option-csg')).toBeTruthy());
+    expect(mockMySchools).toHaveBeenCalledTimes(1);
+    expect(mockSchools).not.toHaveBeenCalled();
+    expect(screen.getByTestId('school-option-actualize')).toBeTruthy();
+
+    // Manual school code entry remains reachable as a fallback when schools are listed.
+    fireEvent.press(screen.getByTestId('school-picker-manual-toggle'));
+    expect(screen.getByTestId('school-slug-input')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('school-slug-input'), 'csg');
+    fireEvent.press(screen.getByTestId('school-slug-submit'));
+
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('CSG Bootcamp'));
+    expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg', 'actualize']);
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'csg'))).toBe(true));
+
+    // Switch to Actualize: clears in-memory QueryClient and writes to partitioned Actualize SQLite key.
+    await act(async () => {
+      await observedSession!.selectSchool('actualize', { id: 2, name: 'Actualize', shortName: 'AC' });
+    });
+    await waitFor(() => expect(screen.getByTestId('course-name').props.children).toBe('Actualize Fullstack'));
+    await waitFor(() => expect(mockSqliteRows.has(learningCacheKey(7, 'actualize'))).toBe(true));
+    expect(mockSqliteRows.get(learningCacheKey(7, 'csg'))).toContain('CSG Bootcamp');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).toContain('Actualize Fullstack');
+    expect(mockSqliteRows.get(learningCacheKey(7, 'actualize'))).not.toContain('CSG Bootcamp');
+
+    // If the second membership is later revoked, session refresh updates availableSchools authoritatively.
+    await act(async () => {
+      await observedSession!.selectSchool('csg', { id: 1, name: 'Code School of Guam', shortName: 'Code School' });
+    });
+    await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg']));
+    screen.unmount();
+  });
+
+  it('does not resurrect cleared non-CSG recent searches after the same user signs out and signs back in', async () => {
+    await AsyncStorage.setItem(legacyRecentSearchesKey(7), JSON.stringify(['ruby loops']));
+    mockSession.mockResolvedValue(actualizeSessionResponse);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'Actualize Web Dev' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.schoolScope).toBe('actualize'));
+    expect(await loadRecentSearches(7, 'actualize')).toEqual(['ruby loops']);
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+
+    await clearRecentSearches(7, 'actualize');
+    expect(await AsyncStorage.getItem(recentSearchesKey(7, 'actualize'))).toBeNull();
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+
+    await act(async () => { await observedSession!.signOut(); });
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+    expect(await AsyncStorage.getItem(legacyFallbackSettledStorageKey('actualize', 7))).toContain(recentSearchesKey(7, 'actualize'));
+    screen.unmount();
+
+    // Simulate a fresh app launch and sign-in as the same user in the same non-CSG school.
+    resetRecentSearchesMemoryCache();
+    resetActiveSchoolScope();
+    const restartedScreen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.schoolScope).toBe('actualize'));
+    expect(await loadRecentSearches(7, 'actualize')).toEqual([]);
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+    restartedScreen.unmount();
+  });
+
+  it('does not resurrect a second user’s cleared or sent non-CSG message draft when another user signs out', async () => {
+    const secondUser = {
+      ...user,
+      id: 42,
+      full_name: 'Second Student',
+      email: 'second@example.com',
+      clerk_id: 'account-second',
+    };
+    const actualizeSecondUserSession = {
+      ...actualizeSessionResponse,
+      user: secondUser,
+    };
+
+    await AsyncStorage.setItem(legacyConversationDraftKey(42, 'channel', 3), 'User 42 legacy draft');
+
+    mockAuthState.current = { ...mockAuthState.current, subject: 'account-second' };
+    mockSession.mockImplementation(async () => (
+      mockAuthState.current.subject === 'account-second' ? actualizeSecondUserSession : actualizeSessionResponse
+    ));
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'Actualize Web Dev' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(42));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    // User 42 reads the legacy draft once in Actualize, then clears it after sending.
+    expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('User 42 legacy draft');
+    await clearConversationDraftAfterSend(42, 'channel', 3);
+    expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('');
+    expect(await loadConversationDrafts(42, [{ kind: 'channel', id: 3 }], 'actualize')).toEqual(new Map());
+
+    // User 7 signs in on the same device and signs out.
+    mockAuthState.current = { ...mockAuthState.current, subject: 'account-multi' };
+    screen.rerender(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(observedSession?.user?.id).toBe(7));
+    await act(async () => { await observedSession!.signOut(); });
+
+    // User 42's settled marker and legacy draft stay intact; signing back in does not resurrect the sent draft.
+    expect(await AsyncStorage.getItem(legacyFallbackSettledStorageKey('actualize', 42))).not.toBeNull();
+    expect(await AsyncStorage.getItem(legacyConversationDraftKey(42, 'channel', 3))).toBe('User 42 legacy draft');
+
+    mockAuthState.current = { ...mockAuthState.current, subject: 'account-second' };
+    screen.rerender(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(observedSession?.user?.id).toBe(42));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('');
+    expect(await loadConversationDrafts(42, [{ kind: 'channel', id: 3 }], 'actualize')).toEqual(new Map());
+    screen.unmount();
+  });
+
+  it('clears availableSchools and active school state when a refresh rolls back to a legacy flag-off CSG session', async () => {
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'admin', brand: csgBrandPayload };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+      brand: actualizeBrandPayload,
+    };
+    const legacyFlagOffCsgSession = {
+      user,
+      enrollments: [],
+      school: {
+        name: 'Code School of Guam',
+        product_name: 'CSG Learn',
+        support_email: 'codeschoolofguam@gmail.com',
+        site_url: 'https://codeschoolofguam.com/',
+        time_zone: 'Pacific/Guam',
+        time_zone_label: 'ChST',
+        features: {},
+        public_catalog_mode: 'automatic',
+        brand: { ...csgBrandPayload, school_id: null, slug: null },
+      },
+    };
+
+    mockSession
+      .mockResolvedValueOnce({ ...actualizeSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce(legacyFlagOffCsgSession);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'CSG Foundations' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg', 'actualize']));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    await act(async () => { await observedSession!.refresh(); });
+
+    await waitFor(() => expect(observedSession?.availableSchools).toEqual([]));
+    expect(observedSession?.school).toBeNull();
+    expect(observedSession?.schoolScope).toBe('csg');
+    expect(mockCurrentSchoolSlug).toBeNull();
+    expect(brand.source).toBe('deployment');
+    screen.unmount();
+  });
+
+  it('honors an empty my_schools list with manual code entry and never falls through to the platform /schools directory', async () => {
+    mockSession.mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE));
+    mockMySchools.mockResolvedValueOnce({ schools: [] });
+    mockSchools.mockResolvedValueOnce({
+      schools: [
+        { id: 1, slug: 'csg', name: 'Code School of Guam' },
+        { id: 99, slug: 'foreign-school', name: 'Foreign School' },
+      ],
+    });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-slug-input')).toBeTruthy());
+    expect(mockMySchools).toHaveBeenCalledTimes(1);
+    expect(mockSchools).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('school-option-foreign-school')).toBeNull();
+    expect(screen.queryByTestId('school-option-csg')).toBeNull();
     screen.unmount();
   });
 });

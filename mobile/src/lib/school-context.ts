@@ -88,9 +88,12 @@ let legacyFallbackAllowed = true;
 const scopedKeyWriteVersions = new Map<string, number>();
 const fallbackCopyQueues = new Map<string, Promise<void>>();
 const settledFallbackCache = new Map<string, Set<string>>();
+const settledFallbackLoads = new Map<string, Promise<Set<string>>>();
+const settledFallbackWrites = new Map<string, Promise<void>>();
+let settledFallbackGeneration = 0;
 
-export function legacyFallbackSettledStorageKey(school: SchoolScope): string {
-  return `csg.school.${normalizeSchoolScope(school)}.legacy-fallback-settled`;
+export function legacyFallbackSettledStorageKey(school: SchoolScope, userId: number): string {
+  return `csg.school.${normalizeSchoolScope(school)}.legacy-fallback-settled.${userId}`;
 }
 
 export function normalizeSchoolSlug(value: string | null | undefined): string | null {
@@ -149,7 +152,9 @@ export function setActiveSchoolScope(
 export function resetActiveSchoolScope(): void {
   activeSchoolScope = IMPLICIT_CSG_SCHOOL_SLUG;
   legacyFallbackAllowed = true;
+  settledFallbackGeneration += 1;
   settledFallbackCache.clear();
+  settledFallbackLoads.clear();
 }
 
 export function resolveSchoolScope(school?: string | null): SchoolScope {
@@ -265,13 +270,29 @@ export function parseSelectableSchools(value: unknown): SelectableSchool[] {
     if (!slug || !name || seen.has(slug)) continue;
     seen.add(slug);
     const id = typeof record.id === 'number' && Number.isInteger(record.id) && record.id > 0 ? record.id : null;
+    const brand = record.brand && typeof record.brand === 'object' ? (record.brand as Record<string, unknown>) : null;
+    const rawShortName = typeof record.short_name === 'string'
+      ? record.short_name
+      : typeof brand?.short_name === 'string'
+        ? brand.short_name
+        : null;
+    const rawLogoUrl = typeof record.logo_url === 'string'
+      ? record.logo_url
+      : typeof brand?.logo_url === 'string'
+        ? brand.logo_url
+        : null;
+    const rawAccentColor = typeof record.accent_color === 'string'
+      ? record.accent_color
+      : typeof brand?.accent_color === 'string'
+        ? brand.accent_color
+        : null;
     schools.push({
       id,
       slug,
       name,
-      short_name: typeof record.short_name === 'string' ? record.short_name.trim() || null : null,
-      logo_url: typeof record.logo_url === 'string' ? record.logo_url.trim() || null : null,
-      accent_color: typeof record.accent_color === 'string' ? record.accent_color.trim().toLowerCase() || null : null,
+      short_name: rawShortName ? rawShortName.trim() || null : null,
+      logo_url: rawLogoUrl ? rawLogoUrl.trim() || null : null,
+      accent_color: rawAccentColor ? rawAccentColor.trim().toLowerCase() || null : null,
       role: typeof record.role === 'string' ? record.role.trim() || null : null,
     });
   }
@@ -324,32 +345,64 @@ export function matchesUserExactScopedStorageKey(key: string, kind: string, user
   return remainder.slice(dot + 1) === `${kind}.${userId}`;
 }
 
-async function loadSettledFallbackKeys(storage: StorageLike, scope: SchoolScope): Promise<Set<string>> {
-  const cached = settledFallbackCache.get(scope);
+async function loadSettledFallbackKeys(
+  storage: StorageLike,
+  scope: SchoolScope,
+  userId: number,
+): Promise<Set<string>> {
+  const storageKey = legacyFallbackSettledStorageKey(scope, userId);
+  const cached = settledFallbackCache.get(storageKey);
   if (cached) return cached;
-  const raw = await storage.getItem(legacyFallbackSettledStorageKey(scope)).catch(() => null);
-  const set = new Set<string>();
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (typeof item === 'string') set.add(item);
+  const inflight = settledFallbackLoads.get(storageKey);
+  if (inflight) return inflight;
+
+  const generation = settledFallbackGeneration;
+  const load = (async () => {
+    const raw = await storage.getItem(storageKey).catch(() => null);
+    const set = new Set<string>();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === 'string') set.add(item);
+          }
         }
+      } catch {
+        // Ignore corrupt marker; starts fresh.
       }
-    } catch {
-      // Ignore corrupt marker; starts fresh.
     }
-  }
-  settledFallbackCache.set(scope, set);
-  return set;
+    if (settledFallbackGeneration === generation) {
+      settledFallbackCache.set(storageKey, set);
+      settledFallbackLoads.delete(storageKey);
+    }
+    return set;
+  })();
+
+  settledFallbackLoads.set(storageKey, load);
+  return load;
 }
 
-async function recordSettledFallbackKey(storage: StorageLike, scope: SchoolScope, scopedKey: string): Promise<void> {
-  const set = await loadSettledFallbackKeys(storage, scope);
-  if (set.has(scopedKey)) return;
-  set.add(scopedKey);
-  await storage.setItem(legacyFallbackSettledStorageKey(scope), JSON.stringify(Array.from(set))).catch(() => undefined);
+async function recordSettledFallbackKey(
+  storage: StorageLike,
+  scope: SchoolScope,
+  userId: number,
+  scopedKey: string,
+): Promise<void> {
+  const storageKey = legacyFallbackSettledStorageKey(scope, userId);
+  const previous = settledFallbackWrites.get(storageKey) || Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    const set = await loadSettledFallbackKeys(storage, scope, userId);
+    if (set.has(scopedKey)) return;
+    set.add(scopedKey);
+    await storage.setItem(storageKey, JSON.stringify(Array.from(set))).catch(() => undefined);
+  });
+  settledFallbackWrites.set(storageKey, next);
+  try {
+    await next;
+  } finally {
+    if (settledFallbackWrites.get(storageKey) === next) settledFallbackWrites.delete(storageKey);
+  }
 }
 
 /**
@@ -367,6 +420,7 @@ export function markScopedKeyWritten(scopedKey: string): void {
 export async function markScopedKeyCleared(
   scopedKey: string,
   legacyKey: string,
+  userId: number,
   school?: string | null,
 ): Promise<void> {
   markScopedKeyWritten(scopedKey);
@@ -378,19 +432,23 @@ export async function markScopedKeyCleared(
   try {
     const legacyValue = await storage.getItem(legacyKey);
     if (legacyValue !== null) {
-      await recordSettledFallbackKey(storage, scope, scopedKey);
+      await recordSettledFallbackKey(storage, scope, userId, scopedKey);
     }
   } catch {
     // Best-effort marker update.
   }
 }
 
-export async function isScopedKeyFallbackSettled(scopedKey: string, school?: string | null): Promise<boolean> {
+export async function isScopedKeyFallbackSettled(
+  scopedKey: string,
+  userId: number,
+  school?: string | null,
+): Promise<boolean> {
   const scope = resolveSchoolScope(school);
   if (isImplicitCsgScope(scope)) return true;
   const storage = getAsyncStorage();
   if (!storage) return false;
-  const set = await loadSettledFallbackKeys(storage, scope);
+  const set = await loadSettledFallbackKeys(storage, scope, userId);
   return set.has(scopedKey);
 }
 
@@ -417,6 +475,7 @@ function enqueueFallbackCopy(scopedKey: string, operation: () => Promise<void>):
 export async function readWithLegacyFallback(
   scopedKey: string,
   legacyKey: string,
+  userId: number,
   school?: string | null,
   options?: {
     shouldCommitCopy?: () => boolean;
@@ -436,7 +495,7 @@ export async function readWithLegacyFallback(
   if (!allowFallback) return null;
 
   const versionAtStart = scopedKeyWriteVersions.get(scopedKey) ?? 0;
-  const settled = await loadSettledFallbackKeys(storage, scope);
+  const settled = await loadSettledFallbackKeys(storage, scope, userId);
   if (settled.has(scopedKey)) return null;
 
   const legacyValue = await storage.getItem(legacyKey);
@@ -462,7 +521,7 @@ export async function readWithLegacyFallback(
       return;
     }
     await storage.setItem(scopedKey, legacyValue);
-    await recordSettledFallbackKey(storage, scope, scopedKey);
+    await recordSettledFallbackKey(storage, scope, userId, scopedKey);
     resolvedValue = legacyValue;
   };
 

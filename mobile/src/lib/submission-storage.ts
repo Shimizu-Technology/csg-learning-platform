@@ -96,7 +96,7 @@ export async function loadSubmissionDraft(userId: number, contentBlockId: number
   const legacyKey = legacySubmissionDraftKey(userId, contentBlockId, cohortId);
   const pending = submissionStorageWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await readWithLegacyFallback(key, legacyKey, scope, {
+  const value = await readWithLegacyFallback(key, legacyKey, userId, scope, {
     shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, storageGeneration),
     enqueueCopy: (operation) => enqueueSubmissionWrite(userId, key, async () => { await operation(); }),
   });
@@ -135,7 +135,7 @@ export async function saveSubmissionDraft(userId: number, contentBlockId: number
     const fields = typeof value === 'string' ? { ...emptySubmissionDraft, text: value } : submissionDraftFields(value);
     if (!Object.values(fields).some((field) => field.trim())) {
       await AsyncStorage.removeItem(key);
-      await markScopedKeyCleared(key, legacyKey, scope);
+      await markScopedKeyCleared(key, legacyKey, userId, scope);
       return;
     }
     const draft: SubmissionDraft = { ...fields, version: 2, base_submission_id: baseSubmissionId, base_submission_updated_at: baseSubmissionUpdatedAt, saved_at: new Date().toISOString() };
@@ -151,7 +151,7 @@ export function clearSubmissionDraft(userId: number, contentBlockId: number, coh
   markScopedKeyWritten(key);
   return enqueueSubmissionWrite(userId, key, async () => {
     await AsyncStorage.removeItem(key);
-    await markScopedKeyCleared(key, legacyKey, scope);
+    await markScopedKeyCleared(key, legacyKey, userId, scope);
   });
 }
 
@@ -163,7 +163,7 @@ export async function loadGradingDraft(userId: number, submissionId: number, sch
   const legacyKey = legacyGradingDraftKey(userId, submissionId);
   const pending = submissionStorageWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await readWithLegacyFallback(key, legacyKey, scope, {
+  const value = await readWithLegacyFallback(key, legacyKey, userId, scope, {
     shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, storageGeneration),
     enqueueCopy: (operation) => enqueueSubmissionWrite(userId, key, async () => { await operation(); }),
   });
@@ -207,7 +207,7 @@ export function clearGradingDraft(userId: number, submissionId: number, school?:
   markScopedKeyWritten(key);
   return enqueueSubmissionWrite(userId, key, async () => {
     await AsyncStorage.removeItem(key);
-    await markScopedKeyCleared(key, legacyKey, scope);
+    await markScopedKeyCleared(key, legacyKey, userId, scope);
   });
 }
 

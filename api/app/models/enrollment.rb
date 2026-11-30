@@ -66,7 +66,7 @@ class Enrollment < ApplicationRecord
   end
 
   def teaching_assignment_keys
-    school_id ? { school_id: school_id, curriculum_id: curriculum_id } : {}
+    self[:school_id] ? { school_id: school_id, curriculum_id: curriculum_id } : {}
   end
 
   def self.capture_missing_paused_libraries!(scope = all)
@@ -520,6 +520,6 @@ class Enrollment < ApplicationRecord
   end
 
   def copy_auto_copy_files
-    CohortFileCopy.auto_copy_for_enrollment(self) unless school_id && SchoolContext.enabled?
+    CohortFileCopy.auto_copy_for_enrollment(self) unless SchoolContext.enabled? && self[:school_id]
   end
 end

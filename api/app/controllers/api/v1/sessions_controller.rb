@@ -38,6 +38,7 @@ module Api
             id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features),
             public_catalog_mode: setting&.public_catalog_mode || "hidden"
           ),
+          schools: SchoolContext.selectable_schools_for(current_user),
           user: user_json(current_user),
           enrollments: session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
         }

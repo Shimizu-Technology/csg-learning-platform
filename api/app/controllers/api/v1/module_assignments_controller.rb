@@ -26,7 +26,7 @@ module Api
 
       # POST /api/v1/enrollments/:enrollment_id/module_assignments
       def create
-        with_learning_write_guard(@enrollment) do
+        with_school_teaching_write(@enrollment) do
           # A page loaded before "Make a copy for this cohort" sends the
           # shared module's id; the override belongs on the cohort's copy.
           module_id = resolved_module_id(@enrollment, module_assignment_params[:module_id])
@@ -45,7 +45,7 @@ module Api
 
       # PATCH /api/v1/module_assignments/:id
       def update
-        with_learning_write_guard(@module_assignment.enrollment) do
+        with_school_teaching_write(@module_assignment.enrollment) do
           enrollment = @module_assignment.enrollment
           permitted = normalized_assignment_params(enrollment)
           if current_school_context && permitted.key?(:module_id)
@@ -66,7 +66,7 @@ module Api
           return
         end
 
-        with_learning_write_guard(@module_assignment.enrollment) do
+        with_school_teaching_write(@module_assignment.enrollment) do
           @module_assignment.destroy
           head :no_content
         end
