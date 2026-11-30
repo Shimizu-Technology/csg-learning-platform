@@ -351,7 +351,7 @@ module Api
         if schedule_param
           announcement.scheduled_for = schedule_param
           announcement.scheduled_by = current_user
-          announcement.scheduled_send_push = send_push? if params.key?(:send_push) || announcement.new_record?
+          announcement.scheduled_send_push = send_push? if params.key?(:send_push)
         else
           announcement.assign_attributes(scheduled_for: nil, scheduled_by: nil, scheduled_send_push: false)
         end

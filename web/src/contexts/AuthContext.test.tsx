@@ -2,7 +2,8 @@
 
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setAuthTokenGetter } from '../lib/api'
 import { AuthProvider, useAuthContext } from './AuthContext'
 import { setApiCacheScope, setApiSchoolSlug } from '../lib/api'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
@@ -19,10 +20,11 @@ const authState = vi.hoisted(() => ({
   signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
 const { createSession, getMySchools } = vi.hoisted(() => ({ createSession: vi.fn(), getMySchools: vi.fn() }))
+const getToken = vi.hoisted(() => vi.fn().mockResolvedValue('token'))
 
 vi.mock('@clerk/clerk-react', () => ({
   useAuth: () => ({
-    getToken: vi.fn().mockResolvedValue('token'),
+    getToken,
     isLoaded: authState.isLoaded,
     isSignedIn: authState.isSignedIn,
     userId: authState.authUserId,
@@ -93,6 +95,176 @@ afterEach(() => {
   clearRecordRelatedCache.mockReset()
 })
 
+describe('session bootstrap through the API client', () => {
+  const sessionResponse = () => Response.json({ user: { id: 41, role: 'student' }, enrollments: [] })
+  const fetchMock = vi.fn()
+  const onUser = vi.fn()
+  const onError = vi.fn()
+  let syncSession: ReturnType<typeof useAuthContext>['syncSession']
+  let selectSchool: ReturnType<typeof useAuthContext>['selectSchool']
+
+  function BootstrapProbe() {
+    const auth = useAuthContext()
+    useEffect(() => { syncSession = auth.syncSession }, [auth.syncSession])
+    useEffect(() => { selectSchool = auth.selectSchool }, [auth.selectSchool])
+    return <SessionProbe onUser={onUser} onError={onError} />
+  }
+
+  async function renderSession() {
+    await act(async () => { root?.render(<AuthProvider><BootstrapProbe /></AuthProvider>) })
+  }
+
+  beforeEach(async () => {
+    const actualClient = await vi.importActual<typeof import('../lib/api')>('../lib/api')
+    createSession.mockImplementation(actualClient.api.createSession)
+    vi.mocked(setAuthTokenGetter).mockImplementation(actualClient.setAuthTokenGetter)
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', fetchMock)
+    container = document.createElement('div')
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    vi.mocked(setAuthTokenGetter).mockReset()
+    getToken.mockReset().mockResolvedValue('token')
+    fetchMock.mockReset()
+    onUser.mockClear()
+    onError.mockClear()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('recovers a failed fetch without exposing the error', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(sessionResponse())
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(999) })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(onError.mock.calls).toEqual([[null]])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+
+  it('surfaces the second network error and allows a manual retry', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('First failure')).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onError.mock.calls).toEqual([[null], ['Failed to fetch']])
+
+    fetchMock.mockResolvedValueOnce(sessionResponse())
+    await act(async () => { expect(await syncSession()).toBe(true) })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    expect(onError).toHaveBeenLastCalledWith(null)
+  })
+
+  it('recovers from HTTP 401 with a fresh Clerk token', async () => {
+    getToken.mockResolvedValueOnce('stale-token').mockResolvedValueOnce('fresh-token')
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+      .mockResolvedValueOnce(sessionResponse())
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(getToken.mock.calls).toEqual([[{ skipCache: false }], [{ skipCache: true }]])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/sessions$/), expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer fresh-token' }),
+    }))
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+
+  it.each([[401, 'network'], ['network', 401]] as const)('shares the two-attempt budget for %s then %s', async (first, second) => {
+    for (const failure of [first, second]) {
+      if (failure === 'network') fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      else fetchMock.mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: failure }))
+    }
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenLastCalledWith(second === 'network' ? 'Failed to fetch' : 'Unauthorized')
+  })
+
+  it('surfaces HTTP 500 without retrying', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'Request failed' }, { status: 500 }))
+    await renderSession()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(onError).toHaveBeenLastCalledWith('Request failed')
+  })
+
+  it('starts a new sync during the retry delay and uses the new result', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(sessionResponse())
+    await renderSession()
+    expect(fetchMock).toHaveBeenCalledOnce()
+
+    await act(async () => { await expect(syncSession()).resolves.toBe(true) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+
+  it('retries a Clerk transport failure before sending the session POST', async () => {
+    getToken.mockRejectedValueOnce(new Error('Clerk could not reach the network'))
+    fetchMock.mockResolvedValueOnce(sessionResponse())
+    await renderSession()
+    expect(fetchMock).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(onUser).toHaveBeenLastCalledWith(41)
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+
+  it('cancels the previous school retry when the viewer selects a school', async () => {
+    const schoolSession = (slug: string) => Response.json({
+      user: { id: 41, role: 'student' },
+      enrollments: [],
+      school: { slug },
+      schools: [{ id: 1, slug: 'csg' }, { id: 2, slug: 'example-school' }],
+    })
+    fetchMock.mockResolvedValueOnce(schoolSession('csg'))
+    await renderSession()
+
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    let refresh: Promise<boolean> | undefined
+    await act(async () => { refresh = syncSession() })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    fetchMock.mockResolvedValueOnce(schoolSession('example-school'))
+    await act(async () => { await expect(selectSchool?.('example-school')).resolves.toBe(true) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(await refresh).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/sessions$/), expect.objectContaining({
+      headers: expect.objectContaining({ 'X-School-Slug': 'example-school' }),
+    }))
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+
+  it.each(['unmount', 'sign out'])('cancels the retry on %s', async (action) => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await renderSession()
+    expect(fetchMock).toHaveBeenCalledOnce()
+
+    if (action === 'unmount') {
+      act(() => root?.unmount())
+      root = null
+    } else {
+      authState.isSignedIn = false
+      await renderSession()
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(getToken).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(onError.mock.calls).toEqual([[null]])
+  })
+})
+
 describe('AuthProvider session lifecycle', () => {
   const schoolA: SessionSchoolBrand = {
     source: 'school', school_id: 2, slug: 'school-a', name: 'School A', product_name: 'School A',
@@ -144,7 +316,7 @@ describe('AuthProvider session lifecycle', () => {
     await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })) })
     expect(createSession).toHaveBeenCalledTimes(1)
     await act(async () => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
-    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: true })
+    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: true, signal: expect.any(AbortSignal) })
     expect(isSchoolBrandPending()).toBe(true)
     expect(brand.source).toBe('deployment')
 
@@ -694,7 +866,7 @@ it('opens a required school, preserves it on rejection, and forgets a stale sele
     createSession.mockResolvedValueOnce(sessionFor('csg'))
     await act(async () => { await expect(probe.current?.selectSchool?.('csg')).resolves.toBe(true) })
     expect(probe.current?.schoolSlug).toBe('csg')
-    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: 'csg' })
+    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: 'csg', signal: expect.any(AbortSignal) })
     expect(localStorage.getItem(rememberKey)).toBe('csg')
 
     getMySchools.mockResolvedValueOnce({ data: { schools: [{ id: 1, slug: 'csg' }, { id: 3, slug: 'another-school' }] } })
@@ -714,7 +886,7 @@ it('opens a required school, preserves it on rejection, and forgets a stale sele
 
     createSession.mockResolvedValueOnce({ data: null, status: 403, errorCode: 'school_access_required' }).mockResolvedValueOnce(selectionRequired)
     await act(async () => { await probe.current?.syncSession() })
-    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: null })
+    expect(createSession).toHaveBeenLastCalledWith({ forceTokenRefresh: false, schoolSlug: null, signal: expect.any(AbortSignal) })
     expect(probe.current).toMatchObject({ schoolSelectionRequired: true, schools, accessDenied: false })
     expect(localStorage.getItem(rememberKey)).toBeNull()
   } finally {

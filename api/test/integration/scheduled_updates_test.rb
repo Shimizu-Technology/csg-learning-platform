@@ -26,6 +26,18 @@ class ScheduledUpdatesTest < ActionDispatch::IntegrationTest
     @log = StringIO.new
   end
 
+  test "creating a scheduled draft without a push choice defaults to no push" do
+    send_time = 2.days.from_now.change(usec: 0)
+    as_user(@author) do
+      post "/api/v1/announcements", params: schedule_params(send_time), headers: headers, as: :json
+      assert_response :created
+    end
+
+    body = response.parsed_body.fetch("announcement")
+    assert_equal [ "draft", send_time.utc.iso8601(3), false ], body.values_at("status", "scheduled_for", "scheduled_send_push")
+    assert_equal false, Announcement.find(body.fetch("id")).scheduled_send_push
+  end
+
   test "the author schedules, reschedules, cancels and schedules again; nothing is sent and only the author and admins see it" do
     first = 2.days.from_now.change(usec: 0)
     as_user(@author) do

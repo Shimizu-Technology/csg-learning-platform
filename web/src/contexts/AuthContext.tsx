@@ -82,15 +82,16 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const clerkScopeRef = useRef<string | null>(null)
   const cacheScopeRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
-  const sessionRequestGenerationRef = useRef(0)
+  const sessionRequestRef = useRef<AbortController | null>(null)
   const selectorRef = useRef<string | null>(null)
   const switchingRef = useRef<symbol | null>(null)
 
   useEffect(() => {
-    setAuthTokenGetter(async (forceRefresh = false) => {
+    setAuthTokenGetter(async (forceRefresh = false, reportFailure = false) => {
       try {
         return await getToken({ skipCache: forceRefresh })
-      } catch {
+      } catch (error) {
+        if (reportFailure) throw error
         return null
       }
     })
@@ -116,28 +117,28 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       awaitSchoolBrandSession(clerkUserId)
       setIsLoading(true)
     }
-    return () => { sessionRequestGenerationRef.current += 1 }
+    return () => {
+      sessionRequestRef.current?.abort()
+      sessionRequestRef.current = null
+    }
   }, [clerkUserId, isSignedIn, sessionId])
 
-  const syncSession = useCallback(async (forceTokenRefresh = false, requestedSlug?: string) => {
-    if (!isSignedIn || !clerkUserId || clerkScopeRef.current !== `clerk:${clerkUserId}` || (switchingRef.current && !requestedSlug)) return false
-    const requestGeneration = ++sessionRequestGenerationRef.current
-
+  const runSessionSync = useCallback(async (clerkUserId: string, forceTokenRefresh: boolean, signal: AbortSignal, requestedSlug?: string) => {
     try {
       const schoolSlug = requestedSlug ?? selectorRef.current
-      let res = await api.createSession({ forceTokenRefresh, ...(schoolSlug ? { schoolSlug } : {}) })
-      if (requestGeneration !== sessionRequestGenerationRef.current) return false
+      let res = await api.createSession({ forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}) })
+      if (signal.aborted) return false
       if (!requestedSlug && schoolSlug && res.status === 403 && res.errorCode === 'school_access_required') {
         // A remembered membership may have been disabled or revoked.
         selectorRef.current = null
         rememberSchoolSelection(clerkUserId, null)
-        res = await api.createSession({ forceTokenRefresh, schoolSlug: null })
-        if (requestGeneration !== sessionRequestGenerationRef.current) return false
+        res = await api.createSession({ forceTokenRefresh, schoolSlug: null, signal })
+        if (signal.aborted) return false
       }
       if (requestedSlug && !isAccessDeniedResponse(res) && (!res.data?.user || res.data.school?.slug !== requestedSlug)) {
         if (res.status === 403 && res.errorCode === 'school_access_required') {
           const fresh = await api.getMySchools()
-          if (requestGeneration !== sessionRequestGenerationRef.current) return false
+          if (signal.aborted) return false
           setSchools((current) => fresh.data?.schools ?? current.filter((school) => school.slug !== requestedSlug))
         }
         throw new Error(res.error || 'This school is no longer available.')
@@ -210,7 +211,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
       const needsSchool = res.status === 403 && res.errorCode === 'school_selection_required'
       const memberships = needsSchool ? res.schools ?? (await api.getMySchools()).data?.schools ?? [] : []
-      if (requestGeneration !== sessionRequestGenerationRef.current) return false
+      if (signal.aborted) return false
       if (needsSchool && selectorRef.current) {
         selectorRef.current = null
         rememberSchoolSelection(clerkUserId, null)
@@ -239,7 +240,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setSessionError(res.error || `Could not connect to your ${brand.schoolAbbreviation} account. Check your connection and try again.`)
       return false
     } catch (err) {
-      if (requestGeneration !== sessionRequestGenerationRef.current) return false
+      if (signal.aborted) return false
       if (requestedSlug) throw err
       console.error('Session sync failed:', err)
       resetSchoolBrand()
@@ -250,9 +251,19 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       setSessionError(err instanceof Error ? err.message : `Could not connect to your ${brand.schoolAbbreviation} account.`)
       return false
     } finally {
-      if (requestGeneration === sessionRequestGenerationRef.current) setIsLoading(false)
+      if (!signal.aborted) setIsLoading(false)
     }
-  }, [clerkUserId, isSignedIn])
+  }, [])
+
+  const syncSession = useCallback((forceTokenRefresh = false, requestedSlug?: string) => {
+    if (!isSignedIn || !clerkUserId || clerkScopeRef.current !== `clerk:${clerkUserId}` || (switchingRef.current && !requestedSlug)) return Promise.resolve(false)
+    sessionRequestRef.current?.abort()
+    const controller = new AbortController()
+    sessionRequestRef.current = controller
+    return runSessionSync(clerkUserId, forceTokenRefresh, controller.signal, requestedSlug).finally(() => {
+      if (sessionRequestRef.current === controller) sessionRequestRef.current = null
+    })
+  }, [clerkUserId, isSignedIn, runSessionSync])
 
   const selectSchool = useCallback(async (slug: string) => {
     if (switchingRef.current || slug === schoolSlug || !schools.some((school) => school.slug === slug)) return false
@@ -268,7 +279,6 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isLoaded) return
     if (!isSignedIn) {
-      sessionRequestGenerationRef.current += 1
       const signedOutUserId = applicationUserIdRef.current
       applicationUserIdRef.current = null
       forgetViewerSummaries()
