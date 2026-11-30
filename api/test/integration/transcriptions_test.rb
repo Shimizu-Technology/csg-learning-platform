@@ -3,10 +3,13 @@ require "tempfile"
 
 class TranscriptionsTest < ActionDispatch::IntegrationTest
   def setup
+    @previous_slugs = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     @student = User.create!(clerk_id: "voice_student", email: "voice@example.com", first_name: "Voice", last_name: "Student", role: :student)
   end
 
-  test "authenticated user receives a reviewable voice draft" do
+  teardown { ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs }
+
+  test "legacy CSG receives a reviewable voice draft with school activation off" do
     service = Object.new
     service.define_singleton_method(:call) do |upload:, duration_seconds:, content_type:, extension:|
       raise "missing upload" unless upload

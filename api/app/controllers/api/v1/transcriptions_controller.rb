@@ -1,7 +1,7 @@
 module Api
   module V1
     class TranscriptionsController < ApplicationController
-      self.school_access = :account
+      self.school_access = :required
 
       SURFACES = %w[message thread help_request grading_feedback].freeze
 
@@ -9,6 +9,11 @@ module Api
       include AuthenticatedRateLimits
 
       def create
+        context = current_school_context
+        if context && !FeatureSwitches.school["voice_dictation"]
+          render json: { error: "Voice dictation is off for this school.", code: "voice_dictation_disabled" }, status: :forbidden
+          return
+        end
         unless ENV["VOICE_TRANSCRIPTION_ENABLED"] == "true"
           render json: { error: "Voice transcription is not enabled yet.", code: "voice_disabled" }, status: :service_unavailable
           return
@@ -32,8 +37,8 @@ module Api
         end
 
         inspection = VoiceAudioInspection.call(params[:audio], duration_seconds: params[:duration_seconds])
-        service = if SchoolContext.enabled?
-          VoiceTranscriptionService.new(provider: OpenaiVoiceProvider.new(school: selected_school_for_transcription))
+        service = if context
+          VoiceTranscriptionService.new(provider: OpenaiVoiceProvider.new(school: School.find_by(id: context.school_id)))
         else
           VoiceTranscriptionService.new
         end
@@ -50,15 +55,6 @@ module Api
         render json: { error: "Voice transcription is not configured.", code: "voice_not_configured" }, status: :service_unavailable
       rescue OpenaiVoiceProvider::ProviderError => error
         render json: { error: error.message, code: "voice_provider_error" }, status: :bad_gateway
-      end
-
-      private
-
-      def selected_school_for_transcription
-        context = SchoolContext.resolve(user: current_user, selector: school_selector, optional: true)
-        context ? School.find_by(id: context.school_id) : nil
-      rescue SchoolContext::Denied
-        nil
       end
     end
   end

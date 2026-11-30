@@ -1,11 +1,38 @@
 import { fireEvent, render } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
-import { VoiceDraftPanel } from '../voice-draft-controls';
+import { useVoiceDraft } from '@/hooks/use-voice-draft';
+import type { CsgApi } from '@/lib/api';
+import { VoiceDraftButton, VoiceDraftPanel } from '../voice-draft-controls';
+
+jest.mock('expo-audio', () => ({ AudioModule: {}, setAudioModeAsync: jest.fn() }));
+jest.mock('expo-file-system', () => ({ File: jest.fn() }));
 
 jest.mock('lucide-react-native', () => {
   const Icon = () => null;
   return { AudioLines: Icon, CircleAlert: Icon, Mic: Icon, RotateCcw: Icon, Square: Icon, X: Icon };
+});
+
+const mockSchool = { voiceDictation: false };
+jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ schoolScope: 'actualize', school: mockSchool }) }));
+jest.mock('@/providers/voice-recorder-provider', () => ({
+  useSharedVoiceRecorder: () => ({ recorder: {}, recorderState: {}, owns: () => false }),
+}));
+jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
+
+it('hides the mic when the selected school has dictation off', () => {
+  function Composer() {
+    const voice = useVoiceDraft({
+      api: {} as CsgApi, demo: false, surface: 'message', draft: '',
+      selection: { start: 0, end: 0 }, onDraftChange: jest.fn(), onSelectionChange: jest.fn(),
+    });
+    return <VoiceDraftButton enabled={voice.enabled} state={voice.state} onPress={() => void voice.start()} />;
+  }
+  const view = render(<Composer />);
+  expect(view.queryByLabelText('Dictate a draft')).toBeNull();
+  mockSchool.voiceDictation = true;
+  view.rerender(<Composer />);
+  expect(view.getByLabelText('Dictate a draft')).toBeTruthy();
 });
 
 const handlers = {
