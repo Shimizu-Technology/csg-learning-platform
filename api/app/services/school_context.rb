@@ -2,6 +2,10 @@
 # snapshot carries IDs and frozen values, never a mutable User or membership.
 class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membership_id, :state, :role)
   SELECTOR_HEADER = "X-School-Slug".freeze
+  SELECTABLE_BRAND_FIELDS = %w[
+    source school_id slug name product_name abbreviation short_name
+    support_email logo_url accent_color time_zone time_zone_label platform_name
+  ].freeze
 
   class Denied < StandardError
     attr_reader :code, :schools
@@ -82,7 +86,7 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
         logo_url: brand.logo_url,
         accent_color: brand.accent_color,
         role: membership.role,
-        brand: brand.as_json
+        brand: brand.as_json.slice(*SELECTABLE_BRAND_FIELDS)
       }
     end
   end

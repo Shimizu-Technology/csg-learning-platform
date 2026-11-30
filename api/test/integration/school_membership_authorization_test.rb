@@ -109,6 +109,9 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_equal "#0f766e", actualize_entry["accent_color"]
     assert_equal "student", actualize_entry["role"]
     assert_equal "school", actualize_entry.dig("brand", "source")
+    assert_equal SchoolContext::SELECTABLE_BRAND_FIELDS.sort, actualize_entry.fetch("brand").keys.sort
+    refute actualize_entry.fetch("brand").key?("action_color")
+    refute actualize_entry.fetch("brand").key?("platform_byline")
 
     csg_entry = body.fetch("schools").find { |school| school["slug"] == "csg" }
     assert_equal @csg.id, csg_entry["id"]
@@ -117,6 +120,9 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_nil csg_entry["logo_url"]
     assert_equal "admin", csg_entry["role"]
     assert_equal "deployment", csg_entry.dig("brand", "source")
+    assert_equal SchoolContext::SELECTABLE_BRAND_FIELDS.sort, csg_entry.fetch("brand").keys.sort
+    refute csg_entry.fetch("brand").key?("action_color")
+    refute csg_entry.fetch("brand").key?("platform_byline")
 
     # Account-level my_schools works for non-platform-owner accounts without X-School-Slug
     # and omits foreign, paused, revoked, pending, and disabled schools.
@@ -147,6 +153,24 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     get "/api/v1/my_schools", headers: auth(@admin)
     assert_response :ok
     assert_equal [], body.fetch("schools")
+  end
+
+  test "unselected school_selection_required responses enforce the per-account rate limit" do
+    general = ApiRateLimits::AUTHENTICATED.fetch(:all)
+    key = "rate-limit:authenticated-api:all:#{@admin.id}"
+    ApiRateLimits::STORE.write(key, general[:to] - 1, expires_in: general[:within])
+
+    post "/api/v1/sessions", headers: auth(@admin)
+    assert_response :forbidden
+    assert_equal "school_selection_required", body["code"]
+    assert_equal %w[csg actualize], body.fetch("schools").pluck("slug")
+    assert_equal general[:to], ApiRateLimits::STORE.read(key)
+
+    post "/api/v1/sessions", headers: auth(@admin)
+    assert_response :too_many_requests
+    assert_equal({ "error" => "Too many requests", "retry_after" => general[:within].to_i }, body)
+    assert_equal general[:within].to_i.to_s, response.headers["Retry-After"]
+    refute body.key?("schools")
   end
 
   test "non-active membership and platform owner cannot borrow legacy role" do

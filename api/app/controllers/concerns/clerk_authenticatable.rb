@@ -50,6 +50,8 @@ module ClerkAuthenticatable
 
     if @current_user
       authorize_school_request! if SchoolContext.enabled?
+      return if performed?
+
       update_authenticated_user(@current_user, decoded)
       return
     end

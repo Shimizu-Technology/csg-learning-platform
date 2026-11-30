@@ -777,4 +777,88 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     expect(await loadConversationDrafts(42, [{ kind: 'channel', id: 3 }], 'actualize')).toEqual(new Map());
     screen.unmount();
   });
+
+  it('clears availableSchools and active school state when a refresh rolls back to a legacy flag-off CSG session', async () => {
+    const csgOption = { id: 1, slug: 'csg', name: 'Code School of Guam', short_name: 'Code School', logo_url: null, accent_color: null, role: 'admin', brand: csgBrandPayload };
+    const actualizeOption = {
+      id: 2,
+      slug: 'actualize',
+      name: 'Actualize',
+      short_name: 'AC',
+      logo_url: 'https://cdn.actualize.edu/logo.png',
+      accent_color: '#0f766e',
+      role: 'student',
+      brand: actualizeBrandPayload,
+    };
+    const legacyFlagOffCsgSession = {
+      user,
+      enrollments: [],
+      school: {
+        name: 'Code School of Guam',
+        product_name: 'CSG Learn',
+        support_email: 'codeschoolofguam@gmail.com',
+        site_url: 'https://codeschoolofguam.com/',
+        time_zone: 'Pacific/Guam',
+        time_zone_label: 'ChST',
+        features: {},
+        public_catalog_mode: 'automatic',
+        brand: { ...csgBrandPayload, school_id: null, slug: null },
+      },
+    };
+
+    mockSession
+      .mockResolvedValueOnce({ ...actualizeSessionResponse, schools: [csgOption, actualizeOption] })
+      .mockResolvedValueOnce(legacyFlagOffCsgSession);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'CSG Foundations' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg', 'actualize']));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    await act(async () => { await observedSession!.refresh(); });
+
+    await waitFor(() => expect(observedSession?.availableSchools).toEqual([]));
+    expect(observedSession?.school).toBeNull();
+    expect(observedSession?.schoolScope).toBe('csg');
+    expect(mockCurrentSchoolSlug).toBeNull();
+    expect(brand.source).toBe('deployment');
+    screen.unmount();
+  });
+
+  it('honors an empty my_schools list with manual code entry and never falls through to the platform /schools directory', async () => {
+    mockSession.mockRejectedValueOnce(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE));
+    mockMySchools.mockResolvedValueOnce({ schools: [] });
+    mockSchools.mockResolvedValueOnce({
+      schools: [
+        { id: 1, slug: 'csg', name: 'Code School of Guam' },
+        { id: 99, slug: 'foreign-school', name: 'Foreign School' },
+      ],
+    });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('school-slug-input')).toBeTruthy());
+    expect(mockMySchools).toHaveBeenCalledTimes(1);
+    expect(mockSchools).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('school-option-foreign-school')).toBeNull();
+    expect(screen.queryByTestId('school-option-csg')).toBeNull();
+    screen.unmount();
+  });
 });

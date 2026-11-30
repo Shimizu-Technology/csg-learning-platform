@@ -14607,6 +14607,23 @@ export interface components {
         SchoolResponse: {
             school: components["schemas"]["SchoolBrandRecord"];
         };
+        /** @description School identity brand fields exposed on selectable school memberships (matching school_identity brand fields). */
+        SelectableSchoolBrand: {
+            /** @enum {string} */
+            source: "deployment" | "school";
+            school_id: number | null;
+            slug: string | null;
+            name: string;
+            product_name: string;
+            abbreviation: string;
+            short_name: string;
+            support_email: string;
+            logo_url: string | null;
+            accent_color: string | null;
+            time_zone: string;
+            time_zone_label: string;
+            platform_name: string;
+        };
         /** @description An active school membership the signed-in account can select or switch to. */
         SelectableSchool: {
             id: number;
@@ -14617,7 +14634,7 @@ export interface components {
             accent_color: string | null;
             /** @enum {string} */
             role: "student" | "instructor" | "admin";
-            brand: components["schemas"]["SchoolBrand"];
+            brand: components["schemas"]["SelectableSchoolBrand"];
         };
         MySchoolsResponse: {
             schools: components["schemas"]["SelectableSchool"][];

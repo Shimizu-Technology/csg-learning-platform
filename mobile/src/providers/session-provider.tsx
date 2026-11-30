@@ -273,7 +273,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (!isCurrentRefresh()) return;
       const hasExplicitSessionSchools = Array.isArray(result.schools) || Array.isArray(result.available_schools);
       const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
-      const resolvedSchool = activeSchoolFromSession(result.school, Boolean(selection?.explicit));
+      const isLegacyFlagOffSession = !hasExplicitSessionSchools
+        && result.school?.id == null
+        && !normalizeSchoolSlug(result.school?.slug ?? result.school?.brand?.slug ?? null)
+        && result.school?.brand?.school_id == null;
+      const resolvedSchool = activeSchoolFromSession(result.school, Boolean(selection?.explicit) && !isLegacyFlagOffSession);
       const resolvedScope = normalizeSchoolScope(resolvedSchool);
       const resolvedHeaderSlug = headerSlugForActiveSchool(resolvedSchool);
       activeSchoolRef.current = resolvedSchool;
@@ -287,7 +291,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
       confirmedBrandRef.current = true;
       void api.pruneExpiredCohortFilesZips?.();
 
-      if (hasExplicitSessionSchools) setAvailableSchools(sessionSchools);
+      if (hasExplicitSessionSchools) {
+        setAvailableSchools(sessionSchools);
+      } else if (isLegacyFlagOffSession) {
+        setAvailableSchools([]);
+      }
 
       setSchool(resolvedSchool);
       setSchoolScope(resolvedScope);
@@ -368,16 +376,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
             if (!isCurrentRefresh()) return;
             choices = parseSelectableSchools(response?.schools);
           } catch {
-            // Fall through to legacy/manual school code fallback.
-          }
-        }
-        if (choices.length === 0 && typeof api.schools === 'function') {
-          try {
-            const response = await api.schools();
-            if (!isCurrentRefresh()) return;
-            choices = parseSelectableSchools(response?.schools);
-          } catch {
-            // Non-platform-owner accounts without an API-provided list fall back to manual school code entry.
+            // Fall back to manual school code entry.
           }
         }
         if (!isCurrentRefresh()) return;
