@@ -5,6 +5,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError } from '@/lib/api';
+import { ENROLLMENT_STATUS_LABELS, gradeLabel, humanize } from '@/lib/display-labels';
 import { useSchoolBrand } from '@/lib/school-brand';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles } from '@/providers/theme-provider';
@@ -84,7 +85,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   const query = cohortId ? `?cohort_id=${cohortId}` : '';
 
   if (path === 'school' || path === 'cohorts') {
-    return <Page title="School Overview">
+    return <Page title="School overview">
       <Read<{ cohort_count: number; learner_count: number }> endpoint="/dashboard" back="cohorts">
         {(summary) => <Body>{summary.cohort_count} cohorts · {summary.learner_count} learners</Body>}
       </Read>
@@ -98,7 +99,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   }
   if (cohortId && path === `cohorts/${cohortId}`) {
     return <Read<{ cohort: Cohort }> endpoint={cohort} back="school">{({ cohort: item }) =>
-      <Page title={item.name} back="school" backLabel="School Overview">
+      <Page title={item.name} back="school" backLabel="School overview">
         {['Roster', 'Grading', 'Files', 'Recordings', 'Meetings'].map((name) =>
           <Open key={name} path={`${path}/${name.toLowerCase()}`} label={name} />)}
         <Heading>Curriculum outline</Heading>
@@ -126,7 +127,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
         label={`${item.full_name} · ${item.submitted} submitted · ${item.graded} graded`} />)}
       <Heading>Submissions</Heading>
       {grid.submissions.length ? grid.submissions.map((item) => <Open key={item.id} path={`submissions/${item.id}${query}`}
-        label={`${item.content_block_title} · ${item.grade || 'Awaiting grade'}`} />) : <Body>No submissions.</Body>}
+        label={`${item.content_block_title} · ${gradeLabel(item.grade) || 'Awaiting grade'}`} />) : <Body>No submissions.</Body>}
     </Page>}
   </Read>;
   const lesson = path.match(/^lessons\/(\d+)$/)?.[1];
@@ -147,7 +148,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
     return <Read<{ submission: Submission & { rubric?: { criteria: { id: number; title: string; rating?: string; feedback?: string }[] } } }>
       endpoint={`/submissions/${submission}`} back={back}>
       {({ submission: item }) => <Page title={item.content_block_title} back={back}>
-        <Body>{item.user_name} · {item.grade || 'Awaiting grade'}</Body>
+        <Body>{item.user_name} · {gradeLabel(item.grade) || 'Awaiting grade'}</Body>
         {item.text && <Body>{item.text}</Body>}
         {item.feedback && <><Heading>Feedback</Heading><Body>{item.feedback}</Body></>}
         {item.rubric?.criteria.map((criterion) => <View key={criterion.id}>
@@ -175,7 +176,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   if (cohortId && path === `cohorts/${cohortId}/roster`) {
     return <Read<{ enrollments: { id: number; status: string; user: { id: number; full_name: string } }[] }> endpoint={`${cohort}/enrollments`} back={back}>
       {({ enrollments }) => <Page title="Roster" back={back}>{enrollments.length ? enrollments.map((entry) =>
-        <Open key={entry.id} label={`${entry.user.full_name} · ${entry.status}`} path={`${path}/${entry.user.id}`} />) : <Body>No learners enrolled.</Body>}
+        <Open key={entry.id} label={`${entry.user.full_name} · ${humanize(entry.status, ENROLLMENT_STATUS_LABELS)}`} path={`${path}/${entry.user.id}`} />) : <Body>No learners enrolled.</Body>}
       </Page>}
     </Read>;
   }
@@ -200,7 +201,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
       <Read<{ submissions: Submission[]; meta?: { has_prev_page: boolean; has_next_page: boolean } }> key={endpoint} endpoint={endpoint} back={back}>
         {({ submissions, meta }) => <>
           {submissions.length ? submissions.map((item) =>
-            <Open key={item.id} path={`submissions/${item.id}${query}`} label={`${item.content_block_title} · ${item.user_name} · ${item.grade || 'Awaiting grade'}`} />)
+            <Open key={item.id} path={`submissions/${item.id}${query}`} label={`${item.content_block_title} · ${item.user_name} · ${gradeLabel(item.grade) || 'Awaiting grade'}`} />)
             : <Body>No submissions.</Body>}
           {meta?.has_prev_page && <Button label="Previous page" onPress={() => setPage(page - 1)} variant="secondary" />}
           {meta?.has_next_page && <Button label="Next page" onPress={() => setPage(page + 1)} variant="secondary" />}
@@ -240,7 +241,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
         {({ cohorts }) => {
           const bookings = cohorts.flatMap((item) => item.bookings);
           return bookings.length ? bookings.map((item) => <Body key={item.id}>
-            {item.student_name} · {new Date(item.starts_at).toLocaleString()} · {item.status}
+            {item.student_name} · {new Date(item.starts_at).toLocaleString()} · {humanize(item.status)}
           </Body>) : <Body>No bookings.</Body>;
         }}
       </Read>

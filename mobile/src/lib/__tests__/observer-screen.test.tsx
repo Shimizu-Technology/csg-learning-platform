@@ -69,9 +69,9 @@ beforeEach(() => {
 });
 
 it.each([
-  ['school', 'School Overview'],
+  ['school', 'School overview'],
   ['cohorts/11', 'Bay Lab Cohort'],
-  ['cohorts/11/roster', 'Demo Learner · active'],
+  ['cohorts/11/roster', 'Demo Learner · Active'],
   ['cohorts/11/grading', 'Build a page · Demo Learner · A'],
   ['lessons/71', 'Start with a heading.'],
   ['cohorts/11/files', 'Course handout'],
@@ -98,6 +98,6 @@ it('does not mount observer reads for staff', () => {
   mockView = ['school'];
   mockSession.user = { role: 'instructor' };
   render(<ObserverScreen />);
-  expect(screen.queryByText('School Overview')).toBeNull();
+  expect(screen.queryByText('School overview')).toBeNull();
   expect(mockRequest).not.toHaveBeenCalled();
 });
