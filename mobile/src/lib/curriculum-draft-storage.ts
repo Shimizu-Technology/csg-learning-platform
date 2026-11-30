@@ -51,7 +51,7 @@ export async function loadLessonEditorDraft(userId: number, lessonId: number, sc
   const legacyKey = legacyLessonEditorDraftKey(userId, lessonId);
   const pending = curriculumDraftWrites.get(key);
   if (pending) await pending.catch(() => undefined);
-  const value = await readWithLegacyFallback(key, legacyKey, scope, {
+  const value = await readWithLegacyFallback(key, legacyKey, userId, scope, {
     shouldCommitCopy: () => userStorageGenerationIsCurrent(userId, generation),
     enqueueCopy: (operation) => enqueueDraftWrite(userId, key, async () => { await operation(); }),
   });
@@ -96,7 +96,7 @@ export function clearLessonEditorDraft(userId: number, lessonId: number, school?
   markScopedKeyWritten(key);
   return enqueueDraftWrite(userId, key, async () => {
     await AsyncStorage.removeItem(key);
-    await markScopedKeyCleared(key, legacyKey, scope);
+    await markScopedKeyCleared(key, legacyKey, userId, scope);
   });
 }
 

@@ -368,22 +368,63 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     assert_equal false, response.parsed_body.dig("cohort", "offering_readiness", "published_content")
   end
 
-  test "legacy bulk gives a foreign-only account and a new invitation the same neutral result" do
+  test "legacy bulk preserves valid results and refuses foreign-only learners" do
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     admin = User.create!(email: "legacy-admin@example.test", clerk_id: "legacy-admin", role: :admin)
     emails = [ @other_student.email, "new-legacy-learner@example.test" ]
     url = "#{path(@cohort)}/enrollments/bulk"
-    payload = { rows: emails.map { |email| { email: email } } }
 
-    post url, params: payload, headers: auth(admin), as: :json
-    assert_response :ok
-    assert_equal [ { "status" => "accepted" } ] * 2, response.parsed_body.fetch("results").map { |row| row.except("email", "row") }
+    assert_no_difference "Notification.count" do
+      post url, params: { rows: emails.map { |email| { email: email } } }, headers: auth(admin), as: :json
+      assert_response :ok
+    end
+    refused, enrolled = response.parsed_body.fetch("results")
+    assert_equal({ "row" => 1, "email" => emails.first, "status" => "error", "error" => "Learner not found" }, refused)
+    assert_equal "enrolled", enrolled.fetch("status")
+    assert_equal enrolled.fetch("user_id"), @cohort.enrollments.find(enrolled.fetch("enrollment_id")).user_id
     assert_not @cohort.enrollments.exists?(user: @other_student)
-    assert @cohort.enrollments.joins(:user).exists?(users: { email: emails.last })
+  end
 
-    post url, params: payload.merge(dispatch_only: true), headers: auth(admin), as: :json
-    assert_response :ok
-    assert_equal [ { "status" => "accepted" } ] * 2, response.parsed_body.fetch("results").map { |row| row.except("email", "row") }
+  test "tagged legacy writes without required staff memberships return a clear 422" do
+    admin = User.create!(email: "rollback-admin@example.test", clerk_id: "rollback-admin", role: :admin)
+    support = User.create!(email: "rollback-support@example.test", clerk_id: "rollback-support", role: :instructor)
+    @teacher.update!(role: :instructor)
+    window = @cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 1,
+      submissions_close_at: Time.iso8601("2026-12-03T15:00:00Z"), created_by: @admin, updated_by: @admin)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    @cohort.cohort_instructor_assignments.create!(user: support)
+    base = path(@cohort)
+    [
+      [ "#{base}/modules/#{@mod.id}/submission_windows", { windows: [ { week_number: 1, submissions_close_at: "2026-12-04T15:00:00Z" } ] } ],
+      [ "#{base}/instructor_assignments/#{@teacher.id}/lesson_editing", { can_edit_lessons: true } ],
+      [ base, { support_instructor_id: support.id } ]
+    ].each do |url, payload|
+      patch url, params: payload, headers: auth(admin), as: :json
+      assert_response :unprocessable_entity
+      assert_equal [ "This change requires school membership for the staff involved." ], response.parsed_body["errors"]
+    end
+    assert_equal @admin.id, window.reload.updated_by_id
+    refute @cohort.cohort_instructor_assignments.find_by!(user: @teacher).can_edit_lessons?
+    assert_nil @cohort.reload.support_instructor_id
+  end
+
+  test "assignment writes recheck stale instructor membership under school lock" do
+    context = SchoolContext.resolve(user: @teacher, selector: "csg")
+    original = SchoolContext.method(:resolve)
+    SchoolContext.define_singleton_method(:resolve) do |user:, **options|
+      user.id == context.user_id ? context : original.call(user: user, **options)
+    end
+    @csg.school_memberships.find_by!(user: @teacher).update!(state: :revoked)
+    %w[module lesson].each do |kind|
+      id = kind == "module" ? @mod.id : @lesson.id
+      post "/api/v1/enrollments/#{@enrollment.id}/#{kind}_assignments",
+        params: { "#{kind}_id" => id, unlocked: false }, headers: auth(@teacher), as: :json
+      assert_response :forbidden
+    end
+    assert @enrollment.module_assignments.sole.unlocked?
+    assert_empty @enrollment.lesson_assignments
+  ensure
+    SchoolContext.define_singleton_method(:resolve, original) if original
   end
 
   private

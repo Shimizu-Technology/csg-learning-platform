@@ -140,7 +140,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
       const legacyKey = legacySelectedCohortStorageKey(userId);
       try {
         const next = auth.demo ? demoCohorts(isStaff) : (await api.accessibleCohorts()).cohorts;
-        const stored = await readWithLegacyFallback(storageKey, legacyKey, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
+        const stored = await readWithLegacyFallback(storageKey, legacyKey, userId, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
         if (!isCurrent()) return;
         // Re-resolve the latest user choice against fresh access, even when the
         // choice changed while the request or storage read was pending.
@@ -157,7 +157,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
         await AsyncStorage.setItem(storageKey, selected === null ? 'all' : String(selected)).catch(() => undefined);
       } catch (requestError) {
         if (!isCurrent()) return;
-        const stored = await readWithLegacyFallback(storageKey, legacyKey, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
+        const stored = await readWithLegacyFallback(storageKey, legacyKey, userId, schoolScope, { shouldCommitCopy: isCurrent }).catch(() => null);
         if (!isCurrent()) return;
         // Cache membership and selection are independent. Expiring the selected
         // cohort must not stop visibility checks for the remaining saved cohorts.

@@ -62,6 +62,37 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     end
   end
 
+  test "head cron writers tolerate the old schema and a held lock rolls index deployment back" do
+    versions = %w[20261129220000 20261129220100 20261129220200]
+    assert_migration_succeeds("db:schema:load")
+    versions.reverse_each { |version| assert_migration_succeeds("db:migrate:down", "VERSION=#{version}") }
+
+    script = <<~RUBY
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      curriculum = Curriculum.create!(name: "Old schema")
+      cohort = Cohort.create!(name: "Cron cohort", curriculum: curriculum, start_date: Date.current)
+      user = User.create!(email: "cron@example.test", clerk_id: "cron_user", role: :student)
+      enrollment = cohort.enrollments.create!(user: user)
+      enrollment.send(:copy_auto_copy_files)
+      abort unless enrollment.persisted? && !cohort.has_attribute?(:school_id) && !enrollment.has_attribute?(:school_id)
+    RUBY
+    assert_migration_succeeds("runner", script)
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{versions.first}")
+
+    PG.connect(@url) do |lock|
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE content_blocks IN ROW EXCLUSIVE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{versions[1]}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ versions[1] ]).ntuples
+        assert_nil locked.exec("SELECT to_regclass('idx_curricula_school_id_id')").getvalue(0, 0)
+      end
+      assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version IN ($1, $2, $3)", versions).ntuples
+    end
+  end
+
   private
 
   def run_rails(*args)

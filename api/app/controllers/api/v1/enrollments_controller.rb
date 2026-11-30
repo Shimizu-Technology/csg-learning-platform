@@ -90,7 +90,6 @@ module Api
 
         users = User.where("LOWER(email) IN (?)", rows.filter_map { |row| row[:email].to_s.strip.downcase if row.is_a?(ActionController::Parameters) }).index_by { |user| user.email.downcase }
         enrollments = @cohort.enrollments.index_by(&:user_id)
-        neutral_invites = SchoolMembership.exists?
 
         seen = Set.new
         results = rows.map.with_index do |row, index|
@@ -107,13 +106,9 @@ module Api
                 created = false
                 user = nil
                 enrollment = nil
-                outcome = User.transaction(requires_new: true) do
+                User.transaction(requires_new: true) do
                   user = users[email]
-                  if dispatch_only && !user
-                    next :accepted if neutral_invites
-
-                    raise ArgumentError, "Enroll this learner before sending an invitation"
-                  end
+                  raise ArgumentError, "Enroll this learner before sending an invitation" if dispatch_only && !user
 
                   existing_account = user.present?
                   user ||= User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
@@ -121,14 +116,10 @@ module Api
                   users[email] = user
                   user.with_lock do
                     if existing_account && !LegacyCsgMembership.csg_people(User.all).exists?(user.id)
-                      next :accepted
+                      raise ArgumentError, "Learner not found"
                     end
                     raise ArgumentError, "This email belongs to a staff or archived account" if !user.student? || user.archived?
-                    if dispatch_only && !enrollments[user.id]
-                      next :accepted if neutral_invites && user.invite_pending?
-
-                      raise ArgumentError, "Enroll this learner before sending an invitation"
-                    end
+                    raise ArgumentError, "Enroll this learner before sending an invitation" if dispatch_only && !enrollments[user.id]
 
                     @cohort.with_lock do
                       enrollment = enrollments[user.id]
@@ -153,13 +144,10 @@ module Api
                 retry if attempts < 3
                 raise
               end
-              next result.merge(status: "accepted") if outcome == :accepted
-
               if enrollment.dropped?
                 result.merge(status: "previously_dropped", user_id: user.id, enrollment_id: enrollment.id)
               else
                 invitation = dispatch_invitation(user)
-                next result.merge(status: "accepted") if neutral_invites && user.invite_pending?
 
                 if created && !user.invite_pending?
                   notification = Notification.create!(user: user, actor: current_user, notifiable: enrollment, notification_type: :system,
