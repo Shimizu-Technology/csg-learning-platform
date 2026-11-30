@@ -79,6 +79,7 @@ import { messagingKeys } from '../messaging-cache';
 import {
   headerSlugForActiveSchool,
   IMPLICIT_CSG_SCHOOL_SLUG,
+  legacyFallbackSettledStorageKey,
   legacyStorageKey,
   resetActiveSchoolScope,
   SCHOOL_ACTION_UNAVAILABLE_CODE,
@@ -490,6 +491,12 @@ describe('AsyncStorage drafts and offline storage partitioning + rollback safety
     resetActiveSchoolScope();
     setActiveSchoolScope({ slug: 'actualize', explicit: false });
     expect(await loadGradingDraft(7, 91, 'actualize')).toBeNull();
+
+    // Settled-fallback markers are partitioned per user as well as school.
+    expect(legacyFallbackSettledStorageKey('actualize', 7)).toBe('csg.school.actualize.legacy-fallback-settled.7');
+    expect(legacyFallbackSettledStorageKey('actualize', 42)).toBe('csg.school.actualize.legacy-fallback-settled.42');
+    expect(await AsyncStorage.getItem(legacyFallbackSettledStorageKey('actualize', 7))).toContain(gradingDraftKey(7, 91, 'actualize'));
+    expect(await AsyncStorage.getItem(legacyFallbackSettledStorageKey('actualize', 42))).toBeNull();
   });
 
   it('never overwrites a value saved concurrently during a non-CSG legacy fallback copy', async () => {

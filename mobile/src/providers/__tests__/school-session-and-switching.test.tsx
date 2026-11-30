@@ -84,6 +84,13 @@ import { ApiError } from '@/lib/api';
 // eslint-disable-next-line import/first
 import { brand } from '@/lib/brand';
 // eslint-disable-next-line import/first
+import {
+  clearConversationDraftAfterSend,
+  legacyConversationDraftKey,
+  loadConversationDraft,
+  loadConversationDrafts,
+} from '@/lib/conversation-storage';
+// eslint-disable-next-line import/first
 import { contentVideoCleanupKey, queueContentVideoCleanup } from '@/lib/content-video-cleanup';
 // eslint-disable-next-line import/first
 import { learningCacheKey } from '@/lib/learning-cache';
@@ -95,6 +102,7 @@ import { resetSchoolBrand } from '@/lib/school-brand';
 import {
   activeSchoolStorageKey,
   getActiveSchoolScope,
+  legacyFallbackSettledStorageKey,
   resetActiveSchoolScope,
   SCHOOL_ACCESS_REJECTED_MESSAGE,
   SCHOOL_ACCESS_REQUIRED_CODE,
@@ -103,7 +111,14 @@ import {
   SCHOOL_SELECTION_REQUIRED_CODE,
 } from '@/lib/school-context';
 // eslint-disable-next-line import/first
-import { recentSearchesKey, saveRecentSearches } from '@/lib/search-history';
+import {
+  clearRecentSearches,
+  legacyRecentSearchesKey,
+  loadRecentSearches,
+  recentSearchesKey,
+  resetRecentSearchesMemoryCache,
+  saveRecentSearches,
+} from '@/lib/search-history';
 // eslint-disable-next-line import/first
 import { saveGradingDraft, loadGradingDraft } from '@/lib/submission-storage';
 // eslint-disable-next-line import/first
@@ -244,6 +259,7 @@ beforeEach(async () => {
   mockSqliteRows.clear();
   resetActiveSchoolScope();
   resetSchoolBrand();
+  resetRecentSearchesMemoryCache();
   await AsyncStorage.clear();
   mockAuthState.current = {
     loaded: true,
@@ -286,6 +302,7 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     );
 
     await waitFor(() => expect(screen.getByTestId('school-picker')).toBeTruthy());
+    expect(screen.getByText('Select a school to continue')).toBeTruthy();
     expect(brand.source).toBe('deployment');
     expect(brand.schoolName).toBe('Code School of Guam');
 
@@ -562,6 +579,7 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     );
 
     await waitFor(() => expect(screen.getByTestId('school-slug-input')).toBeTruthy());
+    expect(screen.queryByText('Select a school to continue')).toBeNull();
     fireEvent.changeText(screen.getByTestId('school-slug-input'), 'wrong-school');
     fireEvent.press(screen.getByTestId('school-slug-submit'));
 
@@ -634,6 +652,129 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
       await observedSession!.selectSchool('csg', { id: 1, name: 'Code School of Guam', shortName: 'Code School' });
     });
     await waitFor(() => expect(observedSession?.availableSchools.map((s) => s.slug)).toEqual(['csg']));
+    screen.unmount();
+  });
+
+  it('does not resurrect cleared non-CSG recent searches after the same user signs out and signs back in', async () => {
+    await AsyncStorage.setItem(legacyRecentSearchesKey(7), JSON.stringify(['ruby loops']));
+    mockSession.mockResolvedValue(actualizeSessionResponse);
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'Actualize Web Dev' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.schoolScope).toBe('actualize'));
+    expect(await loadRecentSearches(7, 'actualize')).toEqual(['ruby loops']);
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+
+    await clearRecentSearches(7, 'actualize');
+    expect(await AsyncStorage.getItem(recentSearchesKey(7, 'actualize'))).toBeNull();
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+
+    await act(async () => { await observedSession!.signOut(); });
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+    expect(await AsyncStorage.getItem(legacyFallbackSettledStorageKey('actualize', 7))).toContain(recentSearchesKey(7, 'actualize'));
+    screen.unmount();
+
+    // Simulate a fresh app launch and sign-in as the same user in the same non-CSG school.
+    resetRecentSearchesMemoryCache();
+    resetActiveSchoolScope();
+    const restartedScreen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.schoolScope).toBe('actualize'));
+    expect(await loadRecentSearches(7, 'actualize')).toEqual([]);
+    expect(await AsyncStorage.getItem(legacyRecentSearchesKey(7))).toBe(JSON.stringify(['ruby loops']));
+    restartedScreen.unmount();
+  });
+
+  it('does not resurrect a second user’s cleared or sent non-CSG message draft when another user signs out', async () => {
+    const secondUser = {
+      ...user,
+      id: 42,
+      full_name: 'Second Student',
+      email: 'second@example.com',
+      clerk_id: 'account-second',
+    };
+    const actualizeSecondUserSession = {
+      ...actualizeSessionResponse,
+      user: secondUser,
+    };
+
+    await AsyncStorage.setItem(legacyConversationDraftKey(42, 'channel', 3), 'User 42 legacy draft');
+
+    mockAuthState.current = { ...mockAuthState.current, subject: 'account-second' };
+    mockSession.mockImplementation(async () => (
+      mockAuthState.current.subject === 'account-second' ? actualizeSecondUserSession : actualizeSessionResponse
+    ));
+    mockDashboard.mockResolvedValue({ dashboard: { course: 'Actualize Web Dev' } });
+
+    const screen = render(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(42));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    // User 42 reads the legacy draft once in Actualize, then clears it after sending.
+    expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('User 42 legacy draft');
+    await clearConversationDraftAfterSend(42, 'channel', 3);
+    expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('');
+    expect(await loadConversationDrafts(42, [{ kind: 'channel', id: 3 }], 'actualize')).toEqual(new Map());
+
+    // User 7 signs in on the same device and signs out.
+    mockAuthState.current = { ...mockAuthState.current, subject: 'account-multi' };
+    screen.rerender(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(observedSession?.user?.id).toBe(7));
+    await act(async () => { await observedSession!.signOut(); });
+
+    // User 42's settled marker and legacy draft stay intact; signing back in does not resurrect the sent draft.
+    expect(await AsyncStorage.getItem(legacyFallbackSettledStorageKey('actualize', 42))).not.toBeNull();
+    expect(await AsyncStorage.getItem(legacyConversationDraftKey(42, 'channel', 3))).toBe('User 42 legacy draft');
+
+    mockAuthState.current = { ...mockAuthState.current, subject: 'account-second' };
+    screen.rerender(
+      <ThemeProvider>
+        <SessionProvider>
+          <ServerStateProvider>
+            <DashboardProbe />
+          </ServerStateProvider>
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(observedSession?.user?.id).toBe(42));
+    expect(observedSession?.schoolScope).toBe('actualize');
+
+    expect(await loadConversationDraft(42, 'channel', 3, 'actualize')).toBe('');
+    expect(await loadConversationDrafts(42, [{ kind: 'channel', id: 3 }], 'actualize')).toEqual(new Map());
     screen.unmount();
   });
 });

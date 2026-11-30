@@ -7,7 +7,11 @@ import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { safeLogoUrl, schoolActionColor } from '@/lib/school-brand';
-import { normalizeSchoolSlug, type SelectableSchool } from '@/lib/school-context';
+import {
+  normalizeSchoolSlug,
+  SCHOOL_ACCESS_REJECTED_MESSAGE,
+  type SelectableSchool,
+} from '@/lib/school-context';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
 export interface SchoolPickerProps {
@@ -64,6 +68,8 @@ export function SchoolPicker({
   const [slugInput, setSlugInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [showManualEntry, setShowManualEntry] = useState(false);
+
+  const showNote = Boolean(error) && (schools.length > 0 || error === SCHOOL_ACCESS_REJECTED_MESSAGE);
 
   const handleManualSubmit = () => {
     const normalized = normalizeSchoolSlug(slugInput);
@@ -124,7 +130,7 @@ export function SchoolPicker({
             : 'Your account belongs to more than one school. Enter your school code to continue.'}
         </Text>
 
-        {error ? (
+        {showNote ? (
           <Text accessibilityLiveRegion="polite" style={styles.note}>{error}</Text>
         ) : null}
 
