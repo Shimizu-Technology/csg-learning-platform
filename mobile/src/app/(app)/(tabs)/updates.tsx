@@ -79,7 +79,8 @@ export default function UpdatesScreen() {
   const { cohort_id, announcement_id } = useLocalSearchParams<{ cohort_id?: string; announcement_id?: string }>();
   const routedCohortId = cohort_id && Number(cohort_id) > 0 ? Number(cohort_id) : null;
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { api, user, availableSchools, school } = useSession();
+  const schoolName = (availableSchools?.length ?? 0) > 1 ? school?.name ?? brand.schoolName : undefined;
   const { cohorts, selectedCohortId } = useCohort();
   const routedCohortIsAccessible = Boolean(routedCohortId && cohorts.some((cohort) => cohort.id === routedCohortId));
   const focusedCohortId = routedCohortId ?? selectedCohortId;
@@ -394,7 +395,7 @@ export default function UpdatesScreen() {
     )}
 
     <AnnouncementDetail item={showEditor ? null : selectedAnnouncement} canEdit={Boolean(user?.is_staff && selectedAnnouncement?.can_edit)} canArchive={Boolean(user?.is_staff && (selectedAnnouncement?.status === 'draft' ? (selectedAnnouncement?.can_edit || (selectedAnnouncement?.schedule_failure && selectedAnnouncement.author?.id === user?.id)) : selectedAnnouncement?.can_archive))} onClose={() => setSelectedAnnouncement(null)} onEdit={() => setShowEditor(true)} onArchive={() => void removeAnnouncement()} />
-    <AnnouncementEditor visible={showEditor} initial={selectedAnnouncement} defaultCohortId={focusedCohortId} workspaces={workspaces} onClose={() => { setShowEditor(false); setSelectedAnnouncement(null); createRequestId.current = null; }} onSave={saveAnnouncement} />
+    <AnnouncementEditor schoolName={schoolName} visible={showEditor} initial={selectedAnnouncement} defaultCohortId={focusedCohortId} workspaces={workspaces} onClose={() => { setShowEditor(false); setSelectedAnnouncement(null); createRequestId.current = null; }} onSave={saveAnnouncement} />
   </SafeAreaView>;
 }
 
@@ -474,7 +475,7 @@ function formatHourLabel(hour: number): string {
 }
 
 type EditorData = Omit<components['schemas']['AnnouncementCreateRequest'], 'audience' | 'client_request_id'> & { audience?: Announcement['audience'] };
-function AnnouncementEditor({ visible, initial, defaultCohortId, workspaces, onClose, onSave }: { visible: boolean; initial: Announcement | null; defaultCohortId: number | null; workspaces: { cohort_id: number | null; cohort_name: string | null; name: string }[]; onClose: () => void; onSave: (data: EditorData) => Promise<void> }) {
+function AnnouncementEditor({ schoolName, visible, initial, defaultCohortId, workspaces, onClose, onSave }: { schoolName?: string; visible: boolean; initial: Announcement | null; defaultCohortId: number | null; workspaces: { cohort_id: number | null; cohort_name: string | null; name: string }[]; onClose: () => void; onSave: (data: EditorData) => Promise<void> }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
   const bodyInput = useRef<TextInput>(null);
@@ -527,6 +528,12 @@ function AnnouncementEditor({ visible, initial, defaultCohortId, workspaces, onC
   const toContextCohort = audience === 'cohort' && audienceCohort !== null && audienceCohort.id === contextCohort?.id;
   const confirmAudience = () => {
     const showAlert = (title: string, message: string, action: string) => new Promise<boolean>((resolve) => Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) }, { text: action, onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }));
+    if (schoolName && (publishing || scheduling)) {
+      const verb = scheduling ? 'Schedule' : 'Post';
+      const destination = audience === 'global' ? `everyone in ${schoolName}` : audience === 'staff' ? `${schoolName} staff only` : `${audienceLabel} (${schoolName})`;
+      const message = audience === 'global' ? `This goes to every student and staff member in ${schoolName}.` : audience === 'staff' ? 'Students will not see this update.' : `This goes to ${audienceLabel}.`;
+      return showAlert(`${verb} to ${destination}?`, message, verb);
+    }
     if (publishing && !toContextCohort) return showAlert(audience === 'global' ? 'Post to everyone?' : audience === 'staff' ? 'Post to staff only?' : `Post to ${audienceLabel}?`, audience === 'global' ? 'This goes to every student and staff member in the school, not just one class.' : audience === 'staff' ? 'Students will not see this update.' : `${contextCohort ? `You are viewing ${contextCohort.name}, but this` : 'This'} will go to ${audienceLabel}.`, 'Post');
     return Promise.resolve(true);
   };
