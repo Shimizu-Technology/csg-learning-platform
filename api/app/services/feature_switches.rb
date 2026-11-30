@@ -86,19 +86,21 @@ class FeatureSwitches
     for_setting(setting)
   end
 
-  def self.for_setting(setting, context: SchoolContext.current)
+  def self.for_setting(setting, school_id: SchoolContext.current&.school_id, school_slug: SchoolContext.current&.school_slug)
     overrides = (setting&.features || {}).slice(*KEYS)
     return DEFAULTS.merge(overrides.except("voice_dictation")) unless SchoolContext.enabled?
 
     # Main still ships singleton school settings. Allow a deployment to opt in
     # named schools until scoped settings are available, then honor overrides.
     enabled_slugs = ENV.fetch("VOICE_DICTATION_SCHOOL_SLUGS", "").split(",").map(&:strip)
-    voice_default = context.present? && (context.csg? || enabled_slugs.include?(context.school_slug))
+    voice_default = school_id == School::CSG_ID || enabled_slugs.include?(school_slug)
     DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)
   end
 
   def self.for_school_id(school_id)
-    for_setting(SchoolSetting.for_school_id(school_id))
+    context = SchoolContext.current
+    school_slug = context&.school_id == school_id ? context&.school_slug : School.where(id: school_id).pick(:slug) if SchoolContext.enabled? && school_id
+    for_setting(SchoolSetting.for_school_id(school_id), school_id: school_id, school_slug: school_slug)
   end
 
   def self.validate!(features)

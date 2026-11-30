@@ -1,7 +1,7 @@
 module Api
   module V1
     class TranscriptionsController < ApplicationController
-      self.school_access = :account
+      self.school_access = :required
 
       SURFACES = %w[message thread help_request grading_feedback].freeze
 
@@ -9,14 +9,10 @@ module Api
       include AuthenticatedRateLimits
 
       def create
-        if SchoolContext.enabled?
-          context = SchoolContext.resolve(user: current_user, selector: school_selector)
-          setting = SchoolSetting.for_context(context)
-          enabled = FeatureSwitches.for_setting(setting, context: context)["voice_dictation"]
-          unless enabled
-            render json: { error: "Voice dictation is off for this school.", code: "voice_dictation_disabled" }, status: :forbidden
-            return
-          end
+        context = current_school_context
+        if context && !FeatureSwitches.school["voice_dictation"]
+          render json: { error: "Voice dictation is off for this school.", code: "voice_dictation_disabled" }, status: :forbidden
+          return
         end
         unless ENV["VOICE_TRANSCRIPTION_ENABLED"] == "true"
           render json: { error: "Voice transcription is not enabled yet.", code: "voice_disabled" }, status: :service_unavailable
