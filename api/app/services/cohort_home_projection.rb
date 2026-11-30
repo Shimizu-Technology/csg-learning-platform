@@ -1,7 +1,8 @@
 class CohortHomeProjection
-  def initialize(cohort:, viewer:)
+  def initialize(cohort:, viewer:, context: nil)
     @cohort = cohort
     @viewer = viewer
+    @context = context
   end
 
   def call
@@ -9,11 +10,11 @@ class CohortHomeProjection
       features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: @cohort)),
       cohort: cohort_summary,
       permissions: permissions,
-      upcoming_events: @viewer.staff? || FeatureSwitches.for(cohort: @cohort)["office_hours"] ? OfficeHourSerializer.upcoming(OfficeHourSerializer.active_for(@cohort), limit: 4) : [],
+      upcoming_events: staff? || FeatureSwitches.for(cohort: @cohort)["office_hours"] ? OfficeHourSerializer.upcoming(OfficeHourSerializer.active_for(@cohort), limit: 4) : [],
       recent_announcements: recent_announcements
     }
 
-    if @viewer.staff?
+    if staff?
       payload.merge!(staff_summary)
     else
       payload[:own_progress_percentage] = own_progress_percentage
@@ -24,6 +25,10 @@ class CohortHomeProjection
 
   private
 
+  def staff?
+    @context ? @context.staff? : @viewer.staff?
+  end
+
   def cohort_summary
     {
       id: @cohort.id,
@@ -33,26 +38,32 @@ class CohortHomeProjection
       curriculum_name: CurriculumName.in_cohort(@cohort),
       start_date: @cohort.start_date,
       end_date: @cohort.end_date,
-      workspace_id: @cohort.workspace&.id
+      workspace_id: @cohort.school_workspace(context: @context)&.id
     }
   end
 
   def permissions
-    teacher = @viewer.can_teach_cohort?(@cohort)
+    teacher = @viewer.can_teach_cohort?(@cohort, context: @context)
     {
-      can_manage_roster: @viewer.admin?,
+      can_manage_roster: SchoolContext.role_for(@viewer, context: @context) == "admin",
       can_manage_schedule: teacher,
-      can_manage_learning_schedule: @viewer.admin?,
+      can_manage_learning_schedule: SchoolContext.role_for(@viewer, context: @context) == "admin",
       can_grade: teacher,
       can_announce: teacher
     }
   end
 
   def recent_announcements
-    return [] unless @viewer.staff? || FeatureSwitches.for(cohort: @cohort)["announcements"]
+    return [] unless staff? || FeatureSwitches.for(cohort: @cohort)["announcements"]
 
-    Announcement.visible_for(@viewer)
-      .where(audience: :cohort, cohort_id: @cohort.id)
+    announcements = if @context
+      # Scoped announcements await the ownership schema from slice 6.
+      scope = @context.scope(Announcement)
+      staff? ? scope : scope.visible_now
+    else
+      Announcement.visible_for(@viewer)
+    end
+    announcements.where(audience: :cohort, cohort_id: @cohort.id)
       .ordered.limit(3)
       .map { |announcement|
         {
@@ -65,9 +76,9 @@ class CohortHomeProjection
   end
 
   def staff_summary
-    enrollments = @cohort.enrollments.includes(:user, :module_assignments).joins(:user).merge(User.not_archived).to_a
+    enrollments = @cohort.roster(context: @context).includes(:user, :module_assignments).to_a
     active = enrollments.select(&:active?)
-    attention = AttentionProjection.new(enrollment_scope: Enrollment.where(id: enrollments.map(&:id))).call
+    attention = AttentionProjection.new(enrollment_scope: Enrollment.where(id: enrollments.map(&:id)), context: @context).call
     students = attention[:enrollments]
     active_students = students.select { |row| active.any? { |enrollment| enrollment.id == row[:enrollment_id] } }
 

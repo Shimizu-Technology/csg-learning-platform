@@ -1,6 +1,9 @@
 module Api
   module V1
     class ModuleAssignmentsController < ApplicationController
+      include CohortSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -8,9 +11,11 @@ module Api
       before_action :set_module_assignment, only: [ :show, :update, :destroy ]
       before_action :authorize_enrollment_cohort!
 
+      ALUMNI_DELETE_ERROR = "Alumni enrollments always include every curriculum module".freeze
+
       # GET /api/v1/enrollments/:enrollment_id/module_assignments
       def index
-        assignments = @enrollment.module_assignments.includes(:curriculum_module)
+        assignments = @enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context).includes(:curriculum_module)
         render json: {
           module_assignments: assignments.map { |assignment| module_assignment_json(assignment) }
         }
@@ -23,11 +28,13 @@ module Api
 
       # POST /api/v1/enrollments/:enrollment_id/module_assignments
       def create
-        with_learning_write_guard(@enrollment) do
+        with_school_teaching_write(@enrollment) do
           # A page loaded before "Make a copy for this cohort" sends the
           # shared module's id; the override belongs on the cohort's copy.
-          module_id = MovedContent.id_for(current_user, "CurriculumModule", module_assignment_params[:module_id], cohort_id: @enrollment.cohort_id)
+          module_id = resolved_module_id(@enrollment, module_assignment_params[:module_id])
           assignment = @enrollment.module_assignments.find_or_initialize_by(module_id: module_id)
+          require_owned_teaching_record!(assignment)
+
           assignment.assign_attributes(normalized_assignment_params(@enrollment).merge(module_id: module_id))
 
           if assignment.save
@@ -40,8 +47,14 @@ module Api
 
       # PATCH /api/v1/module_assignments/:id
       def update
-        with_learning_write_guard(@module_assignment.enrollment) do
-          if @module_assignment.update(normalized_assignment_params(@module_assignment.enrollment))
+        enrollment = @module_assignment.enrollment
+        with_school_teaching_write(enrollment) do
+          set_module_assignment if current_school_context
+          permitted = normalized_assignment_params(enrollment)
+          if current_school_context && permitted.key?(:module_id)
+            permitted = permitted.merge(module_id: resolved_module_id(enrollment, permitted[:module_id]))
+          end
+          if @module_assignment.update(permitted)
             render json: { module_assignment: module_assignment_json(@module_assignment) }
           else
             render json: { errors: @module_assignment.errors.full_messages }, status: :unprocessable_entity
@@ -51,12 +64,16 @@ module Api
 
       # DELETE /api/v1/module_assignments/:id
       def destroy
-        if @module_assignment.enrollment.cohort.alumni?
-          render json: { errors: [ "Alumni enrollments always include every curriculum module" ] }, status: :unprocessable_entity
-          return
+        enrollment = @module_assignment.enrollment
+        if !current_school_context && enrollment.cohort.alumni?
+          return render json: { errors: [ ALUMNI_DELETE_ERROR ] }, status: :unprocessable_entity
         end
 
-        with_learning_write_guard(@module_assignment.enrollment) do
+        with_school_teaching_write(enrollment) do
+          if current_school_context && enrollment.cohort.alumni?
+            next render json: { errors: [ ALUMNI_DELETE_ERROR ] }, status: :unprocessable_entity
+          end
+
           @module_assignment.destroy
           head :no_content
         end
@@ -65,11 +82,12 @@ module Api
       private
 
       def set_enrollment
-        @enrollment = Enrollment.find(params[:enrollment_id])
+        @enrollment = enrollment_scope.find(params[:enrollment_id])
       end
 
       def set_module_assignment
-        @module_assignment = ModuleAssignment.find(params[:id])
+        assignments = current_school_context ? current_school_context.scope(ModuleAssignment).where(enrollment_id: enrollment_scope.select(:id)) : ModuleAssignment.all
+        @module_assignment = assignments.find(params[:id])
       end
 
       def authorize_enrollment_cohort!
@@ -85,6 +103,14 @@ module Api
         return permitted unless enrollment.cohort.alumni?
 
         permitted.merge(unlocked: true, unlock_date_override: nil)
+      end
+
+      def resolved_module_id(enrollment, id)
+        if current_school_context
+          scoped_assignment_target(enrollment, CurriculumModule, id, :teaching_modules)
+        else
+          MovedContent.id_for(current_user, "CurriculumModule", id, cohort_id: enrollment.cohort_id)
+        end
       end
 
       def module_assignment_json(assignment)

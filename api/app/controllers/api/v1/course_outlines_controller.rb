@@ -4,6 +4,9 @@ module Api
     # outline in a cohort they can read; staff read one enrolled learner's
     # outline (`student_id`) in a cohort they can access, for View as student.
     class CourseOutlinesController < ApplicationController
+      include CohortSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -12,13 +15,15 @@ module Api
 
       # GET /api/v1/course_outline
       def show
-        cohort = Cohort.find_by(id: params[:cohort_id]) if params[:cohort_id].present?
+        if params[:cohort_id].present?
+          cohort = current_school_context ? cohort_scope.find(params[:cohort_id]) : Cohort.find_by(id: params[:cohort_id])
+        end
         if params[:cohort_id].present? && !current_user.can_access_cohort?(cohort)
           render_forbidden("Cannot access this cohort")
           return
         end
 
-        enrollment = current_user.staff? ? staff_enrollment(cohort) : learner_enrollment(cohort)
+        enrollment = current_school_staff? ? staff_enrollment(cohort) : learner_enrollment(cohort)
         return if performed?
         return render(json: { error: "No enrollment to show" }, status: :not_found) unless enrollment
 
@@ -28,7 +33,8 @@ module Api
       private
 
       def learner_enrollment(cohort)
-        scope = current_user.enrollments.with_read_access.includes(*INCLUDES)
+        enrollments = current_school_context ? current_school_context.enrollments_for(current_user) : current_user.enrollments
+        scope = enrollments.with_read_access.includes(*INCLUDES)
         cohort ? scope.find_by(cohort_id: cohort.id) : scope.order(:status).first
       end
 
@@ -38,7 +44,8 @@ module Api
           return
         end
 
-        cohort.enrollments.includes(*INCLUDES).find_by(user_id: params[:student_id])
+        enrollments = current_school_context ? cohort.roster(context: current_school_context) : cohort.enrollments
+        enrollments.includes(*INCLUDES).find_by(user_id: params[:student_id])
       end
     end
   end

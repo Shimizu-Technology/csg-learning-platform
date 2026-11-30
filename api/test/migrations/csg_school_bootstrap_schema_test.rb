@@ -2,10 +2,13 @@ require "test_helper"
 
 # Bootstrap cases that change the schema inside the test transaction. They live
 # under test/migrations so the pooler suite runs them on a direct connection.
+require Rails.root.join("db/migrate/20261129220200_constrain_teaching_spine_ownership").to_s
+
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
 
   test "a partial schema with schools but no memberships is refused as schema_not_ready" do
+    remove_teaching_spine_constraints
     connection.drop_table :school_memberships
     reset_cache
 
@@ -27,6 +30,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   end
 
   test "missing tables are refused as schema_not_ready" do
+    remove_teaching_spine_constraints
     connection.drop_table :school_memberships
     connection.drop_table :schools
     reset_cache
@@ -54,6 +58,11 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   end
 
   private
+
+  # The incomplete bootstrap schema predates teaching-spine references.
+  def remove_teaching_spine_constraints
+    ConstrainTeachingSpineOwnership.new.tap { |migration| migration.verbose = false }.migrate(:down)
+  end
 
   def connection
     ActiveRecord::Base.connection

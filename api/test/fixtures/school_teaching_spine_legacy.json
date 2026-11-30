@@ -1,0 +1,1916 @@
+{
+  "no_memberships": [
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1666",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a153196e56c873491b3bef31240844ab\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohorts\":[{\"id\":900001,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"self_paced\",\"public_checkout_enabled\":false,\"unlisted\":false,\"seat_limit\":null,\"seats_taken\":1,\"seats_remaining\":null,\"sold_out\":false,\"occupied_enrollments_count\":1,\"pending_checkouts_count\":0,\"offering_readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":true,\"published_content\":true,\"cohort_active\":true},\"offering_price_verified\":null,\"instructor_assigned\":true,\"public_slug\":null,\"public_outcomes\":null,\"public_duration\":null,\"public_prerequisites\":null,\"public_preview\":null,\"public_title\":null,\"public_description\":null,\"public_image_url\":null,\"stripe_price_id\":null,\"public_price_cents\":null,\"support_instructor_id\":900003,\"self_paced_access_months\":12,\"self_paced_support_weeks\":6,\"guided_access_ends_on\":null,\"guided_support_ends_on\":null,\"learner_pace_weeks\":null,\"curriculum_id\":900001,\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"github_organization_name\":null,\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"status\":\"active\",\"settings\":{},\"enrolled_count\":1,\"active_count\":1,\"announcements\":[],\"recordings\":[],\"class_resources\":[],\"office_hours\":[],\"office_hour_occurrences\":[],\"modules\":[{\"id\":900001,\"name\":\"Week one\"}]}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1203",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"c07ada5401c9fc6728a3d9f090990fa6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohorts\":[{\"id\":900001,\"name\":\"CSG self-paced\",\"status\":\"active\",\"cohort_type\":\"bootcamp\",\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"curriculum_name\":\"Self-paced curriculum\",\"curriculum_id\":900001,\"course_delivery\":\"self_paced\",\"workspace_id\":900001,\"capabilities\":{\"live_support\":false,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"none\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":900003},\"enrollment_status\":\"active\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"private_meetings_enabled\":false,\"available_features\":{\"recordings\":false,\"resources\":false}}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "2961",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"774161bcc33bfa19d5b8ca65c092ddd6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohort\":{\"id\":900001,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"self_paced\",\"public_checkout_enabled\":false,\"unlisted\":false,\"seat_limit\":null,\"seats_taken\":1,\"seats_remaining\":null,\"sold_out\":false,\"offering_readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":true,\"published_content\":true,\"cohort_active\":true},\"offering_price_verified\":null,\"instructor_assigned\":true,\"public_slug\":null,\"public_outcomes\":null,\"public_duration\":null,\"public_prerequisites\":null,\"public_preview\":null,\"public_title\":null,\"public_description\":null,\"public_image_url\":null,\"stripe_price_id\":null,\"public_price_cents\":null,\"support_instructor_id\":900003,\"self_paced_access_months\":12,\"self_paced_support_weeks\":6,\"guided_access_ends_on\":null,\"guided_support_ends_on\":null,\"learner_pace_weeks\":null,\"curriculum_id\":900001,\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"github_organization_name\":null,\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"status\":\"active\",\"settings\":{},\"enrolled_count\":1,\"active_count\":1,\"announcements\":[],\"recordings\":[],\"class_resources\":[],\"office_hours\":[],\"office_hour_occurrences\":[],\"recording_library_count\":0,\"uploaded_recordings_count\":0,\"students\":[{\"enrollment_id\":900001,\"user_id\":900002,\"full_name\":\"student\",\"email\":\"student@example.test\",\"github_username\":null,\"status\":\"active\",\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"last_active_at\":null,\"invite_pending\":false,\"invite_delivery_status\":\"not_sent\",\"invite_state\":\"accepted\",\"invite_sent_at\":null,\"invite_expires_at\":null,\"invite_last_error\":null,\"module_assignments\":[{\"id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":true,\"unlock_date_override\":null}]}],\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"module_type\":\"prework\",\"position\":0,\"lessons_count\":2,\"assigned_count\":1,\"assigned\":true,\"default_unlocked\":false,\"unlocked_count\":1,\"accessible_count\":1,\"module_start_date\":\"2026-11-27\",\"uses_default_start_date\":true,\"requires_github\":false,\"repository_name\":\"prework-exercises\",\"week_count\":1,\"submission_windows\":[{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\",\"starts_on\":\"2026-11-27\",\"ends_on\":\"2026-12-03\",\"lessons_count\":2}],\"assigned_enrollment_ids\":[900001],\"completed_lessons\":0,\"total_lessons\":1,\"progress_percentage\":0.0}],\"grade_progress_csv_available\":false}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "2109",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"4dc2d297e7e97a54f8f7fb7a012d0c8e\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"home\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"status\":\"active\",\"cohort_type\":\"bootcamp\",\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"workspace_id\":900001},\"permissions\":{\"can_manage_roster\":true,\"can_manage_schedule\":true,\"can_manage_learning_schedule\":true,\"can_grade\":true,\"can_announce\":true},\"upcoming_events\":[],\"recent_announcements\":[],\"attention\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"students\":[],\"summary\":{\"student_count\":0,\"checked_enrollment_count\":1,\"ungraded_count\":0,\"redo_count\":0,\"reason_counts\":{}}},\"counts\":{\"invited\":0,\"joined\":1,\"active_students\":1,\"ungraded\":0,\"redos\":0,\"open_help\":0,\"without_modules\":0},\"students\":[{\"enrollment_id\":900001,\"user_id\":900002,\"cohort_id\":900001,\"full_name\":\"student\",\"email\":\"student@example.test\",\"cohort_name\":\"CSG self-paced\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":0.0,\"completed_blocks\":0,\"total_blocks\":1,\"completed_lessons\":0,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":1,\"last_activity_at\":null,\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":0}]}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "755",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f111e1bf3ea8c871b06a428073069be1\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"home\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"status\":\"active\",\"cohort_type\":\"bootcamp\",\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"workspace_id\":900001},\"permissions\":{\"can_manage_roster\":false,\"can_manage_schedule\":false,\"can_manage_learning_schedule\":false,\"can_grade\":false,\"can_announce\":false},\"upcoming_events\":[],\"recent_announcements\":[],\"own_progress_percentage\":0.0}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "3250",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a6e7ee99daff9e9c2647c6a9d8155fe5\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"student_view\":{\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"status\":\"active\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"curriculum_name\":\"Self-paced curriculum\",\"active_count\":1},\"read_only\":true,\"generated_at\":\"2026-11-29T10:00:00Z\",\"summary\":{\"assigned_modules\":1,\"available_modules\":1,\"locked_modules\":0,\"total_lessons\":2,\"visible_lessons\":2,\"locked_lessons\":0},\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"module_type\":\"prework\",\"position\":0,\"assigned\":true,\"available\":true,\"module_start_date\":\"2026-11-27\",\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"lessons_count\":2,\"visible_lessons_count\":2,\"locked_lessons_count\":0,\"lessons\":[{\"id\":900001,\"title\":\"First lesson\",\"lesson_type\":\"video\",\"position\":0,\"release_day\":0,\"required\":true,\"unlock_date\":\"2026-11-27\",\"available\":true,\"content_blocks_count\":1,\"completion_blocks_count\":1,\"requires_submission\":false,\"submission_type\":\"manual_complete\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}},{\"id\":900002,\"title\":\"Second lesson\",\"lesson_type\":\"video\",\"position\":0,\"release_day\":0,\"required\":true,\"unlock_date\":\"2026-11-27\",\"available\":true,\"content_blocks_count\":0,\"completion_blocks_count\":0,\"requires_submission\":false,\"submission_type\":\"manual_complete\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}}]}],\"dashboard\":{\"enrolled\":true,\"user\":{\"id\":0,\"full_name\":\"Student Preview\",\"role\":\"student\"},\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"start_date\":\"2026-11-27\",\"status\":\"active\",\"announcements\":[],\"unread_notifications_count\":0},\"overall_progress\":{\"completed\":0,\"total\":1,\"percentage\":0},\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"module_type\":\"prework\",\"position\":0,\"total_blocks\":1,\"completed_blocks\":0,\"progress_percentage\":0,\"assigned\":true,\"unlocked\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"lessons\":[{\"id\":900001,\"title\":\"First lesson\",\"lesson_type\":\"video\",\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"total_blocks\":1,\"completed_blocks\":0,\"completed\":false,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}},{\"id\":900002,\"title\":\"Second lesson\",\"lesson_type\":\"video\",\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"total_blocks\":0,\"completed_blocks\":0,\"completed\":false,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}}]}],\"continue_lesson\":{\"id\":900001,\"title\":\"First lesson\"},\"action_items\":[],\"resources\":[],\"office_hours\":[]},\"weekly_plan\":null,\"announcements\":[],\"resources\":[],\"office_hours\":[],\"recordings\":{\"uploaded_count\":0,\"hosted_count\":0,\"legacy_count\":0,\"items\":[]}}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "314",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"286edf5432948088a4035873f42e782a\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":true,\"published_content\":true,\"cohort_active\":true,\"catalog_copy\":false,\"school_checkout_enabled\":false},\"school_checkout\":{\"enabled\":false,\"stripe_configured\":false,\"webhook_configured\":false},\"errors\":[]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "155",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"63a797b524a48c379cfe12979d5857e3\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"instructors\":[{\"id\":900003,\"full_name\":\"teacher\",\"email\":\"teacher@example.test\",\"can_edit_lessons\":false,\"edit_granted_by\":null,\"edit_granted_at\":null}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "459",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"d4eef7efeb50fb205c274bef7a60e197\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollments\":[{\"id\":900001,\"user_id\":900002,\"cohort_id\":900001,\"user_name\":\"student\",\"user_email\":\"student@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":true,\"unlock_date_override\":null}]}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "560",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f8e9fabd618a28f5c46e23265f34b1e6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollment\":{\"id\":900001,\"user_id\":900002,\"cohort_id\":900001,\"user_name\":\"student\",\"user_email\":\"student@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":true,\"unlock_date_override\":null}],\"total_blocks\":1,\"completed_blocks\":0,\"progress_percentage\":0.0,\"completed_lessons\":0,\"total_lessons\":1}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "253",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"0a0a999d088c28cd5e145ae3fa9fc148\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignments\":[{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "250",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"b8501709263c3282b48c778d1b57dbe8\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "234",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"cd61690c9b8e039355e1134ce61cbcf6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignments\":[{\"id\":900001,\"enrollment_id\":900001,\"lesson_id\":900001,\"lesson_title\":\"First lesson\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "231",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"ad8e5e8d73d675c4557ee51de1d70cea\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"lesson_id\":900001,\"lesson_title\":\"First lesson\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1654",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9c061151bf639ea58c98e6878beb92e3\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"outline\":{\"mode\":\"self_paced\",\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"self_paced\"},\"course_title\":\"Self-paced curriculum\",\"enrollment_status\":\"active\",\"paused_since\":null,\"read_only\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"course_week\":null,\"lesson_count\":2,\"next_lesson\":{\"id\":900001,\"title\":\"First lesson\",\"kind\":\"reading\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"},\"module_id\":900001,\"group_key\":\"m900001-1\"},\"current_group_key\":\"m900001-1\",\"filters\":{\"todo\":2,\"redo\":0},\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"number\":1,\"available\":true,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"groups\":[{\"key\":\"m900001-1\",\"label\":null,\"week\":null,\"opens_on\":null,\"available\":true,\"current\":true,\"this_week\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"lessons\":[{\"id\":900001,\"title\":\"First lesson\",\"kind\":\"reading\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}},{\"id\":900002,\"title\":\"Second lesson\",\"kind\":\"reading\",\"number\":2,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}}]}]}]}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "206",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f30a67a1cc602e3729dba88c86a856ba\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"submission_windows\":[{\"week_number\":1,\"submissions_close_at\":\"2026-12-03T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\",\"starts_on\":\"2026-11-27\",\"ends_on\":\"2026-12-03\",\"lessons_count\":2}]}",
+      "writes": {
+        "CohortModuleSubmissionWindow": [
+          [
+            900001,
+            900001,
+            900001,
+            "2026-12-03T00:00:00.000Z"
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "251",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"083b601ee815085ee524d91d79c2145d\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":false,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "232",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9af375213588049f845cdb89fcc86e60\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"lesson_id\":900001,\"lesson_title\":\"First lesson\",\"unlocked\":false,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {
+        "LessonAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "139",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"eb23612c3c97e89f307c7ddf1586fc1d\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"new@example.test\",\"status\":\"enrolled\",\"user_id\":900007,\"enrollment_id\":900002,\"invitation_status\":\"queued\"}]}",
+      "writes": {
+        "User": [
+          [
+            900001,
+            "admin@example.test",
+            "not_sent"
+          ],
+          [
+            900002,
+            "student@example.test",
+            "not_sent"
+          ],
+          [
+            900003,
+            "teacher@example.test",
+            "not_sent"
+          ],
+          [
+            900004,
+            "invite@example.test",
+            "not_sent"
+          ],
+          [
+            900005,
+            "foreign-bulk@example.test",
+            "not_sent"
+          ],
+          [
+            900006,
+            "foreign-single@example.test",
+            "not_sent"
+          ],
+          [
+            900007,
+            "new@example.test",
+            "queued"
+          ]
+        ],
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900007,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "479",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"b52852151c17a3f8a19650cb26928a01\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollment\":{\"id\":900003,\"user_id\":900004,\"cohort_id\":900001,\"user_name\":\"invite\",\"user_email\":\"invite@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900003,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":false,\"unlock_date_override\":null}]},\"invitation\":{\"status\":\"queued\",\"error\":null}}",
+      "writes": {
+        "User": [
+          [
+            900001,
+            "admin@example.test",
+            "not_sent"
+          ],
+          [
+            900002,
+            "student@example.test",
+            "not_sent"
+          ],
+          [
+            900003,
+            "teacher@example.test",
+            "not_sent"
+          ],
+          [
+            900004,
+            "invite@example.test",
+            "queued"
+          ],
+          [
+            900005,
+            "foreign-bulk@example.test",
+            "not_sent"
+          ],
+          [
+            900006,
+            "foreign-single@example.test",
+            "not_sent"
+          ],
+          [
+            900007,
+            "new@example.test",
+            "queued"
+          ]
+        ],
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900007,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "150",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a7780fbe7471e41ed6eb53d2fbb35caa\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"invite@example.test\",\"status\":\"already_enrolled\",\"user_id\":900004,\"enrollment_id\":900003,\"invitation_status\":\"queued\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "130",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6e98cda73bcc2c757616ca8f0c076d17\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"missing@example.test\",\"status\":\"error\",\"error\":\"Enroll this learner before sending an invitation\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1616",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"1005d3519321f980fec5a9e454cf31f7\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohort\":{\"id\":900002,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"name\":\"Another cohort\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"program\",\"public_checkout_enabled\":false,\"unlisted\":false,\"seat_limit\":null,\"seats_taken\":0,\"seats_remaining\":null,\"sold_out\":false,\"occupied_enrollments_count\":0,\"pending_checkouts_count\":0,\"offering_readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":false,\"published_content\":true,\"cohort_active\":true},\"offering_price_verified\":null,\"instructor_assigned\":false,\"public_slug\":null,\"public_outcomes\":null,\"public_duration\":null,\"public_prerequisites\":null,\"public_preview\":null,\"public_title\":null,\"public_description\":null,\"public_image_url\":null,\"stripe_price_id\":null,\"public_price_cents\":null,\"support_instructor_id\":null,\"self_paced_access_months\":12,\"self_paced_support_weeks\":6,\"guided_access_ends_on\":null,\"guided_support_ends_on\":null,\"learner_pace_weeks\":null,\"curriculum_id\":900001,\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-29\",\"end_date\":null,\"github_organization_name\":null,\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"status\":\"active\",\"settings\":{},\"enrolled_count\":0,\"active_count\":0,\"announcements\":[],\"recordings\":[],\"class_resources\":[],\"office_hours\":[],\"office_hour_occurrences\":[]}}",
+      "writes": {
+        "Cohort": [
+          [
+            900001,
+            "CSG self-paced",
+            900001
+          ],
+          [
+            900002,
+            "Another cohort",
+            900001
+          ]
+        ]
+      }
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "251",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"083b601ee815085ee524d91d79c2145d\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":false,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {}
+    },
+    {
+      "status": 422,
+      "headers": {
+        "cache-control": "no-cache",
+        "content-length": "44",
+        "content-type": "application/json; charset=utf-8",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"errors\":[\"Lesson has already been taken\"]}",
+      "writes": {}
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "232",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f00bd1f514155bff0864ff394592c110\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignment\":{\"id\":900002,\"enrollment_id\":900001,\"lesson_id\":900002,\"lesson_title\":\"Second lesson\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {
+        "LessonAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900001,
+            900002,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "status": 404,
+      "headers": {
+        "content-length": "34",
+        "content-type": "application/json; charset=UTF-8",
+        "vary": "Origin"
+      },
+      "body": "{\"status\":404,\"error\":\"Not Found\"}",
+      "writes": {}
+    },
+    {
+      "status": 404,
+      "headers": {
+        "content-length": "34",
+        "content-type": "application/json; charset=UTF-8",
+        "vary": "Origin"
+      },
+      "body": "{\"status\":404,\"error\":\"Not Found\"}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "119",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"0eaef6a05216c4b3e53dcdfa7289541b\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"foreign-bulk@example.test\",\"status\":\"enrolled\",\"user_id\":900005,\"enrollment_id\":900004}]}",
+      "writes": {
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900007,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900004,
+            900005,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ],
+          [
+            900004,
+            900004,
+            900001,
+            false
+          ]
+        ],
+        "Notification": [
+          [
+            900001,
+            900005,
+            900001,
+            "Enrollment",
+            900004
+          ]
+        ]
+      }
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "449",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"69372d814a023f89c4a1e2820b1d7a21\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollment\":{\"id\":900005,\"user_id\":900006,\"cohort_id\":900001,\"user_name\":\"foreign-single\",\"user_email\":\"foreign-single@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900005,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":false,\"unlock_date_override\":null}]}}",
+      "writes": {
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900007,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900004,
+            900005,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900005,
+            900006,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ],
+          [
+            900004,
+            900004,
+            900001,
+            false
+          ],
+          [
+            900005,
+            900005,
+            900001,
+            false
+          ]
+        ],
+        "Notification": [
+          [
+            900001,
+            900005,
+            900001,
+            "Enrollment",
+            900004
+          ],
+          [
+            900002,
+            900006,
+            900001,
+            "Enrollment",
+            900005
+          ]
+        ]
+      }
+    }
+  ],
+  "csg_memberships": [
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1666",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a153196e56c873491b3bef31240844ab\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohorts\":[{\"id\":900001,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"self_paced\",\"public_checkout_enabled\":false,\"unlisted\":false,\"seat_limit\":null,\"seats_taken\":1,\"seats_remaining\":null,\"sold_out\":false,\"occupied_enrollments_count\":1,\"pending_checkouts_count\":0,\"offering_readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":true,\"published_content\":true,\"cohort_active\":true},\"offering_price_verified\":null,\"instructor_assigned\":true,\"public_slug\":null,\"public_outcomes\":null,\"public_duration\":null,\"public_prerequisites\":null,\"public_preview\":null,\"public_title\":null,\"public_description\":null,\"public_image_url\":null,\"stripe_price_id\":null,\"public_price_cents\":null,\"support_instructor_id\":900003,\"self_paced_access_months\":12,\"self_paced_support_weeks\":6,\"guided_access_ends_on\":null,\"guided_support_ends_on\":null,\"learner_pace_weeks\":null,\"curriculum_id\":900001,\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"github_organization_name\":null,\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"status\":\"active\",\"settings\":{},\"enrolled_count\":1,\"active_count\":1,\"announcements\":[],\"recordings\":[],\"class_resources\":[],\"office_hours\":[],\"office_hour_occurrences\":[],\"modules\":[{\"id\":900001,\"name\":\"Week one\"}]}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1203",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"c07ada5401c9fc6728a3d9f090990fa6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohorts\":[{\"id\":900001,\"name\":\"CSG self-paced\",\"status\":\"active\",\"cohort_type\":\"bootcamp\",\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"curriculum_name\":\"Self-paced curriculum\",\"curriculum_id\":900001,\"course_delivery\":\"self_paced\",\"workspace_id\":900001,\"capabilities\":{\"live_support\":false,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"none\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":900003},\"enrollment_status\":\"active\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"private_meetings_enabled\":false,\"available_features\":{\"recordings\":false,\"resources\":false}}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "2961",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"774161bcc33bfa19d5b8ca65c092ddd6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohort\":{\"id\":900001,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"self_paced\",\"public_checkout_enabled\":false,\"unlisted\":false,\"seat_limit\":null,\"seats_taken\":1,\"seats_remaining\":null,\"sold_out\":false,\"offering_readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":true,\"published_content\":true,\"cohort_active\":true},\"offering_price_verified\":null,\"instructor_assigned\":true,\"public_slug\":null,\"public_outcomes\":null,\"public_duration\":null,\"public_prerequisites\":null,\"public_preview\":null,\"public_title\":null,\"public_description\":null,\"public_image_url\":null,\"stripe_price_id\":null,\"public_price_cents\":null,\"support_instructor_id\":900003,\"self_paced_access_months\":12,\"self_paced_support_weeks\":6,\"guided_access_ends_on\":null,\"guided_support_ends_on\":null,\"learner_pace_weeks\":null,\"curriculum_id\":900001,\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"github_organization_name\":null,\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"status\":\"active\",\"settings\":{},\"enrolled_count\":1,\"active_count\":1,\"announcements\":[],\"recordings\":[],\"class_resources\":[],\"office_hours\":[],\"office_hour_occurrences\":[],\"recording_library_count\":0,\"uploaded_recordings_count\":0,\"students\":[{\"enrollment_id\":900001,\"user_id\":900002,\"full_name\":\"student\",\"email\":\"student@example.test\",\"github_username\":null,\"status\":\"active\",\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"last_active_at\":null,\"invite_pending\":false,\"invite_delivery_status\":\"not_sent\",\"invite_state\":\"accepted\",\"invite_sent_at\":null,\"invite_expires_at\":null,\"invite_last_error\":null,\"module_assignments\":[{\"id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":true,\"unlock_date_override\":null}]}],\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"module_type\":\"prework\",\"position\":0,\"lessons_count\":2,\"assigned_count\":1,\"assigned\":true,\"default_unlocked\":false,\"unlocked_count\":1,\"accessible_count\":1,\"module_start_date\":\"2026-11-27\",\"uses_default_start_date\":true,\"requires_github\":false,\"repository_name\":\"prework-exercises\",\"week_count\":1,\"submission_windows\":[{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\",\"starts_on\":\"2026-11-27\",\"ends_on\":\"2026-12-03\",\"lessons_count\":2}],\"assigned_enrollment_ids\":[900001],\"completed_lessons\":0,\"total_lessons\":1,\"progress_percentage\":0.0}],\"grade_progress_csv_available\":false}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "2109",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"4dc2d297e7e97a54f8f7fb7a012d0c8e\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"home\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"status\":\"active\",\"cohort_type\":\"bootcamp\",\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"workspace_id\":900001},\"permissions\":{\"can_manage_roster\":true,\"can_manage_schedule\":true,\"can_manage_learning_schedule\":true,\"can_grade\":true,\"can_announce\":true},\"upcoming_events\":[],\"recent_announcements\":[],\"attention\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"students\":[],\"summary\":{\"student_count\":0,\"checked_enrollment_count\":1,\"ungraded_count\":0,\"redo_count\":0,\"reason_counts\":{}}},\"counts\":{\"invited\":0,\"joined\":1,\"active_students\":1,\"ungraded\":0,\"redos\":0,\"open_help\":0,\"without_modules\":0},\"students\":[{\"enrollment_id\":900001,\"user_id\":900002,\"cohort_id\":900001,\"full_name\":\"student\",\"email\":\"student@example.test\",\"cohort_name\":\"CSG self-paced\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":0.0,\"completed_blocks\":0,\"total_blocks\":1,\"completed_lessons\":0,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":1,\"last_activity_at\":null,\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":\"2026-11-29T10:00:00.000Z\",\"last_seen_at\":\"2026-11-29T10:00:00.000Z\",\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":0}]}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "755",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f111e1bf3ea8c871b06a428073069be1\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"home\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"status\":\"active\",\"cohort_type\":\"bootcamp\",\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"workspace_id\":900001},\"permissions\":{\"can_manage_roster\":false,\"can_manage_schedule\":false,\"can_manage_learning_schedule\":false,\"can_grade\":false,\"can_announce\":false},\"upcoming_events\":[],\"recent_announcements\":[],\"own_progress_percentage\":0.0}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "3250",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a6e7ee99daff9e9c2647c6a9d8155fe5\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"student_view\":{\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"status\":\"active\",\"start_date\":\"2026-11-27\",\"end_date\":null,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"curriculum_name\":\"Self-paced curriculum\",\"active_count\":1},\"read_only\":true,\"generated_at\":\"2026-11-29T10:00:00Z\",\"summary\":{\"assigned_modules\":1,\"available_modules\":1,\"locked_modules\":0,\"total_lessons\":2,\"visible_lessons\":2,\"locked_lessons\":0},\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"module_type\":\"prework\",\"position\":0,\"assigned\":true,\"available\":true,\"module_start_date\":\"2026-11-27\",\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"lessons_count\":2,\"visible_lessons_count\":2,\"locked_lessons_count\":0,\"lessons\":[{\"id\":900001,\"title\":\"First lesson\",\"lesson_type\":\"video\",\"position\":0,\"release_day\":0,\"required\":true,\"unlock_date\":\"2026-11-27\",\"available\":true,\"content_blocks_count\":1,\"completion_blocks_count\":1,\"requires_submission\":false,\"submission_type\":\"manual_complete\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}},{\"id\":900002,\"title\":\"Second lesson\",\"lesson_type\":\"video\",\"position\":0,\"release_day\":0,\"required\":true,\"unlock_date\":\"2026-11-27\",\"available\":true,\"content_blocks_count\":0,\"completion_blocks_count\":0,\"requires_submission\":false,\"submission_type\":\"manual_complete\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}}]}],\"dashboard\":{\"enrolled\":true,\"user\":{\"id\":0,\"full_name\":\"Student Preview\",\"role\":\"student\"},\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"start_date\":\"2026-11-27\",\"status\":\"active\",\"announcements\":[],\"unread_notifications_count\":0},\"overall_progress\":{\"completed\":0,\"total\":1,\"percentage\":0},\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"module_type\":\"prework\",\"position\":0,\"total_blocks\":1,\"completed_blocks\":0,\"progress_percentage\":0,\"assigned\":true,\"unlocked\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"lessons\":[{\"id\":900001,\"title\":\"First lesson\",\"lesson_type\":\"video\",\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"total_blocks\":1,\"completed_blocks\":0,\"completed\":false,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}},{\"id\":900002,\"title\":\"Second lesson\",\"lesson_type\":\"video\",\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-27\",\"total_blocks\":0,\"completed_blocks\":0,\"completed\":false,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}}]}],\"continue_lesson\":{\"id\":900001,\"title\":\"First lesson\"},\"action_items\":[],\"resources\":[],\"office_hours\":[]},\"weekly_plan\":null,\"announcements\":[],\"resources\":[],\"office_hours\":[],\"recordings\":{\"uploaded_count\":0,\"hosted_count\":0,\"legacy_count\":0,\"items\":[]}}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "314",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"286edf5432948088a4035873f42e782a\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":true,\"published_content\":true,\"cohort_active\":true,\"catalog_copy\":false,\"school_checkout_enabled\":false},\"school_checkout\":{\"enabled\":false,\"stripe_configured\":false,\"webhook_configured\":false},\"errors\":[]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "155",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"63a797b524a48c379cfe12979d5857e3\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"instructors\":[{\"id\":900003,\"full_name\":\"teacher\",\"email\":\"teacher@example.test\",\"can_edit_lessons\":false,\"edit_granted_by\":null,\"edit_granted_at\":null}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "459",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"d4eef7efeb50fb205c274bef7a60e197\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollments\":[{\"id\":900001,\"user_id\":900002,\"cohort_id\":900001,\"user_name\":\"student\",\"user_email\":\"student@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":true,\"unlock_date_override\":null}]}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "560",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f8e9fabd618a28f5c46e23265f34b1e6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollment\":{\"id\":900001,\"user_id\":900002,\"cohort_id\":900001,\"user_name\":\"student\",\"user_email\":\"student@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":\"2026-11-29T10:00:00.000Z\",\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":true,\"unlock_date_override\":null}],\"total_blocks\":1,\"completed_blocks\":0,\"progress_percentage\":0.0,\"completed_lessons\":0,\"total_lessons\":1}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "253",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"0a0a999d088c28cd5e145ae3fa9fc148\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignments\":[{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "250",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"b8501709263c3282b48c778d1b57dbe8\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "234",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"cd61690c9b8e039355e1134ce61cbcf6\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignments\":[{\"id\":900001,\"enrollment_id\":900001,\"lesson_id\":900001,\"lesson_title\":\"First lesson\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "231",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"ad8e5e8d73d675c4557ee51de1d70cea\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"lesson_id\":900001,\"lesson_title\":\"First lesson\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1654",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9c061151bf639ea58c98e6878beb92e3\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"outline\":{\"mode\":\"self_paced\",\"cohort\":{\"id\":900001,\"name\":\"CSG self-paced\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"self_paced\"},\"course_title\":\"Self-paced curriculum\",\"enrollment_status\":\"active\",\"paused_since\":null,\"read_only\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"course_week\":null,\"lesson_count\":2,\"next_lesson\":{\"id\":900001,\"title\":\"First lesson\",\"kind\":\"reading\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"},\"module_id\":900001,\"group_key\":\"m900001-1\"},\"current_group_key\":\"m900001-1\",\"filters\":{\"todo\":2,\"redo\":0},\"modules\":[{\"id\":900001,\"name\":\"Week one\",\"number\":1,\"available\":true,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"groups\":[{\"key\":\"m900001-1\",\"label\":null,\"week\":null,\"opens_on\":null,\"available\":true,\"current\":true,\"this_week\":false,\"counts\":{\"completed_lessons\":0,\"total_lessons\":1},\"lessons\":[{\"id\":900001,\"title\":\"First lesson\",\"kind\":\"reading\",\"number\":1,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}},{\"id\":900002,\"title\":\"Second lesson\",\"kind\":\"reading\",\"number\":2,\"status\":\"open\",\"required\":true,\"available\":true,\"opens_on\":null,\"todo\":true,\"redo_block_id\":null,\"submission_window\":{\"week_number\":1,\"submissions_close_at\":\"2026-12-02T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\"}}]}]}]}}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "206",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f30a67a1cc602e3729dba88c86a856ba\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"submission_windows\":[{\"week_number\":1,\"submissions_close_at\":\"2026-12-03T00:00:00.000Z\",\"submissions_closed\":false,\"status\":\"scheduled\",\"starts_on\":\"2026-11-27\",\"ends_on\":\"2026-12-03\",\"lessons_count\":2}]}",
+      "writes": {
+        "CohortModuleSubmissionWindow": [
+          [
+            900001,
+            900001,
+            900001,
+            "2026-12-03T00:00:00.000Z"
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "251",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"083b601ee815085ee524d91d79c2145d\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":false,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "232",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"9af375213588049f845cdb89fcc86e60\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"lesson_id\":900001,\"lesson_title\":\"First lesson\",\"unlocked\":false,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {
+        "LessonAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "139",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"1c9b8200c181a842dc4b00dc40c2dbd2\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"new@example.test\",\"status\":\"enrolled\",\"user_id\":900008,\"enrollment_id\":900002,\"invitation_status\":\"queued\"}]}",
+      "writes": {
+        "User": [
+          [
+            900001,
+            "admin@example.test",
+            "not_sent"
+          ],
+          [
+            900002,
+            "student@example.test",
+            "not_sent"
+          ],
+          [
+            900003,
+            "teacher@example.test",
+            "not_sent"
+          ],
+          [
+            900004,
+            "invite@example.test",
+            "not_sent"
+          ],
+          [
+            900005,
+            "foreign-bulk@example.test",
+            "not_sent"
+          ],
+          [
+            900006,
+            "foreign-single@example.test",
+            "not_sent"
+          ],
+          [
+            900007,
+            "active@example.test",
+            "not_sent"
+          ],
+          [
+            900008,
+            "new@example.test",
+            "queued"
+          ]
+        ],
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900008,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "SchoolMembership": [
+          [
+            900001,
+            1,
+            900007,
+            "student",
+            "active"
+          ],
+          [
+            900002,
+            1,
+            900001,
+            "admin",
+            "active"
+          ],
+          [
+            900003,
+            1,
+            900002,
+            "student",
+            "active"
+          ],
+          [
+            900004,
+            1,
+            900003,
+            "instructor",
+            "active"
+          ],
+          [
+            900005,
+            1,
+            900004,
+            "student",
+            "pending"
+          ],
+          [
+            900006,
+            900001,
+            900005,
+            "student",
+            "active"
+          ],
+          [
+            900007,
+            900001,
+            900006,
+            "student",
+            "active"
+          ],
+          [
+            900008,
+            1,
+            900008,
+            "student",
+            "pending"
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "479",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"b52852151c17a3f8a19650cb26928a01\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollment\":{\"id\":900003,\"user_id\":900004,\"cohort_id\":900001,\"user_name\":\"invite\",\"user_email\":\"invite@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900003,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":false,\"unlock_date_override\":null}]},\"invitation\":{\"status\":\"queued\",\"error\":null}}",
+      "writes": {
+        "User": [
+          [
+            900001,
+            "admin@example.test",
+            "not_sent"
+          ],
+          [
+            900002,
+            "student@example.test",
+            "not_sent"
+          ],
+          [
+            900003,
+            "teacher@example.test",
+            "not_sent"
+          ],
+          [
+            900004,
+            "invite@example.test",
+            "queued"
+          ],
+          [
+            900005,
+            "foreign-bulk@example.test",
+            "not_sent"
+          ],
+          [
+            900006,
+            "foreign-single@example.test",
+            "not_sent"
+          ],
+          [
+            900007,
+            "active@example.test",
+            "not_sent"
+          ],
+          [
+            900008,
+            "new@example.test",
+            "queued"
+          ]
+        ],
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900008,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "150",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"a7780fbe7471e41ed6eb53d2fbb35caa\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"invite@example.test\",\"status\":\"already_enrolled\",\"user_id\":900004,\"enrollment_id\":900003,\"invitation_status\":\"queued\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "130",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"6e98cda73bcc2c757616ca8f0c076d17\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"missing@example.test\",\"status\":\"error\",\"error\":\"Enroll this learner before sending an invitation\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "1616",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"1005d3519321f980fec5a9e454cf31f7\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"cohort\":{\"id\":900002,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"name\":\"Another cohort\",\"cohort_type\":\"bootcamp\",\"course_delivery\":\"program\",\"public_checkout_enabled\":false,\"unlisted\":false,\"seat_limit\":null,\"seats_taken\":0,\"seats_remaining\":null,\"sold_out\":false,\"occupied_enrollments_count\":0,\"pending_checkouts_count\":0,\"offering_readiness\":{\"curriculum_assigned\":false,\"price_set\":false,\"price_verified\":false,\"support_instructor_set\":false,\"published_content\":true,\"cohort_active\":true},\"offering_price_verified\":null,\"instructor_assigned\":false,\"public_slug\":null,\"public_outcomes\":null,\"public_duration\":null,\"public_prerequisites\":null,\"public_preview\":null,\"public_title\":null,\"public_description\":null,\"public_image_url\":null,\"stripe_price_id\":null,\"public_price_cents\":null,\"support_instructor_id\":null,\"self_paced_access_months\":12,\"self_paced_support_weeks\":6,\"guided_access_ends_on\":null,\"guided_support_ends_on\":null,\"learner_pace_weeks\":null,\"curriculum_id\":900001,\"curriculum_name\":\"Self-paced curriculum\",\"start_date\":\"2026-11-29\",\"end_date\":null,\"github_organization_name\":null,\"repository_name\":\"prework-exercises\",\"requires_github\":false,\"status\":\"active\",\"settings\":{},\"enrolled_count\":0,\"active_count\":0,\"announcements\":[],\"recordings\":[],\"class_resources\":[],\"office_hours\":[],\"office_hour_occurrences\":[]}}",
+      "writes": {
+        "Cohort": [
+          [
+            900001,
+            "CSG self-paced",
+            900001
+          ],
+          [
+            900002,
+            "Another cohort",
+            900001
+          ]
+        ]
+      }
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "251",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"083b601ee815085ee524d91d79c2145d\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"module_assignment\":{\"id\":900001,\"enrollment_id\":900001,\"module_id\":900001,\"module_name\":\"Week one\",\"module_type\":\"prework\",\"unlocked\":false,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {}
+    },
+    {
+      "status": 422,
+      "headers": {
+        "cache-control": "no-cache",
+        "content-length": "44",
+        "content-type": "application/json; charset=utf-8",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"errors\":[\"Lesson has already been taken\"]}",
+      "writes": {}
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "232",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"f00bd1f514155bff0864ff394592c110\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"lesson_assignment\":{\"id\":900002,\"enrollment_id\":900001,\"lesson_id\":900002,\"lesson_title\":\"Second lesson\",\"unlocked\":true,\"unlock_date_override\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"updated_at\":\"2026-11-29T10:00:00.000Z\"}}",
+      "writes": {
+        "LessonAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900001,
+            900002,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "status": 404,
+      "headers": {
+        "content-length": "34",
+        "content-type": "application/json; charset=UTF-8",
+        "vary": "Origin"
+      },
+      "body": "{\"status\":404,\"error\":\"Not Found\"}",
+      "writes": {}
+    },
+    {
+      "status": 404,
+      "headers": {
+        "content-length": "34",
+        "content-type": "application/json; charset=UTF-8",
+        "vary": "Origin"
+      },
+      "body": "{\"status\":404,\"error\":\"Not Found\"}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "113",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"cf9d07db59b27bcfb693ce146d291134\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"active@example.test\",\"status\":\"enrolled\",\"user_id\":900007,\"enrollment_id\":900004}]}",
+      "writes": {
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900008,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900004,
+            900007,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ],
+          [
+            900004,
+            900004,
+            900001,
+            false
+          ]
+        ],
+        "Notification": [
+          [
+            900001,
+            900007,
+            900001,
+            "Enrollment",
+            900004
+          ]
+        ]
+      }
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "135",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"d9f87121e0a5e21e0550ec379591f204\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"foreign-bulk@example.test\",\"status\":\"error\",\"error\":\"Enroll this learner before sending an invitation\"}]}",
+      "writes": {}
+    },
+    {
+      "status": 200,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "119",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"b8280df76c16b7332b0c2acfedbac6e4\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"results\":[{\"row\":1,\"email\":\"foreign-bulk@example.test\",\"status\":\"enrolled\",\"user_id\":900005,\"enrollment_id\":900005}]}",
+      "writes": {
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900008,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900004,
+            900007,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900005,
+            900005,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ],
+          [
+            900004,
+            900004,
+            900001,
+            false
+          ],
+          [
+            900005,
+            900005,
+            900001,
+            false
+          ]
+        ],
+        "Notification": [
+          [
+            900001,
+            900007,
+            900001,
+            "Enrollment",
+            900004
+          ],
+          [
+            900002,
+            900005,
+            900001,
+            "Enrollment",
+            900005
+          ]
+        ]
+      }
+    },
+    {
+      "status": 201,
+      "headers": {
+        "cache-control": "max-age=0, private, must-revalidate",
+        "content-length": "449",
+        "content-type": "application/json; charset=utf-8",
+        "etag": "W/\"45c00c422d23b2528fa3a8a715648f74\"",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "vary": "Accept, X-Requested-With, Origin",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "SAMEORIGIN",
+        "x-permitted-cross-domain-policies": "none",
+        "x-xss-protection": "0"
+      },
+      "body": "{\"enrollment\":{\"id\":900006,\"user_id\":900006,\"cohort_id\":900001,\"user_name\":\"foreign-single\",\"user_email\":\"foreign-single@example.test\",\"status\":\"active\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"enrolled_at\":\"2026-11-29T10:00:00.000Z\",\"completed_at\":null,\"access_expires_at\":null,\"support_expires_at\":null,\"module_assignments\":[{\"id\":900006,\"module_id\":900001,\"module_name\":\"Week one\",\"unlocked\":false,\"unlock_date_override\":null}]}}",
+      "writes": {
+        "Enrollment": [
+          [
+            900001,
+            900002,
+            900001,
+            "active",
+            "2026-11-29T10:00:00.000Z"
+          ],
+          [
+            900002,
+            900008,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900003,
+            900004,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900004,
+            900007,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900005,
+            900005,
+            900001,
+            "active",
+            null
+          ],
+          [
+            900006,
+            900006,
+            900001,
+            "active",
+            null
+          ]
+        ],
+        "ModuleAssignment": [
+          [
+            900001,
+            900001,
+            900001,
+            false
+          ],
+          [
+            900002,
+            900002,
+            900001,
+            false
+          ],
+          [
+            900003,
+            900003,
+            900001,
+            false
+          ],
+          [
+            900004,
+            900004,
+            900001,
+            false
+          ],
+          [
+            900005,
+            900005,
+            900001,
+            false
+          ],
+          [
+            900006,
+            900006,
+            900001,
+            false
+          ]
+        ],
+        "Notification": [
+          [
+            900001,
+            900007,
+            900001,
+            "Enrollment",
+            900004
+          ],
+          [
+            900002,
+            900005,
+            900001,
+            "Enrollment",
+            900005
+          ],
+          [
+            900003,
+            900006,
+            900001,
+            "Enrollment",
+            900006
+          ]
+        ]
+      }
+    }
+  ]
+}

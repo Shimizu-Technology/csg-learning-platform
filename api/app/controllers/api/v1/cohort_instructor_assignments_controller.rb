@@ -1,23 +1,35 @@
 module Api
   module V1
     class CohortInstructorAssignmentsController < ApplicationController
+      include CohortSchoolBoundary
+      self.school_access = :required
+      rescue_from ActiveRecord::InvalidForeignKey, with: :render_teaching_membership_violation
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
       before_action :set_cohort
 
       def index
-        assignments = @cohort.cohort_instructor_assignments
-          .joins(:user).merge(User.not_archived.instructor)
+        assignments = @cohort.current_instructor_assignments(context: current_school_context)
+          .joins(:user)
           .includes(:user, :edit_granted_by)
           .order("users.first_name", "users.last_name", "users.email")
         render json: { instructors: assignments.map { |assignment| instructor_json(assignment) } }
       end
 
       def create
-        user = User.not_archived.instructor.find(params[:user_id])
-        assignment = @cohort.cohort_instructor_assignments.find_or_initialize_by(user: user)
-        if assignment.save
+        assignment = with_school_admin_write do
+          instructors = current_school_context ? school_users(:instructor) : User.not_archived.instructor
+          user = instructors.find(params[:user_id])
+          candidate = @cohort.cohort_instructor_assignments.find_or_initialize_by(user: user)
+          if current_school_context && candidate.persisted? && !current_school_context.owns?(candidate)
+            raise ActiveRecord::RecordNotFound
+          end
+
+          candidate.tap(&:save)
+        end
+        if assignment.persisted? && assignment.errors.empty?
           render json: { instructor: instructor_json(assignment) }, status: :created
         else
           render json: { errors: assignment.errors.full_messages }, status: :unprocessable_entity
@@ -33,8 +45,9 @@ module Api
           return
         end
 
-        assignment = @cohort.cohort_instructor_assignments.find_by!(user_id: params[:id])
-        assignment.set_lesson_editing!(params[:can_edit_lessons], by: current_user)
+        assignment = with_school_admin_write do
+          instructor_assignment.tap { |record| record.set_lesson_editing!(params[:can_edit_lessons], by: current_user) }
+        end
         render json: { instructor: instructor_json(assignment.reload) }
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
@@ -43,13 +56,15 @@ module Api
       # Removing an instructor removes their lesson editing access for this
       # cohort with the row; the audit trail records that as a revoke.
       def destroy
-        assignment = @cohort.cohort_instructor_assignments.find_by!(user_id: params[:id])
-        CohortInstructorAssignment.transaction do
-          assignment.lock!
-          if assignment.can_edit_lessons
-            ActivityEvent.record!(event_type: "lesson_editing_revoked", actor: current_user, subject_user: assignment.user, cohort: @cohort)
+        with_school_admin_write do
+          assignment = instructor_assignment
+          CohortInstructorAssignment.transaction do
+            assignment.lock!
+            if assignment.can_edit_lessons
+              ActivityEvent.record!(event_type: "lesson_editing_revoked", actor: current_user, subject_user: assignment.user, cohort: @cohort)
+            end
+            assignment.destroy!
           end
-          assignment.destroy!
         end
         head :no_content
       end
@@ -57,7 +72,16 @@ module Api
       private
 
       def set_cohort
-        @cohort = Cohort.find(params[:cohort_id])
+        @cohort = cohort_scope.find(params[:cohort_id])
+      end
+
+      def instructor_assignment
+        assignments = if current_school_context
+          @cohort.current_instructor_assignments(context: current_school_context)
+        else
+          @cohort.cohort_instructor_assignments
+        end
+        assignments.find_by!(user_id: params[:id])
       end
 
       def instructor_json(assignment)

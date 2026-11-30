@@ -132,7 +132,7 @@ class LearnerProgress
       final_lesson: @lessons.reverse.find { |item| item.project? && required?(item) && item.completion_blocks.any? }, school: school_features)
     @course_index = @lessons.each_with_index.to_h { |lesson, index| [ lesson.id, index ] }
     @blocks = @lessons.flat_map do |lesson|
-      lesson.content_blocks.each { |block| block.association(:lesson).target = lesson }
+      lesson.teaching_content_blocks.each { |block| block.association(:lesson).target = lesson }
     end.index_by(&:id)
     @cohort.cohort_module_submission_windows.load
     @cohort.cohort_module_schedules.load
@@ -307,7 +307,7 @@ class LearnerProgress
     return nil unless index
 
     current = entries[index]
-    ActiveRecord::Associations::Preloader.new(records: lesson.content_blocks.to_a, associations: :knowledge_check).call
+    ActiveRecord::Associations::Preloader.new(records: lesson.teaching_content_blocks.to_a, associations: :knowledge_check).call
     readable = entries.select(&:available).map(&:lesson)
     reading_index = readable.index { |item| item.id == lesson.id }
     following = reading_index && readable[reading_index + 1]
