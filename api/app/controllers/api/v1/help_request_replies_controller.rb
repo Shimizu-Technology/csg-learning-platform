@@ -12,18 +12,21 @@ module Api
     # was saved returns that reply (`replayed: true`) and notifies nobody again,
     # including after that first attempt resolved the request.
     class HelpRequestRepliesController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
       def create
-        help_request = if current_user.staff?
-          HelpRequest.where(cohort_id: current_user.accessible_cohorts.select(:id)).find(params[:help_request_id])
-        elsif current_user.student?
-          current_user.help_requests.find(params[:help_request_id])
+        help_request = if current_school_staff?
+          school_help_requests.where(cohort_id: school_staff_scope.visible_cohorts.select(:id)).find(params[:help_request_id])
+        elsif current_school_student?
+          school_help_requests.where(student_id: current_user.id).find(params[:help_request_id])
         end
         return render_forbidden("Only staff and the learner who asked can reply to help requests") unless help_request
 
-        if !current_user.staff? && !learner_can_follow_up?(help_request)
+        if !current_school_staff? && !learner_can_follow_up?(help_request)
           return if performed?
 
           return render_forbidden("Instructor support is not available for this course")
@@ -38,7 +41,7 @@ module Api
           return
         end
 
-        return create_follow_up(help_request, body) unless current_user.staff?
+        return create_follow_up(help_request, body) unless current_school_staff?
 
         resolve = ActiveModel::Type::Boolean.new.cast(reply_params[:resolve]) == true
         reply = help_request.reply!(current_user, body: body, resolve: resolve, client_request_id: client_request_id)
@@ -80,13 +83,13 @@ module Api
         require_feature!("help_requests", help_request.cohort)
         return false if performed?
 
-        current_user.enrollments.active.find_by(cohort_id: help_request.cohort_id)&.guided_help_available? == true
+        school_enrollments.where(user_id: current_user.id).active.find_by(cohort_id: help_request.cohort_id)&.guided_help_available? == true
       end
 
       def render_reply(help_request, reply)
-        record = HelpRequest.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)
+        record = school_help_requests.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)
         render json: {
-          help_request: HelpRequestSerializer.as_json(record, include_student: current_user.staff?, include_follow_up: current_user.staff?),
+          help_request: HelpRequestSerializer.as_json(record, include_student: current_school_staff?, include_follow_up: current_school_staff?),
           reply: HelpRequestSerializer.reply_json(reply),
           replayed: reply.replayed == true
         }, status: :created

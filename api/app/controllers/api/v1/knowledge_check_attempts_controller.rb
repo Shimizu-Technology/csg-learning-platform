@@ -1,17 +1,20 @@
 module Api
   module V1
     class KnowledgeCheckAttemptsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
       def create
-        unless current_user.student?
+        unless current_school_student?
           render_forbidden("Only students can record retrieval-check evidence")
           return
         end
 
-        knowledge_check = KnowledgeCheck.find(moved_content_id("KnowledgeCheck", params[:knowledge_check_id]))
-        authorize_content_block_write!(knowledge_check.content_block)
+        knowledge_check = school_knowledge_checks.find(scoped_moved_content_id("KnowledgeCheck", params[:knowledge_check_id]))
+        scoped_authorize_content_block_write!(knowledge_check.content_block)
         return if performed?
         require_feature!("knowledge_checks", @learning_write_enrollment&.cohort)
         return if performed?
@@ -20,7 +23,7 @@ module Api
         attempt = nil
         progress = nil
         with_learning_write_guard(@learning_write_enrollment) do
-          return unless recheck_content_block_write!(knowledge_check.content_block, @learning_write_enrollment)
+          return unless scoped_recheck_content_block_write!(knowledge_check.content_block, @learning_write_enrollment)
 
           KnowledgeCheckAttempt.transaction do
             attempt = knowledge_check.attempts.create!(
@@ -52,12 +55,14 @@ module Api
       private
 
       def knowledge_check_json(check, attempt)
+        attempts = check.attempts.where(enrollment: @learning_write_enrollment)
+        attempts = current_school_context.scope(attempts) if current_school_context
         {
           id: check.id,
           prompt: check.prompt,
           options: check.options,
           objective_code: check.learning_objective&.code,
-          attempt_count: check.attempts.where(enrollment: @learning_write_enrollment).count,
+          attempt_count: attempts.count,
           latest_attempt: {
             id: attempt.id,
             selected_option: attempt.selected_option,

@@ -1,31 +1,37 @@
 module Api
   module V1
     class InterventionsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
       before_action :set_intervention, only: [ :show, :update ]
 
       def index
-        scope = Intervention.includes(enrollment: [ :user, :cohort ], owner: [], created_by: [], recovery_plan: [])
-          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).recent_first
+        scope = school_interventions.includes(enrollment: [ :user, :cohort ], owner: [], created_by: [], recovery_plan: [])
+          .joins(:enrollment).where(enrollments: { cohort_id: school_staff_scope.visible_cohorts.select(:id) }).recent_first
+        scope = scope.where(enrollments: { school_id: current_school_context.school_id }) if current_school_context
         scope = scope.where(enrollment_id: params[:enrollment_id]) if params[:enrollment_id].present?
         scope = scope.where(owner_id: params[:owner_id]) if params[:owner_id].present?
         scope = scope.where(status: params[:status]) if params[:status].present?
         scope = scope.due if ActiveModel::Type::Boolean.new.cast(params[:due])
 
+        no_store_scoped_staff_response!
         render json: { interventions: scope.limit(200).map { |intervention| InterventionSerializer.as_json(intervention) } }
       end
 
       def show
+        no_store_scoped_staff_response!
         render json: { intervention: InterventionSerializer.as_json(@intervention, include_notes: true) }
       end
 
       def create
-        enrollment = Enrollment.includes(:user, :cohort).find(create_params[:enrollment_id])
+        enrollment = school_enrollments.includes(:user, :cohort).find(create_params[:enrollment_id])
         return unless require_cohort_access!(enrollment.cohort, teacher: true)
         trigger_type = create_params[:trigger_type].to_s
-        help_request = create_params[:help_request_id].present? ? HelpRequest.find(create_params[:help_request_id]) : nil
+        help_request = create_params[:help_request_id].present? ? school_help_requests.find(create_params[:help_request_id]) : nil
         existing = enrollment.interventions.active.find_by(trigger_type: trigger_type)
         if existing
           render json: { error: "An active #{trigger_type.humanize.downcase} intervention already exists", intervention: InterventionSerializer.as_json(existing) }, status: :conflict
@@ -78,12 +84,13 @@ module Api
       private
 
       def detail_scope
-        Intervention.includes(:owner, :created_by, enrollment: [ :user, :cohort ], notes: :author, recovery_plan: [])
+        school_interventions.includes(:owner, :created_by, enrollment: [ :user, :cohort ], notes: :author, recovery_plan: [])
       end
 
       def set_intervention
-        @intervention = detail_scope
-          .joins(:enrollment).where(enrollments: { cohort_id: current_user.accessible_cohorts.select(:id) }).find(params[:id])
+        scope = detail_scope.joins(:enrollment).where(enrollments: { cohort_id: school_staff_scope.visible_cohorts.select(:id) })
+        scope = scope.where(enrollments: { school_id: current_school_context.school_id }) if current_school_context
+        @intervention = scope.find(params[:id])
       end
 
       def create_params
@@ -95,7 +102,7 @@ module Api
       end
 
       def owner_for(owner_id)
-        owner_id.present? ? User.find(owner_id) : current_user
+        owner_id.present? ? school_member_user(owner_id, active_only: true) : current_user
       end
 
       def close_notifications

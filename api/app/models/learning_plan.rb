@@ -1,4 +1,7 @@
 class LearningPlan < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment
+
   SNAPSHOT_FIELDS = %w[active title description target_date next_check_in_on milestones lesson_overrides].freeze
   # "staff" plans are written in the plan editor; "learner_pace" plans are
   # generated from a chosen pace (LearnerPace, W9.1). Saving in the editor

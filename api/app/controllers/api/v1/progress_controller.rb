@@ -1,20 +1,23 @@
 module Api
   module V1
     class ProgressController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_student!, only: [ :update ]
 
       # PATCH /api/v1/progress
       def update
-        content_block = ContentBlock.find(moved_content_id("ContentBlock", params[:content_block_id]))
-        authorize_content_block_write!(content_block)
+        content_block = school_content_blocks.find(scoped_moved_content_id("ContentBlock", params[:content_block_id]))
+        scoped_authorize_content_block_write!(content_block)
         return if performed?
         if content_block.evidence_controls_completion?(@learning_write_enrollment)
           required_action = if content_block.knowledge_check.present?
             "Answer the retrieval check correctly to complete this checkpoint. Progress is recorded through your attempts."
           else
-            case content_block.submission_type_for(@learning_write_enrollment)
+            case content_block.submission_type_for(@learning_write_enrollment, school: scoped_school_features)
             when "text_submission" then "Submit your answer for review. Progress changes through submission and grading."
             when "repo_url_submission" then "Submit your repository URL for review. Progress changes through submission and grading."
             when "repo_and_live_url_submission" then "Submit your repository and live URLs for review. Progress changes through submission and grading."
@@ -25,12 +28,12 @@ module Api
           return
         end
         if params[:status].to_s == "completed" && content_block.student_work_block?
-          authorize_submission_window_open!(content_block)
+          scoped_authorize_submission_window_open!(content_block)
           return if performed?
         end
 
         with_learning_write_guard(@learning_write_enrollment) do
-          return unless recheck_content_block_write!(content_block, @learning_write_enrollment)
+          return unless scoped_recheck_content_block_write!(content_block, @learning_write_enrollment)
 
           if params.key?(:video_source) && params[:status].to_s == "completed"
             sections = LessonVideoSections.new(content_block.reload)
@@ -43,7 +46,7 @@ module Api
           end
 
           if params[:status].to_s == "completed" && content_block.student_work_block?
-            authorize_submission_window_open!(content_block, enrollment: @learning_write_enrollment, fresh: true)
+            scoped_authorize_submission_window_open!(content_block, enrollment: @learning_write_enrollment, fresh: true)
             return if performed?
           end
 
@@ -83,21 +86,21 @@ module Api
       # GET /api/v1/progress — get current user's progress for a module or lesson
       def index
         if params[:module_id].present?
-          mod = CurriculumModule.find(moved_content_id("CurriculumModule", params[:module_id]))
-          block_ids = ContentBlock.joins(:lesson).where(lessons: { module_id: mod.id }).pluck(:id)
+          mod = school_modules.find(scoped_moved_content_id("CurriculumModule", params[:module_id]))
+          block_ids = school_content_blocks.joins(:lesson).where(lessons: { module_id: mod.id }).pluck(:id)
         elsif params[:lesson_id].present?
-          lesson = Lesson.find(moved_content_id("Lesson", params[:lesson_id]))
-          block_ids = lesson.content_blocks.pluck(:id)
+          lesson = school_lessons.find(scoped_moved_content_id("Lesson", params[:lesson_id]))
+          block_ids = (current_school_context ? school_content_blocks.where(lesson_id: lesson.id) : lesson.content_blocks).pluck(:id)
         else
           # All progress for current user
           block_ids = nil
         end
 
-        progresses = current_user.progresses
+        progresses = school_progresses.where(user_id: current_user.id)
         if params[:cohort_id].present?
-          cohort = Cohort.find(params[:cohort_id])
+          cohort = school_cohorts.find(params[:cohort_id])
           return unless require_cohort_access!(cohort)
-          progresses = progresses.where(enrollment_id: current_user.enrollments.where(cohort_id: cohort.id).select(:id))
+          progresses = progresses.where(enrollment_id: school_enrollments.where(user_id: current_user.id, cohort_id: cohort.id).select(:id))
         end
         progresses = progresses.where(content_block_id: block_ids) if block_ids
 
@@ -118,8 +121,8 @@ module Api
         require_staff!
         return if performed?
 
-        user = User.find(params[:user_id])
-        enrollments = user.enrollments.includes(
+        user = school_member_user(params[:user_id])
+        enrollments = school_enrollments.where(user_id: user.id).includes(
           :learner_extensions,
           :module_assignments,
           :lesson_assignments,
@@ -132,7 +135,7 @@ module Api
         enrollment = if params[:cohort_id].present?
           enrollments.find_by(cohort_id: params[:cohort_id])
         else
-          enrollments.active.where(cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).first
+          enrollments.active.where(cohort_id: school_staff_scope.visible_cohorts.select(:id)).first
         end
 
         unless enrollment
@@ -144,24 +147,25 @@ module Api
         cohort = enrollment.cohort
         return unless require_cohort_access!(cohort, teacher: true)
         curriculum = cohort.curriculum
-        same_curriculum_enrollment_count = user.enrollments.where(cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).joins(:cohort)
+        same_curriculum_enrollment_count = school_enrollments.where(user_id: user.id, cohort_id: school_staff_scope.visible_cohorts.select(:id)).joins(:cohort)
           .where(cohorts: { curriculum_id: curriculum.id })
           .count
         # The enrollment preload already loaded curriculum -> modules -> lessons -> content_blocks.
         # Keep everything in memory here so we don't undo that eager loading with fresh queries.
         modules = curriculum.modules.sort_by(&:position)
+        modules = modules.select { |mod| current_school_context.owns?(mod) } if current_school_context
         modules_by_id = modules.index_by(&:id)
-        module_assignments_by_module_id = enrollment.module_assignments.index_by(&:module_id)
-        lesson_assignments_by_lesson_id = enrollment.lesson_assignments.index_by(&:lesson_id)
+        module_assignments_by_module_id = enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context).index_by(&:module_id)
+        lesson_assignments_by_lesson_id = enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: current_school_context).index_by(&:lesson_id)
 
         content = AssignedLearningContent.new(enrollment)
-        learner_progress = LearnerProgress.new(enrollment, content: content)
+        learner_progress = LearnerProgress.new(enrollment, content: content, school_features: scoped_school_features)
         # Staff see the entire curriculum, including this enrollment's retained
         # evidence from removed assignments and non-completion blocks. Learning
         # records from other enrollments remain separate.
         displayed_block_ids = modules.flat_map { |mod| mod.lessons.flat_map { |lesson| lesson.content_blocks.map(&:id) } }
-        progress_by_block = user.progresses.where(enrollment_id: enrollment.id, content_block_id: displayed_block_ids).index_by(&:content_block_id)
-        submissions_by_block = user.submissions.where(enrollment_id: enrollment.id, content_block_id: displayed_block_ids)
+        progress_by_block = school_progresses.where(user_id: user.id, enrollment_id: enrollment.id, content_block_id: displayed_block_ids).index_by(&:content_block_id)
+        submissions_by_block = school_submissions.where(user_id: user.id, enrollment_id: enrollment.id, content_block_id: displayed_block_ids)
           .order(created_at: :desc)
           .group_by(&:content_block_id)
           .transform_values(&:first) # latest submission per block
@@ -253,9 +257,10 @@ module Api
 
         # The status staff see on the Students list, Today and peek cards, and
         # the one "last active" (AttentionProjection, LearnerActivity).
-        attention = AttentionProjection.new(enrollment_scope: Enrollment.where(id: enrollment.id), learner_progress: { enrollment.id => learner_progress }).call[:enrollments].first
+        attention = AttentionProjection.new(enrollment_scope: school_enrollments.where(id: enrollment.id), learner_progress: { enrollment.id => learner_progress }, context: current_school_context).call[:enrollments].first
         next_lesson = learner_progress.next_lesson
 
+        no_store_scoped_staff_response!
         render json: {
           **CourseCompletion.staff_summary(enrollment),
           personal_plan: LearningPlanProjection.new(enrollment, progress: learner_progress).call,
@@ -271,12 +276,12 @@ module Api
             active_intervention_count: attention[:active_intervention_count],
             active_intervention_id: attention[:active_intervention_id]
           },
-          enrollments: user.enrollments.where(cohort_id: staff_cohort_scope.visible_cohorts.select(:id)).includes(:cohort).order(:id).map { |item|
+          enrollments: school_enrollments.where(user_id: user.id, cohort_id: school_staff_scope.visible_cohorts.select(:id)).includes(:cohort).order(:id).map { |item|
             { id: item.id, cohort_id: item.cohort_id, cohort_name: item.cohort.name, status: item.status }
           },
           can_message: !current_user.blocked_relationship_with?(user),
           media_summary: StudentMediaProgress.new(enrollment: enrollment, progress: learner_progress).call,
-          weekly_plan: WeeklyPlanProjection.new(user, cohort_id: cohort.id, record_open: false, progress: learner_progress).call,
+          weekly_plan: WeeklyPlanProjection.new(user, cohort_id: cohort.id, record_open: false, progress: learner_progress, context: current_school_context).call,
           enrollment: {
             id: enrollment.id,
             restart_version: enrollment.restart_version,
@@ -285,7 +290,7 @@ module Api
             support_expires_at: enrollment.support_expires_at,
             first_opened_at: enrollment.first_opened_at,
             **learner_nudge_history_flag(enrollment),
-            module_assignments: enrollment.module_assignments.sort_by { |item| [ modules_by_id[item.module_id]&.position || 0, item.id ] }.map do |assignment|
+            module_assignments: enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context).sort_by { |item| [ modules_by_id[item.module_id]&.position || 0, item.id ] }.map do |assignment|
               # The curriculum's modules are loaded with their lessons, which
               # availability and unlock dates read; reuse them per assignment.
               loaded_module = modules_by_id[assignment.module_id]
@@ -308,8 +313,8 @@ module Api
             email: user.email,
             github_username: user.github_username,
             avatar_url: user.avatar_url,
-            last_sign_in_at: user.last_sign_in_at,
-            last_seen_at: user.last_seen_at,
+            last_sign_in_at: current_school_context ? nil : user.last_sign_in_at,
+            last_seen_at: current_school_context ? nil : user.last_seen_at,
             last_active_at: attention ? attention[:last_activity_at] : LearnerActivity.last_active_at(enrollment)
           },
           cohort: {
@@ -322,7 +327,7 @@ module Api
           learning_evidence_scope: {
             kind: "enrollment",
             curriculum_id: curriculum.id,
-            curriculum_name: CurriculumName.new(current_user).for(curriculum, in_cohort: cohort),
+            curriculum_name: CurriculumName.new(current_user, context: current_school_context).for(curriculum, in_cohort: cohort),
             enrollment_count: same_curriculum_enrollment_count,
             shared_across_enrollments: false
           },
@@ -342,14 +347,10 @@ module Api
 
       def learner_nudge_history_flag(enrollment)
         cohort = enrollment.cohort
-        enabled = cohort.settings.dig("features", "learner_nudges") == true && LearnerNudges.enabled_for?(cohort)
-        return {} unless enabled || enrollment.learner_nudges.exists?
+        enabled = cohort.settings.dig("features", "learner_nudges") == true && LearnerNudges.enabled_for?(cohort, school: scoped_school_features)
+        return {} unless enabled || school_learner_nudges.where(enrollment_id: enrollment.id).exists?
 
         { learner_nudges_enabled: enabled }
-      end
-
-      def staff_cohort_scope
-        @staff_cohort_scope ||= StaffCohortScope.new(current_user)
       end
     end
   end

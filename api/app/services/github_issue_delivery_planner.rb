@@ -3,6 +3,8 @@
 # exercise content block, and verified GitHub App repository binding.
 class GithubIssueDeliveryPlanner
   def self.enabled_for?(cohort, school: nil)
+    # TODO(hafa-w2-pr8): delegate school-scoped GitHub issue planning to slice 8's provider service.
+    return false if SchoolContext.enabled?
     return false unless cohort.present?
 
     features = FeatureSwitches.for(cohort: cohort, school: school)
@@ -55,6 +57,9 @@ class GithubIssueDeliveryPlanner
   end
 
   def self.record!(submission:, grade:, feedback:, now: Time.current)
+    # TODO(hafa-w2-pr8): delegate school-scoped GitHub issue planning to slice 8's provider service.
+    return nil if SchoolContext.enabled?
+
     enrollment = submission.enrollment
     return nil unless enrollment && enabled_for?(enrollment.cohort)
 

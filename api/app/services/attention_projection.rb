@@ -48,14 +48,15 @@ class AttentionProjection
     # Counts and released work come from LearnerProgress, the learner's own
     # definition, loaded for every enrollment in a fixed number of queries.
     @learner_progress = @given_progress.merge(LearnerProgress.for_all(enrollments.reject { |enrollment| @given_progress.key?(enrollment.id) }, now: @now))
-    school = FeatureSwitches.school
+    school = @context ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school
     @features = enrollments.map(&:cohort).uniq(&:id).to_h { |cohort| [ cohort.id, FeatureSwitches.for(cohort: cohort, school: school) ] }
     ids = enrollments.map(&:id)
-    latest_ids = Submission.latest_attempt_ids_for(Submission.where(enrollment_id: ids)).values
-    @submissions = Submission.where(id: latest_ids).select(:id, :enrollment_id, :grade, :graded_at, :created_at).to_a.group_by(&:enrollment_id)
-    @interventions = Intervention.active.where(enrollment_id: ids).order(:next_follow_up_at, :id).group_by(&:enrollment_id)
-    @plans = RecoveryPlan.status_active.where(enrollment_id: ids).order(:next_check_in_at, :id).group_by(&:enrollment_id)
-    requests = HelpRequest.active_queue.where(cohort_id: enrollments.map(&:cohort_id), student_id: enrollments.map(&:user_id)).queue_order.order(:id).to_a
+    sub_scope = @context ? @context.scope(Submission) : Submission.all
+    latest_ids = Submission.latest_attempt_ids_for(sub_scope.where(enrollment_id: ids), scope: sub_scope).values
+    @submissions = sub_scope.where(id: latest_ids).select(:id, :enrollment_id, :grade, :graded_at, :created_at).to_a.group_by(&:enrollment_id)
+    @interventions = (@context ? @context.scope(Intervention) : Intervention.all).active.where(enrollment_id: ids).order(:next_follow_up_at, :id).group_by(&:enrollment_id)
+    @plans = (@context ? @context.scope(RecoveryPlan) : RecoveryPlan.all).status_active.where(enrollment_id: ids).order(:next_check_in_at, :id).group_by(&:enrollment_id)
+    requests = (@context ? @context.scope(HelpRequest) : HelpRequest.all).active_queue.where(cohort_id: enrollments.map(&:cohort_id), student_id: enrollments.map(&:user_id)).queue_order.order(:id).to_a
     @requests = requests.group_by { |request| [ request.student_id, request.cohort_id ] }
     # The one "last active" (LearnerActivity): learning activity in this enrollment only.
     @last_active = LearnerActivity.for_all(enrollments)

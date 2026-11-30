@@ -1,6 +1,9 @@
 require "uri"
 
 class PrivateMeetingBooking < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :cohort, :enrollment
+
   enum :status, { confirmed: 0, canceled: 1 }
 
   belongs_to :private_meeting_slot
