@@ -1907,8 +1907,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_022200) do
     t.text "last_error"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["school_id", "status", "created_at"], name: "idx_grade_notification_intents_pending", where: "((status)::text = 'pending'::text)"
     t.index ["school_id", "submission_id", "grade_version"], name: "idx_grade_notification_intents_unique_version", unique: true
+    t.index ["updated_at", "id"], name: "idx_grade_notification_intents_pending", where: "((status)::text = 'pending'::text)"
   end
 
   add_check_constraint "submission_grade_notification_intents", "attempts >= 0", name: "chk_grade_notification_intents_attempts_nonnegative", validate: false

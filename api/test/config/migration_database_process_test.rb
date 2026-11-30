@@ -1,6 +1,7 @@
 require "test_helper"
 require "open3"
 require "pg"
+require "securerandom"
 require "tempfile"
 require "uri"
 
@@ -9,9 +10,11 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
   setup do
-    @database = "csg_pooler_safety_process_#{Process.pid}"
     url = URI.parse(ENV.fetch("MIGRATION_PROCESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/postgres"))
     raise "Migration process tests require local PostgreSQL" unless %w[postgres postgresql].include?(url.scheme) && %w[127.0.0.1 localhost].include?(url.host)
+    prefix = url.path.delete_prefix("/")
+    prefix = "csg_pooler_safety_process" unless prefix.match?(/\Acsg_[a-z0-9_]{1,32}\z/)
+    @database = "#{prefix}_#{SecureRandom.hex(5)}"
     url.path = "/postgres"
     url.query = nil
     @admin = PG.connect(url.to_s)
@@ -19,7 +22,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     url.path = "/#{@database}"
     @url = url.to_s
     @env = { "RAILS_ENV" => "production", "SECRET_KEY_BASE" => "local-test-only-" * 8,
-      "DATABASE_URL" => @url + "?pgbouncer=TRUE", "MIGRATION_DATABASE_URL" => nil,
+      "DATABASE_URL" => @url + "?pgbouncer=TRUE", "PRIMARY_DATABASE_URL" => @url + "?pgbouncer=TRUE",
+      "MIGRATION_DATABASE_URL" => nil,
       "RAILS_LOG_LEVEL" => "fatal", "AWS_S3_BUCKET" => "", "AWS_ACCESS_KEY_ID" => "", "AWS_SECRET_ACCESS_KEY" => "" }
   end
 
@@ -71,7 +75,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     version = "20261129220100"
     assert_migration_succeeds("db:schema:load")
     %w[
-      20261130022200
+      20261130022200 20261130022100 20261130022000
       20261130021200 20261130021100 20261130021000
       20261129231200 20261129231100 20261129231000
       20261129220200
@@ -198,7 +202,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021100")
       refute status.success?
       assert_includes err, "ActiveRecord::IrreversibleMigration"
-      assert_includes err, "fk_submissions_enrollment_school"
+      assert_includes err, "fk_pm_bookings_enrollment_school"
       assert_includes err, "newest-first"
       assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ "20261130021100" ]).ntuples
       assert_equal "idx_enrollments_school_cohort_id_user",
@@ -222,6 +226,21 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130021100")
       assert_nil db.exec("SELECT to_regclass('idx_enrollments_school_cohort_id_user')").getvalue(0, 0)
 
+      # A future migration can attach a foreign key even after both known
+      # dependent versions have gone. The column guard must inspect the catalog.
+      db.exec(<<~SQL)
+        ALTER TABLE submissions ADD CONSTRAINT fk_grading_rollback_probe_school
+          FOREIGN KEY (school_id) REFERENCES schools (id);
+      SQL
+      _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021000")
+      refute status.success?
+      assert_includes err, "ActiveRecord::IrreversibleMigration"
+      assert_includes err, "fk_grading_rollback_probe_school"
+      assert_includes err, "newest-first"
+      assert_equal "submission_grade_notification_intents",
+        db.exec("SELECT to_regclass('submission_grade_notification_intents')").getvalue(0, 0)
+
+      db.exec("ALTER TABLE submissions DROP CONSTRAINT fk_grading_rollback_probe_school")
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130021000")
       assert_nil db.exec("SELECT to_regclass('submission_grade_notification_intents')").getvalue(0, 0)
     end
@@ -251,8 +270,16 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
   private
 
-  def run_rails(*args)
-    Open3.capture3(@env, Rails.root.join("bin/rails").to_s, *args)
+  def run_rails(*args, env: @env, command: [ Rails.root.join("bin/rails").to_s ])
+    %w[DATABASE_URL PRIMARY_DATABASE_URL].each do |key|
+      uri = URI.parse(env.fetch(key))
+      assert_equal "/#{@database}", uri.path
+      if @database.start_with?("csg_414p2_")
+        uri.userinfo = nil
+        puts "#{key}=#{uri}"
+      end
+    end
+    Open3.capture3(env, *command, *args, chdir: Rails.root)
   end
 
   def assert_migration_succeeds(*args)
@@ -269,12 +296,12 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     Tempfile.create([ "migration-policy", ".rb" ]) do |file|
       file.write("at_exit { #{probe} if defined?(ActiveRecord::Base) && !$! }")
       file.flush
-      out, err, status = Open3.capture3(@env.merge("RUBYOPT" => "-r#{file.path}"), Rails.root.join("bin/rails").to_s, "db:prepare")
+      out, err, status = run_rails("db:prepare", env: @env.merge("RUBYOPT" => "-r#{file.path}"))
       assert status.success?, "production db:prepare failed"
       assert_equal !locks, err.include?("WARNING:")
       assert_includes out, "POLICY:#{locks}:false"
     end
-    _out, _err, status = Open3.capture3(@env, "bundle", "exec", "rails", "db:prepare", chdir: Rails.root)
+    _out, _err, status = run_rails("db:prepare", command: %w[bundle exec rails])
     assert status.success?, "exact native build migration command failed"
     %w[db:migrate:status db:rollback db:migrate].each do |task|
       _out, _err, status = run_rails(task)

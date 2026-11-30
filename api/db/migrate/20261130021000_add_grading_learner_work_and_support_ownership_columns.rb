@@ -43,6 +43,7 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
   def down
     set_timeouts
     assert_later_migrations_rolled_back!
+    assert_no_dependent_foreign_keys!
     drop_table :submission_grade_notification_intents, if_exists: true
     remove_column :private_meeting_slots, :cohort_id if column_exists?(:private_meeting_slots, :cohort_id)
     RUBRIC_KEY_TABLES.reverse_each { |table| remove_column table, :rubric_id if column_exists?(table, :rubric_id) }
@@ -64,6 +65,31 @@ class AddGradingLearnerWorkAndSupportOwnershipColumns < ActiveRecord::Migration[
     raise ActiveRecord::IrreversibleMigration,
       "Cannot roll back #{self.class.name}: later grading/support ownership migrations are still applied (#{applied.join(', ')}). " \
       "Roll back newer Wave 2 migrations newest-first before rolling back VERSION=20261130021000."
+  end
+
+  def assert_no_dependent_foreign_keys!
+    columns = SCHOOL_TABLES.map { |table| [ table, :school_id ] } +
+      CURRICULUM_KEY_TABLES.map { |table| [ table, :curriculum_id ] } +
+      RUBRIC_KEY_TABLES.map { |table| [ table, :rubric_id ] } +
+      [ [ :private_meeting_slots, :cohort_id ] ]
+    targets = columns.map do |table, column|
+      "(to_regclass(#{connection.quote(table.to_s)}), #{connection.quote(column.to_s)})"
+    end.join(", ")
+    dependents = connection.select_values(<<~SQL.squish)
+      SELECT DISTINCT con.conname
+      FROM pg_constraint con
+      JOIN pg_depend dep ON dep.objid = con.oid AND dep.classid = 'pg_constraint'::regclass
+      LEFT JOIN pg_attribute attr ON attr.attrelid = dep.refobjid AND attr.attnum = dep.refobjsubid
+      WHERE con.contype = 'f' AND dep.refclassid = 'pg_class'::regclass
+        AND ((dep.refobjid, attr.attname) IN (#{targets})
+          OR con.confrelid = to_regclass('submission_grade_notification_intents'))
+      ORDER BY con.conname
+    SQL
+    return if dependents.empty?
+
+    raise ActiveRecord::IrreversibleMigration,
+      "Cannot roll back #{self.class.name}: foreign keys still depend on these columns (#{dependents.join(', ')}). " \
+      "Roll back newer Wave 2 migrations newest-first."
   end
 
   def set_timeouts

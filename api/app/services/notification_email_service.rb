@@ -130,28 +130,32 @@ class NotificationEmailService
       false
     end
 
-    def send_redo_notification(user:, submission:, feedback:)
+    def send_redo_notification(user:, submission:, feedback:, school: nil, idempotency_key: nil)
       return false unless configured?
 
-      school_brand = brand(user)
+      school_brand = school ? SchoolBranding.for_school(school) : brand(user)
       return false unless (sender = sender_for(school_brand))
 
       content_block = submission.content_block
       lesson = content_block.lesson
 
-      Resend::Emails.send(
-        {
-          from: sender,
-          tags: [ { name: "application", value: "csg_learn" } ],
-          to: user.email,
-          subject: SchoolBranding.email_subject("Redo requested: #{content_block.display_title} - #{school_brand.name}"),
-          html: school_brand.paint_email(redo_html(
-            user: user, lesson: lesson,
-            exercise_title: content_block.display_title,
-            feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
-          ))
-        }
-      )
+      payload = {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: user.email,
+        subject: SchoolBranding.email_subject("Redo requested: #{content_block.display_title} - #{school_brand.name}"),
+        html: school_brand.paint_email(redo_html(
+          user: user, lesson: lesson,
+          exercise_title: content_block.display_title,
+          feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
+        ))
+      }
+      if idempotency_key
+        response = Resend::Emails.send(payload, options: { idempotency_key: idempotency_key })
+        return false if provider_message_id(response).blank?
+      else
+        Resend::Emails.send(payload)
+      end
 
       Rails.logger.info(
         "[RedoEmail] delivered recipient_user_id=#{user.id} content_block_id=#{content_block.id}"

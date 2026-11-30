@@ -39,7 +39,6 @@ class Submission < ApplicationRecord
   belongs_to :enrollment, optional: true
   belongs_to :grader, class_name: "User", foreign_key: :graded_by_id, optional: true
   has_many :submission_criterion_results, dependent: :destroy
-  has_many :submission_grade_notification_intents, dependent: :destroy
   has_many :github_check_runs, dependent: :destroy
   has_many :github_issue_deliveries, dependent: :destroy
   has_one :submission_grade_suggestion, dependent: :destroy

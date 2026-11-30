@@ -5,7 +5,7 @@ class PushNotificationJob < ApplicationJob
 
   attr_writer :clock
 
-  def perform(notifiable_type, notifiable_id, notification_ids)
+  def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
     return unless notifiable
 
@@ -73,6 +73,14 @@ class PushNotificationJob < ApplicationJob
       deliver(WebPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
     when Submission
+      if school_id
+        return unless SchoolContext.active_slugs.include?(School.where(id: school_id).pick(:slug)) &&
+          notifiable.school_id == school_id && notifiable.graded_at&.iso8601(6) == grade_version &&
+          notifiable.latest_attempt&.id == notifiable.id &&
+          SchoolRecipients.eligible?(school: school_id, user: notifiable.user)
+
+        notifications = notifications.where(school_id: school_id, user_id: notifiable.user_id)
+      end
       deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
     when HelpRequest

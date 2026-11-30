@@ -53,6 +53,7 @@ class SchoolPrivateMeetingBookingRaceTest < ActionDispatch::IntegrationTest
     Enrollment.where(cohort_id: @cohort&.id).delete_all
     Cohort.where(id: @cohort&.id).delete_all
     Curriculum.where(id: @curriculum&.id).delete_all
+    Notification.where(school_id: @school.id).delete_all if @school
     SchoolMembership.where(school_id: @school&.id).delete_all
     School.where(id: @school&.id).delete_all
     School.where(id: School::CSG_ID).delete_all if @created_csg
@@ -98,5 +99,41 @@ class SchoolPrivateMeetingBookingRaceTest < ActionDispatch::IntegrationTest
     assert_equal 1, confirmed.count
     assert_equal @school.id, confirmed.first.school_id
     assert_equal @cohort.id, confirmed.first.cohort_id
+  end
+  test "booking and reschedule recheck the host after taking the instructor lock" do
+    context = SchoolContext.resolve(user: @student_a, selector: @slug)
+    membership = @school.school_memberships.find_by!(user: @instructor)
+    revoke_at_instructor_lock(@slot) { membership.update!(state: :revoked) }
+
+    assert_raises(PrivateMeetingScheduler::InvalidRequest) do
+      PrivateMeetingScheduler.book!(student: @student_a, slot: @slot, context: context)
+    end
+    refute @slot.booked?
+
+    booking = PrivateMeetingScheduler.book!(student: @student_a, slot: @slot.reload, context: context)
+    next_slot = @config.private_meeting_slots.create!(
+      instructor: @instructor, starts_at: @slot.starts_at + 2.hours, ends_at: @slot.ends_at + 2.hours
+    )
+    assignment = @cohort.cohort_instructor_assignments.find_by!(user: @instructor)
+    revoke_at_instructor_lock(next_slot) { assignment.destroy! }
+
+    assert_raises(PrivateMeetingScheduler::InvalidRequest) do
+      PrivateMeetingScheduler.reschedule!(booking: booking, slot: next_slot, actor: @student_a, context: context)
+    end
+    assert_equal @slot.id, booking.reload.private_meeting_slot_id
+    refute next_slot.booked?
+  end
+
+  private
+
+  def revoke_at_instructor_lock(slot, &revoke)
+    host = slot.private_meeting_config.instructor
+    original = host.method(:with_lock)
+    host.define_singleton_method(:with_lock) do |&operation|
+      original.call do
+        revoke.call
+        operation.call
+      end
+    end
   end
 end

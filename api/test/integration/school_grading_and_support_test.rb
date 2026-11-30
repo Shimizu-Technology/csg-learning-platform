@@ -266,7 +266,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal @rubric.id, @submission.submission_criterion_results.first.rubric_id
     assert_equal @csg.id, @submission.submission_criterion_results.first.school_id
 
-    intents = @submission.submission_grade_notification_intents.order(:id).to_a
+    intents = SubmissionGradeNotificationIntent.where(submission_id: @submission.id).order(:id).to_a
     assert_equal 1, intents.size
     assert_equal [ @csg.id, @student.id, "pending" ], [ intents.first.school_id, intents.first.recipient_id, intents.first.status ]
     assert_equal 1, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
@@ -285,7 +285,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :conflict
-    assert_equal 1, @submission.submission_grade_notification_intents.count
+    assert_equal 1, SubmissionGradeNotificationIntent.where(submission_id: @submission.id).count
     assert_equal 1, @submission.reload.submission_criterion_results.count
     assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
 
@@ -372,21 +372,25 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       { submission_id: batch_sub_2.id, expected_content_block_id: @batch_block.id, base_submission_updated_at: batch_sub_2.updated_at.iso8601(6) }
     ]
     clear_enqueued_jobs
-    post "/api/v1/submissions/batch_grade",
-      params: {
-        grade: "B",
-        feedback: "Batch great",
-        items: batch_items
-      },
-      headers: auth(@admin, "csg"), as: :json
+    params = { grade: "B", feedback: "Batch great", items: batch_items }
+    with_grade_enqueue_failure do
+      post "/api/v1/submissions/batch_grade", params: params, headers: auth(@admin, "csg"), as: :json
+    end
     assert_response :ok
+    assert_empty response.parsed_body.fetch("skipped")
     assert_equal "B", batch_sub_1.reload.grade
     assert_equal "B", batch_sub_2.reload.grade
-    assert_equal 2, SubmissionGradeNotificationIntent.where(submission_id: [ batch_sub_1.id, batch_sub_2.id ]).count
-    assert_equal 2, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
+    ids = [ batch_sub_1.id, batch_sub_2.id ]
+    intents = SubmissionGradeNotificationIntent.where(submission_id: ids)
+    assert_equal %w[pending pending], intents.pluck(:status)
+    assert_no_enqueued_jobs only: SubmissionNotificationJob
 
-    perform_enqueued_jobs only: SubmissionNotificationJob
-    assert_equal %w[sent sent], SubmissionGradeNotificationIntent.where(submission_id: [ batch_sub_1.id, batch_sub_2.id ]).pluck(:status)
+    assert_difference -> { Notification.where(notifiable_type: "Submission", notifiable_id: ids, school_id: @csg.id).count }, 2 do
+      drain_grade_notifications
+      drain_grade_notifications(now: 1.hour.from_now)
+    end
+    assert_equal %w[sent sent], intents.pluck(:status)
+    assert_equal [ 1, 1 ], intents.pluck(:attempts)
 
     # Retrying the same request sends zero additional notifications
     clear_enqueued_jobs
@@ -405,46 +409,28 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     clear_enqueued_jobs
     original_updated_at = @submission.updated_at.iso8601(6)
 
-    # Simulate dispatch failure after the grade + intent transaction commits
-    original_perform_later = SubmissionNotificationJob.method(:perform_later)
-    SubmissionNotificationJob.define_singleton_method(:perform_later) { |*, **| raise RuntimeError, "queue unavailable" }
-    begin
-      assert_raises(RuntimeError) do
-        patch "/api/v1/submissions/#{@submission.id}/grade",
-          params: {
-            grade: "A",
-            feedback: "Recovered grade",
-            base_submission_updated_at: original_updated_at,
-            criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
-          },
-          headers: auth(@instructor, "csg"), as: :json
-      end
-    ensure
-      SubmissionNotificationJob.define_singleton_method(:perform_later, original_perform_later)
+    with_grade_enqueue_failure do
+      patch "/api/v1/submissions/#{@submission.id}/grade",
+        params: {
+          grade: "A",
+          feedback: "Recovered grade",
+          base_submission_updated_at: original_updated_at,
+          criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
+        },
+        headers: auth(@instructor, "csg"), as: :json
     end
+    assert_response :ok
+    assert_no_enqueued_jobs only: SubmissionNotificationJob
 
     intent = SubmissionGradeNotificationIntent.find_by!(submission_id: @submission.id)
     assert_equal "pending", intent.status
     assert_equal "A", @submission.reload.grade
     assert_equal 0, Notification.where(notifiable: @submission, user: @student).count
 
-    # Retrying the identical grade request with the original base_submission_updated_at recovers the pending intent
-    # without tripping StaleGradingWrite (409), and dispatches exactly once.
-    clear_enqueued_jobs
-    patch "/api/v1/submissions/#{@submission.id}/grade",
-      params: {
-        grade: "A",
-        feedback: "Recovered grade",
-        base_submission_updated_at: original_updated_at,
-        criterion_results: [ { rubric_criterion_id: @criterion.id, rating: "meets", comment: "Clear" } ]
-      },
-      headers: auth(@instructor, "csg"), as: :json
-    assert_response :ok
-    assert_equal 1, SubmissionGradeNotificationIntent.where(submission_id: @submission.id).count
-    assert_equal 1, enqueued_jobs.count { |job| job["job_class"] == "SubmissionNotificationJob" }
-
-    perform_enqueued_jobs only: SubmissionNotificationJob
+    drain_grade_notifications
+    drain_grade_notifications(now: 1.hour.from_now)
     assert_equal "sent", intent.reload.status
+    assert_equal 1, intent.attempts
     assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
 
     # Subsequent retry after recovery succeeds sees sent intent and trips stale-grade check with 0 extra sends
@@ -475,6 +461,50 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     perform_enqueued_jobs only: SubmissionNotificationJob
     assert_equal "ineligible", intent2.reload.status
     assert_equal 0, Notification.where(notifiable: sub2, user: @other_csg_student).count
+  end
+
+  test "redo email rejection leaves the intent retryable and an older version cannot send" do
+    original = NotificationEmailService.method(:send_redo_notification)
+    calls = []
+    accepted = false
+    NotificationEmailService.define_singleton_method(:send_redo_notification) do |**args|
+      calls << args
+      accepted
+    end
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "R", feedback: "Try again", base_submission_updated_at: @submission.updated_at.iso8601(6) },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    intent = SubmissionGradeNotificationIntent.find_by!(submission_id: @submission.id)
+    drain_grade_notifications
+    assert_equal "pending", intent.reload.status
+    assert_equal 1, intent.attempts
+    assert_empty Notification.where(notifiable: @submission, user: @student)
+
+    accepted = true
+    drain_grade_notifications(now: 1.hour.from_now)
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    assert_equal "sent", intent.reload.status
+    assert_equal 2, calls.size
+    assert_equal [ @csg.id ], calls.map { |args| args.fetch(:school).id }.uniq
+    assert_equal 1, calls.map { |args| args.fetch(:idempotency_key) }.uniq.size
+    assert_equal 1, Notification.where(notifiable: @submission, user: @student).count
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "R", feedback: "Old feedback", base_submission_updated_at: @submission.reload.updated_at.iso8601(6) },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    old_intent = SubmissionGradeNotificationIntent.pending.find_by!(submission_id: @submission.id)
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "R", feedback: "New feedback", base_submission_updated_at: @submission.reload.updated_at.iso8601(6) },
+      headers: auth(@instructor, "csg"), as: :json
+    assert_response :ok
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    assert_equal "superseded", old_intent.reload.status
+    assert_equal [ "Try again", "Try again", "New feedback" ], calls.pluck(:feedback)
+  ensure
+    NotificationEmailService.define_singleton_method(:send_redo_notification, original)
   end
 
   test "activation gates legacy GitHub v2 delivery planner and Redo warning even with a verified binding" do
@@ -1195,6 +1225,19 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def with_grade_enqueue_failure
+    original = SubmissionNotificationJob.method(:perform_later)
+    SubmissionNotificationJob.define_singleton_method(:perform_later) { |*, **| raise "queue unavailable" }
+    yield
+  ensure
+    SubmissionNotificationJob.define_singleton_method(:perform_later, original)
+  end
+
+  def drain_grade_notifications(now: Time.current)
+    task = ScheduledTick::TASKS.find { |entry| entry.name == "submission_grade_notifications" }
+    assert ScheduledTick.new(now: now, tasks: [ task ], dry_run: false).call
+  end
 
   def auth(user, school_slug = nil)
     headers = { "Authorization" => "Bearer #{user.clerk_id}" }

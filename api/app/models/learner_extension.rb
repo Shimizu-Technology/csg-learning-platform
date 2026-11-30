@@ -84,7 +84,8 @@ class LearnerExtension < ApplicationRecord
     context = SubmissionWindowContext.new(enrollment)
     covered = case scope
     when "final" then [ context.final_lesson ].compact
-    when "lesson" then [ lesson ].compact
+    when "lesson"
+      [ SchoolContext.enabled? ? context.lessons.find { |item| item.id == lesson_id } : lesson ].compact
     when "module" then context.lessons.select { |item| item.module_id == module_id && SubmissionWindowStatus.week_number_for_release_day(item.release_day) == week_number }
     else []
     end
@@ -109,8 +110,14 @@ class LearnerExtension < ApplicationRecord
       errors.add(:lesson, "must be assigned to this learner") unless resolved_lesson
       errors.add(:scope, "cannot have a module or week") if module_id || week_number
     when "module"
-      resolved_module = resolved_assigned_module
-      errors.add(:curriculum_module, "must be assigned to this learner") unless resolved_module
+      if SchoolContext.enabled?
+        resolved_module = resolved_assigned_module
+        assigned = resolved_module.present?
+      else
+        assigned = enrollment&.module_assignments&.any? { |item| item.module_id == module_id }
+        resolved_module = curriculum_module if week_number
+      end
+      errors.add(:curriculum_module, "must be assigned to this learner") unless assigned
       errors.add(:week_number, "must be within the module") unless week_number && resolved_module && week_number.between?(1, resolved_module.week_count)
       errors.add(:scope, "cannot have a lesson") if lesson_id
     end
@@ -118,6 +125,7 @@ class LearnerExtension < ApplicationRecord
 
   def resolved_assigned_lesson
     return nil unless enrollment && lesson_id
+    return nil unless SchoolContext.enabled? || lesson
 
     assigned = AssignedLearningContent.new(enrollment)
     candidate = assigned.modules.flat_map { |mod| assigned.lessons_for(mod) }.find { |item| item.id == lesson_id }
@@ -131,16 +139,9 @@ class LearnerExtension < ApplicationRecord
   def resolved_assigned_module
     return nil unless enrollment && module_id
 
-    assignment = enrollment.module_assignments.find do |item|
-      item.module_id == module_id && (!SchoolContext.enabled? || (item.school_id == enrollment.school_id && item.curriculum_id == enrollment.curriculum_id))
-    end
-    return nil unless assignment
-
-    scope = CurriculumModule.where(id: module_id)
-    if SchoolContext.enabled?
-      scope = scope.where(school_id: enrollment.school_id, curriculum_id: enrollment.curriculum_id)
-    end
-    scope.first
+    assigned_modules = enrollment.module_assignments.where(school_id: enrollment.school_id, curriculum_id: enrollment.curriculum_id)
+    CurriculumModule.where(school_id: enrollment.school_id, curriculum_id: enrollment.curriculum_id, id: assigned_modules.select(:module_id))
+      .find_by(id: module_id)
   end
 
   def granter_must_belong_to_school

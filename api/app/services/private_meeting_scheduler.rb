@@ -79,12 +79,14 @@ class PrivateMeetingScheduler
 
     booking_scope = scoped ? context.scope(PrivateMeetingBooking) : PrivateMeetingBooking.all
     booking = nil
-    config.instructor.with_lock do
+    host = config.instructor
+    host.with_lock do
       slot.reload.lock!
       if scoped
         config.reload
         enrollment.reload
-        raise Conflict, "This time is no longer available" unless context.owns?(slot) && context.owns?(config) && slot.cohort_id == config.cohort_id && slot.instructor_id == config.instructor_id
+        raise Conflict, "This time is no longer available" unless context.owns?(slot) && context.owns?(config) &&
+          slot.cohort_id == config.cohort_id && slot.instructor_id == host.id && config.instructor_id == host.id
         raise InvalidRequest, "Private meetings are not available for this class" unless eligible?(enrollment, context: context)
       end
       week = validate_slot!(slot, config)
@@ -132,14 +134,17 @@ class PrivateMeetingScheduler
     raise InvalidRequest, "Choose a time from the same class" unless config.cohort_id == booking.cohort_id
 
     actor_is_staff = scoped ? context.staff? : actor.staff?
-    config.instructor.with_lock do
+    host = config.instructor
+    host.with_lock do
       booking.reload.lock!
       slot.reload.lock!
       raise Conflict, "This meeting was canceled" unless booking.confirmed?
       if scoped
         config.reload
         enrollment = booking.enrollment&.reload
-        raise Conflict, "This time is no longer available" unless context.owns?(booking) && context.owns?(slot) && context.owns?(config) && slot.cohort_id == config.cohort_id && slot.instructor_id == config.instructor_id
+        raise Conflict, "This time is no longer available" unless context.owns?(booking) && context.owns?(slot) && context.owns?(config) &&
+          booking.cohort_id == config.cohort_id && slot.cohort_id == config.cohort_id &&
+          slot.instructor_id == host.id && config.instructor_id == host.id
         raise InvalidRequest, "Private meetings are not available for this class" unless host_eligible?(config, school_id: context.school_id)
         raise InvalidRequest, "Private meetings are not available for this class" unless enrollment&.active? && enrollment.school_id == context.school_id && SchoolRecipients.eligible?(school: context.school_id, user: booking.student, cohort: config.cohort)
         if actor.id != booking.student_id && !context.admin?

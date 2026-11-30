@@ -242,22 +242,13 @@ module Api
         # Lock order (Curriculum.lock_for_content!, CurriculumCopyForCohort): the curriculum FOR
         # SHARE, then the enrollment guard, then the submission. A scale change (curricula#update,
         # FOR UPDATE) waits for this grade, or this grade waits for it and then reads the new scale.
-        recovered_intent = nil
         Submission.transaction do
           Curriculum.lock_for_content!(curriculum_id, "FOR SHARE")
           locked_scale = school_curricula.where(id: curriculum_id).pick(:grading_scale)
           with_learning_write_guard(enrollment) do
             @submission.lock!
             raise SupersededAttempt unless @submission.latest_attempt&.id == @submission.id
-            if @submission.updated_at != base_updated_at
-              recovered_intent = recoverable_grade_dispatch_intent(
-                grade: grade,
-                feedback: params[:feedback],
-                criterion_results: criterion_results_provided ? requested_results : nil
-              )
-              raise StaleGradingWrite unless recovered_intent
-              next
-            end
+            raise StaleGradingWrite unless @submission.updated_at == base_updated_at
             # A cohort copy may have moved this work to its own curriculum while we waited:
             # the lock above then covers the wrong scale, so ask for a reload.
             current_curriculum_id = school_content_blocks.joins(lesson: :curriculum_module)
@@ -277,11 +268,7 @@ module Api
           end
         end
 
-        if recovered_intent
-          writer.deliver_intent!(recovered_intent)
-        else
-          writer.deliver!
-        end
+        writer.deliver!
 
         no_store_scoped_staff_response!
         render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
@@ -418,27 +405,6 @@ module Api
 
       def school_features
         scoped_school_features
-      end
-
-      def recoverable_grade_dispatch_intent(grade:, feedback:, criterion_results:)
-        return nil unless current_school_context && @submission.graded_at.present?
-        return nil unless @submission.graded_by_id == current_user.id && @submission.grade == grade
-        return nil unless @submission.feedback.to_s == MarkdownText.normalize(feedback).to_s
-
-        unless criterion_results.nil?
-          existing = @submission.submission_criterion_results.order(:rubric_criterion_id).map do |row|
-            [ row.rubric_criterion_id, row.rating.to_s, row.feedback.to_s ]
-          end
-          requested = criterion_results.map do |row|
-            [ row[:rubric_criterion_id].to_i, row[:rating].to_s, row[:feedback].to_s ]
-          end.sort_by(&:first)
-          return nil unless existing == requested
-        end
-
-        current_school_context.scope(SubmissionGradeNotificationIntent).pending.find_by(
-          submission_id: @submission.id,
-          grade_version: @submission.graded_at.iso8601(6)
-        )
       end
 
       def scoped_rubric_for(content_block, curriculum_id:)

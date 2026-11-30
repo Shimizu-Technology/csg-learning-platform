@@ -47,6 +47,12 @@ class ScheduledTick
       hold_lock: false,
       call: ->(now, _last_date, metrics) { GithubReconciliationService.new(max_duration: GithubReconciliationService::DEFAULT_MAX_DURATION).call(now: now, metrics: metrics) }
     ),
+    Task.new(
+      name: "submission_grade_notifications",
+      daily_hour: nil,
+      hold_lock: false,
+      call: ->(_now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(metrics: metrics) }
+    ),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
     # Runs outside the global advisory-lock transaction with its own durable row/scope leases
     # and wall-clock budget so GitHub HTTP never pins a PgBouncer transaction.

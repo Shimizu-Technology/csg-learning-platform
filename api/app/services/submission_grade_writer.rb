@@ -47,7 +47,15 @@ class SubmissionGradeWriter
       submission.submission_criterion_results.destroy_all
     end
 
-    attrs = { grade: grade, feedback: feedback, graded_by_id: @grader.id, graded_at: Time.current }
+    graded_at = Time.current
+    if @scoped
+      # Preserve distinct versions even when the database clock precision or
+      # the application clock would otherwise give two grades the same time.
+      previous_version = [ submission.updated_at, submission.graded_at ].compact.max
+      graded_at = [ graded_at, previous_version + Rational(1, 1_000_000) ].max
+    end
+    attrs = { grade: grade, feedback: feedback, graded_by_id: @grader.id, graded_at: graded_at }
+    attrs[:updated_at] = graded_at if @scoped
     attrs[:rubric_id] = rubric_snapshot_id if @scoped && !criterion_results.nil?
     submission.update!(attrs)
 
@@ -108,11 +116,6 @@ class SubmissionGradeWriter
     else
       deliver_legacy_github_issue!(redo_grade: redo_grade)
     end
-    submission
-  end
-
-  def deliver_intent!(intent)
-    SubmissionGradeNotificationIntent.enqueue!(intent)
     submission
   end
 

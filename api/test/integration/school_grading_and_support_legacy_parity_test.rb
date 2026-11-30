@@ -388,10 +388,11 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     tagged_audit = SubmissionAuditReview.create!(content_block: audit_block, reviewed_by: csg_admin, content_digest: "pre-rollback-digest")
     assert_equal csg.id, tagged_audit.school_id
 
-    # Clear criterion results and replace exercise rubric A -> B (leaving submission.rubric_id snapshotted at rubric_a), then roll back activation
-    tagged_sub.submission_criterion_results.destroy_all
-    block.update!(rubric: rubric_b)
+    # Seed a historical rubric replacement. The authoring guard now prevents
+    # replacing the exercise rubric while criterion feedback exists.
+    block.update_columns(rubric_id: rubric_b.id)
     assert_equal rubric_a.id, tagged_sub.reload.rubric_id
+    assert tagged_sub.submission_criterion_results.sole.valid?
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
 
     # 1. Regrading the pre-tagged submission with Rubric B succeeds for unaffiliated global admin

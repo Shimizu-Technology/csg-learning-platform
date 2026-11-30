@@ -217,9 +217,19 @@ class NotificationDeliveryService
       body: body,
       path: LearningDestination.submission(submission),
       event_at: event_at,
-      school_id: sid
+      school_id: sid,
+      force: sid.present?
     )
-    enqueue_submission_push(submission, [ notification ]) if push && claimed
+    return [] unless notification
+
+    if push && claimed
+      if sid
+        PushNotificationJob.perform_later("Submission", submission.id, [ notification.id ],
+          school_id: sid, grade_version: event_at.iso8601(6))
+      else
+        enqueue_submission_push(submission, [ notification ])
+      end
+    end
     [ notification ]
   end
 
@@ -541,7 +551,7 @@ class NotificationDeliveryService
     existing
   end
 
-  def submission_notification_for(user, submission, actor:, title:, body:, path:, event_at:, school_id: nil)
+  def submission_notification_for(user, submission, actor:, title:, body:, path:, event_at:, school_id: nil, force: false)
     notification = Notification.find_or_initialize_by(notifiable: submission, user: user)
     notification.school_id = school_id if notification.new_record? && SchoolContext.enabled? && school_id.present?
     attributes = {
@@ -554,10 +564,10 @@ class NotificationDeliveryService
     }
     return create_submission_notification(notification, attributes) if notification.new_record?
 
-    update_submission_notification(notification, attributes, event_at)
+    update_submission_notification(notification, attributes, event_at, school_id: school_id, force: force)
   rescue ActiveRecord::RecordNotUnique
     existing = Notification.find_by!(notifiable: submission, user: user)
-    update_submission_notification(existing, attributes, event_at)
+    update_submission_notification(existing, attributes, event_at, school_id: school_id, force: force)
   end
 
   def create_submission_notification(notification, attributes)
@@ -566,10 +576,20 @@ class NotificationDeliveryService
     [ notification, true ]
   end
 
-  def update_submission_notification(notification, attributes, event_at)
+  def update_submission_notification(notification, attributes, event_at, school_id:, force:)
     claimed = false
     notification.with_lock do
-      next if notification.updated_at >= event_at
+      if school_id
+        return [ nil, false ] if notification.school_id && notification.school_id != school_id
+
+        # This unique row may predate activation. Its submission and recipient
+        # have both been resolved in this school before we claim it.
+        if notification.school_id.nil?
+          Notification.where(id: notification.id, school_id: nil).update_all(school_id: school_id)
+          notification.reload
+        end
+      end
+      next if !force && notification.updated_at >= event_at
 
       notification.update!(attributes)
       claimed = true

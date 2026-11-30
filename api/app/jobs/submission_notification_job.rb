@@ -16,34 +16,18 @@ class SubmissionNotificationJob < ApplicationJob
     when "created"
       return if submission.grade.present? || !same_instant?(submission.created_at, occurred_at)
 
-      if SchoolContext.enabled?
-        sid = school_id || submission.school_id
-        return unless sid.present? && submission.school_id == sid
+      if school_id
+        return unless submission.school_id == school_id &&
+          SchoolContext.active_slugs.include?(School.where(id: school_id).pick(:slug))
 
-        NotificationDeliveryService.submission_created(submission, event_at: occurred_at, school_id: sid)
-      else
+        NotificationDeliveryService.submission_created(submission, event_at: occurred_at, school_id: school_id)
+      elsif !SchoolContext.enabled?
         NotificationDeliveryService.submission_created(submission, event_at: occurred_at)
       end
     when "graded"
-      return unless same_instant?(submission.graded_at, occurred_at)
+      return if SchoolContext.enabled? || !same_instant?(submission.graded_at, occurred_at)
 
-      if SchoolContext.enabled?
-        sid = school_id || submission.school_id
-        return unless sid.present? && submission.school_id == sid
-
-        intent = SubmissionGradeNotificationIntent.find_by(
-          school_id: sid,
-          submission_id: submission.id,
-          grade_version: occurred_at.iso8601(6)
-        )
-        if intent
-          SubmissionGradeNotificationIntent.deliver!(intent.id)
-        elsif SchoolRecipients.eligible?(school: sid, user: submission.user)
-          NotificationDeliveryService.submission_graded(submission, event_at: occurred_at, school_id: sid)
-        end
-      else
-        NotificationDeliveryService.submission_graded(submission, event_at: occurred_at)
-      end
+      NotificationDeliveryService.submission_graded(submission, event_at: occurred_at)
     else
       raise ArgumentError, "Unsupported submission notification event: #{event}"
     end
