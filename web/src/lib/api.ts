@@ -559,7 +559,7 @@ export const api = {
       state.enrolled = Math.min(offset + 25, rows.length)
       onProgress?.(state.enrolled, 'enrolling')
     }
-    const eligible = state.results.filter(r => r.status === 'enrolled' || r.status === 'already_enrolled')
+    const eligible = state.results.filter(r => r.status === 'enrolled' || r.status === 'already_enrolled' || r.status === 'accepted')
     if (sendInvite) for (; state.invited < eligible.length;) {
       const offset = state.invited
       onProgress?.(offset, 'inviting')

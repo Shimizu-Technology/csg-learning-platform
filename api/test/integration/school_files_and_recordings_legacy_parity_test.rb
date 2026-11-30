@@ -123,6 +123,36 @@ class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "flag-off rollback abandons and deletes an orphaned object even when an unexpired grant row survives" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    admin = User.create!(email: "p5-rb-admin@example.test", clerk_id: "p5-rb-admin", first_name: "Admin", last_name: "User", role: :admin)
+    school.school_memberships.create!(user: admin, role: :admin, state: :active)
+    curriculum = Curriculum.create!(name: "Rollback Curriculum", status: :draft)
+    cohort = Cohort.create!(name: "Rollback Cohort", curriculum: curriculum, start_date: Date.current)
+
+    orphan_key = "recordings/cohort_#{cohort.id}/20261129100000_abcd1234_rollback.mp4"
+    S3ObjectGrant.create!(
+      school: school, actor: admin, s3_key: orphan_key,
+      purpose: "recording_upload", parent_type: "Cohort", parent_id: cohort.id,
+      state: "issued", expires_at: 2.hours.from_now
+    )
+
+    deleted = []
+    originals = %i[configured? delete_object].index_with { |m| S3Service.method(m) }
+    S3Service.define_singleton_method(:configured?) { true }
+    S3Service.define_singleton_method(:delete_object) { |key| deleted << key; true }
+    begin
+      delete "/api/v1/uploads/abandon",
+        params: { s3_key: orphan_key },
+        headers: { "Authorization" => "Bearer #{admin.clerk_id}" },
+        as: :json
+      assert_response :no_content
+      assert_equal [ orphan_key ], deleted
+    ensure
+      originals.each { |name, method| S3Service.define_singleton_method(name, method) }
+    end
+  end
+
   private
 
   def legacy_responses(requests, selector: nil)

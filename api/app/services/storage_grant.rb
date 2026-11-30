@@ -9,11 +9,20 @@
 # When SchoolContext.enabled? is true:
 # - issue! binds (school, actor, s3_key, purpose, parent, expires_at, and
 #   multipart_upload_id when applicable) in s3_object_grants.
-# - verify!, mark_uploaded!, consume!, and abort! re-check the grant, actor,
-#   parent ownership, expiration, and multipart ID before storage operations.
-# - authorize_read! and presign_read! verify active membership, record/parent
-#   ownership, and the approved CSG key-to-record mapping before signing or
-#   streaming bytes (legacy CSG keys remain in place without moving bytes).
+# - verify!, complete_multipart!, consume!, consume_new_lesson_video!,
+#   verify_completed_retry!, and abort! re-check the grant, actor, parent
+#   ownership, expiration, and multipart ID before storage operations.
+# - New lesson videos uploaded before a ContentBlock exists use purpose
+#   "lesson_video_new" / "lesson_video_new_multipart" bound to the target
+#   Lesson (preferred; binds lesson + curriculum + school) or School, and
+#   re-bind to the created ContentBlock on consume_new_lesson_video! / consume!.
+# - Message attachments bind both destination type ("channel" vs "dm") and ID.
+# - authorize_read! and presign_read! verify active school membership, school
+#   ownership of the record, and the approved CSG key-to-record mapping before
+#   signing or streaming bytes (legacy CSG keys remain in place without moving
+#   bytes). IMPORTANT: read callers MUST enforce record-level visibility and
+#   viewer permissions (enrollment, pause cutoff, staff/student role, published
+#   status, channel/DM membership) BEFORE calling authorize_read! or presign_read!.
 # - key_allowed_for_school? and deletion_allowed_for_school? gate cleanup and
 #   attachment validation so one school can never read, attach, or delete
 #   another school's objects.
@@ -49,7 +58,9 @@ class StorageGrant
     "recording_multipart_upload" => %r{\Arecordings/cohort_(\d+)/\d{14}_[0-9a-f]{8}_[^/]+\z},
     "content_video_upload" => %r{\Acontent_videos/(?:block_(\d+)/\d{14}_[^/]+|[0-9a-f-]{36}/[^/]+)\z},
     "content_video_multipart_upload" => %r{\Acontent_videos/(?:block_(\d+)/\d{14}_[^/]+|[0-9a-f-]{36}/[^/]+)\z},
-    "message_attachment_upload" => %r{\Amessage_attachments/(?:channel|dm)_(\d+)/[0-9a-f-]{36}/[^/]+\z}
+    "lesson_video_new" => %r{\Acontent_videos/[0-9a-f-]{36}/[^/]+\z},
+    "lesson_video_new_multipart" => %r{\Acontent_videos/[0-9a-f-]{36}/[^/]+\z},
+    "message_attachment_upload" => %r{\Amessage_attachments/(channel|dm)_(\d+)/[0-9a-f-]{36}/[^/]+\z}
   }.freeze
 
   RECORD_KEY_PATTERNS = {
@@ -59,7 +70,7 @@ class StorageGrant
     "CurriculumResource" => %r{\Acourse_resources/curriculum_(\d+)/[0-9a-f-]{36}/[^/]+\z},
     "Recording" => %r{\Arecordings/cohort_(\d+)/\d{14}_[0-9a-f]{8}_[^/]+\z},
     "ContentBlock" => %r{\Acontent_videos/(?:block_(\d+)/\d{14}_[^/]+|[0-9a-f-]{36}/[^/]+)\z},
-    "MessageAttachment" => %r{\Amessage_attachments/(?:channel|dm)_(\d+)/[0-9a-f-]{36}/[^/]+\z}
+    "MessageAttachment" => %r{\Amessage_attachments/(channel|dm)_(\d+)/[0-9a-f-]{36}/[^/]+\z}
   }.freeze
 
   class << self
@@ -91,7 +102,7 @@ class StorageGrant
     end
 
     # Verifies an existing upload grant without changing its state.
-    def verify!(context:, actor:, s3_key:, purposes:, parent: nil, multipart_upload_id: :unspecified, allow_states: %w[issued], require_actor: true, check_expiry: true, now: Time.current)
+    def verify!(context:, actor:, s3_key:, purposes:, parent: nil, multipart_upload_id: :unspecified, allow_states: %w[issued], require_actor: true, check_expiry: true, allow_missing_parent: false, now: Time.current)
       return nil unless SchoolContext.enabled?
 
       validate_context_and_actor!(context, actor) if require_actor || actor.present?
@@ -100,40 +111,48 @@ class StorageGrant
       grant = S3ObjectGrant.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
       verify_grant_record!(grant, context: context, actor: actor, purposes: purposes, parent: parent,
         multipart_upload_id: multipart_upload_id, allow_states: allow_states, require_actor: require_actor,
-        check_expiry: check_expiry, now: now)
+        check_expiry: check_expiry, allow_missing_parent: allow_missing_parent, now: now)
       grant
     end
 
-    # Completes a multipart upload under the grant lock. Returns :already_uploaded
-    # on an idempotent retry by the same actor/school/upload_id.
-    def complete_multipart!(context:, actor:, s3_key:, multipart_upload_id:, purposes: S3ObjectGrant::MULTIPART_PURPOSES, now: Time.current)
+    # Serializes multipart completion under the grant row lock so concurrent
+    # retries cannot both race into S3. If a prior attempt completed in S3 but
+    # failed to persist state="uploaded", catches Aws::S3::Errors::NoSuchUpload
+    # and reconciles via HEAD (matching size or ETag) before marking uploaded.
+    def complete_multipart!(context:, actor:, s3_key:, multipart_upload_id:, purposes: S3ObjectGrant::MULTIPART_PURPOSES, expected_size: nil, expected_etag: nil, now: Time.current)
       unless SchoolContext.enabled?
         yield
         return :completed
       end
 
       validate_context_and_actor!(context, actor)
-      grant = S3ObjectGrant.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
-      verify_grant_record!(grant, context: context, actor: actor, purposes: purposes,
-        multipart_upload_id: multipart_upload_id, allow_states: %w[issued uploaded], require_actor: true,
-        check_expiry: true, now: now)
-
-      return :already_uploaded if grant.uploaded?
-
-      yield
-      grant.with_lock do
+      S3ObjectGrant.transaction do
+        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
         verify_grant_record!(grant, context: context, actor: actor, purposes: purposes,
           multipart_upload_id: multipart_upload_id, allow_states: %w[issued uploaded], require_actor: true,
           check_expiry: true, now: now)
         return :already_uploaded if grant.uploaded?
 
+        begin
+          yield
+        rescue Aws::S3::Errors::NoSuchUpload
+          metadata = S3Service.object_metadata(grant.s3_key)
+          unless reconcile_completed_multipart?(grant, metadata, expected_size: expected_size, expected_etag: expected_etag)
+            raise
+          end
+
+          grant.update!(state: "uploaded")
+          return :reconciled
+        end
+
         grant.update!(state: "uploaded")
+        :completed
       end
-      :completed
     end
 
     # Finalizes an upload grant when its DB record is published/attached.
     # Call inside the saving transaction when locking the target record.
+    # Also handles re-binding a new-lesson-video grant (Lesson/School -> ContentBlock).
     def consume!(context:, actor:, s3_key:, purposes:, parent:, allow_states: %w[issued], allow_completed: false, now: Time.current)
       return nil unless SchoolContext.enabled?
 
@@ -141,6 +160,12 @@ class StorageGrant
       validate_parent_ownership!(context, parent)
 
       grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+      purpose_list = Array(purposes).map(&:to_s)
+      if grant && parent.is_a?(ContentBlock) && S3ObjectGrant::NEW_LESSON_VIDEO_PURPOSES.include?(grant.purpose) && purpose_list.include?(grant.purpose)
+        return finalize_new_lesson_video_grant!(grant, context: context, actor: actor, content_block: parent,
+          allow_states: allow_states, allow_completed: allow_completed, now: now)
+      end
+
       states = allow_completed ? (Array(allow_states) + [ "completed" ]).uniq : Array(allow_states)
       verify_grant_record!(grant, context: context, actor: actor, purposes: purposes, parent: parent,
         allow_states: states, require_actor: true, check_expiry: !grant&.completed?, now: now)
@@ -151,8 +176,51 @@ class StorageGrant
       grant
     end
 
+    # Dedicated entry point for slice 3 when attaching a video uploaded before
+    # the ContentBlock existed (purpose "lesson_video_new" or
+    # "lesson_video_new_multipart"). Verifies Lesson (lesson + curriculum) or
+    # School binding and re-binds the grant to the created ContentBlock.
+    def consume_new_lesson_video!(context:, actor:, s3_key:, content_block:, allow_completed: false, now: Time.current)
+      return nil unless SchoolContext.enabled?
+
+      validate_context_and_actor!(context, actor)
+      unless content_block.is_a?(ContentBlock) && content_block.persisted?
+        raise Denied.new("Target content block must be persisted", code: "storage_parent_invalid")
+      end
+      validate_parent_ownership!(context, content_block)
+
+      grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key.to_s)
+      raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
+
+      allowed_states = grant.purpose == "lesson_video_new_multipart" ? %w[uploaded] : %w[issued]
+      finalize_new_lesson_video_grant!(grant, context: context, actor: actor, content_block: content_block,
+        allow_states: allowed_states, allow_completed: allow_completed, now: now)
+    end
+
+    # Verifies an idempotent completion retry using the immutable original
+    # grant bound to (school, purpose, parent), even if the record's current
+    # upload_key was later replaced by a newer version (e.g. CohortFile v2).
+    def verify_completed_retry!(context:, actor:, purpose:, parent:, s3_key: nil, now: Time.current)
+      return nil unless SchoolContext.enabled?
+
+      validate_context_and_actor!(context, actor)
+      validate_parent_ownership!(context, parent)
+
+      grant = S3ObjectGrant.where(
+        school_id: context.school_id,
+        purpose: purpose.to_s,
+        parent_type: parent.class.name,
+        parent_id: parent.id
+      ).order(:id).first
+      grant ||= S3ObjectGrant.find_by(school_id: context.school_id, s3_key: s3_key.to_s) if s3_key.present?
+
+      verify_grant_record!(grant, context: context, actor: actor, purposes: purpose, parent: parent,
+        allow_states: %w[completed], require_actor: true, check_expiry: false, now: now)
+      grant
+    end
+
     # Aborts an uncompleted grant. When allow_admin is true, a school admin may
-    # abort/clean up a grant even after the original uploader was removed.
+    # abort/clean up a grant even after the original uploader or parent was removed.
     def abort!(context:, actor:, s3_key:, purposes: nil, multipart_upload_id: :unspecified, allow_admin: false, now: Time.current)
       return nil unless SchoolContext.enabled?
 
@@ -179,6 +247,10 @@ class StorageGrant
     # Authorizes reading, streaming, copying, or exporting an already-stored object.
     # Validates school ownership, active membership (when actor is present),
     # record-to-key mapping (preserving legacy CSG keys), and zero cross-school sharing.
+    #
+    # Callers MUST enforce record-level visibility (enrollment, pause cutoff,
+    # staff/student permissions, published status, channel/DM membership) BEFORE
+    # calling authorize_read! or presign_read!.
     def authorize_read!(context:, record:, s3_key:, purpose:, actor: nil, require_actor: true)
       return true unless SchoolContext.enabled?
 
@@ -193,6 +265,7 @@ class StorageGrant
     end
 
     # Authorizes and signs a read/download/stream URL with unchanged URL shape and TTL.
+    # Callers MUST enforce record-level visibility before requesting a signature.
     def presign_read!(context:, record:, s3_key:, purpose:, expires_in:, actor: nil, require_actor: true, response_content_disposition: nil, response_content_type: nil)
       authorize_read!(context: context, actor: actor, record: record, s3_key: s3_key, purpose: purpose, require_actor: require_actor)
       options = { expires_in: expires_in }
@@ -258,7 +331,7 @@ class StorageGrant
         return false unless pattern
         match = pattern.match(key)
         return false unless match
-        return false unless key_matches_record_lineage?(record, match[1]&.to_i, school_id: school_id, grant: grant)
+        return false unless key_matches_record_lineage?(record, match, school_id: school_id, grant: grant)
       else
         return false unless key_parent_matches_school?(key, school_id: school_id, grant: grant)
       end
@@ -286,6 +359,78 @@ class StorageGrant
 
     private
 
+    def reconcile_completed_multipart?(grant, metadata, expected_size:, expected_etag:)
+      return false unless metadata.present? && metadata[:content_length].to_i.positive?
+
+      if grant.content_type.present? && metadata[:content_type].present?
+        actual_mime = metadata[:content_type].to_s.split(";").first.to_s.strip.downcase
+        expected_mime = grant.content_type.to_s.split(";").first.to_s.strip.downcase
+        return false unless actual_mime == expected_mime
+      end
+
+      if expected_etag.present?
+        actual_etag = metadata[:etag].to_s.delete('"')
+        return false unless actual_etag.present? && actual_etag == expected_etag.to_s.delete('"')
+      end
+
+      size_target = expected_size.presence || grant.max_size
+      return metadata[:content_length].to_i == size_target.to_i if size_target.present? && size_target.to_i.positive?
+
+      expected_etag.present?
+    end
+
+    def finalize_new_lesson_video_grant!(grant, context:, actor:, content_block:, allow_states:, allow_completed:, now:)
+      raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
+      raise Denied.new("Storage grant belongs to another school", code: "storage_grant_foreign") unless grant.school_id == context.school_id
+      raise Denied.new("Storage grant belongs to another user", code: "storage_grant_wrong_actor") unless grant.actor_id == actor.id
+      unless S3ObjectGrant::NEW_LESSON_VIDEO_PURPOSES.include?(grant.purpose)
+        raise Denied.new("Storage grant purpose mismatch", code: "storage_grant_purpose_mismatch")
+      end
+
+      states = allow_completed ? (Array(allow_states) + [ "completed" ]).uniq : Array(allow_states)
+      unless states.include?(grant.state)
+        raise Denied.new("Storage grant is no longer usable", code: "storage_grant_stale")
+      end
+      if !grant.completed? && grant.expired?(now)
+        raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
+      end
+
+      lesson = content_block.lesson
+      unless lesson && context.owns?(lesson) && lesson.curriculum_id == content_block.curriculum_id
+        raise Denied.new("Target content block lesson does not belong to this school", code: "storage_parent_foreign")
+      end
+
+      case grant.parent_type
+      when "Lesson"
+        live_lesson = Lesson.find_by(id: grant.parent_id, school_id: context.school_id)
+        raise Denied.new("Storage grant target is no longer available", code: "storage_grant_parent_missing") unless live_lesson
+        unless live_lesson.id == content_block.lesson_id && live_lesson.curriculum_id == content_block.curriculum_id
+          raise Denied.new("Storage grant target mismatch", code: "storage_grant_parent_mismatch")
+        end
+      when "School"
+        unless grant.parent_id == context.school_id
+          raise Denied.new("Storage grant target mismatch", code: "storage_grant_parent_mismatch")
+        end
+      when "ContentBlock"
+        unless grant.parent_id == content_block.id
+          raise Denied.new("Storage grant target mismatch", code: "storage_grant_parent_mismatch")
+        end
+      else
+        raise Denied.new("Storage grant target mismatch", code: "storage_grant_parent_mismatch")
+      end
+
+      return grant if grant.completed?
+
+      S3ObjectGrant.where(id: grant.id).update_all(
+        parent_type: "ContentBlock",
+        parent_id: content_block.id,
+        state: "completed",
+        completed_at: now,
+        updated_at: now
+      )
+      grant.reload
+    end
+
     def validate_context_and_actor!(context, actor)
       raise Denied.new("School context required", code: "school_access_required") unless context
       raise Denied.new("Actor does not match school context", code: "storage_grant_wrong_actor") unless context.for_user?(actor)
@@ -311,6 +456,25 @@ class StorageGrant
       match = pattern.match(s3_key.to_s)
       raise Denied.new("Object key does not match purpose", code: "storage_key_invalid") unless match
 
+      case purpose
+      when "message_attachment_upload"
+        dest_kind = match[1]
+        dest_id = match[2].to_i
+        valid = (dest_kind == "channel" && parent.is_a?(Channel) && dest_id == parent.id) ||
+                (dest_kind == "dm" && parent.is_a?(DirectConversation) && dest_id == parent.id)
+        raise Denied.new("Object key does not match target parent", code: "storage_key_parent_mismatch") unless valid
+        return
+      when "lesson_video_new", "lesson_video_new_multipart"
+        unless parent.is_a?(Lesson) || parent.is_a?(School)
+          raise Denied.new("New lesson video grant must bind a Lesson or School", code: "storage_key_parent_mismatch")
+        end
+        return
+      when "content_video_upload", "content_video_multipart_upload"
+        unless parent.is_a?(ContentBlock)
+          raise Denied.new("Content video grant must bind a ContentBlock", code: "storage_key_parent_mismatch")
+        end
+      end
+
       encoded_id = match[1]&.to_i
       expected_id = case purpose
       when "cohort_file_upload"
@@ -324,17 +488,15 @@ class StorageGrant
       when "recording_upload", "recording_multipart_upload"
         parent.id
       when "content_video_upload", "content_video_multipart_upload"
-        parent.is_a?(ContentBlock) ? parent.id : nil
-      when "message_attachment_upload"
         parent.id
       end
 
-      return if expected_id.nil? || encoded_id == expected_id
+      return if encoded_id.nil? || expected_id.nil? || encoded_id == expected_id
 
       raise Denied.new("Object key does not match target parent", code: "storage_key_parent_mismatch")
     end
 
-    def verify_grant_record!(grant, context:, actor:, purposes:, parent: nil, multipart_upload_id: :unspecified, allow_states:, require_actor:, check_expiry:, now:)
+    def verify_grant_record!(grant, context:, actor:, purposes:, parent: nil, multipart_upload_id: :unspecified, allow_states:, require_actor:, check_expiry:, allow_missing_parent: false, now:)
       raise Denied.new("Storage grant not found", code: "storage_grant_not_found") unless grant
       raise Denied.new("Storage grant belongs to another school", code: "storage_grant_foreign") unless grant.school_id == context.school_id
       if require_actor && grant.actor_id != actor&.id
@@ -355,7 +517,7 @@ class StorageGrant
       if check_expiry && grant.expired?(now)
         raise Denied.new("Storage grant has expired", code: "storage_grant_expired")
       end
-      if live_parent(grant).nil?
+      if !allow_missing_parent && live_parent(grant).nil?
         raise Denied.new("Storage grant target is no longer available", code: "storage_grant_parent_missing")
       end
     end
@@ -372,7 +534,8 @@ class StorageGrant
       end
     end
 
-    def key_matches_record_lineage?(record, encoded_id, school_id:, grant:)
+    def key_matches_record_lineage?(record, match, school_id:, grant:)
+      encoded_id = match[1]&.to_i
       case record
       when CohortFile
         encoded_id == record.cohort_id && record.cohort&.school_id == school_id
@@ -391,7 +554,14 @@ class StorageGrant
         # If the source curriculum was later deleted, allow only when the grant belongs to this school or legacy CSG.
         grant ? grant.school_id == school_id : school_id == School::CSG_ID
       when ContentBlock
-        return true if encoded_id.nil? && (grant ? grant.school_id == school_id : school_id == School::CSG_ID)
+        if match[1].nil?
+          return false unless grant ? grant.school_id == school_id : school_id == School::CSG_ID
+          return true unless grant && grant.parent_type == "ContentBlock"
+          return true if grant.parent_id == record.id
+
+          source_block = ContentBlock.find_by(id: grant.parent_id)
+          return source_block ? source_block.school_id == school_id : grant.school_id == school_id
+        end
         return true if encoded_id == record.id
 
         source_block = ContentBlock.find_by(id: encoded_id)
@@ -399,6 +569,20 @@ class StorageGrant
 
         grant ? grant.school_id == school_id : school_id == School::CSG_ID
       when MessageAttachment
+        dest_kind = match[1]
+        dest_id = match[2].to_i
+        message = record.message
+        return false unless message
+
+        dest_matches = (dest_kind == "channel" && message.channel_id == dest_id) ||
+                       (dest_kind == "dm" && message.direct_conversation_id == dest_id)
+        return false unless dest_matches
+
+        if grant
+          expected_parent_type = dest_kind == "channel" ? "Channel" : "DirectConversation"
+          return grant.school_id == school_id && grant.parent_type == expected_parent_type && grant.parent_id == dest_id
+        end
+
         true
       else
         false

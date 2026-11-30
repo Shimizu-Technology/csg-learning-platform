@@ -315,7 +315,7 @@ module Api
         if staff
           json[:s3_key] = recording.s3_key
           json[:uploaded_by] = recording.uploaded_by&.full_name
-          json[:lessons] = recording.lesson_recordings.map { |row| attached_lesson_json(row.lesson, @cohort) }
+          json[:lessons] = scoped_attached_lessons(recording).map { |row| attached_lesson_json(row.lesson, @cohort) }
         end
 
         if progress
@@ -412,6 +412,12 @@ module Api
           # cohort lock already protects against moving to a curriculum copy.
           lessons = attachable_lessons(recording.cohort).where(id: ids).order(:id).lock("FOR SHARE").index_by(&:id)
           return lessons.values_at(*ids) if lessons.size == ids.size
+
+          if current_school_context
+            missing_ids = ids - lessons.keys
+            same_school_missing = current_school_context.scope(Lesson).where(id: missing_ids).count
+            raise ActiveRecord::RecordNotFound, "Lesson not found" if same_school_missing < missing_ids.size
+          end
         end
 
         recording.errors.add(:lesson_ids, "must identify active lessons in this cohort's curriculum")
@@ -424,6 +430,20 @@ module Api
 
       def with_attached_lessons(recordings)
         recordings.includes(lesson_recordings: { lesson: :curriculum_module })
+      end
+
+      def scoped_attached_lessons(recording)
+        rows = recording.lesson_recordings
+        return rows unless current_school_context
+
+        rows.select do |row|
+          current_school_context.owns?(row) &&
+            row.cohort_id == @cohort.id &&
+            row.curriculum_id == @cohort.curriculum_id &&
+            row.lesson &&
+            current_school_context.owns?(row.lesson) &&
+            row.lesson.curriculum_id == @cohort.curriculum_id
+        end
       end
 
       def attached_lesson_json(lesson, cohort)

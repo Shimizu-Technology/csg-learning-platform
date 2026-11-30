@@ -307,6 +307,83 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     assert_nil assignment.school_id
   end
 
+  test "scoped alumni transition skips revoked learners and never adopts untagged assignments" do
+    revoked = member(@csg, :student, state: :revoked)
+    revoked_enrollment = @cohort.enrollments.create!(user: revoked)
+    untagged = @enrollment.module_assignments.sole
+    ModuleAssignment.where(id: untagged.id).update_all(school_id: nil, curriculum_id: nil, unlocked: false)
+    learner = member(@csg, :student)
+    owned_enrollment = @cohort.enrollments.create!(user: learner)
+    owned = owned_enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: false)
+
+    patch path(@cohort), params: { cohort_type: :alumni }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert owned.reload.unlocked?
+    assert_empty revoked_enrollment.module_assignments
+    refute untagged.reload.unlocked?
+    assert_nil untagged.school_id
+
+    patch "/api/v1/enrollments/#{owned_enrollment.id}", params: { status: :paused }, headers: auth(@admin), as: :json
+    assert_response :ok
+    ModuleAssignment.where(id: owned.id).update_all(school_id: nil, curriculum_id: nil, unlocked: false)
+    patch "/api/v1/enrollments/#{owned_enrollment.id}", params: { status: :active }, headers: auth(@admin), as: :json
+    assert_response :ok
+    refute owned.reload.unlocked?
+    assert_nil owned.school_id
+  end
+
+  test "scoped teaching helpers and staff history respect cohort ownership" do
+    context = SchoolContext.resolve(user: @admin, selector: "csg")
+    assert_empty @foreign.teaching_modules(context: context)
+    assert_empty @foreign.teaching_lessons(context: context)
+    assert_empty @foreign.published_teaching_lessons(@mod, context: context)
+    assert_empty @cohort.published_teaching_lessons(@foreign_mod, context: context)
+
+    @csg.school_memberships.find_by!(user: @student).update!(state: :revoked)
+    assert_empty @cohort.roster(context: context)
+    scope = StaffCohortScope.new(@admin, context: context)
+    assert_equal [ @enrollment.id ], Enrollment.where(id: scope.enrollment_ids(@cohort.curriculum_id)).ids
+  end
+
+  test "scoped previews ignore untagged schedules windows and content" do
+    @enrollment.module_assignments.destroy_all
+    @lesson.content_blocks.update_all(school_id: nil, curriculum_id: nil)
+    CohortModuleSchedule.insert_all!([ { cohort_id: @cohort.id, module_id: @mod.id, start_date: Date.current } ])
+    CohortModuleSubmissionWindow.insert_all!([ {
+      cohort_id: @cohort.id, module_id: @mod.id, week_number: 1, submissions_close_at: 1.day.ago
+    } ])
+
+    get "#{path(@cohort)}/student_view", headers: auth(@teacher)
+    assert_response :ok
+    mod = response.parsed_body.dig("student_view", "modules", 0)
+    assert_equal false, mod.fetch("assigned")
+    assert_equal 0, mod.dig("lessons", 0, "content_blocks_count")
+    assert_equal "open", mod.dig("lessons", 0, "submission_window", "status")
+
+    get path(@cohort), headers: auth(@admin)
+    assert_response :ok
+    assert_equal true, response.parsed_body.dig("cohort", "modules", 0, "uses_default_start_date")
+    assert_equal false, response.parsed_body.dig("cohort", "offering_readiness", "published_content")
+  end
+
+  test "legacy bulk gives a foreign-only account and a new invitation the same neutral result" do
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    admin = User.create!(email: "legacy-admin@example.test", clerk_id: "legacy-admin", role: :admin)
+    emails = [ @other_student.email, "new-legacy-learner@example.test" ]
+    url = "#{path(@cohort)}/enrollments/bulk"
+    payload = { rows: emails.map { |email| { email: email } } }
+
+    post url, params: payload, headers: auth(admin), as: :json
+    assert_response :ok
+    assert_equal [ { "status" => "accepted" } ] * 2, response.parsed_body.fetch("results").map { |row| row.except("email", "row") }
+    assert_not @cohort.enrollments.exists?(user: @other_student)
+    assert @cohort.enrollments.joins(:user).exists?(users: { email: emails.last })
+
+    post url, params: payload.merge(dispatch_only: true), headers: auth(admin), as: :json
+    assert_response :ok
+    assert_equal [ { "status" => "accepted" } ] * 2, response.parsed_body.fetch("results").map { |row| row.except("email", "row") }
+  end
+
   private
 
   def member(school, role, state: :active, platform_role: :student)

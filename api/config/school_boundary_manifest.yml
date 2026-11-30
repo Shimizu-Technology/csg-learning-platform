@@ -3452,7 +3452,16 @@ api/v1/recordings#create:
     - "POST /api/v1/cohorts/:cohort_id/recordings(.:format)"
   tests:
     - test/integration/school_files_and_recordings_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "requested_lessons: current_school_context.scope(Lesson).where(id: missing_ids)"
+      guard: "Scoped through current_school_context to distinguish foreign-school/missing lesson_ids (404) from same-school unattachable lessons (422)."
 api/v1/recordings#destroy:
   scope: school_scoped
   school_path: cohort
@@ -3529,7 +3538,16 @@ api/v1/recordings#update:
     - "PUT /api/v1/cohorts/:cohort_id/recordings/:id(.:format)"
   tests:
     - test/integration/school_files_and_recordings_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "requested_lessons: current_school_context.scope(Lesson).where(id: missing_ids)"
+      guard: "Scoped through current_school_context to distinguish foreign-school/missing lesson_ids (404) from same-school unattachable lessons (422)."
 api/v1/recovery_plan_check_ins#create:
   scope: cohort_gated
   school_path: enrollment

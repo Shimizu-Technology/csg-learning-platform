@@ -91,8 +91,8 @@ module Api
         file = manageable_files.find(params[:id])
         with_writer_lock(file) do
           if file.ready?
-            StorageGrant.consume!(context: current_school_context, actor: current_user, s3_key: file.upload_key,
-              purposes: "cohort_file_upload", parent: file, allow_completed: true)
+            StorageGrant.verify_completed_retry!(context: current_school_context, actor: current_user,
+              purpose: "cohort_file_upload", parent: file, s3_key: file.upload_key)
             render json: { file: file.file_json(can_manage: true) }
             return
           end
@@ -605,8 +605,17 @@ module Api
       # Copies another cohort's ready class items (never its student folders)
       # into this one. Staff need access to both cohorts.
       def copy_from_cohort
+        return render json: { error: "Choose the cohort to copy from" }, status: :unprocessable_entity if params[:source_cohort_id].blank?
+
         source = cohort_scope.find_by(id: params[:source_cohort_id])
-        return render json: { error: "Choose the cohort to copy from" }, status: :unprocessable_entity unless source
+        unless source
+          if current_school_context
+            render json: { error: "Source cohort not found" }, status: :not_found
+          else
+            render json: { error: "Choose the cohort to copy from" }, status: :unprocessable_entity
+          end
+          return
+        end
         return render json: { error: "Choose a different cohort to copy from" }, status: :unprocessable_entity if source.id == @cohort.id
         return render_forbidden("Cannot access that cohort") unless current_user.can_access_cohort?(source, context: current_school_context)
 
@@ -701,10 +710,10 @@ module Api
           files = export_scope(cohort_files_scope.student_visible.where(student_id: current_user.id).where.not(shared_at: nil))
           files = paused_readable_scope(files).includes(:versions) if @enrollment.paused?
           entries = bounded(files).filter_map do |file|
-            shown = @enrollment.file_version_for_read(file)
+            shown = @enrollment.file_version_for_read(file, context: current_school_context)
             next unless shown
 
-            doc_state = @enrollment.doc_state_for_read(file) if file.doc?
+            doc_state = @enrollment.doc_state_for_read(file, context: current_school_context) if file.doc?
             CohortFileExport.entry_for(file, shown: shown, doc_state: doc_state) unless file.doc? && doc_state.nil?
           end
         end
@@ -717,17 +726,23 @@ module Api
         cutoff = @enrollment.paused_at || @enrollment.read_cutoff_at
         return files.none unless cutoff
 
+        school_id = current_school_context&.school_id
+        version_school_sql = school_id ? " AND v.school_id = :school_id" : ""
+        revision_school_sql = school_id ? " AND r.school_id = :school_id" : ""
+        binds = { cutoff: cutoff }
+        binds[:school_id] = school_id if school_id
+
         files
           .where("cohort_files.shared_at <= :cutoff AND cohort_files.created_at <= :cutoff", cutoff: cutoff)
           .where(
             "(COALESCE(cohort_files.ready_at, cohort_files.updated_at) <= :cutoff OR " \
-            "EXISTS (SELECT 1 FROM cohort_file_versions v WHERE v.cohort_file_id = cohort_files.id AND v.ready = TRUE AND COALESCE(v.ready_at, v.created_at) <= :cutoff))",
-            cutoff: cutoff
+            "EXISTS (SELECT 1 FROM cohort_file_versions v WHERE v.cohort_file_id = cohort_files.id#{version_school_sql} AND v.ready = TRUE AND COALESCE(v.ready_at, v.created_at) <= :cutoff))",
+            binds
           )
           .where(
             "(cohort_files.kind <> 'doc' OR COALESCE(cohort_files.doc_updated_at, cohort_files.created_at) <= :cutoff OR " \
-            "EXISTS (SELECT 1 FROM cohort_doc_revisions r WHERE r.cohort_file_id = cohort_files.id AND r.created_at <= :cutoff))",
-            cutoff: cutoff
+            "EXISTS (SELECT 1 FROM cohort_doc_revisions r WHERE r.cohort_file_id = cohort_files.id#{revision_school_sql} AND r.created_at <= :cutoff))",
+            binds
           )
       end
 
@@ -756,8 +771,8 @@ module Api
         scope = cohort_files_scope.ready.student_visible.includes(:uploaded_by, :reviewed_by, :doc_updated_by)
           .where(student_id: [ nil, current_user.id ]).order(:folder, :title, :id)
         scope = scope.includes(:versions) if @enrollment.paused?
-        shown = scope.to_h { |file| [ file, @enrollment.file_version_for_read(file) ] }.compact
-        doc_states = shown.keys.select(&:doc?).index_with { |file| @enrollment.doc_state_for_read(file) }
+        shown = scope.to_h { |file| [ file, @enrollment.file_version_for_read(file, context: current_school_context) ] }.compact
+        doc_states = shown.keys.select(&:doc?).index_with { |file| @enrollment.doc_state_for_read(file, context: current_school_context) }
         shown.reject! { |file, _| file.doc? && doc_states[file].nil? }
         files = shown.keys
         counts = comment_counts(files)
@@ -848,7 +863,7 @@ module Api
         expiry = CohortFile::DOWNLOAD_EXPIRY
         return [ file, (allow_version && requested_version(file)) || file, expiry ] if current_school_staff?
 
-        shown = @enrollment.file_version_for_read(file)
+        shown = @enrollment.file_version_for_read(file, context: current_school_context)
         return render_forbidden("This file was not available before your pause") unless shown
 
         if allow_version && (version = requested_version(file))
@@ -1032,7 +1047,7 @@ module Api
       end
 
       def doc_state_for(file)
-        current_school_staff? ? file.current_doc_state : @enrollment.doc_state_for_read(file)
+        current_school_staff? ? file.current_doc_state : @enrollment.doc_state_for_read(file, context: current_school_context)
       end
 
       # Staff edit every doc in the cohort; an active student edits the docs in

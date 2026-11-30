@@ -14,12 +14,20 @@ class S3ObjectGrant < ApplicationRecord
     recording_multipart_upload
     content_video_upload
     content_video_multipart_upload
+    lesson_video_new
+    lesson_video_new_multipart
     message_attachment_upload
   ].freeze
 
   MULTIPART_PURPOSES = %w[
     recording_multipart_upload
     content_video_multipart_upload
+    lesson_video_new_multipart
+  ].freeze
+
+  NEW_LESSON_VIDEO_PURPOSES = %w[
+    lesson_video_new
+    lesson_video_new_multipart
   ].freeze
 
   STATES = %w[issued uploaded completed aborted].freeze
@@ -31,6 +39,7 @@ class S3ObjectGrant < ApplicationRecord
     Curriculum
     CurriculumFile
     CurriculumResource
+    Lesson
     ContentBlock
     Channel
     DirectConversation

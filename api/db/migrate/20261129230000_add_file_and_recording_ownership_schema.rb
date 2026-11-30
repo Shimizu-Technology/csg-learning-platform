@@ -7,13 +7,17 @@ class AddFileAndRecordingOwnershipSchema < ActiveRecord::Migration[8.1]
   PURPOSES = %w[
     cohort_file_upload cohort_file_version_upload curriculum_file_upload
     curriculum_resource_upload recording_upload recording_multipart_upload
-    content_video_upload content_video_multipart_upload message_attachment_upload
+    content_video_upload content_video_multipart_upload
+    lesson_video_new lesson_video_new_multipart
+    message_attachment_upload
   ].freeze
-  MULTIPART_PURPOSES = %w[recording_multipart_upload content_video_multipart_upload].freeze
+  MULTIPART_PURPOSES = %w[
+    recording_multipart_upload content_video_multipart_upload lesson_video_new_multipart
+  ].freeze
   STATES = %w[issued uploaded completed aborted].freeze
   PARENT_TYPES = %w[
     Cohort CohortFile CohortFileVersion Curriculum CurriculumFile
-    CurriculumResource ContentBlock Channel DirectConversation School
+    CurriculumResource Lesson ContentBlock Channel DirectConversation School
   ].freeze
 
   def change

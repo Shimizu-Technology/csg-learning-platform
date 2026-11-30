@@ -223,7 +223,7 @@ export function BulkEnrollment({
                     {r.email} —{' '}
                     {r.status === 'previously_dropped'
                       ? 'Previously withdrawn; not re-added'
-                      : humanize(r.status)}
+                      : r.status === 'accepted' ? 'Request received' : humanize(r.status)}
                     {r.error && `: ${r.error}`}
                     {r.invitation_status && ` · Invitation: ${humanize(r.invitation_status)}`}
                   </span>

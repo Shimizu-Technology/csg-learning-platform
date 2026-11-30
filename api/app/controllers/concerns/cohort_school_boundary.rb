@@ -18,9 +18,13 @@ module CohortSchoolBoundary
 
   # Serialize roster/grant changes with SchoolDirectory's membership changes.
   # The school row comes before user, cohort and enrollment locks.
-  def with_school_admin_write
+  def with_school_admin_write(legacy_transaction: false, &block)
     context = current_school_context
-    return yield unless context
+    unless context
+      return ApplicationRecord.transaction(&block) if legacy_transaction
+
+      return yield
+    end
 
     School.find(context.school_id).with_lock("FOR NO KEY UPDATE") do
       actor = context.memberships.active.admin.joins(:user).merge(User.not_archived)

@@ -9,7 +9,7 @@ class CohortLearningProjection
   def call
     enrollments = @cohort.roster(context: @context).active.to_a
     learners = LearnerProgress.for_all(enrollments)
-    @cohort.curriculum.modules.to_h do |mod|
+    @cohort.teaching_modules(context: @context).to_h do |mod|
       assigned = enrollments.select { |enrollment| learners.fetch(enrollment.id).content.modules.any? { |item| item.id == mod.id } }
       lessons = assigned.map { |enrollment| learners.fetch(enrollment.id).module_lesson_counts(mod) }
       completed = lessons.sum { |counts| counts[:completed_lessons] }

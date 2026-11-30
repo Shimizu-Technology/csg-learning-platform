@@ -225,10 +225,12 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_operator response.parsed_body["copied_count"], :>=, 1
 
-      # Foreign source cohort is rejected.
-      post "/api/v1/cohorts/#{@csg_cohort_2.id}/files/copy_from_cohort",
-        params: { source_cohort_id: @hafa_cohort.id }, headers: headers_for(@csg_admin, "csg"), as: :json
-      assert_response :unprocessable_entity
+      # Foreign source cohort returns 404 and copies nothing.
+      assert_no_difference "CohortFile.count" do
+        post "/api/v1/cohorts/#{@csg_cohort_2.id}/files/copy_from_cohort",
+          params: { source_cohort_id: @hafa_cohort.id }, headers: headers_for(@csg_admin, "csg"), as: :json
+        assert_response :not_found
+      end
 
       # 7. Destroy cleans up stored keys
       delete "/api/v1/cohorts/#{@csg_cohort.id}/files/#{stale_file.id}", params: { pending_only: true }, headers: headers_for(@csg_admin, "csg")
@@ -376,12 +378,15 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
         headers: headers_for(@csg_admin, "csg"), as: :json
       assert_response :forbidden
 
-      # Attach to correct cohort with same-school lesson_ids (and verify foreign lesson_id is rejected)
-      post "/api/v1/cohorts/#{@csg_cohort.id}/recordings",
-        params: { title: "Week 1", s3_key: mp_key, content_type: "video/mp4", file_size: MP4_BYTES.bytesize,
-                  lesson_ids: [ @hafa_lesson.id ], publish_immediately: true },
-        headers: headers_for(@csg_instructor, "csg"), as: :json
-      assert_response :unprocessable_entity
+      # Attach to correct cohort with same-school lesson_ids (and verify foreign lesson_id returns 404 and does nothing)
+      assert_no_difference "Recording.count" do
+        post "/api/v1/cohorts/#{@csg_cohort.id}/recordings",
+          params: { title: "Week 1", s3_key: mp_key, content_type: "video/mp4", file_size: MP4_BYTES.bytesize,
+                    lesson_ids: [ @hafa_lesson.id ], publish_immediately: true },
+          headers: headers_for(@csg_instructor, "csg"), as: :json
+        assert_response :not_found
+      end
+      assert_equal "uploaded", S3ObjectGrant.find_by!(s3_key: mp_key).state
 
       post "/api/v1/cohorts/#{@csg_cohort.id}/recordings",
         params: { title: "Week 1", s3_key: mp_key, content_type: "video/mp4", file_size: MP4_BYTES.bytesize,
@@ -529,6 +534,203 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     assert_equal [ @csg_block.id ], response.parsed_body["videos"].map { |v| v["id"] }
     get "/api/v1/cohorts/#{@hafa_cohort.id}/lesson_video_progress", headers: headers_for(@csg_admin, "csg")
     assert_response :not_found
+  end
+
+  test "cleanup authorizes before mutating, allows admin cleanup after parent deletion, and reports storage delete failure honestly" do
+    with_fake_storage do |store|
+      # 1. Instructor starts a multipart upload, then loses cohort assignment: abandon gets 403 and does NOT abort the grant.
+      post "/api/v1/uploads/multipart/initiate",
+        params: { cohort_id: @csg_cohort.id, filename: "lost_access.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
+        headers: headers_for(@csg_instructor, "csg"), as: :json
+      assert_response :ok
+      lost_key = response.parsed_body["s3_key"]
+      lost_upload_id = response.parsed_body["upload_id"]
+      store.put(lost_key, MP4_BYTES, "video/mp4")
+
+      CohortInstructorAssignment.where(cohort: @csg_cohort, user: @csg_instructor).delete_all
+      delete "/api/v1/uploads/abandon", params: { s3_key: lost_key }, headers: headers_for(@csg_instructor, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "issued", S3ObjectGrant.find_by!(s3_key: lost_key).state
+      assert store.objects.key?(lost_key), "object must not be deleted on 403"
+
+      # 2. Storage delete failure returns 502, keeps the grant intact, and enqueues PendingS3Deletion.
+      original_delete = S3Service.method(:delete_object)
+      S3Service.define_singleton_method(:delete_object) { |_key| false }
+      begin
+        assert_difference "PendingS3Deletion.count", 1 do
+          delete "/api/v1/uploads/abandon", params: { s3_key: lost_key }, headers: headers_for(@csg_admin, "csg"), as: :json
+          assert_response :bad_gateway
+        end
+        assert_equal "issued", S3ObjectGrant.find_by!(s3_key: lost_key).state
+        assert_equal @csg.id, PendingS3Deletion.find_by!(key: lost_key).school_id
+      ensure
+        S3Service.define_singleton_method(:delete_object, original_delete)
+      end
+
+      # 3. Same-school admin can abort multipart AND abandon after the cohort has been deleted.
+      temp_cohort = Cohort.create!(school_id: @csg.id, name: "Temp Cohort", curriculum: @csg_curriculum, start_date: Date.current - 1)
+      post "/api/v1/uploads/multipart/initiate",
+        params: { cohort_id: temp_cohort.id, filename: "orphan_abort.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :ok
+      orphan_key = response.parsed_body["s3_key"]
+      orphan_upload_id = response.parsed_body["upload_id"]
+      store.put(orphan_key, MP4_BYTES, "video/mp4")
+
+      temp_cohort.destroy!
+
+      delete "/api/v1/uploads/multipart/abort",
+        params: { s3_key: orphan_key, upload_id: orphan_upload_id },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :no_content
+      assert_equal "aborted", S3ObjectGrant.find_by!(s3_key: orphan_key).state
+
+      # Abandon also succeeds for same-school admin after parent deletion and removes the S3 object.
+      delete "/api/v1/uploads/abandon", params: { s3_key: orphan_key }, headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :no_content
+      assert_includes store.deleted, orphan_key
+      refute store.objects.key?(orphan_key)
+
+      # Clean up the earlier lost_key too once delete_object is restored.
+      delete "/api/v1/uploads/multipart/abort",
+        params: { s3_key: lost_key, upload_id: lost_upload_id },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :no_content
+    end
+  end
+
+  test "retrying original file complete after publishing version 2 resolves through the immutable v1 grant" do
+    with_fake_storage do |store|
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files",
+        params: { filename: "guide.pdf", content_type: "application/pdf", file_size: PDF_BYTES.bytesize, title: "Guide" },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :created
+      file_id = response.parsed_body.dig("file", "id")
+      v1_upload_key = response.parsed_body.dig("fields", "key")
+      store.put(v1_upload_key, PDF_BYTES, "application/pdf")
+
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{file_id}/complete",
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :ok
+
+      # Publish version 2, which overwrites cohort_files.upload_key with v2's upload_key.
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{file_id}/versions",
+        params: { filename: "guide-v2.pdf", content_type: "application/pdf", file_size: PDF_BYTES.bytesize, note: "v2" },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :created
+      version_id = response.parsed_body.dig("version", "id")
+      v2_upload_key = response.parsed_body.dig("fields", "key")
+      store.put(v2_upload_key, PDF_BYTES, "application/pdf")
+
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{file_id}/versions/#{version_id}/complete",
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :ok
+      assert_equal v2_upload_key, CohortFile.find(file_id).upload_key
+
+      # Retrying original v1 complete still succeeds for the original uploader via the immutable v1 grant.
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{file_id}/complete",
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :ok
+      assert_equal 2, response.parsed_body.dig("file", "version_number")
+
+      # A different user retrying original complete is still rejected.
+      post "/api/v1/cohorts/#{@csg_cohort.id}/files/#{file_id}/complete",
+        headers: headers_for(@csg_instructor, "csg"), as: :json
+      assert_response :forbidden
+    end
+  end
+
+  test "scoped reads exclude unowned nested lesson_recordings and null-school doc revisions or versions for paused learners" do
+    # 1. Recording with one owned lesson_recording and one unowned (school_id: nil) lesson_recording.
+    rec = @csg_cohort.recordings.create!(
+      school_id: @csg.id, title: "Nested Scope Check", source_kind: "youtube",
+      source_url: "https://youtube.com/watch?v=nested1", duration_seconds: 120,
+      uploaded_by: @csg_admin, status: :published
+    )
+    LessonRecording.create!(school_id: @csg.id, cohort_id: @csg_cohort.id, curriculum_id: @csg_curriculum.id, lesson: @csg_lesson, recording: rec, position: 0)
+    unowned_lesson = @csg_lesson.curriculum_module.lessons.create!(school_id: @csg.id, curriculum_id: @csg_curriculum.id, title: "Unowned Link Lesson", release_day: 2, position: 1)
+    unowned_link = LessonRecording.new(recording: rec, lesson: unowned_lesson, position: 1)
+    unowned_link.save!(validate: false)
+    LessonRecording.where(id: unowned_link.id).update_all(school_id: nil, cohort_id: nil, curriculum_id: nil)
+
+    get "/api/v1/cohorts/#{@csg_cohort.id}/recordings", headers: headers_for(@csg_admin, "csg")
+    assert_response :ok
+    listed = response.parsed_body["recordings"].find { |r| r["id"] == rec.id }
+    assert_equal [ @csg_lesson.id ], listed["lessons"].map { |l| l["id"] }
+
+    get "/api/v1/cohorts/#{@csg_cohort.id}/recordings/#{rec.id}", headers: headers_for(@csg_admin, "csg")
+    assert_response :ok
+    assert_equal [ @csg_lesson.id ], response.parsed_body.dig("recording", "lessons").map { |l| l["id"] }
+
+    # 2. Paused learner doc view + ZIP export must NOT surface a pre-pause revision with school_id: nil.
+    pause_time = 1.day.ago
+    @csg_enrollment.update!(status: :paused)
+    Enrollment.where(id: @csg_enrollment.id).update_all(paused_at: pause_time, read_cutoff_at: pause_time)
+
+    doc = @csg_cohort.cohort_files.create!(
+      school_id: @csg.id, student: @dual_learner, uploaded_by: @dual_learner, kind: "doc",
+      title: "Paused Doc", doc_content: "After pause edit", ready: true,
+      doc_updated_at: Time.current, doc_updated_by: @dual_learner
+    )
+    CohortFile.where(id: doc.id).update_all(created_at: 3.days.ago, ready_at: 3.days.ago, shared_at: 3.days.ago, updated_at: 3.days.ago)
+    unowned_rev = CohortDocRevision.new(cohort_file: doc, revision_number: 1, title: "Unowned Pre-Pause", content: "Legacy untagged", edited_by: @dual_learner, created_at: 2.days.ago)
+    unowned_rev.save!(validate: false)
+    CohortDocRevision.where(id: unowned_rev.id).update_all(school_id: nil)
+
+    get "/api/v1/cohorts/#{@csg_cohort.id}/files/#{doc.id}/doc", headers: headers_for(@dual_learner, "csg")
+    assert_response :forbidden
+
+    get "/api/v1/cohorts/#{@csg_cohort.id}/files/export_zip?scope=my_files", headers: headers_for(@dual_learner, "csg")
+    assert_response :unprocessable_entity
+
+    # Once a school-owned pre-pause revision exists, paused learner sees ONLY the school-owned revision.
+    CohortDocRevision.create!(
+      school_id: @csg.id, cohort_file: doc, revision_number: 2,
+      title: "Owned Pre-Pause", content: "Owned snapshot", edited_by: @dual_learner, created_at: 36.hours.ago
+    )
+    get "/api/v1/cohorts/#{@csg_cohort.id}/files/#{doc.id}/doc", headers: headers_for(@dual_learner, "csg")
+    assert_response :ok
+    assert_equal "Owned snapshot", response.parsed_body["doc_content"]
+
+    get "/api/v1/cohorts/#{@csg_cohort.id}/files/export_zip?scope=my_files", headers: headers_for(@dual_learner, "csg")
+    assert_response :ok
+    assert_equal "application/zip", response.media_type
+  end
+
+  test "multipart_initiate with lesson_id issues lesson_video_new_multipart bound to the Lesson for slice 3" do
+    with_fake_storage do |_store|
+      # Foreign lesson_id returns 404.
+      post "/api/v1/uploads/multipart/initiate",
+        params: { lesson_id: @hafa_lesson.id, filename: "new.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :not_found
+
+      # Same-school lesson_id binds Lesson + purpose lesson_video_new_multipart.
+      post "/api/v1/uploads/multipart/initiate",
+        params: { lesson_id: @csg_lesson.id, filename: "new.mp4", content_type: "video/mp4", file_size: MP4_BYTES.bytesize },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :ok
+      key = response.parsed_body["s3_key"]
+      upload_id = response.parsed_body["upload_id"]
+      grant = S3ObjectGrant.find_by!(s3_key: key)
+      assert_equal "lesson_video_new_multipart", grant.purpose
+      assert_equal "Lesson", grant.parent_type
+      assert_equal @csg_lesson.id, grant.parent_id
+
+      post "/api/v1/uploads/multipart/complete",
+        params: { s3_key: key, upload_id: upload_id, parts: [ { part_number: 1, etag: "\"e1\"" } ] },
+        headers: headers_for(@csg_admin, "csg"), as: :json
+      assert_response :no_content
+      assert_equal "uploaded", grant.reload.state
+
+      # Slice 3 creates the ContentBlock and consumes/re-binds the grant cleanly.
+      new_block = @csg_lesson.content_blocks.create!(school_id: @csg.id, curriculum_id: @csg_curriculum.id, block_type: :video, title: "Created Block", position: 9)
+      context = SchoolContext.resolve(user: @csg_admin, selector: "csg")
+      consumed = StorageGrant.consume_new_lesson_video!(context: context, actor: @csg_admin, s3_key: key, content_block: new_block)
+      assert_equal "completed", consumed.state
+      assert_equal "ContentBlock", consumed.parent_type
+      assert_equal new_block.id, consumed.parent_id
+    end
   end
 
   private

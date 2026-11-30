@@ -118,8 +118,13 @@ class S3ObjectCleanup
     private
 
     def referenced?(key, ignore_grant_id: nil)
-      active_grants = S3ObjectGrant.active.where(s3_key: key)
-      active_grants = active_grants.where.not(id: ignore_grant_id) if ignore_grant_id
+      active_grant_referenced = if SchoolContext.enabled?
+        active_grants = S3ObjectGrant.active.where(s3_key: key)
+        active_grants = active_grants.where.not(id: ignore_grant_id) if ignore_grant_id
+        active_grants.exists?
+      else
+        false
+      end
 
       Recording.exists?(s3_key: key) || ContentBlock.exists?(s3_video_key: key) ||
         CohortFile.exists?(s3_key: key) || CohortFile.exists?(upload_key: key) ||
@@ -127,7 +132,7 @@ class S3ObjectCleanup
         CurriculumFile.exists?(s3_key: key) || CurriculumFile.exists?(upload_key: key) ||
         CurriculumResource.exists?(s3_key: key) || CurriculumResource.exists?(upload_key: key) ||
         MessageAttachment.exists?(s3_key: key) ||
-        active_grants.exists? ||
+        active_grant_referenced ||
         ContentBlock.where("metadata @> ?::jsonb", { video_versions: [ { s3_video_key: key } ] }.to_json).exists?
     end
   end

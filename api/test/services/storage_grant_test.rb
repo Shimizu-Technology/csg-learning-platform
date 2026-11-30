@@ -168,6 +168,134 @@ class StorageGrantTest < ActiveSupport::TestCase
     end
   end
 
+  test "complete_multipart! serializes under the grant lock and reconciles NoSuchUpload via HEAD" do
+    key = "recordings/cohort_#{@csg_cohort.id}/20261129100000_abcd1234_reconcile.mp4"
+    grant = StorageGrant.issue!(
+      context: @csg_context, actor: @admin, s3_key: key,
+      purpose: "recording_multipart_upload", parent: @csg_cohort,
+      expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 4096,
+      multipart_upload_id: "mp-reconcile"
+    )
+
+    # Simulate S3 succeeding on attempt 1 while DB save was lost, so retry sees NoSuchUpload.
+    metadata = { content_type: "video/mp4", content_length: 4096, etag: "\"etag-1\"", last_modified: Time.current }
+    with_fake_metadata(key => metadata) do
+      status = StorageGrant.complete_multipart!(
+        context: @csg_context, actor: @admin, s3_key: key, multipart_upload_id: "mp-reconcile",
+        expected_etag: "etag-1"
+      ) do
+        raise Aws::S3::Errors::NoSuchUpload.new(nil, "The specified upload does not exist")
+      end
+      assert_equal :reconciled, status
+      assert_equal "uploaded", grant.reload.state
+    end
+
+    # When HEAD shows missing object or wrong size, NoSuchUpload is NOT swallowed and grant stays issued.
+    bad_key = "recordings/cohort_#{@csg_cohort.id}/20261129100000_abcd5678_missing.mp4"
+    bad_grant = StorageGrant.issue!(
+      context: @csg_context, actor: @admin, s3_key: bad_key,
+      purpose: "recording_multipart_upload", parent: @csg_cohort,
+      expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 4096,
+      multipart_upload_id: "mp-missing"
+    )
+    with_fake_metadata(bad_key => { content_type: "video/mp4", content_length: 1024, etag: "\"wrong\"", last_modified: Time.current }) do
+      assert_raises(Aws::S3::Errors::NoSuchUpload) do
+        StorageGrant.complete_multipart!(
+          context: @csg_context, actor: @admin, s3_key: bad_key, multipart_upload_id: "mp-missing"
+        ) do
+          raise Aws::S3::Errors::NoSuchUpload.new(nil, "The specified upload does not exist")
+        end
+      end
+      assert_equal "issued", bad_grant.reload.state
+    end
+  end
+
+  test "new lesson video grant binds Lesson (or School) before block creation and re-binds on consume" do
+    mod = @csg_curriculum.modules.create!(school_id: @csg.id, name: "Week 1", position: 0)
+    lesson = mod.lessons.create!(school_id: @csg.id, curriculum_id: @csg_curriculum.id, title: "Intro", release_day: 1, position: 0)
+    other_lesson = mod.lessons.create!(school_id: @csg.id, curriculum_id: @csg_curriculum.id, title: "Other", release_day: 2, position: 1)
+
+    key = "content_videos/#{SecureRandom.uuid}/new_lesson.mp4"
+    grant = StorageGrant.issue!(
+      context: @csg_context, actor: @admin, s3_key: key,
+      purpose: "lesson_video_new_multipart", parent: lesson,
+      expires_at: 2.hours.from_now, content_type: "video/mp4", max_size: 2048,
+      multipart_upload_id: "mp-new-lesson"
+    )
+    assert_equal "Lesson", grant.parent_type
+    assert_equal lesson.id, grant.parent_id
+
+    # Cannot consume before multipart upload completes.
+    wrong_block = other_lesson.content_blocks.create!(school_id: @csg.id, curriculum_id: @csg_curriculum.id, block_type: :video, title: "Wrong", position: 0)
+    block = lesson.content_blocks.create!(school_id: @csg.id, curriculum_id: @csg_curriculum.id, block_type: :video, title: "Right", position: 0)
+    assert_denied("storage_grant_stale") do
+      StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: block)
+    end
+
+    StorageGrant.complete_multipart!(context: @csg_context, actor: @admin, s3_key: key, multipart_upload_id: "mp-new-lesson") { true }
+
+    # Cannot attach to a block in a different lesson.
+    assert_denied("storage_grant_parent_mismatch") do
+      StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: wrong_block)
+    end
+
+    # Attaching to the target lesson's newly created block succeeds and re-binds the grant to ContentBlock.
+    consumed = StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: block)
+    assert_equal "completed", consumed.state
+    assert_equal "ContentBlock", consumed.parent_type
+    assert_equal block.id, consumed.parent_id
+
+    # Idempotent retry against the created block succeeds; different block is rejected.
+    retried = StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: block, allow_completed: true)
+    assert_equal consumed.id, retried.id
+    assert_denied("storage_grant_parent_mismatch") do
+      StorageGrant.consume_new_lesson_video!(context: @csg_context, actor: @admin, s3_key: key, content_block: wrong_block, allow_completed: true)
+    end
+  end
+
+  test "message attachment grants bind both destination type (channel vs dm) and numeric ID" do
+    workspace = Workspace.create!(cohort: @csg_cohort, name: "CSG WS", slug: "csg-ws")
+    channel = Channel.create!(workspace: workspace, name: "general", visibility: :cohort)
+    dm = DirectConversation.create!(id: channel.id, workspace: workspace, member_key: "#{@admin.id}:#{@student.id}")
+
+    channel_key = "message_attachments/channel_#{channel.id}/#{SecureRandom.uuid}/note.png"
+    dm_key = "message_attachments/dm_#{dm.id}/#{SecureRandom.uuid}/note.png"
+
+    # Cross-type mismatch with identical numeric ID MUST be denied.
+    stub_context = Object.new
+    stub_context.define_singleton_method(:school_id) { @csg_id }
+    stub_context.instance_variable_set(:@csg_id, @csg.id)
+    stub_context.define_singleton_method(:for_user?) { |u| u.id == @admin_id }
+    stub_context.instance_variable_set(:@admin_id, @admin.id)
+    stub_context.define_singleton_method(:memberships) { @csg_school.school_memberships }
+    stub_context.instance_variable_set(:@csg_school, @csg)
+    stub_context.define_singleton_method(:membership_id) { @mid }
+    stub_context.instance_variable_set(:@mid, @admin_membership.id)
+    stub_context.define_singleton_method(:owns?) { |_record| true }
+
+    assert_denied("storage_key_parent_mismatch") do
+      StorageGrant.issue!(context: stub_context, actor: @admin, s3_key: channel_key, purpose: "message_attachment_upload", parent: dm, expires_at: 1.hour.from_now)
+    end
+    assert_denied("storage_key_parent_mismatch") do
+      StorageGrant.issue!(context: stub_context, actor: @admin, s3_key: dm_key, purpose: "message_attachment_upload", parent: channel, expires_at: 1.hour.from_now)
+    end
+
+    ch_grant = StorageGrant.issue!(context: stub_context, actor: @admin, s3_key: channel_key, purpose: "message_attachment_upload", parent: channel, expires_at: 1.hour.from_now)
+    dm_grant = StorageGrant.issue!(context: stub_context, actor: @admin, s3_key: dm_key, purpose: "message_attachment_upload", parent: dm, expires_at: 1.hour.from_now)
+    assert_equal "Channel", ch_grant.parent_type
+    assert_equal "DirectConversation", dm_grant.parent_type
+
+    # Read lineage also enforces channel vs dm destination match.
+    ch_msg = Message.create!(channel: channel, author: @admin, body: "hi")
+    dm_msg = Message.create!(direct_conversation: dm, author: @admin, body: "hey")
+    ch_att = MessageAttachment.create!(message: ch_msg, uploaded_by: @admin, s3_key: channel_key, filename: "note.png", content_type: "image/png", byte_size: 128)
+    bad_att = MessageAttachment.create!(message: dm_msg, uploaded_by: @admin, s3_key: "message_attachments/channel_#{channel.id}/#{SecureRandom.uuid}/cross.png", filename: "cross.png", content_type: "image/png", byte_size: 128)
+    assert StorageGrant.authorize_read!(context: stub_context, actor: @admin, record: ch_att, s3_key: channel_key, purpose: "message_attachment_read")
+    assert_denied("storage_key_foreign") do
+      StorageGrant.authorize_read!(context: stub_context, actor: @admin, record: bad_att, s3_key: bad_att.s3_key, purpose: "message_attachment_read")
+    end
+  end
+
   private
 
   def assert_denied(code)
@@ -184,5 +312,13 @@ class StorageGrantTest < ActiveSupport::TestCase
   ensure
     S3Service.define_singleton_method(:configured?, original_configured)
     S3Service.define_singleton_method(:delete_object, original_delete)
+  end
+
+  def with_fake_metadata(metadata_by_key)
+    original_metadata = S3Service.method(:object_metadata)
+    S3Service.define_singleton_method(:object_metadata) { |key| metadata_by_key[key] }
+    yield
+  ensure
+    S3Service.define_singleton_method(:object_metadata, original_metadata)
   end
 end

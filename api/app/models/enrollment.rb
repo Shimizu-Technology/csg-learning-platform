@@ -172,12 +172,15 @@ class Enrollment < ApplicationRecord
   # The newest version of a file this learner can read: the file itself while
   # its current version is readable, otherwise (paused learners) the newest
   # earlier version published before the pause, or nil.
-  def file_version_for_read(cohort_file)
+  def file_version_for_read(cohort_file, context: nil)
+    return nil if context && !context.owns?(cohort_file)
     return cohort_file if file_available_for_read?(cohort_file)
     return nil unless paused? && cohort_file.ready? && cohort_file.shared_at.present? &&
       media_available_for_read?(cohort_file.created_at, cohort_file.shared_at)
 
-    cohort_file.versions.select(&:ready?).sort_by(&:version_number).reverse.find { |version| file_version_available_for_read?(version) }
+    versions = cohort_file.versions.select(&:ready?)
+    versions = versions.select { |version| context.owns?(version) } if context
+    versions.sort_by(&:version_number).reverse.find { |version| file_version_available_for_read?(version) }
   end
 
   def file_version_available_for_read?(version)
@@ -187,12 +190,15 @@ class Enrollment < ApplicationRecord
   # The Learn Doc state this learner can read: the current one while it was
   # saved before any pause, otherwise the newest revision saved before the
   # pause, or nil.
-  def doc_state_for_read(cohort_file)
+  def doc_state_for_read(cohort_file, context: nil)
+    return nil if context && !context.owns?(cohort_file)
+
     state = cohort_file.current_doc_state
     return state if media_available_for_read?(state.updated_at)
 
     cutoff = file_read_cutoff
-    revision = cutoff && cohort_file.doc_revisions.includes(:edited_by).where(created_at: ..cutoff).order(:revision_number).last
+    revisions = context ? context.scope(cohort_file.doc_revisions) : cohort_file.doc_revisions
+    revision = cutoff && revisions.includes(:edited_by).where(created_at: ..cutoff).order(:revision_number).last
     revision && CohortFile::DocState.new(title: revision.title, content: revision.content, updated_at: revision.created_at,
       updated_by_name: revision.edited_by&.full_name)
   end
@@ -373,11 +379,16 @@ class Enrollment < ApplicationRecord
     LearnerPace.new(self).regenerate!(actor: user)
   end
 
-  def ensure_alumni_curriculum_modules!
+  def ensure_alumni_curriculum_modules!(context: SchoolContext.current)
     return unless active? && cohort.alumni?
+    if SchoolContext.enabled?
+      return unless context&.owns?(self) && cohort.roster(context: context).exists?(id)
+    end
 
-    cohort.teaching_modules(context: SchoolContext.current).find_each do |curriculum_module|
+    cohort.teaching_modules(context: context).find_each do |curriculum_module|
       assignment = module_assignments.find_or_initialize_by(curriculum_module: curriculum_module)
+      next if context && assignment.persisted? && !context.owns?(assignment)
+
       assignment.unlocked = true
       assignment.unlock_date_override = nil
       assignment.save!

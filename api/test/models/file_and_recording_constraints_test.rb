@@ -28,7 +28,7 @@ class FileAndRecordingConstraintsTest < ActiveSupport::TestCase
     @student_membership = @school.school_memberships.create!(user: @student, role: :student, state: :active)
     @other_school.school_memberships.create!(user: @outsider, role: :student, state: :active)
 
-    @enrollment = @cohort.enrollments.create!(user: @student)
+    @enrollment = @cohort.enrollments.create!(user: @student, school_id: @school.id, curriculum_id: @curriculum.id)
   end
 
   test "grant and pending deletion tables enforce school, actor membership, and multipart shape" do

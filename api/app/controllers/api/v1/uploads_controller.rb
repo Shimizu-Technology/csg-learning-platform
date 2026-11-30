@@ -33,7 +33,16 @@ module Api
 
         grant = nil
         if current_school_context
-          grant = StorageGrant.abort!(context: current_school_context, actor: current_user, s3_key: key, allow_admin: true)
+          grant = StorageGrant.verify!(
+            context: current_school_context,
+            actor: current_user,
+            s3_key: key,
+            purposes: S3ObjectGrant::PURPOSES,
+            allow_states: %w[issued uploaded aborted],
+            require_actor: !current_school_admin?,
+            check_expiry: false,
+            allow_missing_parent: current_school_admin?
+          )
           return unless authorize_grant_parent!(grant, allow_missing_for_admin: true)
         end
 
@@ -46,7 +55,20 @@ module Api
         end
 
         if current_school_context
-          S3ObjectCleanup.delete_if_unreferenced(key, school_id: current_school_context.school_id, ignore_grant_id: grant&.id)
+          status = S3ObjectCleanup.delete_unreferenced(key, school_id: current_school_context.school_id, ignore_grant_id: grant&.id)
+          case status
+          when :failed
+            PendingS3Deletion.enqueue!(key, reason: "upload_abandon", school_id: current_school_context.school_id)
+            render json: { error: "Could not delete uploaded object. Please try again." }, status: :bad_gateway
+            return
+          when :rejected
+            raise StorageGrant::Denied.new("Object cleanup is not allowed for this school", code: "storage_cleanup_denied")
+          when :referenced
+            render json: { error: "S3 key is still referenced by a row" }, status: :unprocessable_entity
+            return
+          end
+
+          StorageGrant.abort!(context: current_school_context, actor: current_user, s3_key: key, allow_admin: true)
         else
           S3ObjectCleanup.delete_if_unreferenced(key)
         end
@@ -154,7 +176,8 @@ module Api
         if current_school_context
           grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: params[:s3_key],
             purposes: S3ObjectGrant::MULTIPART_PURPOSES, multipart_upload_id: upload_id,
-            allow_states: %w[issued uploaded aborted], require_actor: !current_school_admin?, check_expiry: false)
+            allow_states: %w[issued uploaded aborted], require_actor: !current_school_admin?,
+            check_expiry: false, allow_missing_parent: current_school_admin?)
           return unless authorize_grant_parent!(grant, allow_missing_for_admin: true)
         end
 
@@ -198,6 +221,9 @@ module Api
         case parent
         when Cohort
           require_cohort_access!(parent, teacher: true)
+        when Lesson
+          require_lesson_edit_access!(parent.curriculum_module.curriculum)
+          !performed?
         when ContentBlock
           require_lesson_edit_access!(parent.lesson.curriculum_module.curriculum)
           !performed?
@@ -248,8 +274,17 @@ module Api
           return [ "content_videos/block_#{content_block.id}/#{timestamp}_#{SecureRandom.hex(4)}_#{safe_name}", "content_video_multipart_upload", content_block ]
         end
 
+        if params[:lesson_id].present?
+          lesson = (current_school_context ? current_school_context.scope(Lesson) : Lesson).find(params[:lesson_id])
+          if current_school_context
+            require_lesson_edit_access!(lesson.curriculum_module.curriculum)
+            return nil if performed?
+          end
+          return [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "lesson_video_new_multipart", lesson ]
+        end
+
         school = School.find(current_school_context.school_id) if current_school_context
-        [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "content_video_multipart_upload", school ]
+        [ "content_videos/#{SecureRandom.uuid}/#{safe_name}", "lesson_video_new_multipart", school ]
       rescue ActiveRecord::RecordNotFound
         render json: { error: "Upload target not found" }, status: :not_found
         nil
