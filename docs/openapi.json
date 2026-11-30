@@ -20710,7 +20710,6 @@
                   "enum": [
                     "enrolled",
                     "already_enrolled",
-                    "accepted",
                     "duplicate",
                     "error",
                     "previously_dropped"

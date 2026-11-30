@@ -23,7 +23,7 @@ module Api
       end
 
       def create
-        with_learning_write_guard(@enrollment) do
+        with_school_teaching_write(@enrollment) do
           assignment = @enrollment.lesson_assignments.new(resolved_lesson_assignment_params(@enrollment))
 
           if assignment.save
@@ -35,7 +35,7 @@ module Api
       end
 
       def update
-        with_learning_write_guard(@lesson_assignment.enrollment) do
+        with_school_teaching_write(@lesson_assignment.enrollment) do
           if @lesson_assignment.update(resolved_lesson_assignment_params(@lesson_assignment.enrollment))
             render json: { lesson_assignment: lesson_assignment_json(@lesson_assignment) }
           else
@@ -45,7 +45,7 @@ module Api
       end
 
       def destroy
-        with_learning_write_guard(@lesson_assignment.enrollment) do
+        with_school_teaching_write(@lesson_assignment.enrollment) do
           @lesson_assignment.destroy
           head :no_content
         end

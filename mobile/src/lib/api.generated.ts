@@ -11581,7 +11581,7 @@ export interface components {
                 row: number;
                 email: string;
                 /** @enum {string} */
-                status: "enrolled" | "already_enrolled" | "accepted" | "duplicate" | "error" | "previously_dropped";
+                status: "enrolled" | "already_enrolled" | "duplicate" | "error" | "previously_dropped";
                 error?: string;
                 invitation_status?: string | null;
                 user_id?: number | null;
