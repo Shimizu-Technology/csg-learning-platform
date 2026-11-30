@@ -1,4 +1,7 @@
 class Intervention < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :enrollment
+
   enum :trigger_type, { manual: 0, help_request: 1, redo: 2, ungraded: 3, inactivity: 4, restart: 5, extended_absence: 6 }, prefix: true
   enum :severity, { normal: 0, urgent: 1 }, prefix: true
   enum :status, { open: 0, contacted: 1, waiting_on_student: 2, monitoring: 3, resolved: 4, canceled: 5 }, prefix: true
@@ -34,7 +37,7 @@ class Intervention < ApplicationRecord
   end
 
   def owner_valid?
-    owner.present? && !owner.invite_pending? && owner.can_teach_cohort?(enrollment&.cohort)
+    SupportStaffAccess.valid_cohort_owner?(owner, enrollment&.cohort)
   end
 
   private

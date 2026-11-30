@@ -28,7 +28,7 @@ import { fonts, tabularNums } from '@/constants/csg-theme';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { brand } from '@/lib/brand';
 import { resolveSchoolScope } from '@/lib/school-context';
-import { formatCourseDate, formatCourseDateTime, formatSubmissionDeadline } from '@/lib/course-time';
+import { formatCourseDate, formatCourseDateTime, formatViewerDateTime, formatSubmissionDeadline } from '@/lib/course-time';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { haptic } from '@/lib/haptics';
 import { markdownExcerpt } from '@/lib/plain-text';
@@ -472,7 +472,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
               <Text style={styles.heroKicker}>Next live class</Text>
               <Text style={styles.rowTitle}>{nextSession.title || 'Live class'}</Text>
               <Text style={styles.meta}>
-                {formatCourseDateTime(nextSession.starts_at, { weekday: true, fallback: nextSession.starts_at })}
+                {nextSession.event_kind === 'live_class' ? formatViewerDateTime(nextSession.starts_at, { timeZone: nextSession.timezone }, zone => formatCourseDateTime(nextSession.starts_at, { weekday: true, fallback: nextSession.starts_at, timeZone: zone })) : formatCourseDateTime(nextSession.starts_at, { weekday: true, fallback: nextSession.starts_at })}
               </Text>
             </View>
             {nextSession.meeting_url && <ArrowRight color={c.text.muted} size={18} />}

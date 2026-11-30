@@ -1,4 +1,5 @@
 import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
@@ -15,7 +16,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
-import { formatShortDate, formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatShortDateTime, formatViewerDateTime } from '../../lib/format'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { WeeklyPlanCard } from '../../components/student/WeeklyPlan'
 import { markdownExcerpt } from '../../lib/plainText'
@@ -378,7 +379,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               {derived.nextSubmissionDeadline ? (
                 <p className="mt-1 text-sm text-ink-secondary">
                   <RecordLink record={{ type: 'lesson', id: derived.nextSubmissionDeadline.id, cohortId: selectedCohortId, view: 'learn' }} variant="plain" touchTarget linkClassName="min-w-11 sm:min-w-0" className="font-medium">{derived.nextSubmissionDeadline.title}</RecordLink><br />
-                  Next close: <span className="tabular-nums">{formatShortDateTime(derived.nextSubmissionDeadline.submission_window?.submissions_close_at)}</span>
+                  Next close: <span className="tabular-nums"><ViewerTimeText value={formatViewerDateTime(derived.nextSubmissionDeadline.submission_window?.submissions_close_at)} /></span>
                 </p>
               ) : (
                 <p className="mt-1 text-sm text-ink-secondary">No upcoming submission close times right now.</p>
@@ -426,7 +427,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
                     className="pressable block rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
                   >
                     <p className="text-sm font-medium text-ink">{session.title}</p>
-                    <p className="mt-0.5 text-xs tabular-nums text-ink-muted">{formatShortDateTime(session.starts_at, 'TBD', session.timezone)}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-ink-muted"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone) : formatShortDateTime(session.starts_at, 'TBD', session.timezone)} /></p>
                   </a>
                 </LiveClassCalendar>
               ))}

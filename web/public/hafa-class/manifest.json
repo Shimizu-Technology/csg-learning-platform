@@ -1,0 +1,33 @@
+{
+  "name": "Hafa Class",
+  "short_name": "Hafa Class",
+  "description": "A learning platform for schools by Shimizu Technology.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#f4f7fa",
+  "theme_color": "#f4f7fa",
+  "orientation": "any",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/hafa-class/icon-512-PLACEHOLDER.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hafa-class/icon-192-PLACEHOLDER.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/hafa-class/icon-180-PLACEHOLDER.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "categories": ["education"],
+  "lang": "en-US"
+}

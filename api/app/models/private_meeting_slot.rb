@@ -1,4 +1,7 @@
 class PrivateMeetingSlot < ApplicationRecord
+  include LearnerWorkOwnership
+  learner_work_owned_by :private_meeting_config, cohort: true
+
   belongs_to :private_meeting_config
   belongs_to :instructor, class_name: "User"
   has_many :private_meeting_bookings, dependent: :restrict_with_error

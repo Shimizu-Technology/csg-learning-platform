@@ -1,4 +1,5 @@
 import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -9,7 +10,7 @@ import { useCohortContext } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
 import { takeDashboardRequest } from '../../lib/dashboardRequest'
 import { brand } from '../../lib/brand'
-import { formatHeaderDate, formatShortDate, formatShortDateTime, formatSubmissionDeadline, formatTime } from '../../lib/format'
+import { formatHeaderDate, formatShortDate, formatViewerDateTime, formatSubmissionDeadline, formatTime } from '../../lib/format'
 import { shortAgo } from '../../lib/recordRelated'
 import { reviewTiming } from '../../lib/reviewCopy'
 import { conversationPath } from '../../lib/routes'
@@ -149,7 +150,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
                   return (
                     <li key={item.id} className="py-3 [overflow-wrap:anywhere]">
                       <p className="font-semibold text-ink">{item.title}</p>
-                      <p className="text-sm text-ink-secondary">Closed {formatShortDateTime(item.submission_window?.submissions_close_at)}</p>
+                      <p className="text-sm text-ink-secondary">Closed <ViewerTimeText value={formatViewerDateTime(item.submission_window?.submissions_close_at)} /></p>
                       <Link className="app-link inline-flex min-h-11 items-center" to={feedback?.content_block_id ? paths.redo(item.id, feedback.content_block_id) : paths.lesson(item.id)}>{hasFeedback ? 'Read feedback' : 'Open lesson'}<span className="sr-only"> for {item.title}</span></Link>
                     </li>
                   )
@@ -316,7 +317,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
         {behindLine ? <Badge tone="warning" icon={<Clock className="h-3.5 w-3.5" aria-hidden="true" />}>{behindLine}</Badge> : <p className="text-xs font-semibold text-ink-muted">Next up</p>}
         <h2 id="today-hero" className="mt-2 text-xl font-bold leading-7 text-ink [overflow-wrap:anywhere] sm:text-2xl">{next.title}</h2>
         <p className="mt-1 text-sm text-ink-secondary">{lessonPlace(next)}{progress && <> · {progress}</>}</p>
-        {nextDeadline && <p className="mt-2 text-sm text-ink-secondary">{nextDeadline}</p>}
+        {nextDeadline && <p className="mt-2 text-sm text-ink-secondary"><ViewerTimeText value={nextDeadline} /></p>}
         {behindLine && <p className="mt-2 text-sm leading-6 text-ink-secondary">{next.status === 'redo' ? 'Start with your redo, then' : 'Start here, then'} keep going with the required lessons in Learn.{today.can_ask_for_plan && contactName ? ` ${contactName} can agree a catch-up plan with you.` : ''}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <LinkButton to={paths.lesson(next.id)} size="lg">{next.status === 'redo' ? 'Fix your redo' : 'Continue'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
@@ -512,10 +513,11 @@ function RecentlyGraded({ today, paths, myWorkPath }: { today: StudentToday; pat
 
 function NextSession({ session, cohortId }: { session: NonNullable<StudentToday['next_session']>; cohortId: number | null }) {
   const url = sanitizeUrl(session.meeting_url)
+  const legacyTime = (zone = session.timezone) => `${formatShortDate(session.starts_at, 'TBD', { withYear: false, weekday: true, timeZone: zone })} · ${formatTime(session.starts_at, 'TBD', zone)}`
   return (
     <section className="app-surface p-5" aria-labelledby="today-session" data-region="next-session">
       <h2 id="today-session" className="text-base font-semibold text-ink">{session.optional_check_in ? TERMS.optionalCheckIn : session.event_kind === 'live_class' ? 'Next live class' : 'Office hours'}</h2>
-      <p className="mt-2 font-semibold tabular-nums text-ink">{formatShortDate(session.starts_at, 'TBD', { withYear: false, weekday: true, timeZone: session.timezone })} · {formatTime(session.starts_at, 'TBD', session.timezone)}</p>
+      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime) : legacyTime()} /></p>
       <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">{session.title}</p>
       {session.description && <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{session.description}</p>}
       <LiveClassCalendar session={session} path={`/dashboard${cohortQuery(cohortId)}`} />
