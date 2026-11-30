@@ -9,7 +9,7 @@ import {
   directMessagePath,
   submissionPath,
 } from '../../lib/routes'
-import { distinctSubmissionMetadata, moduleReviewQueue, orderSubmissionQueue, withFreshSubmission, type SubmissionQueueFilter } from '../../lib/submissionQueue'
+import { moduleReviewQueue, orderSubmissionQueue, submissionBlockLabel, withFreshSubmission, type SubmissionQueueFilter } from '../../lib/submissionQueue'
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
 import { useBackLink } from '../../lib/recordOrigin'
 import { gradingQueueSource, moduleQueueSource, queuePositionLabel, queueStep, retargetReturnPath, scrollToRecordTop } from '../../lib/recordQueue'
@@ -269,10 +269,10 @@ function SubmissionRecord({ submissionId }: { submissionId: number }) {
   const guardedStep = (targetId: number | undefined) =>
     targetId ? async () => { if (!panel.current || (await panel.current.confirmLeave())) goToQueueItem(targetId) } : undefined
   const cohortId = context?.cohortId ?? submission?.cohort_id ?? relatedCohort?.id
-  const cohortName = context?.name ?? relatedCohort?.name
-  const [lessonLabel, studentLabel, cohortLabel, blockLabel] = distinctSubmissionMetadata(
-    submission?.lesson_title, submission?.user_name, cohortId ? cohortName : null, submission?.content_block_title,
-  )
+  const cohortLabel = cohortId ? context?.name.trim() || relatedCohort?.name.trim() : undefined
+  const lessonLabel = submission?.lesson_title?.trim()
+  const studentLabel = submission?.user_name?.trim()
+  const blockLabel = submissionBlockLabel(lessonLabel, submission?.content_block_title)
   const rows = related.related
     ? relatedRows(related.related, {
         viewer,
@@ -285,26 +285,31 @@ function SubmissionRecord({ submissionId }: { submissionId: number }) {
       <RecordHeader
         back={back}
         onBack={guardedBack}
-        breadcrumb={submission && lessonLabel ? staffBreadcrumb({
+        breadcrumb={submission ? staffBreadcrumb({
           cohort: cohortLabel && cohortId ? { label: cohortLabel, to: cohortPath(cohortId) } : null,
-          student: { label: studentLabel, to: cohortId ? cohortStudentPath(cohortId, submission.user_id) : null },
+          student: studentLabel ? { label: studentLabel, to: cohortId ? cohortStudentPath(cohortId, submission.user_id) : null } : null,
           record: lessonLabel,
         }) : []}
         type={<span className="tabular-nums">Submission #{submissionId}{submission ? ` · attempt ${submission.num_submissions}` : ''}</span>}
-        title={submission?.lesson_title || 'Submission'}
+        title={lessonLabel || 'Submission'}
         status={submission ? <SubmissionStatus grade={submission.grade} /> : null}
         context={submission ? <>
-          {studentLabel && <>
+          {studentLabel && (
             <RecordLink record={{ type: 'student', id: submission.user_id, cohortId }} variant="plain" touchTarget onClick={(event, path) => void guardedNavigate(event, path)}>{studentLabel}</RecordLink>
-            <span aria-hidden="true">·</span>
-          </>}
+          )}
           {/* Who, where and what (L-5.1): the cohort stays visible on phones, where the breadcrumb hides. */}
-          {cohortId && cohortLabel && <>
+          {cohortId && cohortLabel && <span className="inline-flex items-center gap-1.5">
+            {studentLabel && <span aria-hidden="true">·</span>}
             <RecordLink record={{ type: 'cohort', id: cohortId }} variant="plain" touchTarget onClick={(event, path) => void guardedNavigate(event, path)}>{cohortLabel}</RecordLink>
-            <span aria-hidden="true">·</span>
-          </>}
-          {blockLabel && <><span>{blockLabel}</span><span aria-hidden="true">·</span></>}
-          <span className="tabular-nums">submitted {formatShortDateTime(submission.created_at)}</span>
+          </span>}
+          {blockLabel && <span className="inline-flex items-center gap-1.5">
+            {(studentLabel || cohortLabel) && <span aria-hidden="true">·</span>}
+            <span>{blockLabel}</span>
+          </span>}
+          <span className="inline-flex items-center gap-1.5 tabular-nums">
+            {(studentLabel || cohortLabel || blockLabel) && <span aria-hidden="true">·</span>}
+            <span>submitted {formatShortDateTime(submission.created_at)}</span>
+          </span>
         </> : null}
         queue={step && positionLabel ? {
           position: positionLabel,

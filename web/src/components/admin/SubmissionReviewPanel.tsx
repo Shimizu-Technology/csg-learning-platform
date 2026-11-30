@@ -53,7 +53,7 @@ import { useVoiceDraft } from '../../hooks/useVoiceDraft'
 import { SubmissionText } from './SubmissionText'
 import { RunnerChecksCard } from './RunnerChecksCard'
 import { useSubmissionReview } from './useSubmissionReview'
-import { REDO_NEEDS_FEEDBACK, isBlankFeedback, submissionWhereLabel } from '../../lib/submissionQueue'
+import { REDO_NEEDS_FEEDBACK, isBlankFeedback, submissionBlockLabel } from '../../lib/submissionQueue'
 import {
   canSelectSuggestedGrade,
   extractSuggestionChecks,
@@ -213,7 +213,9 @@ export function SubmissionReviewPanel({
   }
   // Bring validation errors into view even when the composer is below the submission.
   useEffect(() => {
-    if (error) gradeControls.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    if (!error) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    gradeControls.current?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' })
   }, [error])
   async function gradeWith(value: GradeChoice) {
     const overriding = gradeDiffersFromSuggestion(submission?.grade_suggestion, value, submission?.grading_scale)
@@ -461,6 +463,7 @@ export function SubmissionReviewPanel({
     }
     void gradeWith(selectedGrade)
   }
+  const blockLabel = submissionBlockLabel(submission.lesson_title, submission.content_block_title)
   const artifactLinks = [
     ['Repository', submission.repo_url],
     ['Pull request', submission.pr_url],
@@ -662,7 +665,7 @@ export function SubmissionReviewPanel({
           </h2>
           <p className="break-words text-sm text-ink-secondary">
             <RecordLink record={{ type: 'lesson', id: submission.lesson_id, cohortId: resolvedContext.cohortId }} variant="plain" touchTarget className="text-ink-secondary" onClick={guardLeave}>{submission.lesson_title}</RecordLink>
-            {submissionWhereLabel(submission.lesson_title, submission.content_block_title) !== submission.lesson_title && <> · {submission.content_block_title}</>}
+            {blockLabel && <> · {blockLabel}</>}
           </p>
           <p className="text-xs text-ink-muted">
             Attempt {submission.num_submissions} · {formatShortDateTime(submission.created_at)}
@@ -795,7 +798,7 @@ export function SubmissionReviewPanel({
       )}
       {footerOffset === 'inline' && !locked && (
         <Button variant="quiet" size="sm" onClick={() => {
-          gradeControls.current?.scrollIntoView({ block: 'nearest' })
+          gradeControls.current?.scrollIntoView?.({ block: 'nearest' })
           feedbackEditor.current?.focus()
         }}>
           Jump to feedback

@@ -688,6 +688,42 @@ it.each(['next', 'save'] as const)(
   },
 )
 
+it.each([
+  ['/admin/grading?cohort_id=4&submission=42', 'Shared label'],
+  ['/admin/submissions/42?cohort_id=4', '   '],
+])('keeps distinct same-name record links in %s', async (route, lessonTitle) => {
+  auth.user = { id: 1, is_staff: true, is_admin: true }
+  const submission = {
+    ...first,
+    cohort_name: ' Shared label ',
+    user_name: ' Shared label ',
+    lesson_title: lessonTitle,
+    module_name: ' Shared label ',
+    content_block_title: '   ',
+  }
+  vi.mocked(api.getSubmission).mockResolvedValue({ data: { submission }, error: null })
+  vi.mocked(api.getCohorts).mockResolvedValue({ data: { cohorts: [{ id: 4, name: ' Shared label ' }] }, error: null } as never)
+  vi.mocked(api.getStudentProgress).mockResolvedValue({
+    data: { cohort: { id: 4, name: ' Shared label ' }, modules: [{ lessons: [{ blocks: [{ id: 8 }] }] }] },
+    error: null,
+  } as never)
+  await render(route)
+
+  const header = container.querySelector('[data-record-header]')!
+  const crumbs = [...header.querySelectorAll('nav[aria-label="Breadcrumb"] li')]
+  expect(crumbs.map((crumb) => crumb.textContent)).toEqual(
+    route.startsWith('/admin/grading') ? ['Shared label', 'Shared label', 'Shared label'] : ['Shared label', 'Shared label'],
+  )
+  expect(crumbs[0].querySelector('a')?.getAttribute('href')).toBe('/admin/cohorts/4')
+  expect(crumbs[1].querySelector('a')?.getAttribute('href')).toBe('/admin/cohorts/4/students/4/overview')
+  expect(header.querySelector('[data-record-link="cohort"]')?.textContent).toBe('Shared label')
+  expect(header.querySelector('[data-record-link="student"]')?.textContent).toBe('Shared label')
+  expect(header.textContent).not.toMatch(/·\s*·/)
+  if (route.startsWith('/admin/grading')) {
+    expect(header.querySelector('a[href="/admin/cohorts/4/modules/2/grading"]')?.textContent).toBe('Shared label grid')
+  }
+})
+
 it('keeps guarding the draft when Message was confirmed but could not open', async () => {
   vi.spyOn(api, 'createDirectConversation').mockResolvedValue({ data: null, error: 'Messaging is unavailable.' } as never)
   const router = await render('/admin/submissions/42?cohort_id=4')
@@ -949,7 +985,6 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
   it('collapses feedback tools behind a single mobile toggle, avoids chip truncation, and resets on navigation (B-P2-4)', async () => {
     await render('/admin/grading?submission=42')
     const bar = container.querySelector('[data-grade-bar]')!
-    expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Jump to feedback')).toBeDefined()
 
     const toggle = bar.querySelector<HTMLButtonElement>('button[aria-label="Feedback tools"]')!
     const tools = bar.querySelector<HTMLElement>('[data-feedback-tools]')!
@@ -971,6 +1006,20 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
     await click('Next')
     const nextToggle = container.querySelector<HTMLButtonElement>('[data-grade-bar] button[aria-label="Feedback tools"]')!
     expect(nextToggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps the phone keyboard inset on the pinned module list composer', async () => {
+    await render('/admin/cohorts/4/modules/2/grading?view=queue&review=42')
+    const bar = container.querySelector('[data-grade-bar]')!
+    expect(bar.classList.contains('sticky')).toBe(true)
+    expect(bar.className).toContain('[html[data-keyboard=open]_&]:bottom-[var(--keyboard-inset,env(keyboard-inset-height,0px))]')
+  })
+
+  it('focuses the editor when Jump to feedback is clicked', async () => {
+    await render('/admin/grading?submission=42')
+    const editor = container.querySelector('[data-grade-bar] textarea[id]')!
+    await click('Jump to feedback')
+    expect(document.activeElement).toBe(editor)
   })
 
   it('matches desktop top-to-bottom DOM order (tools then editor) at sm+ and places tools after the toggle below sm', async () => {

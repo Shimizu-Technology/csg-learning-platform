@@ -60,20 +60,29 @@ for (const route of ['workbench', 'record']) {
     const composer = page.locator('[data-grade-bar]')
     const instructions = page.getByText('This is the last line of the instructions.', { exact: true })
     const last = page.getByText('This is the last line of the submission.', { exact: true })
+    const shot = screenshots(page, `${info.project.name}/${baseline ? 'before' : 'after'}-${route}`)
     await expect(composer).toBeVisible()
     if (!baseline) {
       const header = page.locator('[data-record-header]')
       const context = header.locator('[data-record-type] ~ div').filter({ hasText: /submitted/ }).first()
-      await expect(context).toContainText('QA Program')
-      expect((await context.innerText()).match(/QA Program/g)).toHaveLength(1)
+      const student = context.locator('[data-record-link="student"]')
+      const cohort = context.locator('[data-record-link="cohort"]')
+      await expect(student).toBeVisible()
+      await expect(student).toHaveText('QA Program')
+      await expect(cohort).toHaveText('QA Program')
       expect(await context.innerText()).not.toMatch(/·\s*(·|$)/)
       if (info.project.use.viewport!.width === 1280) {
-        await expect(header.getByRole('navigation', { name: 'Breadcrumb' }).getByText('QA Program', { exact: true })).toHaveCount(1)
+        const breadcrumb = header.getByRole('navigation', { name: 'Breadcrumb' })
+        const cohortPath = `/admin/cohorts/${ids.cohort}`
+        await expect(breadcrumb.locator(`a[href="${cohortPath}"]`)).toHaveText('QA Program')
+        await expect(breadcrumb.locator(`a[href="${cohortPath}/students/3/overview"]`)).toHaveText('QA Program')
+      } else {
+        await expect(cohort).toBeVisible()
       }
+      await shot('review-header')
     }
     if (!(await instructions.isVisible())) await page.getByText('Exercise instructions', { exact: true }).click()
 
-    const shot = screenshots(page, `${info.project.name}/${baseline ? 'before' : 'after'}-${route}`)
     await scrollForReading(heading, 0.84)
     await shot('heading')
     await scrollForReading(last, 0.84)

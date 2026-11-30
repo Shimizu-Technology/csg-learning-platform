@@ -32,7 +32,7 @@ import {
   recordPath,
   submissionPath,
 } from '../../lib/routes'
-import { distinctSubmissionMetadata, submissionWhereLabel } from '../../lib/submissionQueue'
+import { submissionBlockLabel, submissionWhereLabel } from '../../lib/submissionQueue'
 import { useGradingQueue } from '../../lib/useGradingQueue'
 import {
   queueContextLabel,
@@ -195,14 +195,11 @@ export function Grading() {
   const current: ReviewRecord | null = loaded?.id === selectedId ? { ...queueItem, ...loaded } : queueItem
   const currentIsLatest = Boolean(current && (current.latest_submission_id == null || current.latest_submission_id === current.id))
   const reviewCohortId = current?.cohort_id ?? cohortId
-  const reviewCohortName = current?.cohort_name || (reviewCohortId ? cohorts.find((cohort) => cohort.id === reviewCohortId)?.name : null) || null
-  const [reviewLessonLabel, reviewStudentLabel, reviewBlockLabel, reviewModuleLabel, reviewCohortLabel] = distinctSubmissionMetadata(
-    current?.lesson_title,
-    current?.user_name,
-    current?.content_block_title,
-    current?.module_id && reviewCohortId ? current.module_name?.trim() : null,
-    reviewCohortId ? reviewCohortName : null,
-  )
+  const reviewCohortLabel = current?.cohort_name?.trim() || cohorts.find((cohort) => cohort.id === reviewCohortId)?.name.trim()
+  const reviewLessonLabel = current?.lesson_title?.trim()
+  const reviewStudentLabel = current?.user_name?.trim()
+  const reviewBlockLabel = submissionBlockLabel(reviewLessonLabel, current?.content_block_title)
+  const reviewModuleLabel = current?.module_name?.trim()
   const related = useRecordRelated('submission', selectedId)
   const hasSuggestions = queue.some((item) => Boolean(item.grade_suggestion)) || urlState.suggestion_outcome !== 'all'
   const filtered = Boolean(filters.moduleId || filters.studentId || filters.lessonId || urlState.suggestion_outcome !== 'all')

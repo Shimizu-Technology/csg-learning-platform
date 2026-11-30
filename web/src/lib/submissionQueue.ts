@@ -77,25 +77,15 @@ function compareNewestFirst(a: QueueSubmission, b: QueueSubmission) {
   return new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id
 }
 
-/** "Lesson · Block" for a queue row, without repeating a block title that matches its lesson. */
-export function submissionWhereLabel(lessonTitle: string | null | undefined, blockTitle: string | null | undefined): string {
-  const lesson = lessonTitle?.trim() || ''
-  const block = blockTitle?.trim() || ''
-  if (!block || block.toLowerCase() === lesson.toLowerCase()) return lesson || block
-  if (!lesson) return block
-  return `${lesson} · ${block}`
+/** A block title adds context only when it differs from its lesson title. */
+export function submissionBlockLabel(lessonTitle: string | null | undefined, blockTitle: string | null | undefined): string {
+  const block = blockTitle?.trim() ?? ''
+  return block.toLowerCase() === lessonTitle?.trim().toLowerCase() ? '' : block
 }
 
-/** Keep the first occurrence so the caller can keep its link and responsive treatment. */
-export function distinctSubmissionMetadata(...labels: Array<string | null | undefined>): string[] {
-  const seen = new Set<string>()
-  return labels.map((label) => {
-    const text = label?.trim() ?? ''
-    const key = text.toLowerCase()
-    if (!text || seen.has(key)) return ''
-    seen.add(key)
-    return text
-  })
+/** "Lesson · Block" for a queue row, without blank or repeated titles. */
+export function submissionWhereLabel(lessonTitle: string | null | undefined, blockTitle: string | null | undefined): string {
+  return [lessonTitle?.trim(), submissionBlockLabel(lessonTitle, blockTitle)].filter(Boolean).join(' · ')
 }
 
 /** True when the feedback or rubric draft differs from what the submission has saved. */
