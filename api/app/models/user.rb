@@ -164,7 +164,7 @@ class User < ApplicationRecord
   # Serialize removals across different admin rows, not just changes to one user.
   # The transaction-scoped lock remains held until the update/destroy commits.
   before_update :preserve_accepted_admin
-  after_create :create_legacy_csg_membership
+  after_create :create_legacy_csg_membership, unless: :skip_legacy_csg_membership_on_create
   after_update :sync_legacy_csg_membership, if: -> { saved_change_to_role? || saved_change_to_archived_at? || saved_change_to_clerk_id? }
   before_destroy -> { preserve_accepted_admin(destroying: true) }, prepend: true
   # Open cable connections keep the user they authorized with; drop them so the
@@ -303,6 +303,7 @@ class User < ApplicationRecord
   # Set on a verified legacy principal. Keep the stored role and its dirty
   # tracking intact when the principal saves profile or activity changes.
   attr_accessor :legacy_csg_role_ceiling
+  attr_accessor :skip_legacy_csg_membership_on_create
 
   def role
     ceiling = legacy_csg_role_ceiling

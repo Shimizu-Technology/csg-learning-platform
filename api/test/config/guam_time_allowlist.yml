@@ -303,6 +303,10 @@ api/test/support/model_coverage.rb:
   count: 1
   signature: 5dcc20baf2f4d6c9838af78af266dba96a40bcd5aa364242790b0abb32659b42
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/tasks/school_provisioning_test.rb:
+  count: 1
+  signature: 7cf4ff7c42c57d7fcdd25e00ea96f8457e1dd9ee2a91e860d46c82149e29922b
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 mobile/jest.setup.js:
   count: 1
   signature: 54549b0817747a26a621e7658729c2c2772bd55e49f227c1cce729f2ab455b3e

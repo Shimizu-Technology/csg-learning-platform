@@ -87,6 +87,21 @@ class SchoolTest < ActiveSupport::TestCase
     assert_equal [ 1, 71 ], School.order(:id).pluck(:id)
   end
 
+  test "site URL is normalized and accepts only safe HTTPS URLs up to 500 characters" do
+    school = School.create!(name: "Website School", slug: "website-school", time_zone: "UTC",
+      site_url: "  https://school.example.test/about  ")
+    assert_equal "https://school.example.test/about", school.reload.site_url
+    school.update!(site_url: " ")
+    assert_nil school.reload.site_url
+
+    [ "http://school.example.test", "/about", "https:///about", "https://@school.example.test",
+      "https://user:secret@school.example.test", "https://school.example.test/bad path",
+      "https://school.example.test/#{'x' * 500}" ].each do |url|
+      assert_not school.update(site_url: url), url
+      assert school.errors[:site_url].any?, url
+    end
+  end
+
   test "a school with members cannot be destroyed" do
     user = User.create!(clerk_id: "school_destroy_member", email: "school-destroy-member@example.com")
     @csg.school_memberships.create!(user: user, role: "student")

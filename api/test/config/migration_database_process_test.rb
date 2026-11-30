@@ -72,6 +72,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   CLAIM_LEASE_VERSION = "20261130060000"
+  SITE_URL_VERSION = "20261130110000"
   SCHOOL_SETTINGS_VERSION = "20261130120000"
 
   WAVE2_VERSIONS = %w[
@@ -80,7 +81,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SCHOOL_SETTINGS_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION ]).freeze
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
     assert_migration_succeeds("db:schema:load")
@@ -285,7 +286,20 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ CLAIM_LEASE_VERSION ]).ntuples
       end
 
+      lock.transaction do |locked|
+        locked.exec("LOCK TABLE schools IN ACCESS SHARE MODE")
+        _out, err, status = run_rails("db:migrate:up", "VERSION=#{SITE_URL_VERSION}")
+        refute status.success?
+        assert_includes err, "lock timeout"
+        assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ SITE_URL_VERSION ]).ntuples
+      end
+
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
+      site_column = lock.exec(<<~SQL).first
+        SELECT is_nullable, column_default FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'schools' AND column_name = 'site_url'
+      SQL
+      assert_equal({ "is_nullable" => "YES", "column_default" => nil }, site_column)
       claim_column = lock.exec(<<~SQL).first
         SELECT is_nullable, column_default FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 's3_object_grants' AND column_name = 'completion_claimed_at'
@@ -540,10 +554,9 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     assert_disposable_database!
     _out, _err, status = Open3.capture3(@env, "bundle", "exec", "rails", "db:prepare", chdir: Rails.root)
     assert status.success?, "exact native build migration command failed"
-    %w[db:migrate:status db:rollback db:migrate].each do |task|
-      _out, _err, status = run_rails(task)
-      assert status.success?, "production emergency task failed"
-    end
+    assert_migration_succeeds("db:migrate:status")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
     with_probe_database { |db| assert_equal "0", db.exec("SELECT count(*) FROM users").getvalue(0, 0) }
     # A fresh runtime process ignores the migration secret and keeps runtime locks.
     out, err, status = run_rails("runner", probe)

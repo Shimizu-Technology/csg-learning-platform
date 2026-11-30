@@ -86,6 +86,70 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     refute body.key?("schools")
   end
 
+  test "a provisioned school signs in through the school invite with its own policy and website" do
+    slug = "provision-session"
+    email = "provision-session@example.test"
+    site = "https://provision-session.example.test"
+    inputs = {
+      "SLUG" => slug, "NAME" => "Synthetic School", "SHORT_NAME" => "Synthetic",
+      "TIME_ZONE" => "America/Chicago", "SUPPORT_EMAIL" => "support@example.test", "ACCENT_COLOR" => "#0f766e",
+      "SITE_URL" => site, "POLICY_VERSION" => "test-v1", "PRIVACY_URL" => "#{site}/privacy",
+      "TERMS_URL" => "#{site}/terms", "DELETION_URL" => "#{site}/deletion",
+      "ADMIN_EMAIL" => email
+    }
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    assert @csg.school_memberships.exists?
+    rows = { school: School, policy: SchoolCommunityPolicy, settings: SchoolSetting, admin_account: User, admin_membership: SchoolMembership }
+    plan = SchoolProvisioning.new(inputs).run
+    assert_equal rows.keys, plan.fetch(:writes).keys
+    assert_equal [ "insert" ], plan.fetch(:writes).values.pluck(:action).uniq
+    before = rows.transform_values(&:count)
+    report = SchoolProvisioning.new(inputs.merge("APPLY" => "1", "CONFIRM" => "provision-#{slug}")).run
+    assert_equal "applied", report.fetch(:status)
+    assert_equal plan.fetch(:writes), report.fetch(:writes)
+    assert_equal before.transform_values(&:succ), rows.transform_values(&:count)
+
+    school = School.find_by!(slug: slug)
+    assert_empty SchoolSetting.find_by!(school_id: school.id).features
+    membership = school.school_memberships.sole
+    assert_predicate membership, :pending?
+    invitee = membership.user
+    assert_equal [ school.id ], invitee.school_memberships.pluck(:school_id)
+    refute invitee.csg_membership
+    refute LegacyCsgMembership.roster(User.where(id: invitee.id)).exists?
+    refute LegacyCsgMembership.authorize(invitee, accepting_invite: true)
+
+    subject = "verified-provision-admin"
+    @new_identities[subject] = { email: email, email_verified: true }
+    headers = { "Authorization" => "Bearer #{subject}", SchoolContext::SELECTOR_HEADER => slug }
+    post "/api/v1/sessions", headers: headers.except(SchoolContext::SELECTOR_HEADER)
+    assert_response :forbidden
+    assert_equal "account_not_authorized", body.fetch("code")
+    assert_predicate invitee.reload, :invite_pending?
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,#{slug}"
+    post "/api/v1/sessions", headers: headers
+    assert_response :forbidden
+    assert_predicate membership.reload, :pending?
+
+    post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => SchoolInvitation.issue(membership))
+    assert_response :ok
+    assert_predicate membership.reload, :active?
+    assert_equal "admin", body.dig("user", "role")
+    assert_equal "test-v1", body.dig("user", "community_policy", "version")
+    assert_equal site, body.dig("school", "site_url")
+
+    school.update!(site_url: nil)
+    post "/api/v1/sessions", headers: headers
+    assert_response :ok
+    assert_nil body.fetch("school").fetch("site_url")
+
+    @csg.update!(site_url: "https://unused.example.test")
+    post "/api/v1/sessions", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal SchoolBrand.current.site_url, body.dig("school", "site_url")
+  end
+
   test "school selection responses and my_schools return only the caller's active enabled memberships" do
     @actualize.update!(short_name: "AC", logo_url: "https://cdn.actualize.test/logo.png")
     foreign_only = School.create!(slug: "foreign-only", name: "Foreign Only Academy", time_zone: "America/New_York", accent_color: "#2563eb")
