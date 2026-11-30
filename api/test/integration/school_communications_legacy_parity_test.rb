@@ -20,6 +20,9 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
     Notification => %i[id user_id actor_id notifiable_type notifiable_id notification_type read_at]
   }.freeze
 
+  # Bulk member inserts may assign surrogate IDs in database-dependent order.
+  MEMBERSHIP_WRITES = %w[WorkspaceMembership DirectConversationMember].freeze
+
   SCHOOL_ID_TABLES = %w[
     workspaces workspace_memberships channels channel_read_states
     direct_conversations direct_conversation_members messages
@@ -188,7 +191,7 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
         expected = JSON.parse(GOLDENS.read).fetch(scenario)
         assert_equal expected["http"].size, actual["http"].size
         expected["http"].zip(actual["http"]).each do |golden, observed|
-          assert_equal normalize_member_order(golden), normalize_member_order(observed), "#{scenario} HTTP #{golden['name']}"
+          assert_equal comparable_entry(golden), comparable_entry(observed), "#{scenario} HTTP #{golden['name']}"
         end
         assert_equal expected["cable"], actual["cable"], "#{scenario} Cable streams & broadcasts"
 
@@ -219,6 +222,16 @@ class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
 
       connection.execute("ALTER SEQUENCE #{connection.quote_table_name("#{table}_id_seq")} RESTART WITH 900001")
     end
+  end
+
+  def comparable_entry(entry)
+    writes = entry.fetch("writes").dup
+    MEMBERSHIP_WRITES.each do |model|
+      next unless writes.key?(model)
+
+      writes[model] = writes.fetch(model).map { |row| row.drop(1) }.sort
+    end
+    normalize_member_order(entry).merge("writes" => writes)
   end
 
   def normalize_member_order(entry)
