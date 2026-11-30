@@ -134,12 +134,12 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
 
   async function saveZoom(booking: PrivateMeetingBooking) {
     const zoomUrl = (zoomDrafts[booking.id] ?? booking.zoom_url ?? '').trim()
-    if (!/^https:\/\//i.test(zoomUrl)) return toast.error('Enter the private HTTPS meeting link for this student.')
+    if (!/^https:\/\//i.test(zoomUrl)) return toast.error('Enter an HTTPS meeting link for this student.')
     setBusy(`booking-${booking.id}`)
     const response = await api.updateStaffPrivateMeeting(booking.id, { zoom_url: zoomUrl })
     setBusy(null)
     if (response.error) return toast.error(response.error)
-    toast.success('Private meeting link saved.')
+    toast.success('Meeting link saved.')
     await load()
   }
 
@@ -226,7 +226,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
         </div>
         {!isPast && <>
           <div className="mt-4 flex flex-wrap items-end gap-2">
-            <label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Private meeting URL<input type="url" inputMode="url" placeholder="https://…" value={zoomDrafts[booking.id] ?? booking.zoom_url ?? ''} onChange={(event) => setZoomDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full" /></label>
+            <label className="min-w-[13rem] flex-1 text-sm font-semibold text-ink-secondary">Meeting URL<input type="url" inputMode="url" placeholder="https://…" value={zoomDrafts[booking.id] ?? booking.zoom_url ?? ''} onChange={(event) => setZoomDrafts((current) => ({ ...current, [booking.id]: event.target.value }))} className="app-control mt-1 w-full" /></label>
             <Button variant={booking.zoom_url ? 'secondary' : 'primary'} disabled={busy !== null} onClick={() => void saveZoom(booking)}>{busy === `booking-${booking.id}` ? 'Saving...' : 'Save link'}</Button>
             {booking.zoom_url && <AnchorButton href={sanitizeUrl(booking.zoom_url)} target="_blank" rel="noopener noreferrer" aria-label={`Open ${booking.student_name}'s meeting link`} className="w-11 px-0"><ExternalLink className="h-4 w-4" /></AnchorButton>}
           </div>
