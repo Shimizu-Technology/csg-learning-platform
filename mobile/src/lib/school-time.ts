@@ -7,23 +7,36 @@ export let schoolTimeZoneLabel = 'ChST'
 
 /** Apply the authoritative session configuration before rendering signed-in pages. */
 export function configureSchoolTime(school?: SchoolTimeConfig) {
-  schoolTimeZone = school?.time_zone || LEGACY_SCHOOL_TIME_ZONE
-  schoolTimeZoneLabel = school?.time_zone_label || 'ChST'
+  const zone = school?.time_zone
+  const valid = isValidTimeZone(zone)
+  schoolTimeZone = valid ? zone : LEGACY_SCHOOL_TIME_ZONE
+  schoolTimeZoneLabel = (valid && school?.time_zone_label) || 'ChST'
+}
+
+const canonicalZones = new Map<string, string | null>()
+
+function canonicalZone(zone: string): string | null {
+  if (!canonicalZones.has(zone)) {
+    try {
+      canonicalZones.set(zone, wallFormatter(zone).resolvedOptions().timeZone)
+    } catch {
+      canonicalZones.set(zone, null)
+    }
+  }
+  return canonicalZones.get(zone) ?? null
 }
 
 export function isValidTimeZone(zone: string | null | undefined): zone is string {
-  if (!zone) return false
-  if (zone === schoolTimeZone || Object.hasOwn(fixedOffsets, zone)) return true
-  try {
-    wallFormatter(zone)
-    return true
-  } catch {
-    return false
-  }
+  return typeof zone === 'string' && canonicalZone(zone) !== null
 }
 
 export function resolveTimeZone(zone?: string | null): string {
   return isValidTimeZone(zone) ? zone : schoolTimeZone
+}
+
+export function resolveClassTimeZone(zone?: string | null): string {
+  if (zone == null) return schoolTimeZone
+  return isValidTimeZone(zone) ? zone : LEGACY_SCHOOL_TIME_ZONE
 }
 
 export function schoolTimeGenericLabel(zone?: string | null) {
@@ -73,6 +86,9 @@ function wallFormatter(zone: string) {
   return formatter
 }
 
+// Keep the deployment fallback validated and ready before session data arrives.
+canonicalZone(LEGACY_SCHOOL_TIME_ZONE)
+
 function wallTime(at: number, zone: string) {
   if (Object.hasOwn(fixedOffsets, zone)) return at + fixedOffsets[zone]
   const parts = Object.fromEntries(wallFormatter(zone).formatToParts(at).map((part) => [part.type, part.value]))
@@ -107,6 +123,10 @@ export function schoolWallTimeToIso(value: string, zone?: string | null, rollFor
   return null
 }
 
+function dateInputValueAt(at: Date, zone: string) {
+  return new Date(wallTime(at.getTime(), zone)).toISOString().slice(0, 10)
+}
+
 export function schoolWeekEndsAt(startDate: string, week: number, zone?: string | null) {
   const day = new Date(Date.parse(`${startDate}T00:00:00Z`) + week * 7 * 86_400_000)
   if (Number.isNaN(day.getTime())) return NaN
@@ -122,26 +142,42 @@ export function resolveViewerZone(user?: unknown): string | undefined {
 }
 
 function viewerIsInClassZone(classZone: string, viewerZone: string): boolean {
-  const canonical = (timeZone: string) => new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone
-  return classZone === viewerZone || canonical(classZone) === canonical(viewerZone)
+  const canonical = canonicalZone(classZone)
+  return canonical !== null && canonical === canonicalZone(viewerZone)
 }
 
 export function formatForViewer(
   instant: Date,
-  { classZone, viewerZone }: { classZone: string; viewerZone: string },
+  { classZone, viewerZone, includeDateOutsideWeek = false }: {
+    classZone: string; viewerZone: string; includeDateOutsideWeek?: boolean
+  },
 ): string {
-  const compact = (timeZone: string) =>
-    new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: 'numeric', minute: '2-digit' })
-      .format(instant).replace(', ', ' ')
+  if (!Number.isFinite(instant.getTime())) return ''
+  const school = resolveClassTimeZone(classZone)
+  const device = isValidTimeZone(viewerZone) ? viewerZone : school
+  const now = new Date()
+  const compact = (timeZone: string) => {
+    let showDate = false
+    if (includeDateOutsideWeek) {
+      const today = new Date(`${dateInputValueAt(now, timeZone)}T00:00:00Z`)
+      const endOfWeek = today.getTime() + (7 - (today.getUTCDay() + 6) % 7) * 86_400_000
+      showDate = instant < now || Date.parse(dateInputValueAt(instant, timeZone)) >= endOfWeek
+    }
+    const text = new Intl.DateTimeFormat('en-US', {
+      timeZone, weekday: 'short', ...(showDate ? { month: 'short', day: 'numeric' } : {}),
+      hour: 'numeric', minute: '2-digit',
+    }).format(instant)
+    return showDate ? text : text.replace(', ', ' ')
+  }
 
-  const viewer = compact(viewerZone)
-  if (viewerIsInClassZone(classZone, viewerZone)) return viewer
+  const viewer = compact(device)
+  if (viewerIsInClassZone(school, device)) return viewer
 
-  const classTime = compact(classZone)
+  const classTime = compact(school)
   if (viewer === classTime) return viewer
 
-  const abbreviation = schoolTimeGenericLabel(classZone)
-  const label = /(?:GMT|UTC)[+-]/.test(abbreviation) ? classZone.split('/').pop()!.replaceAll('_', ' ') : abbreviation
+  const abbreviation = schoolTimeGenericLabel(school)
+  const label = /(?:GMT|UTC)[+-]/.test(abbreviation) ? school.split('/').pop()!.replaceAll('_', ' ') : abbreviation
   return `${viewer} your time · ${classTime} class time (${label})`
 }
 

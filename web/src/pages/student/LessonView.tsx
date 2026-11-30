@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/GithubRedo'
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
@@ -309,11 +310,11 @@ export function LegacyLessonView() {
                 {lesson.submission_window.submissions_closed ? `Week ${lesson.submission_window.week_number} submissions are closed` : `Week ${lesson.submission_window.week_number} submissions close soon`}
               </h2>
               <p className={`mt-1 text-sm ${lesson.submission_window.submissions_closed ? 'text-ink-secondary' : 'text-warning-ink'}`}>
-                {lesson.submission_window.submissions_closed
+                <ViewerTimeText value={lesson.submission_window.submissions_closed
                   ? `Submissions closed ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}. You can still review videos, readings, and feedback, but new work cannot be submitted.`
                   : lesson.submission_window.extended
                     ? `${formatSubmissionDeadline(lesson.submission_window)}.`
-                    : `Submissions close ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}.`}
+                    : `Submissions close ${formatViewerDateTime(lesson.submission_window.submissions_close_at)}.`} />
               </p>
             </div>
           </div>

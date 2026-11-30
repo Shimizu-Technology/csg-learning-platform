@@ -122,11 +122,11 @@ class Enrollment < ApplicationRecord
   end
 
   def pause_date
-    paused_at&.in_time_zone(LearningCalendar::TIMEZONE)&.to_date if paused?
+    paused_at&.in_time_zone(LearningCalendar.time_zone(school_id: school_id))&.to_date if paused?
   end
 
   def read_cutoff_date
-    (paused_at || read_cutoff_at)&.in_time_zone(LearningCalendar::TIMEZONE)&.to_date if paused?
+    (paused_at || read_cutoff_at)&.in_time_zone(LearningCalendar.time_zone(school_id: school_id))&.to_date if paused?
   end
 
   def content_available_for_read?(*availability_dates)
@@ -135,7 +135,8 @@ class Enrollment < ApplicationRecord
     cutoff_date = read_cutoff_date
     return false unless cutoff_date
 
-    availability_dates.compact.all? { |date| date.in_time_zone(LearningCalendar::TIMEZONE).to_date <= cutoff_date }
+    zone = LearningCalendar.time_zone(school_id: school_id)
+    availability_dates.compact.all? { |date| date.in_time_zone(zone).to_date <= cutoff_date }
   end
 
   def media_available_for_read?(*availability_dates)
@@ -154,7 +155,7 @@ class Enrollment < ApplicationRecord
   end
 
   def recording_available_for_read?(recording)
-    recorded_on = recording.recorded_date&.in_time_zone(LearningCalendar::TIMEZONE)&.to_date
+    recorded_on = recording.recorded_date&.in_time_zone(LearningCalendar.time_zone(school_id: school_id))&.to_date
     recording.published? && media_available_for_read?(recording.created_at, recording.published_at || recording.updated_at, recorded_on)
   end
 
@@ -331,7 +332,7 @@ class Enrollment < ApplicationRecord
   def personal_start_on(in_cohort = cohort)
     return nil unless in_cohort.personal_pace?
 
-    starts_on || [ in_cohort.start_date, first_opened_at&.in_time_zone(LearningCalendar::TIMEZONE)&.to_date ].compact.max
+    starts_on || [ in_cohort.start_date, first_opened_at&.in_time_zone(LearningCalendar.time_zone(school_id: in_cohort.school_id))&.to_date ].compact.max
   end
 
   def record_first_course_open!
@@ -373,7 +374,7 @@ class Enrollment < ApplicationRecord
   # right after first_opened_at is set.
   def follow_first_open!
     return unless cohort.personal_pace? && starts_on.nil?
-    return unless first_opened_at.in_time_zone(LearningCalendar::TIMEZONE).to_date > cohort.start_date
+    return unless first_opened_at.in_time_zone(LearningCalendar.time_zone(school_id: school_id)).to_date > cohort.start_date
     return unless LearningPlan.where(enrollment_id: id, active: true, source: "learner_pace").exists?
 
     LearnerPace.new(self).regenerate!(actor: user)

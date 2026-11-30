@@ -149,7 +149,7 @@ function TodayView({ data, today, saved, onDismissStartHere, onPaceSaved }: { da
                   return (
                     <li key={item.id} className="py-3 [overflow-wrap:anywhere]">
                       <p className="font-semibold text-ink">{item.title}</p>
-                      <p className="text-sm text-ink-secondary">Closed {formatViewerDateTime(item.submission_window?.submissions_close_at)}</p>
+                      <p className="text-sm text-ink-secondary">Closed <ViewerTimeText value={formatViewerDateTime(item.submission_window?.submissions_close_at)} /></p>
                       <Link className="app-link inline-flex min-h-11 items-center" to={feedback?.content_block_id ? paths.redo(item.id, feedback.content_block_id) : paths.lesson(item.id)}>{hasFeedback ? 'Read feedback' : 'Open lesson'}<span className="sr-only"> for {item.title}</span></Link>
                     </li>
                   )
@@ -512,11 +512,11 @@ function RecentlyGraded({ today, paths, myWorkPath }: { today: StudentToday; pat
 
 function NextSession({ session }: { session: NonNullable<StudentToday['next_session']> }) {
   const url = sanitizeUrl(session.meeting_url)
-  const legacyTime = () => `${formatShortDate(session.starts_at, 'TBD', { withYear: false, weekday: true, timeZone: session.timezone })} · ${formatTime(session.starts_at, 'TBD', session.timezone)}`
+  const legacyTime = (zone = session.timezone) => `${formatShortDate(session.starts_at, 'TBD', { withYear: false, weekday: true, timeZone: zone })} · ${formatTime(session.starts_at, 'TBD', zone)}`
   return (
     <section className="app-surface p-5" aria-labelledby="today-session" data-region="next-session">
       <h2 id="today-session" className="text-base font-semibold text-ink">{session.optional_check_in ? TERMS.optionalCheckIn : session.event_kind === 'live_class' ? 'Next live class' : 'Office hours'}</h2>
-      <p className="mt-2 font-semibold tabular-nums text-ink">{session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime) : legacyTime()}</p>
+      <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={session.event_kind === 'live_class' ? formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime) : legacyTime()} /></p>
       <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">{session.title}</p>
       {session.description && <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{session.description}</p>}
       {url && <AnchorButton href={url} target="_blank" rel="noopener noreferrer" variant="primary" className="mt-3">Join<ExternalLink className="h-4 w-4" aria-hidden="true" /></AnchorButton>}

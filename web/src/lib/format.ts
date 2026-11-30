@@ -1,4 +1,4 @@
-import { formatForViewer, preservesLegacyViewerTime, resolveTimeZone, resolveViewerZone, schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
+import { formatForViewer, preservesLegacyViewerTime, resolveClassTimeZone, resolveTimeZone, resolveViewerZone, schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
 export { schoolTimeZone as COURSE_TIME_ZONE } from './schoolTime'
 
 const ZONE_LABELS: Record<string, string> = {
@@ -27,16 +27,6 @@ export function timeZoneLabel(timeZone: string = COURSE_TIME_ZONE, at: Date = ne
   }
 }
 
-function safeZone(timeZone: string | null | undefined) {
-  if (!timeZone) return COURSE_TIME_ZONE
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
-    return timeZone
-  } catch {
-    return COURSE_TIME_ZONE
-  }
-}
-
 /** "Oct 21, 2026, 6:00 PM ChST" — a course time with its zone. */
 export function formatShortDateTime(
   value: string | Date | null | undefined,
@@ -45,7 +35,7 @@ export function formatShortDateTime(
 ): string {
   const date = toDate(value)
   if (!date) return fallback
-  const zone = safeZone(timeZone)
+  const zone = resolveTimeZone(timeZone)
   const formatted = date.toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -61,14 +51,15 @@ export function formatViewerDateTime(
   value: string | Date | null | undefined,
   fallback = 'TBD',
   timeZone?: string | null,
-  legacy = () => formatShortDateTime(value, fallback, timeZone),
+  legacy = (zone: string) => formatShortDateTime(value, fallback, zone),
+  includeDateOutsideWeek = false,
 ): string {
   const date = toDate(value)
   if (!date) return fallback
-  const classZone = resolveTimeZone(timeZone)
+  const classZone = resolveClassTimeZone(timeZone)
   const viewerZone = resolveViewerZone() ?? classZone
-  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy()
-  return formatForViewer(date, { classZone, viewerZone })
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy(classZone)
+  return formatForViewer(date, { classZone, viewerZone, includeDateOutsideWeek })
 }
 
 /** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
@@ -79,7 +70,7 @@ export function formatSubmissionDeadline(
   if (!window?.submissions_close_at || window.submissions_closed) return null
   const date = toDate(window.submissions_close_at)
   if (!date) return null
-  const classZone = resolveTimeZone(timeZone)
+  const classZone = resolveClassTimeZone(timeZone)
   const viewerZone = resolveViewerZone() ?? classZone
   const formatted = preservesLegacyViewerTime(classZone, viewerZone)
     ? `Submission deadline: ${formatShortDateTime(date, '', classZone)}`
@@ -91,7 +82,7 @@ export function formatSubmissionDeadline(
 export function formatTime(value: string | Date | null | undefined, fallback = 'TBD', timeZone?: string | null): string {
   const date = toDate(value)
   if (!date) return fallback
-  const zone = safeZone(timeZone)
+  const zone = resolveTimeZone(timeZone)
   return `${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })} ${timeZoneLabel(zone, date)}`
 }
 
@@ -106,7 +97,7 @@ export function formatDateTimeRange(
   if (!startDate) return fallback
   const endDate = toDate(end)
   if (!endDate) return formatShortDateTime(startDate, fallback, timeZone)
-  const zone = safeZone(timeZone)
+  const zone = resolveTimeZone(timeZone)
   const day = (date: Date) => date.toLocaleDateString('en-CA', { timeZone: zone })
   const startLabel = timeZoneLabel(zone, startDate)
   if (day(startDate) !== day(endDate) || startLabel !== timeZoneLabel(zone, endDate)) {
@@ -126,11 +117,11 @@ export function formatViewerDateTimeRange(
 ): string {
   const date = toDate(start)
   if (!date) return fallback
-  const classZone = resolveTimeZone(timeZone)
+  const classZone = resolveClassTimeZone(timeZone)
   const viewerZone = resolveViewerZone() ?? classZone
   if (preservesLegacyViewerTime(classZone, viewerZone)) return formatDateTimeRange(start, end, fallback, classZone)
 
-  const formatted = formatForViewer(date, { classZone, viewerZone })
+  const formatted = formatForViewer(date, { classZone, viewerZone, includeDateOutsideWeek: true })
   const endDate = toDate(end)
   const minutes = endDate ? Math.round((endDate.getTime() - date.getTime()) / 60_000) : 0
   return minutes > 0 ? `${formatted} · ${minutes} min` : formatted
@@ -155,7 +146,7 @@ export function formatShortDate(
     day: 'numeric',
     ...(withYear ? { year: 'numeric' } : {}),
     ...(weekday ? { weekday: 'short' } : {}),
-    timeZone: dateOnly ? 'UTC' : safeZone(timeZone),
+    timeZone: dateOnly ? 'UTC' : resolveTimeZone(timeZone),
   })
 }
 

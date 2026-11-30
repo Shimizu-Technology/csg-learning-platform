@@ -1,4 +1,4 @@
-import { formatForViewer, preservesLegacyViewerTime, resolveTimeZone, resolveViewerZone, schoolTimeLabel } from './school-time';
+import { formatForViewer, preservesLegacyViewerTime, resolveClassTimeZone, resolveTimeZone, resolveViewerZone, schoolTimeLabel } from './school-time';
 export { schoolTimeZone as COURSE_TIME_ZONE, schoolTimeZoneLabel as COURSE_TIME_ZONE_LABEL } from './school-time';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -32,14 +32,15 @@ export function formatCourseDateTime(value: string | Date | null | undefined, { 
 export function formatViewerDateTime(
   value: string | Date | null | undefined,
   options: Parameters<typeof formatCourseDateTime>[1] = {},
-  legacy = () => formatCourseDateTime(value, options),
+  legacy = (zone: string) => formatCourseDateTime(value, { ...options, timeZone: zone }),
+  includeDateOutsideWeek = false,
 ): string {
   const date = toDate(value);
   if (!date) return options.fallback ?? 'TBD';
-  const classZone = resolveTimeZone(options.timeZone);
+  const classZone = resolveClassTimeZone(options.timeZone);
   const viewerZone = resolveViewerZone() ?? classZone;
-  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy();
-  return formatForViewer(date, { classZone, viewerZone });
+  if (preservesLegacyViewerTime(classZone, viewerZone)) return legacy(classZone);
+  return formatForViewer(date, { classZone, viewerZone, includeDateOutsideWeek });
 }
 
 /** Official or personally extended submission deadline formatted in the cohort/school time zone; hidden once closed. */
@@ -50,7 +51,7 @@ export function formatSubmissionDeadline(
   if (!window?.submissions_close_at || window.submissions_closed) return null;
   const date = toDate(window.submissions_close_at);
   if (!date) return null;
-  const classZone = resolveTimeZone(timeZone);
+  const classZone = resolveClassTimeZone(timeZone);
   const viewerZone = resolveViewerZone() ?? classZone;
   const formatted = preservesLegacyViewerTime(classZone, viewerZone)
     ? `Submission deadline: ${formatCourseDateTime(date, { withYear: true, timeZone: classZone })}`

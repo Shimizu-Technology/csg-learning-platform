@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { useBackLink } from '../../lib/recordOrigin'
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
 import { schoolTimeLabel } from '../../lib/schoolTime'
@@ -223,7 +224,7 @@ export function ModuleView() {
                                     )}
                                     {submissionWindow?.submissions_close_at && (
                                       <span className="text-xs font-medium tabular-nums text-ink-secondary">
-                                        · {submissionWindow.submissions_closed ? 'submissions closed' : 'submissions close'} {formatViewerDateTime(submissionWindow.submissions_close_at)}
+                                        · {submissionWindow.submissions_closed ? 'submissions closed' : 'submissions close'} <ViewerTimeText value={formatViewerDateTime(submissionWindow.submissions_close_at)} />
                                       </span>
                                     )}
                                   </div>

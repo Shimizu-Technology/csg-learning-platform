@@ -441,7 +441,7 @@ class CohortReleaseCommunications
       next unless parts.size == 3
 
       enrollment_id = parts[1].to_i
-      claim_date = LearningCalendar.today(at: row.created_at).iso8601
+      claim_date = row.created_at.in_time_zone(@zone).to_date.iso8601
       claims_by_date_and_enrollment[[ claim_date, enrollment_id ]] += 1
     end
 

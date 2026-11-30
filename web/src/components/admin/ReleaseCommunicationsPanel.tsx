@@ -1,3 +1,4 @@
+import { ViewerTimeText } from '../shared/ViewerTimeText'
 import {
   Activity,
   AlertCircle,
@@ -357,7 +358,7 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-bold text-ink">{formatSchoolDate(release.release_date)}</p>
-                          <span className="text-xs text-ink-secondary">{formatViewerDateTime(release.scheduled_send_at, 'Time unavailable', config.school_time_zone, () => formatTime(release.scheduled_send_at, 'Time unavailable', config.school_time_zone))}</span>
+                          <span className="text-xs text-ink-secondary"><ViewerTimeText value={formatViewerDateTime(release.scheduled_send_at, 'Time unavailable', config.school_time_zone, zone => formatTime(release.scheduled_send_at, 'Time unavailable', zone))} /></span>
                           {release.is_today && <Badge tone="info">Today</Badge>}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
