@@ -94,6 +94,8 @@ class Announcement < ApplicationRecord
 
     cohort_ids = user.enrollments.with_read_access.select(:cohort_id)
     base = legacy_csg.visible_now
+    return base.none if AppReviewIsolation.reviewer?(user)
+
     base.where(audience: :global).or(base.where(audience: :cohort, cohort_id: cohort_ids))
   end
 
@@ -118,6 +120,8 @@ class Announcement < ApplicationRecord
         base.where(audience: :cohort, cohort_id: context.assignments_for(user).select(:cohort_id))
       )
     end
+
+    return base.none if AppReviewIsolation.reviewer?(user)
 
     cohort_ids = context.enrollments_for(user).with_read_access.select(:cohort_id)
     base.where(audience: :global).or(
@@ -152,7 +156,9 @@ class Announcement < ApplicationRecord
       LegacyCsgMembership.staff_recipients(User.not_archived)
     else
       active_student_ids = legacy_recipient_enrollments(Enrollment.active).select(:user_id)
-      User.not_archived.where(id: active_student_ids).or(LegacyCsgMembership.staff_recipients(User.not_archived)).distinct
+      AppReviewIsolation.exclude_reviewer(
+        User.not_archived.where(id: active_student_ids).or(LegacyCsgMembership.staff_recipients(User.not_archived)).distinct
+      )
     end
   end
 

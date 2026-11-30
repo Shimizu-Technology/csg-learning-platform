@@ -136,6 +136,11 @@ module ClerkAuthenticatable
     return nil if @authentication_denial_reason.present?
 
     if user
+      if AppReviewIsolation.reviewer?(user)
+        @authentication_denial_reason = "account_not_authorized"
+        return nil
+      end
+
       return nil unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id, verified_profile: true)
 
       update_user_from_profile(user, profile)
