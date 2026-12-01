@@ -3,6 +3,7 @@ require "test_helper"
 class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    @owner_config = %w[OWNER_ADMIN_EMAILS PLATFORM_OWNER_USER_ID].index_with { |key| ENV.delete(key) }
     @old_details = Rails.application.env_config["action_dispatch.show_detailed_exceptions"]
     Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = false
     @verify = ClerkAuth.method(:verify)
@@ -14,6 +15,7 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
+    @owner_config.each { |key, value| ENV[key] = value }
     Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = @old_details
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
@@ -67,13 +69,17 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
         other = School.create!(name: "Other school", slug: "other", time_zone: "UTC")
         active_learner = User.create!(email: "active@example.test", clerk_id: "parity-active", role: :student)
         school.school_memberships.create!(user: active_learner, role: :student, state: :active)
-        [ admin, student, teacher ].each do |user|
-          school.school_memberships.create!(user: user, role: user.role, state: :active)
+        # Preserve the fixture IDs in the unchanged write goldens while
+        # establishing other-school provenance before running the backfill.
+        [ foreign_bulk, foreign_single ].each_with_index do |user, index|
+          other.school_memberships.create!(id: 900006 + index, user: user, role: :student, state: :active)
         end
-        school.school_memberships.create!(user: pending, role: :student, state: :pending)
-        [ foreign_bulk, foreign_single ].each do |user|
-          other.school_memberships.create!(user: user, role: :student, state: :active)
+        ENV["PLATFORM_OWNER_USER_ID"] = admin.id.to_s
+        assert_difference("SchoolMembership.count", 4) do
+          CsgMembershipBackfill.new(apply: true, confirm: CsgMembershipBackfill::CONFIRMATION,
+            output: StringIO.new).run
         end
+        ApplicationRecord.connection.execute("ALTER SEQUENCE school_memberships_id_seq RESTART WITH 900008")
       end
       course = "/api/v1/cohorts/#{cohort.id}"
       learner = "/api/v1/enrollments/#{enrollment.id}"

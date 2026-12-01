@@ -9431,7 +9431,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -9467,7 +9471,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -28316,7 +28324,11 @@
                           "type": "string"
                         },
                         "role": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
                         }
                       },
                       "required": [
@@ -28653,7 +28665,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -28673,7 +28689,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -31156,8 +31176,11 @@
                 "enum": [
                   "student",
                   "instructor",
-                  "admin"
-                ]
+                  "admin",
+                  "observer",
+                  null
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               },
               "archived": {
                 "type": "boolean"
@@ -31184,8 +31207,11 @@
                 "enum": [
                   "student",
                   "instructor",
-                  "admin"
-                ]
+                  "admin",
+                  "observer",
+                  null
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               },
               "archived": {
                 "type": "boolean"

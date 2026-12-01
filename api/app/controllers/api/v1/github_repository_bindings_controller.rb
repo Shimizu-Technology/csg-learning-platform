@@ -1,6 +1,9 @@
 module Api
   module V1
     class GithubRepositoryBindingsController < ApplicationController
+      # Bindings and their installations belong to the enrollment’s cohort.
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_enrollment!
@@ -18,7 +21,7 @@ module Api
         # Bindings belong to this one learner; serializer identity reads are
         # constant even when many module bindings exist.
         rows.each { |row| row.enrollment = @enrollment }
-        include_reconciliation = current_user.admin?
+        include_reconciliation = current_school_admin?
         render json: { bindings: rows.map { |row| GithubAppSerializer.binding(row, include_reconciliation: include_reconciliation) },
           github_identity: GithubAppSerializer.identity(@enrollment.user), can_connect_github: current_user.id == @enrollment.user_id && GithubAppCredentials.oauth_configured?,
           installations: available_installations.order(:id).map { |row| { id: row.id, account_login: row.account_login, connection_state: row.connection_state } },
@@ -41,7 +44,7 @@ module Api
           binding.association(:github_reconciliation_state).reset
           binding
         end
-        render json: { binding: GithubAppSerializer.binding(binding, include_reconciliation: current_user.admin?) }
+        render json: { binding: GithubAppSerializer.binding(binding, include_reconciliation: current_school_admin?) }
       end
 
       def verify
@@ -52,7 +55,7 @@ module Api
         rescue GithubAppClient::Error
           # Persisted failure is a recoverable verification result, not success.
         end
-        render json: { binding: GithubAppSerializer.binding(binding, include_reconciliation: current_user.admin?) }
+        render json: { binding: GithubAppSerializer.binding(binding, include_reconciliation: current_school_admin?) }
       end
 
       private
@@ -71,12 +74,13 @@ module Api
       end
 
       def set_enrollment!
-        scope = StaffCohortScope.new(current_user)
+        scope = StaffCohortScope.new(current_user, context: current_school_context)
         rows = scope.admin? ? Enrollment.where(cohort_id: scope.visible_cohorts.select(:id)) : current_user.enrollments
+        rows = rows.where(school_id: current_school_context.school_id, cohort_id: current_school_context.cohorts.select(:id)) if current_school_context
         @enrollment = rows.includes(:user, cohort: :curriculum).find(params[:enrollment_id])
         # Instructors have no setup/verification privilege, even for their own
         # staff enrollment. Learners manage only their own active enrollment.
-        raise ActiveRecord::RecordNotFound unless scope.admin? || current_user.student?
+        raise ActiveRecord::RecordNotFound unless scope.admin? || current_school_role == "student"
         raise ActiveRecord::RecordNotFound unless GithubRepositoryAccess.enabled?(@enrollment.cohort)
         raise ActiveRecord::RecordNotFound unless @enrollment.active? && !@enrollment.user.archived? && !@enrollment.user.invite_pending?
       end

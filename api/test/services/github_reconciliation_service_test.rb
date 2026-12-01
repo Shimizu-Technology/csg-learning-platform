@@ -25,6 +25,17 @@ class GithubReconciliationServiceTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "legacy coverage starts on the cohort's first morning in Guam" do
+    previous_activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    start_date = Date.new(2026, 12, 1)
+    @cohort.update_columns(status: :upcoming, start_date: start_date)
+    first_morning = Time.new(2026, 12, 1, 8, 0, 0, "+10:00")
+
+    assert GithubReconciliationService.covers_module?(@cohort, @mod, now: first_morning)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_activation
+  end
+
   test "resolves exact commit SHA before fetching files and skips file fetch when head SHA is unchanged" do
     @fake.on_checks = ->(**) { { "total_count" => 0, "check_runs" => [] } }
 
