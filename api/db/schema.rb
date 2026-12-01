@@ -496,12 +496,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.integer "status", default: 0, null: false
     t.datetime "updated_at", null: false
     t.text "resolution_note"
+    t.bigint "school_id"
     t.index ["message_id"], name: "index_content_reports_on_message_id"
     t.index ["reported_user_id"], name: "index_content_reports_on_reported_user_id"
     t.index ["reporter_id", "message_id"], name: "index_unique_message_reports", unique: true, where: "(message_id IS NOT NULL)"
     t.index ["reporter_id", "reported_user_id"], name: "index_one_open_user_report", unique: true, where: "((message_id IS NULL) AND (status = ANY (ARRAY[0, 1])))"
     t.index ["reporter_id"], name: "index_content_reports_on_reporter_id"
     t.index ["reviewed_by_id"], name: "index_content_reports_on_reviewed_by_id"
+    t.index ["school_id", "status", "created_at"], name: "idx_content_reports_school_id_status_created_at"
     t.index ["status", "created_at"], name: "index_content_reports_on_status_and_created_at"
   end
 
@@ -1501,6 +1503,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.index ["school_id", "next_attempt_at"], name: "idx_pending_s3_deletions_school_id_next_attempt_at"
   end
 
+  create_table "pending_school_mail_acceptances", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "provider_id", null: false
+    t.string "recipient_digest", null: false
+    t.datetime "created_at", null: false
+    t.index ["provider_id"], name: "index_pending_school_mail_acceptances_on_provider_id", unique: true
+  end
+
   create_table "private_meeting_booking_events", force: :cascade do |t|
     t.string "action", null: false
     t.bigint "actor_id", null: false
@@ -1693,6 +1703,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.index ["status", "next_check_in_at"], name: "index_recovery_plans_due_check_in"
   end
 
+  create_table "resend_mail_events", force: :cascade do |t|
+    t.string "webhook_id", null: false
+    t.string "provider_id", null: false
+    t.string "recipient_digest", null: false
+    t.string "kind", null: false
+    t.boolean "suppress", null: false
+    t.datetime "created_at", null: false
+    t.index ["provider_id", "recipient_digest"], name: "index_resend_mail_events_on_provider_id_and_recipient_digest"
+    t.index ["webhook_id"], name: "index_resend_mail_events_on_webhook_id", unique: true
+  end
+
   create_table "rubric_criteria", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.text "description", null: false
@@ -1800,6 +1821,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.check_constraint "btrim(version::text) <> ''::text", name: "chk_school_community_policies_version_present"
   end
 
+  create_table "school_mail_deliveries", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "provider_id", null: false
+    t.string "recipient_digest", null: false
+    t.datetime "created_at", null: false
+    t.index ["provider_id"], name: "index_school_mail_deliveries_on_provider_id", unique: true
+    t.index ["school_id", "recipient_digest"], name: "index_school_mail_deliveries_on_school_id_and_recipient_digest"
+  end
+
+  create_table "school_mail_suppression_reversals", force: :cascade do |t|
+    t.bigint "resend_mail_event_id", null: false
+    t.string "operator", null: false
+    t.text "reason", null: false
+    t.datetime "created_at", null: false
+    t.index ["resend_mail_event_id"], name: "idx_on_resend_mail_event_id_93653d909c", unique: true
+  end
+
   create_table "school_memberships", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "user_id", null: false
@@ -1807,6 +1845,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.string "state", default: "pending", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "invitation_sent_at"
+    t.jsonb "invitation_dispatch"
     t.index ["school_id", "state", "role"], name: "index_school_memberships_on_school_id_and_state_and_role"
     t.index ["school_id", "user_id"], name: "index_school_memberships_on_school_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_school_memberships_on_user_id"
@@ -2154,6 +2194,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.string "github_authorization_nonce_digest"
     t.string "github_authorization_generation"
     t.boolean "learner_nudges_enabled", default: true, null: false
+    t.string "time_zone"
+    t.string "time_zone_source"
     t.index "lower((github_user_id)::text)", name: "index_users_on_verified_github_user_id", unique: true, where: "(github_user_id IS NOT NULL)"
     t.index "to_tsvector('simple'::regconfig, (((((COALESCE(first_name, ''::character varying))::text || ' '::text) || (COALESCE(last_name, ''::character varying))::text) || ' '::text) || (COALESCE(handle, ''::character varying))::text))", name: "index_users_search_document", using: :gin
     t.index ["archived_at"], name: "index_users_on_archived_at"
@@ -2318,6 +2360,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   add_foreign_key "content_redirects", "lessons", column: ["school_id", "destination_curriculum_id", "new_lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_lesson_school", validate: false
   add_foreign_key "content_redirects", "modules", column: ["school_id", "destination_curriculum_id", "new_module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_module_school", validate: false
   add_foreign_key "content_reports", "messages"
+  add_foreign_key "content_reports", "messages", column: ["school_id", "message_id"], primary_key: ["school_id", "id"], name: "fk_content_reports_message_school", validate: false
+  add_foreign_key "content_reports", "schools", name: "fk_content_reports_school", validate: false
   add_foreign_key "content_reports", "users", column: "reported_user_id"
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
@@ -2490,6 +2534,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   add_foreign_key "office_hours", "users", column: "created_by_id"
   add_foreign_key "ownership_stamp_entries", "ownership_stamp_runs", column: "run_id", primary_key: "run_id", name: "fk_ownership_stamp_entries_run"
   add_foreign_key "pending_s3_deletions", "schools", name: "fk_pending_s3_deletions_school", validate: false
+  add_foreign_key "pending_school_mail_acceptances", "schools", name: "fk_pending_school_mail_acceptances_school"
   add_foreign_key "private_meeting_booking_events", "private_meeting_bookings"
   add_foreign_key "private_meeting_booking_events", "private_meeting_bookings", column: ["school_id", "private_meeting_booking_id"], primary_key: ["school_id", "id"], name: "fk_pm_booking_events_booking_school", validate: false
   add_foreign_key "private_meeting_booking_events", "school_memberships", column: ["school_id", "actor_id"], primary_key: ["school_id", "user_id"], name: "fk_pm_booking_events_actor_membership", validate: false
@@ -2546,6 +2591,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   add_foreign_key "school_access_audits", "schools", validate: false
   add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
+  add_foreign_key "school_mail_deliveries", "schools", name: "fk_school_mail_deliveries_school"
+  add_foreign_key "school_mail_suppression_reversals", "resend_mail_events"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"
   add_foreign_key "school_settings", "schools", validate: false

@@ -1,0 +1,628 @@
+[
+  [
+    201,
+    "{\"content_report\":{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "717",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"8837073454756023c886254c8d33164b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"content_report\":{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "717",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"8837073454756023c886254c8d33164b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"content_report\":{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "397",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6b52eca41504c0aa10bb26161f31ea3a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"content_report\":{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "397",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6b52eca41504c0aa10bb26161f31ea3a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"User is not visible\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "31",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Message is not visible\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "34",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Reported user cannot be yourself\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "47",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"content_report\":{\"id\":46604,\"reason\":\"spam\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"reported_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "385",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"a919004d7162ecc251dff96dad63ef70\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_reports\":[{\"id\":46604,\"reason\":\"spam\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"reported_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46601,\"reason\":\"spam\",\"details\":null,\"status\":\"dismissed\",\"created_at\":\"2026-11-27T09:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"reporter\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":\"Old report\"}],\"meta\":{\"page\":1,\"per_page\":200,\"total_count\":4,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "2153",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"116b787b5ee45f28d30045f261f5b6d1\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_reports\":[{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46604,\"reason\":\"spam\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"reported_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null}],\"meta\":{\"page\":1,\"per_page\":25,\"total_count\":3,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1643",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"bf1cde00bc968e248dc1ae70aa76818b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_reports\":[{\"id\":46601,\"reason\":\"spam\",\"details\":null,\"status\":\"dismissed\",\"created_at\":\"2026-11-27T09:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"reporter\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":\"Old report\"}],\"meta\":{\"page\":1,\"per_page\":1,\"total_count\":1,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "637",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"e8dfa27afb747bf94062476a4fad160b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_reports\":[{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46601,\"reason\":\"spam\",\"details\":null,\"status\":\"dismissed\",\"created_at\":\"2026-11-27T09:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"reporter\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":\"Old report\"}],\"meta\":{\"page\":1,\"per_page\":200,\"total_count\":3,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false},\"person\":{\"id\":46003,\"full_name\":\"CSG Student\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1811",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"c39665960b7b39d4f8ad0449686332e3\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_reports\":[],\"meta\":{\"page\":1,\"per_page\":200,\"total_count\":0,\"total_pages\":0,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "131",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"5736ddabae4f42e2710e709f7afdabb8\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_reports\":[{\"id\":46604,\"reason\":\"spam\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"reported_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"pending\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":null,\"resolution_note\":null},{\"id\":46601,\"reason\":\"spam\",\"details\":null,\"status\":\"dismissed\",\"created_at\":\"2026-11-27T09:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"reporter\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":\"Old report\"}],\"meta\":{\"page\":1,\"per_page\":200,\"total_count\":4,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "2153",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"116b787b5ee45f28d30045f261f5b6d1\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_report\":{\"id\":46601,\"reason\":\"spam\",\"details\":null,\"status\":\"dismissed\",\"created_at\":\"2026-11-27T09:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"reporter\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":\"Old report\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "527",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6b0a3eb91977348d59745184ac314c41\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_report\":{\"id\":46602,\"reason\":\"harassment\",\"details\":\"Rude\",\"status\":\"reviewing\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":{\"id\":46401,\"body\":\"Please review this message\",\"channel_id\":46301,\"direct_conversation_id\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"conversation\":{\"kind\":\"channel\",\"label\":\"#Parity Chat in CSG Safety Parity Cohort\",\"available\":true,\"destination\":{\"kind\":\"channel\",\"id\":46301,\"context\":{},\"anchor\":{\"message_id\":46401}}}},\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "827",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"80fe71cd63d61b674e389cadb47fbeb4\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Status must be reviewing, actioned, or dismissed\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "63",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"content_report\":{\"id\":46603,\"reason\":\"safety_concern\",\"details\":null,\"status\":\"actioned\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":\"2026-11-29T10:00:00.000Z\",\"reporter\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\"},\"reported_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\"},\"message\":null,\"reviewed_by\":{\"id\":46001,\"full_name\":\"CSG Admin\",\"email\":\"parity-s-admin@example.test\",\"role\":\"admin\"},\"resolution_note\":\"Warned\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "532",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"f720d58d756d30a7d3b0ec710d4c5ac2\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Admin access required\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "33",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Admin access required\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "33",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"blocked_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"avatar_url\":null,\"blocked_at\":\"2026-11-29T10:00:00.000Z\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "110",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"3781c6c091c213dba762973ce91af586\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Blocked user has already been taken\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "50",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"User is not visible\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "31",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"blocked_user\":{\"id\":46005,\"full_name\":\"No Class\",\"avatar_url\":null,\"blocked_at\":\"2026-11-29T10:00:00.000Z\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "110",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"05ee656ccd326c48c8bcabfae919179f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"blocked_users\":[{\"id\":46004,\"full_name\":\"CSG Peer\",\"avatar_url\":null,\"blocked_at\":\"2026-11-29T10:00:00.000Z\"}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "113",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"aaea78745fc82d61187ec9ce8211f984\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"user_blocks\":[{\"id\":46703,\"blocked_at\":\"2026-11-29T10:00:00.000Z\",\"blocker\":{\"id\":46002,\"full_name\":\"CSG Inst\",\"email\":\"parity-s-teacher@example.test\",\"role\":\"instructor\",\"archived\":false},\"blocked_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\",\"archived\":false}},{\"id\":46702,\"blocked_at\":\"2026-11-29T10:00:00.000Z\",\"blocker\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\",\"role\":\"student\",\"archived\":false},\"blocked_user\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\",\"archived\":false}},{\"id\":46701,\"blocked_at\":\"2026-11-29T10:00:00.000Z\",\"blocker\":{\"id\":46004,\"full_name\":\"CSG Peer\",\"email\":\"parity-s-peer@example.test\",\"role\":\"student\",\"archived\":false},\"blocked_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\",\"archived\":false}}],\"meta\":{\"page\":1,\"per_page\":25,\"total_count\":3,\"total_pages\":1,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1021",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"d72c4f5a40a72cbb92a75c77be256bcf\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"user_blocks\":[{\"id\":46703,\"blocked_at\":\"2026-11-29T10:00:00.000Z\",\"blocker\":{\"id\":46002,\"full_name\":\"CSG Inst\",\"email\":\"parity-s-teacher@example.test\",\"role\":\"instructor\",\"archived\":false},\"blocked_user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\",\"role\":\"student\",\"archived\":false}}],\"meta\":{\"page\":1,\"per_page\":1,\"total_count\":2,\"total_pages\":2,\"has_next_page\":true,\"has_prev_page\":false},\"person\":{\"id\":46005,\"full_name\":\"No Class\"}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "470",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"0064a4d3d38891574d8919ef70773d2e\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"user_blocks\":[],\"meta\":{\"page\":1,\"per_page\":25,\"total_count\":0,\"total_pages\":0,\"has_next_page\":false,\"has_prev_page\":false}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "126",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b624e9ddf6510050637fd2246658c71b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Admin access required\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "33",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    204,
+    "",
+    {
+      "cache-control": "no-cache",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"status\":404,\"error\":\"Not Found\"}",
+    {
+      "content-length": "34",
+      "content-type": "application/json; charset=UTF-8",
+      "vary": "Origin"
+    }
+  ],
+  [
+    201,
+    "{\"data_deletion_request\":{\"id\":46802,\"status\":\"pending\",\"retention_note\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\"},\"resolved_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "243",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1de3b47e605406a7ad19d588d191958b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    201,
+    "{\"data_deletion_request\":{\"id\":46802,\"status\":\"pending\",\"retention_note\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\"},\"resolved_by\":null}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "243",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1de3b47e605406a7ad19d588d191958b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"data_deletion_requests\":[{\"id\":46802,\"status\":\"pending\",\"retention_note\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\"},\"resolved_by\":null},{\"id\":46801,\"status\":\"declined\",\"retention_note\":\"Kept for records\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\"},\"resolved_by\":{\"id\":46001,\"full_name\":\"CSG Admin\"}}]}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "531",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"19dfda0c4fc6f3c45ff25fbcb033eae0\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"data_deletion_request\":{\"id\":46801,\"status\":\"declined\",\"retention_note\":\"Kept for records\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":\"2026-11-28T09:00:00.000Z\",\"user\":{\"id\":46005,\"full_name\":\"No Class\",\"email\":\"parity-s-outsider@example.test\"},\"resolved_by\":{\"id\":46001,\"full_name\":\"CSG Admin\"}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "310",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"25be27613348d832234f983093c69e46\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"data_deletion_request\":{\"id\":46802,\"status\":\"processing\",\"retention_note\":null,\"created_at\":\"2026-11-29T10:00:00.000Z\",\"resolved_at\":null,\"user\":{\"id\":46003,\"full_name\":\"CSG Student\",\"email\":\"parity-s-student@example.test\"},\"resolved_by\":{\"id\":46001,\"full_name\":\"CSG Admin\"}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "278",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"ed9acb6e3c1888e47a2a8806649135a5\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Retention note must document the completed deletion or reason for declining\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "90",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    422,
+    "{\"errors\":[\"Status must be processing, completed, or declined\"]}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "64",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Admin access required\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "33",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    403,
+    "{\"error\":\"Admin access required\"}",
+    {
+      "cache-control": "no-cache",
+      "content-length": "33",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ]
+]

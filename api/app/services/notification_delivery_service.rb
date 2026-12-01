@@ -45,10 +45,11 @@ class NotificationDeliveryService
     new.admin_alert(record, push: push)
   end
 
-  # Purchases and reports have no ownership column. The Stripe webhook,
-  # AdminAlertJob and PushNotificationJob run without a request school, so take
-  # it from the parent. A report on a user (no message) has no school until
-  # content_reports gains one (slice 10): it fails closed.
+  # The Stripe webhook, AdminAlertJob and PushNotificationJob run without a
+  # request school. A content report carries its school (stamped on create
+  # under activation); an unstamped one falls back to its message's school,
+  # and a person report filed before activation has none until the ownership
+  # backfill, so it fails closed. Purchases take the cohort's school.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
       (record.cohort.try(:school_id) if record.is_a?(CoursePurchase)) ||
@@ -379,8 +380,14 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    school_id = self.class.admin_alert_school_id(record) if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-    admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+    # Under activation account deletion is platform work: only the platform
+    # owner hears about it, never a school's admins. The alert keeps no school
+    # (notifications_scope_shape).
+    platform_alert = SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
+    school_id = self.class.admin_alert_school_id(record) if SchoolContext.enabled? && !platform_alert
+    admins = if platform_alert
+      User.where(id: PlatformOwner.user&.id)
+    elsif SchoolContext.enabled?
       SchoolRecipients.admins(school: school_id)
     else
       LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)

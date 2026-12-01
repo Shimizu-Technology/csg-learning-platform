@@ -1,3 +1,4 @@
+import { clearSchoolInvitation } from './schoolInvitation'
 import { beginGradingDraftSignOut } from './gradingDrafts'
 import { clearPlaybackRate } from './playbackRate'
 import { beginSchoolBrandSignOut } from './schoolBrand'
@@ -8,6 +9,7 @@ import { beginSchoolBrandSignOut } from './schoolBrand'
  * Clear playback speed again after Clerk in case a player reported a late change.
  */
 export async function signOutViewer(clerkSignOut: (options: { redirectUrl: string }) => Promise<unknown>, redirectUrl = '/sign-in') {
+  clearSchoolInvitation()
   const undo = beginGradingDraftSignOut()
   const undoBrand = beginSchoolBrandSignOut()
   clearPlaybackRate(null)

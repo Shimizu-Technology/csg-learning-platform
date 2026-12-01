@@ -62,7 +62,10 @@ class RecordDetail
       content = AssignedLearningContent.new(enrollment)
       progress = LearnerProgress.new(enrollment, content: content)
       assigned = content.modules.flat_map { |mod| content.lessons_for(mod).map { |lesson| [ lesson, mod ] } }.to_h { |lesson, mod| [ lesson.id, [ lesson, mod ] ] }
-      missing = Lesson.where(id: lesson_ids - assigned.keys).pluck(:id, :title).to_h
+      # Under activation a title comes only from the school's lessons on this
+      # cohort's curriculum, so a saved id can't name another school's lesson.
+      known = school_scoped? ? school_rows(Lesson).where(curriculum_id: enrollment.cohort.curriculum_id) : Lesson.all
+      missing = known.where(id: lesson_ids - assigned.keys).pluck(:id, :title).to_h
       lesson_ids.each_with_object({}) do |lesson_id, rows|
         if assigned.key?(lesson_id)
           lesson, mod = assigned[lesson_id]

@@ -39,6 +39,20 @@ describe('CsgApi', () => {
     mockExpoFetch.mockReset();
   });
 
+  it('sends the invite and its selected school only on the redemption session request', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async () => Response.json({}));
+    const api = new CsgApi(async () => 'session-token');
+    api.setSchoolSlug('csg');
+    await api.session('actualize', 'fake-grant');
+    await api.session();
+    expect(fetchMock).toHaveBeenNthCalledWith(1, expect.stringMatching(/\/api\/v1\/sessions$/), expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({ 'X-School-Slug': 'actualize', 'X-School-Invite': 'fake-grant' }),
+    }));
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({ 'X-School-Slug': 'csg' });
+    expect(fetchMock.mock.calls[1][1]?.headers).not.toHaveProperty('X-School-Invite');
+  });
+
   it('keeps the longer GitHub access timeout after an authentication retry', async () => {
     jest.useFakeTimers();
     const fetchMock = jest.spyOn(global, 'fetch')

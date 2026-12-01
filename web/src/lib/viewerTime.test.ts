@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { configureSchoolTime, formatForViewer, resolveClassTimeZone, resolveTimeZone } from './schoolTime'
+import { describe, expect, it, vi } from 'vitest'
+import { configureSchoolTime, formatForViewer, matchingTimeZones, resolveClassTimeZone, resolveTimeZone } from './schoolTime'
 
 const guam = 'Pacific/Guam'
 const chicago = 'America/Chicago'
@@ -56,4 +56,23 @@ describe('school time with viewer-local time', () => {
     expect(formatForViewer(new Date('2027-11-07T22:00:00Z'), { classZone: guam, viewerZone: chicago, includeDateOutsideWeek: false }))
       .toBe('Sun 4:00 PM your time · Mon 8:00 AM class time (ChST)')
   })
+})
+
+
+it('limits broad time-zone searches and keeps exact IANA IDs accessible', () => {
+  expect(matchingTimeZones('a')).toHaveLength(30)
+  expect(matchingTimeZones('+01:00')).toEqual([])
+  expect(matchingTimeZones('america/denver')).toEqual(['America/Denver'])
+  expect(matchingTimeZones('Mountain Time')).toContain('America/Denver')
+})
+
+
+it('does not ask Intl to canonicalize a numeric UTC offset', () => {
+  const formatter = vi.spyOn(Intl, 'DateTimeFormat')
+  try {
+    expect(matchingTimeZones('+02:45')).toEqual([])
+    expect(formatter.mock.calls.some(([, options]) => options?.timeZone === '+02:45')).toBe(false)
+  } finally {
+    formatter.mockRestore()
+  }
 })

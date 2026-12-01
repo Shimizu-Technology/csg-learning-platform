@@ -5747,6 +5747,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/time_zone_preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update your account time zone */
+        patch: operations["updateTimeZonePreference"];
+        trace?: never;
+    };
     "/api/v1/editor_preferences": {
         parameters: {
             query?: never;
@@ -9193,7 +9210,8 @@ export interface components {
             subject_user: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             destination: null | components["schemas"]["ActivityDestination"];
             id: number;
@@ -9201,7 +9219,8 @@ export interface components {
             actor: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             subject_user_id: number;
             cohort_id: null | number;
@@ -9754,6 +9773,7 @@ export interface components {
             github_issue_delivery: components["schemas"]["GithubIssueDelivery"];
         };
         Submission: {
+            user_time_zone?: string;
             cohort_id: null | number;
             enrollment_id: null | number;
             id: number;
@@ -10194,13 +10214,15 @@ export interface components {
                 id: number;
                 full_name: string;
                 email: string;
-                role: string;
+                /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+                role: string | null;
             };
             reported_user: {
                 id: number;
                 full_name: string;
                 email: string;
-                role: string;
+                /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+                role: string | null;
             };
             message: {
                 id: number;
@@ -10214,7 +10236,8 @@ export interface components {
                 id: number;
                 full_name: string;
                 email: string;
-                role: string;
+                /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+                role: string | null;
             } | null;
             resolution_note?: string | null;
         };
@@ -10248,6 +10271,8 @@ export interface components {
             lesson_id: number | null;
             cohort_id: number | null;
             learner_path: string | null;
+            /** @description Present and true when the viewer can't open the record in their school: the card is a neutral placeholder with no title or link. */
+            unavailable?: boolean;
         };
         ChannelMessage: {
             id: number;
@@ -10288,6 +10313,7 @@ export interface components {
             };
         };
         UserSummary: {
+            time_zone?: string | null;
             /** @description Included in directory context; omitted by conversation participant serializers. */
             cohort_name?: string | null;
             id: number;
@@ -10499,7 +10525,15 @@ export interface components {
             replies: components["schemas"]["ChannelMessage"][];
             meta: components["schemas"]["MessageWindowMeta"];
         };
+        TimeZonePreference: {
+            time_zone: string | null;
+            /** @enum {string|null} */
+            time_zone_source: "auto" | "manual" | null;
+        };
         SessionUser: {
+            time_zone?: string | null;
+            /** @enum {string|null} */
+            time_zone_source?: "auto" | "manual" | null;
             id: number;
             full_name: string;
             email: string;
@@ -11772,7 +11806,8 @@ export interface components {
             id: number;
             full_name: string;
             email: string;
-            role: string;
+            /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+            role: string | null;
             archived: boolean;
         };
         SafetyUserBlock: {
@@ -12674,6 +12709,7 @@ export interface components {
             };
         };
         PrivateMeetingSlot: {
+            instructor_time_zone?: string | null;
             id: number;
             starts_at: string;
             ends_at: string;
@@ -12682,6 +12718,7 @@ export interface components {
             available: boolean;
         };
         PrivateMeetingBooking: {
+            instructor_time_zone?: string | null;
             id: number;
             cohort_id: number;
             instructor_name: string;
@@ -13298,7 +13335,8 @@ export interface components {
                 list: {
                     id: number;
                     name: string;
-                    role: string;
+                    /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                    role: string | null;
                 }[] | null;
             };
             activity: {
@@ -13374,12 +13412,14 @@ export interface components {
             actor: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             subject: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             /** @description Null when the event has no cohort or the viewer can't see it. */
             cohort: components["schemas"]["RecordDetailCohort"] | null;
@@ -13916,15 +13956,21 @@ export interface components {
             reporter: {
                 id: number;
                 name: string;
-                /** @enum {unknown} */
-                role: "student" | "instructor" | "admin";
+                /**
+                 * @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise.
+                 * @enum {unknown}
+                 */
+                role: "student" | "instructor" | "admin" | "observer" | null;
                 archived: boolean;
             };
             reported_user: {
                 id: number;
                 name: string;
-                /** @enum {unknown} */
-                role: "student" | "instructor" | "admin";
+                /**
+                 * @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise.
+                 * @enum {unknown}
+                 */
+                role: "student" | "instructor" | "admin" | "observer" | null;
                 archived: boolean;
             };
             reviewed_by: components["schemas"]["RecordDetailPerson"] | null;
@@ -14767,6 +14813,8 @@ export interface components {
             editable: boolean;
             brand: components["schemas"]["SchoolBrand"];
             sender_display_name: string;
+            /** @description Distinct school email addresses suppressed for a hard bounce or complaint. */
+            suppressed_email_count?: number;
             /** @description The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG. */
             sender_mailbox: string | null;
         };
@@ -15382,6 +15430,42 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid options */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateTimeZonePreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    time_zone: string | null;
+                    /** @enum {string} */
+                    time_zone_source: "auto" | "manual";
+                    explicit?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Account time zone */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeZonePreference"];
+                };
+            };
+            /** @description Invalid time zone preference */
             422: {
                 headers: {
                     [name: string]: unknown;

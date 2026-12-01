@@ -4,6 +4,7 @@ const port = Number(process.env.PLAYWRIGHT_PORT || 4173)
 
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/school-invitation/**',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,

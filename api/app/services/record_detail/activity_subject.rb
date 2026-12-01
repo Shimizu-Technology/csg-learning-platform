@@ -2,13 +2,22 @@ class RecordDetail
   # Shared subject boundary for detail pages and staff feeds. Membership is
   # loaded for the whole page, never queried while serializing individual events.
   class ActivitySubject
+    include RecordSchoolScope
+
     def initialize(viewer:, events:)
-      @scope = StaffCohortScope.new(viewer)
+      @viewer = viewer
+      @scope = StaffCohortScope.new(viewer, context: school_context)
       cohort_ids = events.filter_map(&:cohort_id).uniq
       user_ids = events.map(&:subject_user_id).uniq
-      @admins = User.where(id: user_ids, role: :admin).pluck(:id).to_set
+      @admins = users_with_school_role(:admin).where(id: user_ids).pluck(:id).to_set
       @members = Enrollment.where(cohort_id: cohort_ids, user_id: user_ids).pluck(:cohort_id, :user_id).to_set
       @members.merge(CohortInstructorAssignment.where(cohort_id: cohort_ids, user_id: user_ids).pluck(:cohort_id, :user_id))
+      # Under activation StaffCohortScope#visible? asks the database; ask once for the page.
+      @visible_ids = @scope.visible_cohorts.where(id: cohort_ids).pluck(:id).to_set if school_scoped?
+    end
+
+    def visible?(cohort_id)
+      @visible_ids ? @visible_ids.include?(cohort_id) : @scope.visible?(cohort_id)
     end
 
     def member?(cohort_id, user_id)
@@ -18,7 +27,7 @@ class RecordDetail
     # Where the subject opens, or nil when it isn't in a cohort the viewer can see.
     def link(event, record)
       cohort = event.cohort
-      return nil unless record && cohort && @scope.visible?(cohort.id)
+      return nil unless record && cohort && visible?(cohort.id)
       # The link carries the subject as its learner, so the subject must be one of the cohort's people.
       return nil unless member?(cohort.id, event.subject_user_id)
 

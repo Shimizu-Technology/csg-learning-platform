@@ -57,6 +57,8 @@ class ScheduledTick
       hold_lock: false,
       call: ->(now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(now: now, metrics: metrics) }
     ),
+    Task.new(name: "school_mail_acceptance_recovery", daily_hour: nil,
+      call: ->(_now, _last_date, metrics) { PendingSchoolMailAcceptance.drain!(metrics: metrics) }),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
     # Runs outside the global advisory-lock transaction with its own durable row/scope leases
     # and wall-clock budget so GitHub HTTP never pins a PgBouncer transaction.
