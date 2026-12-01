@@ -461,6 +461,15 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
   end
 
+  test "validate plan pre-checks leave the caller's statement timeout alone" do
+    connection = ActiveRecord::Base.connection
+    connection.execute("SET LOCAL statement_timeout = '45s'")
+
+    OwnershipValidatePlan.new.blocker_counts
+
+    assert_equal "45s", connection.select_value("SHOW statement_timeout")
+  end
+
   test "the validate plan lists every NOT VALID constraint with a pre-check that finds violations" do
     plan = OwnershipValidatePlan.new.plan
     assert_equal ActiveRecord::Base.connection.select_value(
