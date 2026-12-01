@@ -833,8 +833,12 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     Lesson.define_method(:with_authoring_lock, original_lock) if original_lock
   end
 
-  test "school-scoped copy paths refuse to create managed video references" do
+  test "school-scoped copies share hosted video keys only inside the authorized school" do
     key = attach_legacy_video
+    alternate = "content_videos/#{SecureRandom.uuid}/alternate.mp4"
+    @video_block.update!(metadata: { video_versions: [
+      { id: "alternate", label: "Alternate", s3_video_key: alternate }
+    ], video_versions_duration_seconds: 300 })
     Cohort.create!(name: "Shares the course", curriculum: @curriculum, school_id: @csg.id, start_date: Date.current, status: :active)
     requests = [
       [ "/api/v1/lessons/#{@lesson.id}/duplicate", {} ],
@@ -843,16 +847,112 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
       [ "/api/v1/cohorts/#{@cohort.id}/curriculum_copy", { source_curriculum_id: @curriculum.id } ]
     ]
     with_stubbed_s3 do
-      assert_no_difference [ "Curriculum.count", "Lesson.count", "ContentBlock.count", "CurriculumCopy.count", "AuthoringClone.count" ] do
-        requests.each do |path, params|
+      requests.zip([ 1, 2, 2, 4 ]).each do |(path, params), copies|
+        assert_difference -> { ContentBlock.where(school_id: @csg.id, s3_video_key: key).count }, copies do
           post path, params: params, headers: auth(@admin, "csg"), as: :json
-          assert_response :forbidden, path
-          assert_equal "school_action_unavailable", response.parsed_body["code"], path
+          assert_response :created, "#{path}: #{response.body}"
         end
       end
+      ContentBlock.where(s3_video_key: key).each { |block| assert_includes block.video_version_keys, alternate }
+
+      assert_no_difference [ "Curriculum.count", "Lesson.count", "ContentBlock.count", "CurriculumCopy.count", "AuthoringClone.count" ] do
+        requests.zip(%w[duplicate_unavailable clone_unavailable clone_unavailable curriculum_copy_unavailable]).each do |(path, params), code|
+          post path, params: params, headers: auth(@foreign_admin, "actualize"), as: :json
+          assert_response :not_found
+          assert_equal code, response.parsed_body.fetch("code")
+        end
+        post "/api/v1/modules/#{@module.id}/clone",
+          params: { name: "Foreign destination", curriculum_id: @foreign_curriculum.id, position: 0, client_request_id: "cross-school-clone" },
+          headers: auth(@admin, "csg"), as: :json
+        assert_response :not_found
+      end
     end
-    assert_equal key, @video_block.reload.s3_video_key
-    assert_equal @curriculum.id, @cohort.reload.curriculum_id
+  end
+
+  test "Actualize staff can duplicate a completed hosted upload without another grant" do
+    headers = auth(@foreign_admin, "actualize")
+    with_stubbed_s3 do
+      post "/api/v1/video_presign", params: { lesson_id: @foreign_lesson.id, filename: "actualize.mp4" }, headers: headers, as: :json
+      assert_response :ok
+      key = response.parsed_body.fetch("s3_key")
+      post "/api/v1/video_upload_complete", params: { s3_key: key }, headers: headers, as: :json
+      assert_response :no_content
+
+      post "/api/v1/lessons/#{@foreign_lesson.id}/content_blocks", headers: headers, as: :json,
+        params: { block_type: "video", title: "Actualize video", position: 1, s3_video_key: key,
+                  s3_video_content_type: "video/mp4", s3_video_size: 1024 }
+      assert_response :created
+      grant = S3ObjectGrant.find_by!(s3_key: key)
+      original_block_id = response.parsed_body.dig("content_block", "id")
+      assert_equal original_block_id, grant.parent_id
+
+      assert_no_difference "S3ObjectGrant.count" do
+        post "/api/v1/lessons/#{@foreign_lesson.id}/duplicate", headers: headers, as: :json
+        assert_response :created
+      end
+
+      copy = ContentBlock.find_by!(lesson_id: response.parsed_body.dig("lesson", "id"), s3_video_key: key)
+      assert_equal @other.id, copy.school_id
+      assert_equal original_block_id, grant.reload.parent_id
+      get "/api/v1/content_blocks/#{copy.id}/video_stream", headers: headers
+      assert_response :ok
+      assert_equal "https://s3.example.test/#{key}", response.parsed_body.fetch("stream_url")
+    end
+  end
+
+  test "copy rejects a hosted video whose key belongs to another school with an actionable error" do
+    key = "content_videos/block_#{@foreign_block.id}/20261201120000_foreign.mp4"
+    @video_block.update_column(:s3_video_key, key)
+    with_stubbed_s3 do
+      assert_no_difference "Lesson.count" do
+        post "/api/v1/lessons/#{@lesson.id}/duplicate", headers: auth(@admin, "csg"), as: :json
+        assert_response :forbidden
+        assert_equal "video_copy_unavailable", response.parsed_body["code"]
+        assert_match(/hosted video.*replace/i, response.parsed_body.fetch("error"))
+      end
+    end
+  end
+
+  test "single-part editor completion preserves the grant beyond the upload policy and rejects misuse" do
+    with_stubbed_s3 do
+      post "/api/v1/video_presign", params: { lesson_id: @lesson.id, filename: "editor.mp4" },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :ok
+      key = response.parsed_body.fetch("s3_key")
+      assert response.parsed_body.fetch("complete_upload")
+      grant = S3ObjectGrant.find_by!(s3_key: key)
+      path = "/api/v1/video_upload_complete"
+
+      post path, params: { s3_key: key }, headers: auth(@admin, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_wrong_actor", response.parsed_body["code"]
+
+      travel_to(grant.expires_at + 1.second) do
+        post path, params: { s3_key: key }, headers: auth(@instructor, "csg"), as: :json
+        assert_response :forbidden
+        assert_equal "storage_grant_expired", response.parsed_body["code"]
+      end
+
+      post path, params: { s3_key: key }, headers: auth(@instructor, "csg"), as: :json
+      assert_response :no_content
+      deadline = grant.reload.attach_until
+      travel_to(grant.expires_at + 1.second) do
+        post path, params: { s3_key: key }, headers: auth(@instructor, "csg"), as: :json
+        assert_response :no_content
+        assert_equal deadline, grant.reload.attach_until
+
+        params = { block_type: "video", title: "Editor video", position: 30, s3_video_key: key,
+          s3_video_content_type: "video/mp4", s3_video_size: 1024 }
+        2.times do |attempt|
+          post "/api/v1/lessons/#{@lesson.id}/content_blocks", params: params, headers: auth(@instructor, "csg"), as: :json
+          assert_response(attempt.zero? ? :created : :forbidden)
+        end
+        assert_equal 1, ContentBlock.where(s3_video_key: key).count
+        post path, params: { s3_key: key }, headers: auth(@instructor, "csg"), as: :json
+        assert_response :forbidden
+        assert_equal "storage_grant_stale", response.parsed_body["code"]
+      end
+    end
   end
 
   test "curriculum copy repoints tagged cohort, enrollments, schedules, windows, and redirects atomically" do
@@ -1456,16 +1556,19 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     post_method = S3Service.method(:generate_presigned_post)
     url_method = S3Service.method(:generate_presigned_url)
     exists_method = S3Service.method(:object_exists?)
+    metadata_method = S3Service.method(:object_metadata)
     fake_post = Struct.new(:url, :fields).new("https://s3.example.test/upload", { "key" => "ok" })
     S3Service.define_singleton_method(:configured?) { true }
     S3Service.define_singleton_method(:generate_presigned_post) { |_key, _ct| fake_post }
     S3Service.define_singleton_method(:generate_presigned_url) { |key, **| "https://s3.example.test/#{key}" }
     S3Service.define_singleton_method(:object_exists?) { |_key| true }
+    S3Service.define_singleton_method(:object_metadata) { |_key| { content_type: "video/mp4", content_length: 1024 } }
     yield
   ensure
     S3Service.define_singleton_method(:configured?, configured)
     S3Service.define_singleton_method(:generate_presigned_post, post_method)
     S3Service.define_singleton_method(:generate_presigned_url, url_method)
     S3Service.define_singleton_method(:object_exists?, exists_method)
+    S3Service.define_singleton_method(:object_metadata, metadata_method)
   end
 end

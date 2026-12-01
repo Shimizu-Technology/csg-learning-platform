@@ -341,6 +341,10 @@ module Api
         # cohort's copy. Writes never do: they act on the id they name.
         id = action_name == "show" ? scoped_moved_content_id("Lesson", params[:id]) : params[:id]
         @lesson = lesson_scope.includes(content_blocks: { knowledge_check: [ :learning_objective, :attempts ] }).find(id)
+      rescue ActiveRecord::RecordNotFound
+        raise unless current_school_context && action_name == "duplicate"
+
+        render json: { error: "This lesson is unavailable to duplicate in the selected school.", code: "duplicate_unavailable" }, status: :not_found
       end
 
       def lesson_params

@@ -404,11 +404,19 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
           const { upload_url, fields, s3_key } = presignRes.data
           s3Key = s3_key
-          updateUpload(id, { status: 'uploading', s3Key: s3_key })
+          const requiresCompletion = 'complete_upload' in presignRes.data && presignRes.data.complete_upload
+          updateUpload(id, requiresCompletion ? { status: 'uploading' } : { status: 'uploading', s3Key: s3_key })
 
           await uploadToS3(upload_url, fields, file, (p: UploadProgress) => {
             updateUpload(id, { progress: p.percent })
           }, abortController.signal)
+          uploadedS3Key = s3Key
+          if (requiresCompletion) {
+            const result = await api.completeEditorVideoUpload(s3Key)
+            if (abortController.signal.aborted) throw new Error("Upload cancelled")
+            if (result.error) throw new Error(result.error)
+            updateUpload(id, { s3Key })
+          }
         }
 
         // Past this point the object is in the bucket — if any of the DB

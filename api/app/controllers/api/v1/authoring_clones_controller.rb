@@ -27,6 +27,11 @@ module Api
             feature_overrides: record.settings.fetch("features", {}), features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: record, school: school_features)))
         end
         render json: { clone: json, replayed: result.replayed }, status: result.replayed ? :ok : :created
+      rescue ActiveRecord::RecordNotFound
+        raise unless current_school_context
+
+        render json: { error: "The source or destination for this clone is unavailable in the selected school.", code: "clone_unavailable" },
+          status: :not_found
       rescue AuthoringCloneService::Invalid => error
         render json: { errors: [ error.message ] }, status: :unprocessable_entity
       rescue AuthoringCloneService::Conflict => error

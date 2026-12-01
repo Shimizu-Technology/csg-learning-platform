@@ -152,28 +152,25 @@ class DirectConversation < ApplicationRecord
       sid = effective_school_id(context)
       return User.none unless sid && active? && workspace&.active?
 
-      school_members = SchoolRecipients.internal(school: sid, users: users).to_a
-      return User.none if school_members.empty?
+      return User.none unless school_id == sid && workspace.school_id == sid
 
-      school = School.find_by(id: sid)
-      return User.none unless school
+      members = direct_conversation_members.where(school_id: sid)
+      observers = SchoolMembership.active.observer.where(school_id: sid).select(:user_id)
+      return User.none if members.exists?(user_id: observers)
 
-      roles_by_user = SchoolMembership.active.where(school_id: sid, user_id: school_members.map(&:id)).index_by(&:user_id)
-      visible_ids = school_members.filter_map do |member|
-        membership = roles_by_user[member.id]
-        next unless membership
-
-        member_context = SchoolContext.new(
-          user_id: member.id,
-          school_id: sid,
-          school_slug: school.slug.dup.freeze,
-          membership_id: membership.id,
-          state: membership.state.dup.freeze,
-          role: membership.role.dup.freeze
-        )
-        member.id if visible_to?(member, context: member_context)
+      visible = workspace.school_visible_recipient_users.where(id: members.select(:user_id))
+      if workspace.cohort?
+        paused = SchoolRecipients.internal(school: sid, roles: %w[student],
+          users: Enrollment.with_read_access.where(school_id: sid, cohort_id: workspace.cohort_id, status: :paused).select(:user_id))
+        staff_ids = SchoolRecipients.staff(school: sid).reorder(nil).select(:id)
+        non_staff = direct_conversation_members.where.not(user_id: staff_ids).limit(2).pluck(:user_id)
+        # A paused viewer can only see a DM when every other member is staff.
+        if non_staff.any?
+          allowed_paused_ids = non_staff.one? ? non_staff : []
+          visible = visible.where.not(id: paused.where.not(id: allowed_paused_ids).reorder(nil).select(:id))
+        end
       end
-      return User.where(id: visible_ids)
+      return visible
     end
 
     users.where(id: users.select { |user| visible_to?(user) }.map(&:id))

@@ -30,6 +30,7 @@ require "digest"
 #   another school's objects.
 class StorageGrant
   RECONCILIATION_WINDOW = 24.hours
+  EDITOR_ATTACHMENT_WINDOW = 24.hours
   MULTIPART_ATTACHMENT_WINDOW = 1.hour
   MULTIPART_NONCE_KEY = "upload-nonce"
   MD5_HEX_PATTERN = /\A[0-9a-f]{32}\z/i
@@ -203,6 +204,23 @@ class StorageGrant
       end
     end
 
+    def complete_editor_upload!(context:, actor:, s3_key:, parent:)
+      validate_context_and_actor!(context, actor)
+      S3ObjectCleanup.with_key_lock(s3_key) do
+        grant = S3ObjectGrant.lock.find_by(school_id: context.school_id, s3_key: s3_key)
+        verify_grant_record!(grant, context: context, actor: actor, purposes: S3ObjectGrant::SINGLE_PART_EDITOR_PURPOSES,
+          parent: parent, allow_states: %w[issued uploaded], require_actor: true, check_expiry: true, now: Time.current)
+        next if grant.uploaded?
+
+        metadata = S3Service.object_metadata(s3_key)
+        unless metadata && metadata[:content_type] == grant.content_type && metadata[:content_length].to_i.between?(1, grant.max_size.to_i)
+          raise Denied.new("Uploaded video could not be verified. Upload it again.", code: "storage_grant_incomplete")
+        end
+
+        grant.update!(state: "uploaded", attach_until: Time.current + EDITOR_ATTACHMENT_WINDOW)
+      end
+    end
+
     # Finalizes an upload grant when its DB record is published/attached.
     # Call inside the saving transaction when locking the target record.
     # Enforces multipart completion state ("uploaded") for all multipart
@@ -222,6 +240,7 @@ class StorageGrant
         effective_allow_states = %w[uploaded]
       else
         effective_allow_states = Array(allow_states)
+        effective_allow_states |= %w[uploaded] if grant && S3ObjectGrant::SINGLE_PART_EDITOR_PURPOSES.include?(grant.purpose)
       end
 
       if grant && parent.is_a?(ContentBlock) && S3ObjectGrant::NEW_LESSON_VIDEO_PURPOSES.include?(grant.purpose) && purpose_list.include?(grant.purpose)
@@ -259,7 +278,7 @@ class StorageGrant
         raise Denied.new("Multipart upload must be completed before attaching", code: "storage_grant_incomplete")
       end
 
-      allowed_states = grant.purpose == "lesson_video_new_multipart" ? %w[uploaded] : %w[issued]
+      allowed_states = grant.purpose == "lesson_video_new_multipart" ? %w[uploaded] : %w[issued uploaded]
       finalize_new_lesson_video_grant!(grant, context: context, actor: actor, content_block: content_block,
         allow_states: allowed_states, allow_completed: allow_completed, now: now)
     end
@@ -747,6 +766,9 @@ class StorageGrant
         Cohort.where(id: m[1].to_i).pick(:school_id)
       elsif (m = %r{\A(?:curriculum_files|curriculum_file_uploads|course_resources|course_resource_uploads)/curriculum_(\d+)/}.match(key))
         Curriculum.where(id: m[1].to_i).pick(:school_id)
+      elsif (m = %r{\Amessage_attachments/(channel|dm)_(\d+)/}.match(key))
+        destination = m[1] == "channel" ? Channel : DirectConversation
+        destination.where(id: m[2].to_i).pick(:school_id)
       elsif (m = %r{\Acontent_videos/block_(\d+)/}.match(key))
         ContentBlock.where(id: m[1].to_i).pick(:school_id)
       end

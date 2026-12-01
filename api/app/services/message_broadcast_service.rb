@@ -36,11 +36,33 @@ class MessageBroadcastService
       shared = build_shared_context(message)
       recipient_scope = SchoolContext.enabled? ? message.destination.recipients(context: nil) : message.destination.recipients
 
+      if SchoolContext.enabled? && shared[:channel]
+        workspace = shared[:workspace]
+        recipient_scope = recipient_scope.where(id: workspace.school_visible_recipient_users.reorder(nil).select(:id))
+        if workspace.cohort?
+          paused = SchoolRecipients.internal(school: school_id, roles: %w[student],
+            users: Enrollment.with_read_access.where(school_id: school_id, cohort_id: workspace.cohort_id, status: :paused).select(:user_id))
+          recipient_scope = recipient_scope.where.not(id: paused.reorder(nil).select(:id))
+          if shared[:cohort]&.self_paced?
+            active_ids = Enrollment.active.where(school_id: school_id, cohort_id: shared[:cohort].id).select(:user_id)
+            inactive_students = SchoolRecipients.internal(school: school_id, roles: %w[student],
+              users: SchoolRecipients.school_wide(school: school_id, all_members: true).where.not(id: active_ids))
+            recipient_scope = recipient_scope.where.not(id: inactive_students.reorder(nil).select(:id))
+          end
+        end
+      end
+
       recipient_scope.find_in_batches(batch_size: 500) do |batch|
         recipients = batch.reject { |user| skipped_recipients.include?(user.id) }
         next if recipients.empty?
 
         batch_context = build_batch_context(message, recipients, shared)
+        if SchoolContext.enabled?
+          context = batch_context[:recipient_contexts]&.values&.first
+          if context && !shared.key?(:attachment_urls)
+            shared[:attachment_urls] = MessageJson.scoped_attachment_urls(message, context: context, require_actor: false)
+          end
+        end
         recipients.each do |user|
           begin
             # The event is sent before its durable recipient checkpoint. This is
@@ -123,12 +145,12 @@ class MessageBroadcastService
       blocked_pairs = blocked_pairs_for(author_ids, recipient_ids)
       school_id = shared[:school_id]
       school_roles = if SchoolContext.enabled? && school_id
-        dm_user_ids = message.direct_conversation ? message.direct_conversation.users.pluck(:id) : []
+        dm_user_ids = message.direct_conversation ? message.direct_conversation.users.map(&:id) : []
         SchoolRecipients.roles_by_user_id(school: school_id, user_ids: (recipient_ids + author_ids + dm_user_ids).uniq)
       end
 
-      recipient_contexts = if school_id && message.source_type == "Intervention"
-        SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).includes(:school)
+      recipient_contexts = if school_id && (message.source_type == "Intervention" || message.message_attachments.any?)
+        SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).where.not(role: :observer).includes(:school)
           .index_by(&:user_id).transform_values { |membership| SchoolContext.from_membership(membership) }
       end
 
@@ -162,7 +184,15 @@ class MessageBroadcastService
         end
         context
       else
-        { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts }
+        context = { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts }
+        if school_id
+          conversation = message.direct_conversation
+          members = conversation.direct_conversation_members.where(school_id: school_id, user_id: recipient_ids)
+          context[:dm_members] = members.index_by(&:user_id)
+          context[:dm_muted] = MessagePreference.where(school_id: school_id, user_id: recipient_ids, target: conversation, muted: true).pluck(:user_id).to_set
+          context[:dm_unread] = direct_unread_counts(conversation, members)
+        end
+        context
       end
     end
 
@@ -230,7 +260,8 @@ class MessageBroadcastService
           reply_count: shared[:reply_count],
           school_roles: batch[:school_roles],
           school_id: shared[:school_id],
-          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current
+          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current,
+          preauthorized_attachment_urls: (batch[:recipient_contexts]&.key?(user.id) ? shared[:attachment_urls] : {})
         ),
         channel: shared[:channel] && channel_json(shared[:channel], user, shared:, batch:),
         direct_conversation: message.direct_conversation && direct_conversation_json(message.direct_conversation, user, shared:, batch:)
@@ -313,7 +344,7 @@ class MessageBroadcastService
     def direct_conversation_json(conversation, user, shared:, batch:)
       member_scope = conversation.direct_conversation_members
       member_scope = member_scope.where(school_id: shared[:school_id]) if SchoolContext.enabled? && shared[:school_id]
-      member = member_scope.find_by(user: user)
+      member = batch[:dm_members] ? batch[:dm_members][user.id] : member_scope.find_by(user: user)
       latest_message = shared[:latest_message]
       latest_blocked = latest_message && user.id != latest_message.author_id && batch[:blocked_pairs].include?([ user.id, latest_message.author_id ])
 
@@ -326,8 +357,8 @@ class MessageBroadcastService
         cohort_name: conversation.cohort&.name,
         title: conversation.title_for(user),
         status: conversation.status,
-        muted: muted?(user, conversation, school_id: shared[:school_id]),
-        unread_count: direct_unread_count(conversation, user, member, school_id: shared[:school_id]),
+        muted: batch[:dm_muted] ? batch[:dm_muted].include?(user.id) : muted?(user, conversation),
+        unread_count: batch[:dm_unread] ? batch[:dm_unread].fetch(user.id, 0) : direct_unread_count(conversation, user, member),
         last_read_at: member&.last_read_at,
         last_read_message_id: member&.last_read_message_id,
         latest_message: MessageJson.latest(latest_message, current_user: user, blocked: latest_blocked),
@@ -335,6 +366,13 @@ class MessageBroadcastService
         created_at: conversation.created_at,
         updated_at: conversation.updated_at
       }
+    end
+
+    def direct_unread_counts(conversation, members)
+      conversation.messages.visible.where(school_id: conversation.school_id)
+        .joins("INNER JOIN (#{members.to_sql}) current_members ON current_members.user_id <> messages.author_id")
+        .then { |scope| MessageReadCursor.after_joined(scope, "current_members") }
+        .group("current_members.user_id").count
     end
 
     def direct_unread_count(conversation, user, member, school_id: nil)

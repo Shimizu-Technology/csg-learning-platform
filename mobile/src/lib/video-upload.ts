@@ -16,7 +16,7 @@ export interface VideoUploadAsset {
 
 type VideoUploadTarget =
   | { kind: 'recording'; cohortId: number }
-  | { kind: 'lesson'; contentBlockId?: number };
+  | { kind: 'lesson'; contentBlockId?: number; lessonId?: number };
 
 interface UploadVideoOptions {
   api: CsgApi;
@@ -52,13 +52,21 @@ async function uploadPresignedPost(
   onProgress?.(3, 'Preparing secure upload…');
   const signed = target.kind === 'recording'
     ? await api.presignRecordingUpload(target.cohortId, asset.name, asset.mimeType)
-    : await api.presignContentVideoUpload(target.contentBlockId, asset.name, asset.mimeType);
+    : await api.presignContentVideoUpload(target.contentBlockId, asset.name, asset.mimeType, target.lessonId);
   const form = new FormData();
   Object.entries(signed.fields).forEach(([key, value]) => form.append(key, value));
   form.append('file', file);
   onProgress?.(12, 'Uploading video…');
   const response = await expoFetch(signed.upload_url, { method: 'POST', body: form });
   if (!response.ok) throw new Error(await storageError(response, 'Storage rejected the video.'));
+  if ('complete_upload' in signed && signed.complete_upload) {
+    try {
+      await api.completeEditorVideoUpload(signed.s3_key);
+    } catch (error) {
+      await api.abandonUpload(signed.s3_key).catch(() => undefined);
+      throw error;
+    }
+  }
   onProgress?.(97, 'Upload complete…');
   return signed.s3_key;
 }
@@ -73,7 +81,7 @@ async function uploadMultipart(
   onProgress?.(2, 'Preparing large video…');
   const initiated = target.kind === 'recording'
     ? await api.initiateMultipartUpload(target.cohortId, asset.name, asset.mimeType, asset.size)
-    : await api.initiateContentVideoMultipartUpload(target.contentBlockId, asset.name, asset.mimeType, asset.size);
+    : await api.initiateContentVideoMultipartUpload(target.contentBlockId, asset.name, asset.mimeType, asset.size, target.lessonId);
   const parts: { part_number: number; etag: string }[] = [];
   const totalParts = Math.ceil(asset.size / PART_SIZE);
 

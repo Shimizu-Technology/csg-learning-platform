@@ -1,8 +1,16 @@
 class MessageJson
   class << self
     # `sources` is MessageSource.preload's result when rendering a list.
-    def render(message, current_user: nil, stream_url: false, read_receipts: nil, sources: nil, blocked: nil, reply_count: nil, school_roles: nil, school_id: nil, context: SchoolContext.current)
+    def render(message, current_user: nil, stream_url: false, read_receipts: nil, sources: nil, blocked: nil, reply_count: nil, school_roles: nil, school_id: nil, context: SchoolContext.current, preauthorized_attachment_urls: nil)
       blocked = current_user.present? && message.author_id != current_user.id && current_user.blocked_relationship_with?(message.author) if blocked.nil?
+      attachments = blocked ? [] : message.message_attachments.to_a
+      attachment_urls = preauthorized_attachment_urls
+      if attachment_urls.nil? && !blocked && stream_url && SchoolContext.enabled? && attachments.any? &&
+          S3Service.configured? && !message.deleted? && context&.for_user?(current_user) && !context.observer? &&
+          context.owns?(message) && message.destination.visible_to?(current_user, context: context)
+        attachment_urls = scoped_attachment_urls(message, context: context, actor: current_user)
+      end
+
       effective_school_id = if SchoolContext.enabled?
         school_id || context&.school_id || message.school_id
       end
@@ -22,7 +30,7 @@ class MessageJson
         mine: current_user && message.author_id == current_user.id,
         blocked: blocked,
         author: user_json(message.author, school_roles: school_roles, school_id: effective_school_id),
-        attachments: blocked ? [] : message.message_attachments.map { |attachment| attachment_json(attachment, stream_url: stream_url, context: context, viewer: current_user) },
+        attachments: attachments.map { |attachment| attachment_json(attachment, stream_url: stream_url, scoped_url: attachment_urls&.[](attachment.id)) },
         reactions: blocked ? [] : reaction_json(message, current_user),
         reply_count: reply_count.nil? ? reply_count(message) : reply_count,
         sent_via_label: message.sent_via_label,
@@ -51,6 +59,18 @@ class MessageJson
       blocked ? "Message hidden" : (message.body.presence || attachment_preview(message))
     end
 
+    # A broadcast supplies an audience already checked by destination policy.
+    def scoped_attachment_urls(message, context:, actor: nil, require_actor: true)
+      return {} if message.deleted? || !S3Service.configured?
+
+      message.message_attachments.each_with_object({}) do |attachment, urls|
+        urls[attachment.id] = StorageGrant.presign_read!(context: context, actor: actor, record: attachment,
+          s3_key: attachment.s3_key, purpose: "message_attachment_read", expires_in: 900, require_actor: require_actor)
+      rescue StorageGrant::Denied
+        next
+      end
+    end
+
     private
 
     def attachment_preview(message)
@@ -60,7 +80,7 @@ class MessageJson
       "#{count} attachments"
     end
 
-    def attachment_json(attachment, stream_url: false, context: nil, viewer: nil)
+    def attachment_json(attachment, stream_url: false, scoped_url: nil)
       json = {
         id: attachment.id,
         filename: attachment.filename,
@@ -68,20 +88,11 @@ class MessageJson
         byte_size: attachment.byte_size,
         image: attachment.image?
       }
-      if stream_url && S3Service.configured?
-        if SchoolContext.enabled?
-          message = attachment.message
-          if !message.deleted? && context&.for_user?(viewer) && !context.observer? &&
-              context.owns?(message) && message.destination.visible_to?(viewer, context: context)
-            json[:url] = StorageGrant.presign_read!(context: context, actor: viewer, record: attachment,
-              s3_key: attachment.s3_key, purpose: "message_attachment_read", expires_in: 900)
-          end
-        else
-          json[:url] = S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
-        end
+      if SchoolContext.enabled?
+        json[:url] = scoped_url if scoped_url
+      elsif stream_url && S3Service.configured?
+        json[:url] = S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
       end
-      json
-    rescue StorageGrant::Denied
       json
     end
 

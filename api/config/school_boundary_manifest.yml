@@ -993,6 +993,16 @@ api/v1/content_blocks#update:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/content_blocks#video_upload_complete:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "School staff + actor-bound storage grant + LessonEditAccess + verified S3 upload"
+  routes:
+    - "POST /api/v1/video_upload_complete(.:format)"
+  tests:
+    - test/integration/school_curriculum_authoring_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#video_presign:
   observer: deny
   scope: school_scoped

@@ -27,7 +27,7 @@ export default function StaffLessonEditorScreen() {
   const { goBack } = useBackNavigation();
   const queryClient = useQueryClient();
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { school, api, user } = useSession();
   const canAuthor = isAuthoringAdmin(user);
   const validId = Number.isInteger(id) && id > 0;
   const queryKey = learningKeys.lesson(user?.id || 0, id);
@@ -91,7 +91,7 @@ export default function StaffLessonEditorScreen() {
       await new Promise((resolve) => setTimeout(resolve, 180));
       return { s3_video_key: `content_videos/demo/${Date.now()}_${asset.name}`, s3_video_content_type: asset.mimeType, s3_video_size: asset.size };
     }
-    const s3Key = await uploadVideoToStorage({ api, asset, target: { kind: 'lesson', contentBlockId }, onProgress });
+    const s3Key = await uploadVideoToStorage({ api, asset, target: { kind: 'lesson', contentBlockId, lessonId: school?.id ? id : undefined }, onProgress });
     return { s3_video_key: s3Key, s3_video_content_type: asset.mimeType, s3_video_size: asset.size };
   };
 

@@ -59,7 +59,6 @@ class LessonDuplicate
       # Sorted so two transactions verifying the same keys take their
       # advisory locks in the same order.
       verified = current_video_keys.to_h do |key|
-        S3ObjectCleanup.deny_school_video_copy!(key)
         problem = S3ObjectCleanup.verify_attachment(key)
         raise ActiveRecord::RecordInvalid.new(invalid_lesson("A hosted video in this lesson #{problem}")) if problem
 
@@ -84,11 +83,12 @@ class LessonDuplicate
         )
           raise ActiveRecord::RecordInvalid.new(invalid_lesson("Source curriculum ownership is incomplete and cannot be cloned until backfill finishes"))
         end
-        AuthoringContentClone.deny_managed_video_references!(blocks)
       end
       # Never validate an unverified key here: that would take its advisory
       # lock while holding the lesson.
       raise MediaChanged if @lesson.content_blocks.any? { |block| block_video_keys(block).any? { |key| !verified[key] } }
+
+      S3ObjectCleanup.authorize_video_copy!(@lesson.content_blocks, context: @context, verified_keys: verified) if @scoped
 
       copy = @lesson.curriculum_module.all_lessons.create!(
         title: copy_title,
@@ -141,7 +141,14 @@ class LessonDuplicate
   def current_video_keys
     ApplicationRecord.uncached do
       scope = @scoped ? @context.scope(ContentBlock) : ContentBlock
-      scope.where(lesson_id: @lesson.id).select(:s3_video_key, :metadata).flat_map { |block| block_video_keys(block) }.uniq.sort
+      blocks = scope.where(lesson_id: @lesson.id)
+      if @scoped
+        blocks = blocks.to_a
+        S3ObjectCleanup.authorize_video_copy!(blocks, context: @context)
+      else
+        blocks = blocks.select(:s3_video_key, :metadata)
+      end
+      blocks.flat_map { |block| block_video_keys(block) }.uniq.sort
     end
   end
 
