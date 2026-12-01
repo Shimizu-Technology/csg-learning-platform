@@ -21,6 +21,23 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     @enrollment = Enrollment.create!(user: @student, cohort: @cohort, status: :active)
   end
 
+  test "the editor refuses an optional-only required lesson and accepts it as optional" do
+    keep = payload[:blocks].find { |block| block[:id] == @video.id }.merge(metadata: { optional_extra: true })
+    removed = [ @text.id, @exercise.id, @checkpoint.id ]
+
+    put_editor(@admin, payload(blocks: [ keep ], removed_block_ids: removed))
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body.fetch("error"), Lesson::REQUIRED_TEACHING_CONTENT_MESSAGE
+    assert_equal 4, @lesson.content_blocks.count
+    assert_not @video.reload.optional_extra?
+
+    put_editor(@admin, payload(blocks: [ keep ], removed_block_ids: removed).merge(required: false))
+    assert_response :success
+    assert_not @lesson.reload.required?
+    assert @video.reload.optional_extra?
+    assert_empty @lesson.completion_block_ids
+  end
+
   test "saves the layout, resolves a new video marker, and round-trips an optional extra" do
     blocks = payload[:blocks]
     blocks.find { |block| block[:id] == @text.id }[:body] = %(<div data-lesson-video="draft-new-video"></div>)

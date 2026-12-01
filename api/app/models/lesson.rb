@@ -39,6 +39,7 @@ class Lesson < ApplicationRecord
   validates :title, presence: true
   validates :position, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validates :release_day, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+  validate :required_teaching_content
   validate :release_day_matches_module_schedule
 
   scope :published, -> { where(published: true) }
@@ -89,9 +90,17 @@ class Lesson < ApplicationRecord
     blocks.find(&:exercise_like?) || blocks.find(&:submission_checkpoint?)
   end
 
+  REQUIRED_TEACHING_CONTENT_MESSAGE = "Mark at least one part as required, or make the lesson optional.".freeze
+
+  def ensure_required_teaching_content!
+    return unless required_content_missing?
+
+    errors.add(:base, REQUIRED_TEACHING_CONTENT_MESSAGE)
+    raise ActiveRecord::RecordInvalid, self
+  end
+
   def completion_blocks
-    teaching = teaching_content_blocks.to_a
-    blocks = teaching.reject(&:optional_extra?).presence || teaching
+    blocks = teaching_content_blocks.reject(&:optional_extra?)
     actionable_blocks = blocks.select { |block| block.exercise_like? || block.checkpoint? }
     actionable_blocks.presence || blocks.to_a
   end
@@ -149,6 +158,17 @@ class Lesson < ApplicationRecord
   end
 
   private
+
+  def required_teaching_content
+    errors.add(:base, REQUIRED_TEACHING_CONTENT_MESSAGE) if required_content_missing?
+  end
+
+  def required_content_missing?
+    return false unless required?
+
+    blocks = teaching_content_blocks
+    blocks.any? && blocks.all?(&:optional_extra?)
+  end
 
   def detach_content_redirects
     ContentRedirect.where(new_lesson_id: id).update_all(new_lesson_id: nil)

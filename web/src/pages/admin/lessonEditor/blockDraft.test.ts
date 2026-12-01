@@ -170,3 +170,12 @@ it('resolves actual video placements without changing inline, fenced, or HTML co
   expect(rewriteDraftVideoMarkers(`${examples}\n\n${marker}`, () => 42))
     .toBe(`${examples}\n\n<div data-lesson-video="42"></div>`)
 })
+
+it('blocks an all-extra required draft and allows an optional lesson', () => {
+  const draft = draftFromLesson(lesson)
+  const extra = { ...newBlock('recording'), video_url: 'https://example.test/recording', metadata: { optional_extra: true } }
+  const onlyExtras = { ...draft, required: true, blocks: [extra] }
+
+  expect(draftProblems(onlyExtras, new Map()).get(extra.key)).toBe('Mark at least one part as required, or make the lesson optional.')
+  expect(draftProblems({ ...onlyExtras, required: false }, new Map()).size).toBe(0)
+})

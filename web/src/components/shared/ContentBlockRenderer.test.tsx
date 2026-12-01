@@ -595,7 +595,7 @@ describe('linked recording compatibility and recovery', () => {
     }
   })
 
-  it('keeps the playlist part and its retry visible until the final linked progress save succeeds', async () => {
+  it.each(['retry', 'replay', 'seek'])('handles a failed final playlist save followed by %s', async (action) => {
     const save = vi.spyOn(api, 'updateContentBlockVideoProgress')
       .mockResolvedValueOnce({ data: null, error: 'Unavailable', status: 503 })
       .mockResolvedValueOnce({ data: { video_progress: { completed: true } } } as never)
@@ -617,9 +617,16 @@ describe('linked recording compatibility and recovery', () => {
       expect(advance).not.toHaveBeenCalled()
       const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Retry saving progress')
       expect(retry).toBeDefined()
-      await act(async () => retry!.click())
+      if (action === 'replay') {
+        await act(async () => deliver({ event: 'infoDelivery', info: { playerState: 1, currentTime: 5 } }))
+      } else {
+        if (action === 'seek') {
+          await act(async () => deliver({ event: 'infoDelivery', info: { currentTime: 5 } }))
+        }
+        await act(async () => retry!.click())
+      }
       expect(save).toHaveBeenCalledTimes(2)
-      expect(advance).toHaveBeenCalledOnce()
+      expect(advance).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0)
     } finally {
       act(() => root.unmount())
       container.remove()

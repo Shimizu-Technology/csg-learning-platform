@@ -159,8 +159,11 @@ class CoursePackageImporter
         end
         record.rubric = import_rubric(record.rubric, block["rubric"], mod.curriculum)
         blocks_changed = true if record.new_record? || record.changed?
+        record.defer_required_teaching_content_check = true
         record.save!
       end
+      lesson.content_blocks.reload
+      lesson.ensure_required_teaching_content!
       # Advance the lesson version so an open block editor sees the import.
       lesson.touch if blocks_changed && !lesson.saved_change_to_updated_at?
     end

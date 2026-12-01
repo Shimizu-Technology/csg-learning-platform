@@ -17,13 +17,6 @@ class LessonVideoLayoutTest < ActiveSupport::TestCase
     assert_not @lesson.update(video_layout: "unknown")
   end
 
-  test "a required optional-only lesson counts its recording toward completion" do
-    lesson = @lesson.curriculum_module.all_lessons.create!(title: "Recording only", required: true)
-    extra = lesson.content_blocks.create!(block_type: :video, title: "Bonus", metadata: { optional_extra: true })
-
-    assert_equal [ extra.id ], lesson.completion_block_ids
-  end
-
   test "marker remapping preserves inline, fenced, and HTML code" do
     marker = %(<div data-lesson-video="41"></div>)
     body = "Sample `#{marker}`

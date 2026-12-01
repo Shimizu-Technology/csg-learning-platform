@@ -1,3 +1,5 @@
+import { BLOCK_LABELS } from './blockLabels'
+export { BLOCK_LABELS } from './blockLabels'
 import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import type { ContentBlockSummary, LessonBlockEditorInput, LessonBlockInput, LessonDetail } from '../../../types/api'
 import { parseSectionTimestamp, readVideoSectionDrafts, sectionDuration, sectionPayload, videoSectionErrors, type VideoSectionDraft } from '../../../lib/videoSectionDraft'
@@ -21,14 +23,6 @@ export const ADDABLE_BLOCK_TYPES: { type: BlockType; label: string }[] = [
   { type: 'checkpoint', label: 'Checkpoint' },
 ]
 
-export const BLOCK_LABELS: Record<BlockType, string> = {
-  text: 'Text',
-  video: 'Video',
-  recording: 'Recording',
-  exercise: 'Exercise',
-  code_challenge: 'Code challenge',
-  checkpoint: 'Checkpoint',
-}
 
 export interface CheckDraft {
   prompt: string
@@ -250,6 +244,10 @@ export function draftProblems(draft: LessonDraft, baseline: Map<number, BlockDra
       problems.set(block.key, 'Fix the highlighted fields in Recording sections before saving.')
     }
   })
+  if (draft.required && draft.blocks.length > 0 && draft.blocks.every((block) =>
+    (block.block_type === 'video' || block.block_type === 'recording') && block.metadata.optional_extra === true)) {
+    problems.set(draft.blocks[0].key, 'Mark at least one part as required, or make the lesson optional.')
+  }
   return problems
 }
 

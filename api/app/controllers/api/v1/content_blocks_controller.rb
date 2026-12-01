@@ -51,6 +51,8 @@ module Api
         else
           render json: { errors: block.errors.full_messages }, status: :unprocessable_entity
         end
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       # PATCH /api/v1/content_blocks/:id
@@ -107,6 +109,8 @@ module Api
           S3ObjectCleanup.delete_if_unreferenced(old_s3_key, **(SchoolContext.enabled? ? { school_id: current_school_context.school_id } : {}))
         end
         render json: { content_block: block_json(@content_block) }
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       # DELETE /api/v1/content_blocks/:id
@@ -116,7 +120,7 @@ module Api
           @content_block.lesson.with_authoring_lock { @content_block.destroy! }
         end
         head :no_content
-      rescue ActiveRecord::RecordNotDestroyed => error
+      rescue ActiveRecord::RecordNotDestroyed, ActiveRecord::RecordInvalid => error
         render json: { error: error.record.errors.full_messages.to_sentence.presence || "Failed to delete content block" }, status: :unprocessable_entity
       end
 
