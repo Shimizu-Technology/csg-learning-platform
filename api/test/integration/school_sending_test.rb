@@ -18,7 +18,7 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
       { "sub" => token, "email" => User.find_by!(clerk_id: token).email, "iss" => "https://test.clerk.invalid" }
     end
 
-    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "UTC")
     @school_a = School.create!(slug: "send-a", name: "Send Academy", time_zone: "America/Chicago")
     @school_b = School.create!(slug: "send-b", name: "Budget Bay", time_zone: "America/Chicago")
     @admin_a = account("send-admin-a", :admin, @school_a)

@@ -10,7 +10,7 @@ class SendBudgetTest < ActiveSupport::TestCase
   setup do
     @env = ENV.to_h.slice(*ENV_KEYS)
     ENV_KEYS.each { |key| ENV.delete(key) }
-    @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
     @school_a = School.create!(slug: "budget-a", name: "Budget A", time_zone: "America/Chicago")
     @school_b = School.create!(slug: "budget-b", name: "Budget B", time_zone: "America/Chicago")
     @admin_a = User.create!(clerk_id: "budget-admin-a", email: "budget-admin-a@example.test", first_name: "Ada", last_name: "Admin", role: :admin)

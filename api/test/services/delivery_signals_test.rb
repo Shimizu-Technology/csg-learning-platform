@@ -10,7 +10,7 @@ class DeliverySignalsTest < ActiveSupport::TestCase
   setup do
     @env = ENV.to_h.slice(*ENV_KEYS)
     ENV_KEYS.each { |key| ENV.delete(key) }
-    @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
     @other = School.create!(slug: "signals-other", name: "Signals Other", time_zone: "America/Chicago")
     @csg_admin = admin("signals-csg", @csg)
     @other_admin = admin("signals-other", @other)
