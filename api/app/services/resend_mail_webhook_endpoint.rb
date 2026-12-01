@@ -6,8 +6,16 @@ class ResendMailWebhookEndpoint
   TOLERANCE = 5.minutes
 
   def call(env)
-    request = Rack::Request.new(env)
-    body = request.body.read(MAX_BYTES + 1).to_s
+    request = ActionDispatch::Request.new(env)
+    if ENV.fetch("RATE_LIMIT_PUBLIC_BUCKETS", "on") != "off" &&
+        ApiRateLimits.rate_limit_exceeded?(:resend_webhooks, key: request.remote_ip)
+      within = ApiRateLimits::PUBLIC.fetch(:resend_webhooks).fetch(:within).to_i
+      return [ 429, { "retry-after" => within.to_s }, [] ]
+    end
+
+    input = request.body
+    input.rewind if input.respond_to?(:rewind)
+    body = input&.read(MAX_BYTES + 1).to_s
     return response(413) if body.bytesize > MAX_BYTES
 
     id = env["HTTP_SVIX_ID"].to_s
@@ -30,13 +38,16 @@ class ResendMailWebhookEndpoint
 
     bounce = data["bounce"]
     suppress = kind == "email.complained" || (bounce.is_a?(Hash) && bounce["type"] == "Permanent")
-    result = ResendMailEvent.insert_all([ {
+    ResendMailEvent.insert_all([ {
       webhook_id: id, provider_id: provider_id, recipient_digest: SchoolMailDelivery.recipient_digest(recipients.first),
       kind: kind, suppress: suppress
-    } ], unique_by: :webhook_id, returning: %w[id])
-    response(result.rows.empty? ? 409 : 204)
+    } ], unique_by: :webhook_id, returning: false)
+    response(204)
   rescue JSON::ParserError
     response(400)
+  rescue ActiveRecord::ActiveRecordError => error
+    Rails.logger.error("[ResendWebhooks] storage_error class=#{error.class.name}")
+    response(503)
   end
 
   private

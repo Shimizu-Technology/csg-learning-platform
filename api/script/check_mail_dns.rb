@@ -20,23 +20,29 @@ def records(dns, name, type)
   dns.getresources(name, type).map { |record| record.respond_to?(:strings) ? record.strings.join : record.name.to_s }
 end
 
-Resolv::DNS.open do |dns|
+def report(label, absent: "no record returned")
+  values = yield
+  puts "  #{label}: #{values.empty? ? absent : values.join(' | ')}"
+rescue Resolv::ResolvTimeout
+  puts "  #{label}: timeout"
+end
+
+resolver_config = Resolv::DNS::Config.default_config_hash.slice(:nameserver, :search, :ndots)
+Resolv::DNS.open(resolver_config.merge(raise_timeout_errors: true)) do |dns|
   dns.timeouts = [ 2, 3 ]
   txt = Resolv::DNS::Resource::IN::TXT
   cname = Resolv::DNS::Resource::IN::CNAME
   selectors.each do |domain, names|
     puts domain
-    spf = records(dns, domain, txt).grep(/\Av=spf1\b/i)
-    dmarc = records(dns, "_dmarc.#{domain}", txt).grep(/\Av=DMARC1\b/i)
-    aliases = records(dns, domain, cname)
-    puts "  CNAME: #{aliases.join(' | ')}" if aliases.any?
-    puts "  SPF: #{spf.empty? ? 'no record returned' : spf.join(' | ')}"
-    puts "  DMARC: #{dmarc.empty? ? 'no explicit record returned; parent policy may apply' : dmarc.join(' | ')}"
+    report("CNAME") { records(dns, domain, cname) }
+    report("SPF") { records(dns, domain, txt).grep(/\Av=spf1\b/i) }
+    report("DMARC", absent: "no explicit record returned; parent policy may apply") do
+      records(dns, "_dmarc.#{domain}", txt).grep(/\Av=DMARC1\b/i)
+    end
     puts "  DKIM: no selectors configured for this lookup" if names.empty?
     names.each do |selector|
       owner = "#{selector}._domainkey.#{domain}"
-      keys = records(dns, owner, cname) + records(dns, owner, txt)
-      puts "  DKIM #{selector}: #{keys.empty? ? 'no record returned' : keys.join(' | ')}"
+      report("DKIM #{selector}") { records(dns, owner, cname) + records(dns, owner, txt) }
     end
   end
 end

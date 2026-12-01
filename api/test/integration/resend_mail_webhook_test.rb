@@ -1,6 +1,7 @@
 require "test_helper"
 require "base64"
 require "openssl"
+require "minitest/mock"
 
 class ResendMailWebhookTest < ActionDispatch::IntegrationTest
   KEY = "test signing key".freeze
@@ -27,7 +28,7 @@ class ResendMailWebhookTest < ActionDispatch::IntegrationTest
     refute SchoolMailDelivery.suppressed?(@school.id, "other@example.test")
 
     post PATH, params: body, headers: signed(body)
-    assert_response :conflict
+    assert_response :no_content
     assert_equal 1, ResendMailEvent.count
   end
 
@@ -56,10 +57,67 @@ class ResendMailWebhookTest < ActionDispatch::IntegrationTest
     assert SchoolMailDelivery.suppressed?(@school.id, "student@example.test")
   end
 
+  test "throttled requests stop before rewinding or reading the body" do
+    previous = ENV["RATE_LIMIT_PUBLIC_BUCKETS"]
+    ENV["RATE_LIMIT_PUBLIC_BUCKETS"] = "on"
+    ip = "198.51.100.77"
+    policy = ApiRateLimits::PUBLIC.fetch(:resend_webhooks)
+    ApiRateLimits::STORE.write("rate-limit:public-api:resend_webhooks:#{ip}", policy.fetch(:to),
+      expires_in: policy.fetch(:within))
+    input = StringIO.new("ignored")
+    input.define_singleton_method(:read) { |*| raise "throttled request read the body" }
+    input.define_singleton_method(:rewind) { raise "throttled request touched the body" }
+    env = Rack::MockRequest.env_for(PATH, method: "POST").merge("REMOTE_ADDR" => ip, "rack.input" => input)
+
+    assert_equal [ 429, { "retry-after" => "60" }, [] ], ResendMailWebhookEndpoint.new.call(env)
+  ensure
+    ENV["RATE_LIMIT_PUBLIC_BUCKETS"] = previous
+  end
+
+  test "a consumed body is rewound and a failed write can be retried" do
+    body = payload(kind: "email.complained")
+    input = StringIO.new(body)
+    input.read
+    env = Rack::MockRequest.env_for(PATH, method: "POST").merge("rack.input" => input)
+    signed(body).each { |header, value| env["HTTP_#{header.upcase.tr('-', '_')}"] = value }
+    endpoint = ResendMailWebhookEndpoint.new
+
+    ResendMailEvent.stub(:insert_all, ->(*) { raise ActiveRecord::ConnectionNotEstablished }) do
+      assert_equal 503, endpoint.call(env).first
+    end
+    assert_equal 204, endpoint.call(env).first
+    assert_equal 1, ResendMailEvent.count
+  end
+
+  test "audited reversal affects current events for just one school and address" do
+    address = "student@example.test"
+    SchoolMailDelivery.record_acceptance(@school.id, address, "email_test")
+    SchoolMailDelivery.record_acceptance(@csg.id, address, "csg_email")
+    csg_body = payload(kind: "email.complained", provider_id: "csg_email")
+    post PATH, params: csg_body, headers: signed(csg_body, id: "msg_csg")
+    assert_response :no_content
+    body = payload(kind: "email.complained")
+    post PATH, params: body, headers: signed(body)
+    assert_response :no_content
+
+    original_events = ResendMailEvent.order(:id).map(&:attributes)
+    options = { school: @school, address: " STUDENT@example.test ", operator: "ops", reason: "Mailbox reverified" }
+    assert_equal 1, SchoolMailSuppressionReversal.unsuppress!(**options)
+    assert_equal 0, SchoolMailSuppressionReversal.unsuppress!(**options)
+    assert_equal original_events, ResendMailEvent.order(:id).map(&:attributes)
+    assert_equal [ "ops", "Mailbox reverified" ], SchoolMailSuppressionReversal.sole.attributes.values_at("operator", "reason")
+    refute SchoolMailDelivery.suppressed?(@school.id, address)
+    assert SchoolMailDelivery.suppressed?(@csg.id, address)
+
+    post PATH, params: body, headers: signed(body, id: "msg_new")
+    assert_response :no_content
+    assert SchoolMailDelivery.suppressed?(@school.id, address)
+  end
+
   private
 
-  def payload(kind:, bounce: nil)
-    { type: kind, data: { email_id: "email_test", to: [ "student@example.test" ],
+  def payload(kind:, bounce: nil, provider_id: "email_test")
+    { type: kind, data: { email_id: provider_id, to: [ "student@example.test" ],
                          bounce: { type: bounce }, tags: { school_id: @csg.id } } }.to_json
   end
 

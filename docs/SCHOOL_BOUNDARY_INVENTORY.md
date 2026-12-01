@@ -483,7 +483,7 @@ instructor assignment. That bypass must become school-aware.
 | --- | --- | --- | --- | --- | --- |
 | `action_cable/connection#connect` | `GET upgrade /cable` | single-use Cable token | `ApplicationCable::Connection#verified_user + channel subscription policies` | Current user connection and per-channel subscriptions | `platform_global` |
 | `github_webhook_endpoint#call` | `POST /api/v1/webhooks/github` | GitHub signature | `GithubWebhookReceiver#valid_signature?` | Delivery ledger, connected installation, repository bindings and check runs | `webhook` |
-| `resend_mail_webhook_endpoint#call` | `POST /api/v1/webhooks/resend` | Resend/Svix signature | Fresh timestamp, constant-time signature check and unique Svix ID | Reconciles a provider delivery ID and recipient digest against a school-owned send | `webhook` |
+| `resend_mail_webhook_endpoint#call` | `POST /api/v1/webhooks/resend` | Resend/Svix signature | Fresh timestamp, constant-time signature check and unique Svix ID | Stores verified events even if the accepted send has yet to be recorded. Suppression and count reads match the provider delivery ID and recipient digest to a school-owned send | `webhook` |
 | `health#show` | `GET /health` | public | `none (liveness)` | Platform liveness | `public` |
 | `rails/health#show` | `GET /up` | public | `Rails boot health` | Platform boot health | `public` |
 | `readiness#show` | `GET /api/v1/ready` | public | `none (readiness)` | Platform database and queue readiness | `public` |

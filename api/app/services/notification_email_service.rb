@@ -178,7 +178,7 @@ class NotificationEmailService
       return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
       return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
       if (200..299).cover?(code) && (id = provider_message_id(response.parsed_response)).present?
-        SchoolMailDelivery.record_acceptance(school_id, user.email, id)
+        record_acceptance(school_id, user.email, id)
         return :sent
       end
 
@@ -295,8 +295,43 @@ class NotificationEmailService
 
     def send_and_record(school_id, school_brand, payload, **options)
       response = Resend::Emails.send(with_reply_to(payload, school_brand), **options)
-      SchoolMailDelivery.record_acceptance(school_id, payload.fetch(:to), provider_message_id(response))
+      record_acceptance(school_id, payload.fetch(:to), provider_message_id(response))
       response
+    end
+
+    def record_acceptance(school_id, address, provider_id)
+      return if provider_id.blank?
+
+      attempts = 0
+      begin
+        attempts += 1
+        isolate_tracking_write { SchoolMailDelivery.record_acceptance(school_id, address, provider_id) }
+      rescue ActiveRecord::ActiveRecordError => error
+        # A deployment awaiting CSG bootstrap can still send legacy mail.
+        # The named FK lets us recognize that case without another brand query.
+        cause = error.cause
+        if school_id == School::CSG_ID && cause.is_a?(PG::ForeignKeyViolation) &&
+            cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == "fk_school_mail_deliveries_school"
+          return
+        end
+
+        retry if attempts < 2
+
+        Rails.logger.warn("[NotificationEmail] acceptance_tracking_deferred school_id=#{school_id} " \
+          "provider_message_id=#{provider_id} error_class=#{error.class.name}")
+        isolate_tracking_write { PendingSchoolMailAcceptance.enqueue!(school_id, address, provider_id) }
+      end
+    rescue ActiveRecord::ActiveRecordError => error
+      Rails.logger.error("[NotificationEmail] acceptance_recovery_enqueue_failed school_id=#{school_id} " \
+        "provider_message_id=#{provider_id} error_class=#{error.class.name}")
+    end
+
+    def isolate_tracking_write(&block)
+      SchoolMailDelivery.with_connection do |connection|
+        return yield unless connection.transaction_open?
+
+        connection.transaction(requires_new: true, &block)
+      end
     end
 
     def parse_retry_after(value)

@@ -1,5 +1,6 @@
 require "test_helper"
 require "webmock"
+require "minitest/mock"
 
 class SchoolNotificationDeliveryTest < ActionDispatch::IntegrationTest
   include WebMock::API
@@ -72,7 +73,9 @@ class SchoolNotificationDeliveryTest < ActionDispatch::IntegrationTest
     }.to_return(status: 200, body: '{"id":"csg-accepted"}', headers: { "Content-Type" => "application/json" })
 
     refute NotificationEmailService.send_message_notification(user: @dual, message: @message, notification: actualize_notice)
-    assert NotificationEmailService.send_message_notification(user: @dual, message: csg_message, notification: csg_notice)
+    SchoolMailDelivery.stub(:record_acceptance, ->(*) { raise ActiveRecord::ConnectionNotEstablished }) do
+      assert NotificationEmailService.send_message_notification(user: @dual, message: csg_message, notification: csg_notice)
+    end
     assert_requested accepted, times: 1
     assert actualize_notice.reload.persisted?
   ensure

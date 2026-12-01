@@ -4625,7 +4625,7 @@ resend_mail_webhook_endpoint#call:
   observer: deny
   scope: webhook
   school_path: user
-  policy: "Unauthenticated by Clerk; requires a fresh Svix signature and a unique Svix event ID. School comes only from the local accepted delivery with matching Resend ID and recipient digest."
+  policy: "Unauthenticated by Clerk; per-IP throttle, fresh Svix signature and idempotent Svix event ID. School comes only from the local accepted delivery with matching Resend ID and recipient digest."
   routes:
     - "POST /api/v1/webhooks/resend(.:format)"
   tests:
