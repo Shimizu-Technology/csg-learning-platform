@@ -25,6 +25,8 @@ module Api
 
       def prepare_export
         response.headers["Cache-Control"] = "no-store"
+        return render_forbidden("Learner access is required to export work") unless current_school_role == "student"
+
         @export = LearnerWorkExport.new(user: current_user, context: current_school_context)
         unless @export.available?
           return render json: { error: "No course work is available to export." }, status: :forbidden

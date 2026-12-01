@@ -28,10 +28,57 @@ class ClerkProductionProvisioner
     end
   end
 
+  # Unlike the bulk transition, this only provisions the reserved reviewer
+  # and requires an explicit password. Never include the provider body in errors.
+  def find_or_create_app_reviewer(user, password:)
+    unless @apply && @environment&.production? && @environment.secret_key.present? &&
+        AppReviewIsolation.reviewer?(user) && !user.archived? && password.present?
+      raise AppReviewSandbox::Refused, "Clerk reviewer provisioning preconditions failed"
+    end
+
+    query = URI.encode_www_form(email_address: user.email)
+    response = HTTParty.get("#{BASE_URL}?#{query}", headers: request_headers, timeout: 10)
+    unless response.success? && response.parsed_response.is_a?(Array)
+      raise AppReviewSandbox::Refused, "Clerk reviewer lookup failed"
+    end
+
+    candidates = response.parsed_response
+    if candidates.empty?
+      response = HTTParty.post(
+        BASE_URL, headers: request_headers, timeout: 10,
+        body: {
+          email_address: [ user.email ], external_id: user.id.to_s, password: password,
+          first_name: user.first_name, last_name: user.last_name
+        }.to_json
+      )
+      raise AppReviewSandbox::Refused, "Clerk reviewer creation failed (HTTP #{response.code})" unless response.success?
+
+      candidates = [ response.parsed_response ]
+    end
+
+    candidate = candidates.first
+    unless candidates.one? && candidate.is_a?(Hash) && candidate["id"].present? &&
+        candidate["external_id"].to_s == user.id.to_s && primary_email(candidate) == user.email &&
+        primary_email_verified?(candidate)
+      raise AppReviewSandbox::Refused, "Clerk reviewer ownership could not be verified"
+    end
+
+    candidate["id"]
+  rescue HTTParty::Error, SystemCallError, Timeout::Error, SocketError, OpenSSL::SSL::SSLError, JSON::ParserError
+    raise AppReviewSandbox::Refused, "Clerk connection failed; retry with the same reviewer credentials"
+  end
+
+  def attach_app_reviewer(user, subject)
+    unless @apply && @environment&.production? && AppReviewIsolation.reviewer?(user) && !user.archived? &&
+        subject.present? && attach_identity(user, subject)
+      raise AppReviewSandbox::Refused, "Clerk reviewer identity could not be attached"
+    end
+  end
+
   private
 
   def eligible_users
-    User.not_archived.where.not("clerk_id LIKE ?", "pending_%").order(:id)
+    AppReviewIsolation.exclude_reviewer(User.not_archived).where.not("clerk_id LIKE ?", "pending_%").order(:id)
   end
 
   def provision(user, by_external_id:, by_email:)

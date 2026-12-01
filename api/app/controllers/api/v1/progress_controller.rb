@@ -118,8 +118,10 @@ module Api
 
       # GET /api/v1/progress/student/:user_id — admin: view detailed student progress
       def student
-        require_staff!
+        require_staff_or_observer_read!
         return if performed?
+
+        return render_observer_progress if current_school_observer?
 
         user = school_member_user(params[:user_id])
         enrollments = school_enrollments.where(user_id: user.id).includes(
@@ -339,6 +341,31 @@ module Api
 
       private
 
+      def render_observer_progress
+        user = school_member_user(params[:user_id])
+        enrollments = school_enrollments.where(user_id: user.id, cohort_id: school_cohorts.select(:id))
+        enrollments = if params[:cohort_id].present?
+          enrollments.where(cohort_id: params[:cohort_id])
+        else
+          enrollments.active
+        end
+        enrollment = enrollments.order(:id).first!
+        projection = LearnerProgress.new(enrollment, school_features: scoped_school_features)
+        modules = enrollment.cohort.teaching_modules(context: current_school_context).order(:position)
+        visible = ->(lesson) { current_school_context.owns?(lesson) && lesson.published? && !lesson.archived? }
+        render json: {
+          overall: projection.overall(&visible),
+          modules: modules.map do |mod|
+            progress = projection.module_progress(mod, &visible)
+            {
+              id: mod.id, name: mod.name, progress_percentage: progress.progress_percentage,
+              lessons: progress.lessons.map do |entry|
+                { id: entry.lesson.id, title: entry.lesson.title, status: entry.status, completed: entry.completed }
+              end
+            }
+          end
+        }
+      end
       def progress_completion_evidence(progress, content_block)
         return "server_record" unless progress.completed? && params[:completion_source] == "player"
 

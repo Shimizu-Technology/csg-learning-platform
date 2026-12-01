@@ -86,6 +86,70 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     refute body.key?("schools")
   end
 
+  test "a provisioned school signs in through the school invite with its own policy and website" do
+    slug = "provision-session"
+    email = "provision-session@example.test"
+    site = "https://provision-session.example.test"
+    inputs = {
+      "SLUG" => slug, "NAME" => "Synthetic School", "SHORT_NAME" => "Synthetic",
+      "TIME_ZONE" => "America/Chicago", "SUPPORT_EMAIL" => "support@example.test", "ACCENT_COLOR" => "#0f766e",
+      "SITE_URL" => site, "POLICY_VERSION" => "test-v1", "PRIVACY_URL" => "#{site}/privacy",
+      "TERMS_URL" => "#{site}/terms", "DELETION_URL" => "#{site}/deletion",
+      "ADMIN_EMAIL" => email
+    }
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    assert @csg.school_memberships.exists?
+    rows = { school: School, policy: SchoolCommunityPolicy, settings: SchoolSetting, admin_account: User, admin_membership: SchoolMembership }
+    plan = SchoolProvisioning.new(inputs).run
+    assert_equal rows.keys, plan.fetch(:writes).keys
+    assert_equal [ "insert" ], plan.fetch(:writes).values.pluck(:action).uniq
+    before = rows.transform_values(&:count)
+    report = SchoolProvisioning.new(inputs.merge("APPLY" => "1", "CONFIRM" => "provision-#{slug}")).run
+    assert_equal "applied", report.fetch(:status)
+    assert_equal plan.fetch(:writes), report.fetch(:writes)
+    assert_equal before.transform_values(&:succ), rows.transform_values(&:count)
+
+    school = School.find_by!(slug: slug)
+    assert_empty SchoolSetting.find_by!(school_id: school.id).features
+    membership = school.school_memberships.sole
+    assert_predicate membership, :pending?
+    invitee = membership.user
+    assert_equal [ school.id ], invitee.school_memberships.pluck(:school_id)
+    refute invitee.csg_membership
+    refute LegacyCsgMembership.roster(User.where(id: invitee.id)).exists?
+    refute LegacyCsgMembership.authorize(invitee, accepting_invite: true)
+
+    subject = "verified-provision-admin"
+    @new_identities[subject] = { email: email, email_verified: true }
+    headers = { "Authorization" => "Bearer #{subject}", SchoolContext::SELECTOR_HEADER => slug }
+    post "/api/v1/sessions", headers: headers.except(SchoolContext::SELECTOR_HEADER)
+    assert_response :forbidden
+    assert_equal "account_not_authorized", body.fetch("code")
+    assert_predicate invitee.reload, :invite_pending?
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize,#{slug}"
+    post "/api/v1/sessions", headers: headers
+    assert_response :forbidden
+    assert_predicate membership.reload, :pending?
+
+    post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => SchoolInvitation.issue(membership))
+    assert_response :ok
+    assert_predicate membership.reload, :active?
+    assert_equal "admin", body.dig("user", "role")
+    assert_equal "test-v1", body.dig("user", "community_policy", "version")
+    assert_equal site, body.dig("school", "site_url")
+
+    school.update!(site_url: nil)
+    post "/api/v1/sessions", headers: headers
+    assert_response :ok
+    assert_nil body.fetch("school").fetch("site_url")
+
+    @csg.update!(site_url: "https://unused.example.test")
+    post "/api/v1/sessions", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal SchoolBrand.current.site_url, body.dig("school", "site_url")
+  end
+
   test "school selection responses and my_schools return only the caller's active enabled memberships" do
     @actualize.update!(short_name: "AC", logo_url: "https://cdn.actualize.test/logo.png")
     foreign_only = School.create!(slug: "foreign-only", name: "Foreign Only Academy", time_zone: "America/New_York", accent_color: "#2563eb")
@@ -564,46 +628,151 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "legacy settings and unowned cohort overrides are inaccessible in scoped mode" do
-    singleton = SchoolSetting.current
-    before = singleton.attributes
-    assert_no_difference "FeatureSwitchChange.count" do
-      [ @admin, @foreign ].zip(%w[csg actualize]).each do |actor, slug|
-        get "/api/v1/feature_settings", headers: auth(actor, slug)
-        assert_response :service_unavailable
-        get "/api/v1/feature_settings/changes", headers: auth(actor, slug)
-        assert_response :service_unavailable
-        patch "/api/v1/feature_settings", params: { features: { class_channels: false } }, headers: auth(actor, slug), as: :json
-        assert_response :service_unavailable
-        assert_equal "school_settings_unavailable", body["code"]
-      end
-      patch "/api/v1/cohorts/#{legacy_cohort.id}/feature_settings", params: { features: { class_channels: false } },
-        headers: auth(@foreign, "actualize"), as: :json
-      assert_response :not_found
+  test "CSG retains feature overrides and honors the activation-only voice setting" do
+    overrides = FeatureSwitches::DEFAULTS.transform_values { |value| !value }
+    SchoolSetting.current.update!(school_id: @csg.id, features: overrides)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    legacy = FeatureSwitches.for_school_id(@csg.id)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+    csg = SchoolContext.resolve(user: @admin, selector: "csg")
+    get "/api/v1/feature_settings", headers: auth(@admin, "csg")
+    assert_response :ok
+    scoped = FeatureSwitches.for_setting(SchoolSetting.for_context(csg))
+    by_school_id = FeatureSwitches.for_school_id(@csg.id)
+    FeatureSwitches::KEYS.each do |key|
+      expected = overrides.fetch(key)
+      legacy_value = key == "voice_dictation" ? false : expected
+      assert_equal legacy_value, legacy.fetch(key), key
+      assert_equal expected, scoped.fetch(key), key
+      assert_equal expected, by_school_id.fetch(key), key
+      assert_equal expected, body.fetch("features").fetch(key), key
     end
-    assert_equal before, singleton.reload.attributes
+  end
+
+  test "school admins can read defaults and write only their selected school's settings and audit" do
+    singleton = SchoolSetting.current
+    singleton.update!(school_id: @csg.id, features: { "class_channels" => false })
+
+    assert_no_difference "SchoolSetting.count" do
+      get "/api/v1/feature_settings", headers: auth(@foreign, "actualize")
+      assert_response :ok
+      assert_equal FeatureSwitches::DEFAULTS, body.fetch("features")
+      patch "/api/v1/feature_settings", params: { public_catalog_mode: "invalid" },
+        headers: auth(@foreign, "actualize"), as: :json
+      assert_response :unprocessable_entity
+    end
+
+    assert_difference "SchoolSetting.count", 1 do
+      patch "/api/v1/feature_settings", params: { features: { recordings: false }, review_response_time: "within 3 days" },
+        headers: auth(@foreign, "actualize"), as: :json
+      assert_response :ok
+      assert_equal false, body.dig("features", "recordings")
+      assert_equal "within 3 days", body.fetch("review_response_time")
+    end
+    other = SchoolSetting.find_by!(school_id: @actualize.id)
+    assert_equal({ "recordings" => false }, other.features)
+    assert_equal({ "class_channels" => false }, singleton.reload.features)
+
+    patch "/api/v1/feature_settings", params: { features: { class_channels: true } },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :ok
+    assert_equal({ "class_channels" => true }, singleton.reload.features)
+    assert_equal({ "recordings" => false }, other.reload.features)
+    assert_equal true, FeatureSwitches.for_school_id(@csg.id).fetch("recordings")
+    assert_equal false, FeatureSwitches.for_school_id(@actualize.id).fetch("recordings")
+
+    [ [ @admin, @csg ], [ @foreign, @actualize ] ].each do |actor, school|
+      get "/api/v1/feature_settings/changes", headers: auth(actor, school.slug)
+      assert_response :ok
+      assert_equal [ actor.id ], body.fetch("changes").map { |change| change.dig("actor", "id") }
+      assert_equal [ actor.id ], FeatureSwitchChange.where(school_id: school.id).pluck(:actor_id)
+    end
+
+    patch "/api/v1/cohorts/#{legacy_cohort.id}/feature_settings", params: { features: { class_channels: false } },
+      headers: auth(@foreign, "actualize"), as: :json
+    assert_response :not_found
     get "/api/v1/feature_settings", headers: auth(@admin, "actualize")
     assert_response :forbidden
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    get "/api/v1/feature_settings/changes", headers: auth(@owner)
+    assert_response :ok
+    assert_equal [ @admin.id ], body.fetch("changes").map { |change| change.dig("actor", "id") }
+  end
+
+  test "pre-existing settings changes stamped by the migration stay visible to activated CSG only" do
+    require Rails.root.join("db/migrate/20261130120000_scope_school_settings_to_schools").to_s
+    audit = FeatureSwitchChange.create!(actor: @admin, before: { features: { recordings: true } },
+      after: { features: { recordings: false } })
+    assert_nil audit.school_id
+
+    migration = ScopeSchoolSettingsToSchools.new
+    migration.suppress_messages { migration.send(:stamp_csg_ownership) }
+
+    get "/api/v1/feature_settings/changes", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal [ audit.id ], body.fetch("changes").pluck("id")
+    get "/api/v1/feature_settings/changes", headers: auth(@foreign, "actualize")
+    assert_response :ok
+    assert_empty body.fetch("changes")
+  end
+
+  test "activated sessions read their own catalog and inherited review text" do
+    SchoolSetting.current.update!(school_id: @csg.id, public_catalog_mode: "hidden", review_response_time: "CSG timing")
+    curriculum = Curriculum.create!(name: "Actualize curriculum", school_id: @actualize.id)
+    cohort = Cohort.create!(curriculum: curriculum, school_id: @actualize.id, name: "Actualize cohort",
+      start_date: Date.current, status: :active)
+    cohort.enrollments.create!(user: @admin, school_id: @actualize.id)
+    assert_equal SchoolSetting.column_defaults.fetch("review_response_time"), cohort.effective_review_response_time
+
+    patch "/api/v1/feature_settings", headers: auth(@foreign, "actualize"),
+      params: { public_catalog_mode: "always", review_response_time: "Actualize timing" }, as: :json
+    assert_response :ok
+    post "/api/v1/sessions", headers: auth(@admin, "actualize")
+    assert_response :ok
+    assert_equal "always", body.dig("school", "public_catalog_mode")
+    assert_equal "Actualize timing", body.fetch("enrollments").sole.dig("cohort", "review_response_time")
+    assert_equal "Actualize timing", cohort.effective_review_response_time
+
+    post "/api/v1/sessions", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal "hidden", body.dig("school", "public_catalog_mode")
+  end
+
+  test "CSG can still read and claim a singleton created without ownership on a fresh install" do
+    singleton = SchoolSetting.current
+    singleton.update!(features: { "self_paced_peer_space" => true })
+    assert_nil singleton.school_id
+
+    get "/api/v1/feature_settings", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal true, body.dig("features", "self_paced_peer_space")
+    assert_nil singleton.reload.school_id
+
+    assert_no_difference "SchoolSetting.count" do
+      patch "/api/v1/feature_settings", params: { public_catalog_mode: "always" },
+        headers: auth(@admin, "csg"), as: :json
+      assert_response :ok
+    end
+    assert_equal @csg.id, singleton.reload.school_id
+    assert_equal({ "self_paced_peer_space" => true }, singleton.features)
   end
 
   test "settings cache keys include the school and requesting actor" do
     csg = SchoolContext.resolve(user: @admin, selector: "csg")
     peer = SchoolContext.resolve(user: @peer, selector: "csg")
     actualize = SchoolContext.resolve(user: @foreign, selector: "actualize")
-    # The settings migration is deferred. Exercise the real cache logic with
-    # a lookup double that makes every uncached read observable.
-    setting_model = Class.new(SchoolSetting) do
-      def self.column_names = %w[school_id]
-      def self.find_by(school_id:) = [ school_id, Object.new ]
-    end
+    SchoolSetting.current.update!(school_id: @csg.id)
+    SchoolSetting.create!(school_id: @actualize.id)
 
     assert_nil SchoolSetting.for_context(nil)
     SchoolSetting::RequestCache.set(scoped_settings: {}) do
-      csg_setting = setting_model.for_context(csg)
-      assert_same csg_setting, setting_model.for_context(csg)
-      assert_equal @csg.id, csg_setting.first
-      refute_same csg_setting, setting_model.for_context(peer)
-      assert_equal @actualize.id, setting_model.for_context(actualize).first
+      csg_setting = SchoolSetting.for_context(csg)
+      assert_same csg_setting, SchoolSetting.for_context(csg)
+      assert_equal @csg.id, csg_setting.school_id
+      refute_same csg_setting, SchoolSetting.for_context(peer)
+      assert_equal @actualize.id, SchoolSetting.for_context(actualize).school_id
     end
     assert_nil SchoolSetting::RequestCache.scoped_settings
   end

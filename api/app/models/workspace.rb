@@ -40,7 +40,7 @@ class Workspace < ApplicationRecord
   end
 
   def self.visible_for_school(user, context)
-    return none unless context&.for_user?(user)
+    return none unless context&.for_user?(user) && !context.observer?
 
     visible = context.scope(self).active
     cohort_scope = visible.where(cohort_id: context.accessible_cohorts(user).select(:id))
@@ -55,7 +55,7 @@ class Workspace < ApplicationRecord
   def visible_to?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
     if SchoolContext.enabled?
-      return false unless context&.for_user?(user) && context.owns?(self)
+      return false unless context&.for_user?(user) && !context.observer? && context.owns?(self)
       return context.can_access_cohort?(user, cohort) if cohort?
       return context.admin? || context.scope(workspace_memberships).exists?(user_id: user.id)
     end
@@ -88,7 +88,11 @@ class Workspace < ApplicationRecord
   end
 
   def available_users_for(current_user, context: SchoolContext.current)
-    scope = available_users_scope(current_user, context: context).where.not(id: current_user.id)
+    scope = if AppReviewIsolation.cohort?(cohort) && AppReviewIsolation.staff.exists?(id: current_user.id)
+      User.not_archived.where(clerk_id: AppReviewIsolation::REVIEWER_LOCAL_ID, id: cohort.enrollments.active.select(:user_id))
+    else
+      available_users_scope(current_user, context: context).where.not(id: current_user.id)
+    end
     return scope unless paused_for?(current_user, context: context)
 
     if SchoolContext.enabled?
@@ -132,6 +136,8 @@ class Workspace < ApplicationRecord
   end
 
   def ensure_default_channels!
+    return if AppReviewIsolation.cohort?(cohort)
+
     brand_name = if SchoolContext.enabled? && school_id.present? && school_id != School::CSG_ID
       SchoolBranding.for_school(School.find_by(id: school_id)).name
     else
@@ -239,6 +245,8 @@ class Workspace < ApplicationRecord
   end
 
   def available_users_scope(current_user, context: SchoolContext.current)
+    return AppReviewIsolation.staff if AppReviewIsolation.cohort?(cohort)
+
     return scoped_available_users_scope(current_user, context) if SchoolContext.enabled?
 
     scope =

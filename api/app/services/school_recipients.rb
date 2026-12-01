@@ -19,7 +19,7 @@
 class SchoolRecipients
   AUDIENCES = %i[school_wide staff admins cohort cohort_staff internal user].freeze
   STAFF_ROLES = %w[instructor admin].freeze
-  ALL_ROLES = SchoolMembership::ROLES
+  ALL_ROLES = SchoolMembership::ROLES - %w[observer]
 
   class << self
     def for(audience:, school: SchoolContext.current, cohort: nil, roles: nil, user: nil, users: nil,
@@ -35,8 +35,10 @@ class SchoolRecipients
           include_paused:, all_members:)
       else
         legacy_for(audience:, cohort:, roles: requested_roles, user:, users:, include_paused:)
+          .where.not(id: legacy_observer_ids)
       end
 
+      relation = AppReviewIsolation.exclude_reviewer(relation) if audience == :school_wide
       apply_exclusions(relation, exclude)
     end
 
@@ -125,7 +127,7 @@ class SchoolRecipients
     end
 
     def scoped_members(school_id, roles: nil)
-      memberships = SchoolMembership.active.where(school_id: school_id)
+      memberships = SchoolMembership.active.where(school_id: school_id).where.not(role: :observer)
       memberships = memberships.where(role: roles) if roles
       User.not_archived.where(id: memberships.select(:user_id))
     end
@@ -188,6 +190,11 @@ class SchoolRecipients
       end
 
       scoped_members(school_id, roles: roles).where(id: target_id)
+    end
+
+    def legacy_observer_ids
+      legacy_members = SchoolMembership.where(school_id: School::CSG_ID).where.not(role: :observer)
+      SchoolMembership.observer.where.not(user_id: legacy_members.select(:user_id)).select(:user_id)
     end
 
     def legacy_for(audience:, cohort:, roles:, user:, users:, include_paused:)

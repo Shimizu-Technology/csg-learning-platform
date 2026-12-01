@@ -166,6 +166,8 @@ module Api
 
       # GET /api/v1/content_blocks/:id/video_stream
       def video_stream
+        return observer_video_stream if current_school_observer?
+
         unless @content_block.s3_video_key.present?
           render json: { error: "No video uploaded" }, status: :not_found
           return
@@ -173,11 +175,7 @@ module Api
 
         return if !SchoolContext.enabled? && !video_storage_configured?
 
-        version = if params[:version_id].present?
-          @content_block.video_versions.find { |item| item["id"] == params[:version_id] }
-        else
-          @content_block.video_versions.first
-        end
+        version = requested_video_version
         if params[:version_id].present? && version.nil?
           render json: { error: "Video version not found" }, status: :not_found
           return
@@ -352,7 +350,39 @@ module Api
         @content_block = content_block_scope.find(id)
       end
 
+      def requested_video_version
+        return @content_block.video_versions.first if params[:version_id].blank?
+
+        @content_block.video_versions.find { |item| item["id"] == params[:version_id] }
+      end
+
+      def observer_video_stream
+        raise ActiveRecord::RecordNotFound unless @content_block.s3_video_key.present?
+
+        version = requested_video_version
+        raise ActiveRecord::RecordNotFound if params[:version_id].present? && version.nil?
+        return unless video_storage_configured?
+
+        expiry = video_stream_expiry_for(nil)
+        url = StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: @content_block,
+          s3_key: version ? version.fetch("s3_video_key") : @content_block.s3_video_key,
+          purpose: "content_video_stream", expires_in: expiry)
+        record_observer_access!(@observer_video_cohort, kind: "lesson_video_stream", row_count: 1)
+        render json: { stream_url: url, expires_at: expiry.seconds.from_now.iso8601, video_progress: nil }
+      end
+
       def authorize_video_access!
+        if current_school_observer?
+          lesson = @content_block.lesson
+          raise ActiveRecord::RecordNotFound unless current_school_context.owns?(lesson) && lesson.published? && !lesson.archived? &&
+            lesson.curriculum_id == @content_block.curriculum_id
+
+          cohorts = school_cohorts.where(curriculum_id: lesson.curriculum_id)
+          cohorts = cohorts.where(id: params[:cohort_id]) if params[:cohort_id].present?
+          @observer_video_cohort = cohorts.order(:id).first!
+          return
+        end
+
         if current_school_staff?
           return
         end

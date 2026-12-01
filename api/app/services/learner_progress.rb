@@ -216,8 +216,10 @@ class LearnerProgress
     !@plan || required?(lesson)
   end
 
-  def module_progress(mod)
-    lessons = @content.lessons_for(mod).map { |lesson| lesson_progress(lesson) }
+  def module_progress(mod, &visible)
+    lessons = @content.lessons_for(mod)
+    lessons = lessons.select(&visible) if visible
+    lessons = lessons.map { |lesson| lesson_progress(lesson) }
     counted = lessons.select { |entry| counted?(entry.lesson) }
     completed_blocks = counted.sum(&:completed_blocks)
     total_blocks = counted.sum(&:total_blocks)
@@ -244,14 +246,18 @@ class LearnerProgress
   # The learner's overall standing: steps handed in (`completed`, `total`,
   # `percentage`) and whole lessons (`completed_lessons`, `total_lessons`).
   # Every staff and learner surface reads these numbers from here (U-0.5).
-  def overall
-    @overall ||= begin
-      counted = @lessons.select { |lesson| counted?(lesson) }.map { |lesson| lesson_progress(lesson) }
-      completed = counted.sum(&:completed_blocks)
-      total = counted.sum(&:total_blocks)
-      { completed: completed, total: total, percentage: total.positive? ? (completed.to_f / total * 100).round(1) : 0 }
-        .merge(self.class.lesson_counts(counted))
-    end
+  def overall(&visible)
+    return summarize_progress(@lessons.select(&visible)) if visible
+
+    @overall ||= summarize_progress(@lessons)
+  end
+
+  private def summarize_progress(lessons)
+    counted = lessons.select { |lesson| counted?(lesson) }.map { |lesson| lesson_progress(lesson) }
+    completed = counted.sum(&:completed_blocks)
+    total = counted.sum(&:total_blocks)
+    { completed: completed, total: total, percentage: total.positive? ? (completed.to_f / total * 100).round(1) : 0 }
+      .merge(self.class.lesson_counts(counted))
   end
 
   def all_required_work_handed_in?

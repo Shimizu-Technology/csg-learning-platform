@@ -128,6 +128,11 @@ class LearnerWorkExport
       row = notice
       return unless row&.path == pending_path(reference, processing: true)
 
+      unless self.class.delivery_allowed?(row)
+        row.update!(path: CANCELLED_PATH, title: FAILED_TITLE)
+        return
+      end
+
       row.update!(title: title, body: body, path: path, read_at: nil, created_at: Time.current, updated_at: Time.current)
     end
   end
@@ -165,11 +170,22 @@ class LearnerWorkExport
     pending_path = "#{PENDING_PREFIX}#{reference}"
     row.with_lock do
       if row.path.in?([ pending_path, "#{pending_path}/processing" ])
-        row.update!(title: title, body: FAILED_BODY, path: PROFILE_PATH, read_at: nil, created_at: Time.current)
+        if delivery_allowed?(row)
+          row.update!(title: title, body: FAILED_BODY, path: PROFILE_PATH, read_at: nil, created_at: Time.current)
+        else
+          row.update!(path: CANCELLED_PATH, title: FAILED_TITLE)
+        end
       end
     end
     Rails.logger.warn("[LearnerWorkExport] recovery timeout export_id=#{reference}")
     raise
+  end
+
+  def self.delivery_allowed?(row)
+    return false if row.user.archived?
+    return row.user.student? unless SchoolContext.enabled?
+
+    SchoolMembership.active.student.exists?(school_id: row.school_id, user_id: row.user_id)
   end
 
   def self.prune!(now:)

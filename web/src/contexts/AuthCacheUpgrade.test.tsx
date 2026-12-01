@@ -141,7 +141,7 @@ describe('AuthProvider + api.ts post-deploy CSG offline fallback upgrade', () =>
     expect(localStorage.getItem('csg-api-cache-role:clerk:csg-upgrade-user')).toBe('student')
   })
 
-  it('purges a cached grading response before the first 503 fallback for the new CSG role', async () => {
+  it.each(['student', 'observer'])('purges a cached grading response before the first 503 fallback for a CSG %s', async (role) => {
     vi.useFakeTimers()
     authState.clerkUserId = 'csg-demoted-user'
     const cacheKey = 'csg-api-cache:clerk:csg-demoted-user:/api/v1/submissions/43'
@@ -160,7 +160,7 @@ describe('AuthProvider + api.ts post-deploy CSG offline fallback upgrade', () =>
           status: 200,
           headers: new Headers(),
           text: async () => JSON.stringify({
-            user: { id: 11, clerk_id: 'csg-demoted-user', role: 'student' },
+            user: { id: 11, clerk_id: 'csg-demoted-user', role },
             enrollments: [],
             school: { slug: 'csg', brand: { slug: 'csg' } },
           }),
@@ -191,6 +191,6 @@ describe('AuthProvider + api.ts post-deploy CSG offline fallback upgrade', () =>
     expect(submission).toMatchObject({ data: null, status: 503 })
     expect(submission.fromCache).toBeUndefined()
     expect(localStorage.getItem(cacheKey)).toBeNull()
-    expect(localStorage.getItem(roleKey)).toBe('student')
+    expect(localStorage.getItem(roleKey)).toBe(role)
   })
 })

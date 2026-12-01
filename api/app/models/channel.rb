@@ -34,7 +34,7 @@ class Channel < ApplicationRecord
     scope = active.where(workspace_id: workspace_ids)
     return scope if user.staff?
 
-    school = FeatureSwitches.school
+    school = FeatureSwitches.school(read_only: true)
     cohorts = user.accessible_cohorts.to_a
     disabled_ids = cohorts.select { |cohort| !FeatureSwitches.for(cohort: cohort, school: school)["class_channels"] }.map(&:id)
     scope = scope.where(cohort_id: nil).or(scope.where.not(cohort_id: disabled_ids)) if disabled_ids.any?
@@ -88,6 +88,8 @@ class Channel < ApplicationRecord
   end
 
   def visible_to?(user, context: SchoolContext.current)
+    return false if context&.observer?
+
     return false unless user
     if SchoolContext.enabled?
       return false unless context&.for_user?(user) && context.owns?(self)

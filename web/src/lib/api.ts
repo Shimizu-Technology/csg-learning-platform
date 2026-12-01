@@ -770,6 +770,8 @@ export type CohortGithubSyncHealthResponse = components['schemas']['CohortGithub
 export type BulkEnrollmentResult = { row: number; email: string; status: string; user_id?: number; enrollment_id?: number; error?: string; invitation_status?: string | null }
 export type BulkEnrollmentState = { enrolled: number; invited: number; results: BulkEnrollmentResult[] }
 export const api = {
+  getObserverData: <T,>(path: string, signal: AbortSignal) =>
+    fetchApi<T>(`/api/v1${path}`, { signal, cache: 'no-store' }),
   verifyCertificate: (code: string) =>
     fetchApi<components['schemas']['CertificateVerificationResponse']>(`/api/v1/certificates/${encodeURIComponent(code)}`, { cache: 'no-store' }, false),
   updateCertificateName: (enrollmentId: number, holderName: string) =>

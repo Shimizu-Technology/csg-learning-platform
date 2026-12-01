@@ -73,6 +73,7 @@ import {
 import { AccountDeletionPage, PrivacyPolicyPage, TermsPage } from './pages/Legal'
 import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } from './pages/student/StudentExperienceRoutes'
 import { CourseCatalog } from './pages/CourseCatalog'
+const ObserverWorkspace = lazy(() => import('./pages/observer/ObserverWorkspace').then((module) => ({ default: module.ObserverWorkspace })))
 const CertificateVerificationPage = lazy(() => import('./pages/CertificateVerificationPage').then((module) => ({ default: module.CertificateVerificationPage })))
 
 export function RouteLoadingFallback() {
@@ -127,6 +128,7 @@ export function HomeRoute() {
 }
 
 function AppRoutes() {
+  const { user } = useAuthContext()
   return (
     <>
       <PostHogPageView />
@@ -142,6 +144,9 @@ function AppRoutes() {
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/account-deletion" element={<AccountDeletionPage />} />
 
+        {user?.role === 'observer' ? (
+          <Route path="*" element={<ProtectedRoute><SuspendedRoute><ObserverWorkspace /></SuspendedRoute></ProtectedRoute>} />
+        ) : <>
         <Route element={<ProtectedRoute requiredRole="staff" noAccessElement={<Layout><NoAccess /></Layout>} />}>
           <Route path="/admin/cohorts/:id/student-view/*" element={<SuspendedRoute><CohortStudentView /></SuspendedRoute>} />
         </Route>
@@ -214,6 +219,7 @@ function AppRoutes() {
           </Route>
         </Route>
         <Route path="*" element={<NotFoundRoute />} />
+        </>}
       </Routes>
     </>
   )

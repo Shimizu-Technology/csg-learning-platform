@@ -10,7 +10,7 @@ class PreserveGithubSubmittedRevisionsTest < ActiveSupport::TestCase
 
   test "additive nullable provenance rolls back and reapplies without backfilling historical work" do
     migration = PreserveGithubSubmittedRevisions.new
-    previous_features = SchoolSetting.current.features.deep_dup
+    previous_features = SchoolSetting.find_by(id: 1)&.features&.deep_dup
     build_github_app_fixture
     @enrollment.submissions.create!(user: @student, content_block: @block, text: "Historical graded source", grade: :B,
       feedback: "Preserve original feedback", commit_sha: "historical-sha", num_submissions: 3)
@@ -31,7 +31,11 @@ class PreserveGithubSubmittedRevisionsTest < ActiveSupport::TestCase
     @cohort&.destroy!
     @curriculum&.destroy!
     delete_test_users(@admin, @instructor, @student, @other)
-    SchoolSetting.current.update!(features: previous_features) if previous_features
+    if previous_features
+      SchoolSetting.current.update!(features: previous_features)
+    else
+      SchoolSetting.where(id: 1).delete_all
+    end
   end
 
   private

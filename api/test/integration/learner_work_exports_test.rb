@@ -177,6 +177,37 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "selected school picks its own export window" do
+    SchoolSetting.find_or_create_by!(id: 1).update!(school_id: @csg.id, features: { "learner_work_export_window_days" => 14 })
+    SchoolSetting.create!(id: 502, school_id: @actualize.id, features: { "learner_work_export_window_days" => 0 })
+    [ @enrollment, @foreign ].each { |enrollment| enrollment.update!(access_expires_at: 1.day.ago) }
+
+    with_storage do
+      post PATH, headers: auth
+      assert_response :accepted
+      post PATH, headers: auth(@learner, "actualize")
+      assert_response :forbidden
+    end
+  end
+
+  test "an observer cannot request or download and receives no ready notice after a role change" do
+    membership = @csg.school_memberships.find_by!(user: @learner)
+    on_io = ->(stage) { membership.update!(role: :observer) if stage == :write }
+
+    with_storage(on_io: on_io) do
+      perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth }
+      assert_response :accepted
+      assert_equal LearnerWorkExport::CANCELLED_PATH, @learner.notifications.system.sole.path
+      get PATH, headers: auth
+      assert_response :forbidden
+      assert_equal "observer_read_only", response.parsed_body.fetch("code")
+      post PATH, headers: auth
+      assert_response :forbidden
+      assert_equal "observer_read_only", response.parsed_body.fetch("code")
+      assert_empty @signed
+    end
+  end
+
   test "export limit is per authenticated user across schools" do
     with_storage do
       post PATH, headers: auth

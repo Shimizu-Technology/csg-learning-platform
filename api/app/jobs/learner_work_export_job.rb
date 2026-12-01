@@ -28,6 +28,8 @@ class LearnerWorkExportJob < ApplicationJob
         SchoolContext.resolve(user: user, selector: school.slug)
       end
 
+      return cancel_pending(user_id, school_id, reference) unless context ? context.student? : user.student?
+
       SchoolContext::Request.set(context: context) do
         export = LearnerWorkExport.new(user: user, context: context)
         claimed = export.claim!(reference)

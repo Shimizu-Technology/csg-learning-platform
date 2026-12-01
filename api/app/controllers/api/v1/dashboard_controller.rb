@@ -6,6 +6,13 @@ module Api
 
       # GET /api/v1/dashboard
       def show
+        if current_school_observer?
+          cohorts = current_school_context.cohorts
+          cohorts = cohorts.where(id: cohorts.find(params[:cohort_id]).id) if params[:cohort_id].present?
+          enrollments = Enrollment.roster_for_school(context: current_school_context).where(cohort_id: cohorts.select(:id))
+          return render json: { cohort_count: cohorts.count, learner_count: enrollments.distinct.count(:user_id) }
+        end
+
         if params[:cohort_id].present?
           @selected_cohort = Cohort.find_by(id: params[:cohort_id])
           unless current_user.can_access_cohort?(@selected_cohort)
@@ -50,7 +57,7 @@ module Api
 
         unless enrollment
           render json: { dashboard: { enrolled: false, user: user_summary,
-            catalog_enabled: SchoolSetting.current.public_catalog_mode != "hidden" &&
+            catalog_enabled: SchoolSetting.catalog_mode_for(current_school_context&.school_id) != "hidden" &&
               CourseCheckout.enabled? &&
               Cohort.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
             pending_purchases: current_user.course_purchases.where(status: "pending").includes(:cohort).map { |purchase|

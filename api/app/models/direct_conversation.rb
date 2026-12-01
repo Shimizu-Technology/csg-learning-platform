@@ -27,12 +27,15 @@ class DirectConversation < ApplicationRecord
   end
 
   def self.visible_for_school(user, context)
-    return none unless context&.for_user?(user)
+    return none unless context&.for_user?(user) && !context.observer?
 
+    observers = context.memberships.active.observer.select(:user_id)
+    observer_conversations = context.scope(DirectConversationMember).where(user_id: observers).select(:direct_conversation_id)
     scope = context.scope(self)
       .joins(:direct_conversation_members)
       .where(direct_conversation_members: { user_id: user.id, school_id: context.school_id })
       .where(workspace_id: Workspace.visible_for(user, context: context).select(:id))
+      .where.not(id: observer_conversations)
       .active
 
     return scope unless context.student?
@@ -58,6 +61,9 @@ class DirectConversation < ApplicationRecord
     if SchoolContext.enabled?
       sid = SchoolRecipients.school_id_for(context) || workspace.school_id
       raise SchoolContext::Denied unless sid && workspace.school_id == sid
+      if SchoolMembership.active.observer.exists?(school_id: sid, user_id: users.map(&:id))
+        raise ActiveRecord::RecordNotFound
+      end
     end
 
     user_ids = users.map(&:id).uniq.sort
@@ -84,10 +90,15 @@ class DirectConversation < ApplicationRecord
   end
 
   def visible_to?(user, context: SchoolContext.current)
+    return false if context&.observer?
+
     return false unless user
     if SchoolContext.enabled?
       return false unless context&.for_user?(user) && context.owns?(self)
       return false unless workspace.visible_to?(user, context: context) && direct_conversation_members.exists?(user_id: user.id)
+      observer_ids = context.memberships.active.observer.select(:user_id)
+      return false if context.scope(direct_conversation_members).exists?(user_id: observer_ids)
+
       if workspace.paused_for?(user, context: context)
         other_ids = direct_conversation_members.where.not(user_id: user.id).pluck(:user_id)
         staff_count = SchoolRecipients.internal(school: context, users: other_ids, roles: SchoolRecipients::STAFF_ROLES).count

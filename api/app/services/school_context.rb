@@ -116,7 +116,12 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
   def admin? = role == "admin"
   def instructor? = role == "instructor"
   def student? = role == "student"
+  def observer? = role == "observer"
   def staff? = admin? || instructor?
+
+  # Learner disclosure hook. Wire this into learner views only after Leon and
+  # Jay approve the disclosure. It is intentionally absent from session data.
+  def learner_observer_disclosure = nil
 
   def for_user?(user)
     user&.id == user_id && !user.archived?
@@ -148,7 +153,7 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
 
   def accessible_cohorts(user)
     return Cohort.none unless for_user?(user)
-    return cohorts if admin?
+    return cohorts if admin? || observer?
     return cohorts.where(id: assignments_for(user).select(:cohort_id)) if instructor?
 
     cohorts.where(id: enrollments_for(user).with_read_access.select(:cohort_id))

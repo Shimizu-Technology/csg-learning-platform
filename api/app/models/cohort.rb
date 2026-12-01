@@ -126,8 +126,10 @@ class Cohort < ApplicationRecord
   validate :public_slug_is_stable
   validates :public_duration, :review_response_time, length: { maximum: 200 }
 
-  def effective_review_response_time
-    review_response_time.presence || SchoolSetting.current.review_response_time
+  def effective_review_response_time(setting: nil)
+    review_response_time.presence ||
+      (setting || SchoolSetting.for_school_id(self[:school_id]))&.review_response_time ||
+      SchoolSetting.column_defaults.fetch("review_response_time")
   end
 
   # These names remain available for course collection/actions as routes grow.
@@ -622,6 +624,8 @@ class Cohort < ApplicationRecord
   end
 
   def provision_workspace
+    return if AppReviewIsolation.cohort?(self)
+
     return if SchoolContext.enabled? && self[:school_id]
 
     Workspace.find_or_create_for_cohort!(self)

@@ -52,7 +52,10 @@ module ClerkAuthenticatable
       authorize_school_request! if SchoolContext.enabled?
       return if performed?
 
-      update_authenticated_user(@current_user, decoded)
+      unless current_school_observer?
+        @current_clerk_identity&.touch_last_seen!
+        update_authenticated_user(@current_user, decoded)
+      end
       return
     end
 
@@ -95,7 +98,11 @@ module ClerkAuthenticatable
   def resolve_known_clerk_user(issuer:, clerk_id:)
     identity = ClerkIdentity.includes(:user).find_by(issuer: issuer, clerk_user_id: clerk_id)
     if identity
-      identity.touch_last_seen!
+      if SchoolContext.enabled?
+        @current_clerk_identity = identity
+      else
+        identity.touch_last_seen!
+      end
       return authorized_user(identity.user)
     end
 
@@ -136,6 +143,11 @@ module ClerkAuthenticatable
     return nil if @authentication_denial_reason.present?
 
     if user
+      if AppReviewIsolation.reviewer?(user)
+        @authentication_denial_reason = "account_not_authorized"
+        return nil
+      end
+
       return nil unless attach_clerk_identity(user, issuer: issuer, clerk_id: clerk_id, verified_profile: true)
 
       update_user_from_profile(user, profile)
