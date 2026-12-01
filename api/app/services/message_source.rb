@@ -13,15 +13,17 @@
 #
 # The card is decided for each viewer when it is read or broadcast, never once
 # for the sender. While schools are active the viewer's own school context
-# decides it: someone outside the message's school, staff who can't teach the
-# record's cohort and learners other than the record's owner get a neutral
-# "Shared item unavailable" card with no title or link.
+# decides it, by the same rule as the record's detail page (SourceRecordAccess):
+# anyone that page wouldn't open for gets a neutral "Shared item unavailable"
+# card with no title or link (a follow-up plan stays hidden instead).
 class MessageSource
   # What `preload` (or `preload_recipients`) decided for one viewer; `json`
   # falls back to a fresh check for anything missing. While schools are active,
-  # `context` is the viewer's school context and `teachable` maps each cohort
-  # id among the records being shown to whether the viewer can teach it.
-  Preloaded = Data.define(:viewer, :lesson_access, :context, :teachable)
+  # `context` is the viewer's school context, `cohorts` maps each cohort id
+  # among the records being shown to whether that context can open it
+  # (SourceRecordAccess.cohort_ids), and `features` are the school's feature
+  # defaults when a help request needs them.
+  Preloaded = Data.define(:viewer, :lesson_access, :context, :cohorts, :features)
 
   UNAVAILABLE_TITLE = "Shared item unavailable".freeze
 
@@ -123,36 +125,35 @@ class MessageSource
       sources = messages.filter_map(&:source)
       ActiveRecord::Associations::Preloader.new(records: sources.grep(Submission), associations: [ { content_block: :lesson }, :enrollment ]).call
       ActiveRecord::Associations::Preloader.new(records: sources.grep(HelpRequest), associations: :cohort).call if SchoolContext.enabled?
+      # SourceRecordAccess.submission? reads the cohort (observers compare its curriculum).
+      ActiveRecord::Associations::Preloader.new(records: sources.grep(Submission).filter_map(&:enrollment), associations: :cohort).call if SchoolContext.enabled?
       ActiveRecord::Associations::Preloader.new(records: sources.grep(Intervention), associations: { enrollment: [ :user, :cohort ] }).call
       ActiveRecord::Associations::Preloader.new(records: messages, associations: :direct_conversation).call
 
       lesson_access = {}
-      if viewer
+      if viewer && SchoolContext.enabled?
+        # Every conversation cohort in one batch: a search page can span several.
+        by_cohort = messages.select { |message| message.source.is_a?(Lesson) && context&.owns?(message.source) }
+          .group_by { |message| message.direct_conversation&.cohort_id }.transform_values { |group| group.map(&:source) }
+        unscoped = by_cohort.delete(nil)
+        lesson_access.merge!(LessonReadAccess.check_cohorts(viewer, by_cohort, context: context).transform_values(&:allowed?)) if by_cohort.any?
+        LessonReadAccess.check_many(viewer, unscoped, context: context).each { |lesson_id, result| lesson_access[[ lesson_id, nil ]] = result.allowed? } if unscoped
+      elsif viewer
         lesson_messages = messages.select { |message| message.source.is_a?(Lesson) }
         lesson_messages.group_by { |message| message.direct_conversation&.cohort_id }.each do |cohort_id, group|
-          lessons = if SchoolContext.enabled?
-            group.map(&:source).select { |lesson| context&.owns?(lesson) }
-          else
-            group.map(&:source)
-          end
-          next if lessons.empty?
-
-          LessonReadAccess.check_many(viewer, lessons, cohort_id: cohort_id, context: context).each do |lesson_id, result|
+          LessonReadAccess.check_many(viewer, group.map(&:source), cohort_id: cohort_id, context: context).each do |lesson_id, result|
             lesson_access[[ lesson_id, cohort_id ]] = result.allowed?
           end
         end
       end
-      return Preloaded.new(viewer: viewer, lesson_access: lesson_access, context: nil, teachable: nil) unless SchoolContext.enabled?
+      return Preloaded.new(viewer: viewer, lesson_access: lesson_access, context: nil, cohorts: nil, features: nil) unless SchoolContext.enabled?
 
       viewer_context = context if viewer && context&.for_user?(viewer)
       cohort_ids = sources.filter_map { |source| record_cohort_id(source) }.uniq
-      teachable = if viewer_context&.staff?
-        teachable_cohort_ids({ viewer.id => viewer_context }, cohort_ids).fetch(viewer.id, Set.new)
-      else
-        Set.new
-      end
-      teachable = cohort_ids.index_with { |cohort_id| teachable.include?(cohort_id) }
-      Preloaded.new(viewer: viewer, lesson_access: lesson_access, context: context, teachable: teachable)
+      opened = viewer_context ? SourceRecordAccess.cohort_ids({ viewer.id => viewer_context }, cohort_ids).fetch(viewer.id, Set.new) : Set.new
+      features = SourceRecordAccess.features(viewer_context) if viewer_context && sources.any?(HelpRequest)
+      Preloaded.new(viewer: viewer, lesson_access: lesson_access, context: context,
+        cohorts: cohort_ids.index_with { |cohort_id| opened.include?(cohort_id) }, features: features)
     end
 
     # `preload` for one message and everyone its broadcast reaches, each in
@@ -169,7 +170,9 @@ class MessageSource
 
       contexts = recipients.to_h { |user| [ user.id, contexts[user.id]&.then { |context| context if context.for_user?(user) } ] }
       record_cohort = record_cohort_id(source)
-      teachable = teachable_cohort_ids(contexts, [ record_cohort ])
+      opened = SourceRecordAccess.cohort_ids(contexts, [ record_cohort ])
+      reader_context = contexts.each_value.find(&:itself)
+      features = SourceRecordAccess.features(reader_context) if reader_context && source.is_a?(HelpRequest)
       cohort_id = message.direct_conversation&.cohort_id
       lesson_access = if source.is_a?(Lesson)
         LessonReadAccess.check_users(recipients, source, cohort_id: cohort_id, contexts: contexts).transform_values(&:allowed?)
@@ -179,8 +182,8 @@ class MessageSource
 
       recipients.to_h do |user|
         access = lesson_access.key?(user.id) ? { [ source.id, cohort_id ] => lesson_access[user.id] } : {}
-        decided = record_cohort ? { record_cohort => teachable.fetch(user.id, Set.new).include?(record_cohort) } : {}
-        [ user.id, Preloaded.new(viewer: user, lesson_access: access, context: contexts[user.id], teachable: decided) ]
+        decided = record_cohort ? { record_cohort => opened.fetch(user.id, Set.new).include?(record_cohort) } : {}
+        [ user.id, Preloaded.new(viewer: user, lesson_access: access, context: contexts[user.id], cohorts: decided, features: features) ]
       end
     end
 
@@ -226,28 +229,27 @@ class MessageSource
 
       case source
       when Submission
-        enrollment = source.enrollment
-        return unavailable(message) unless context && enrollment&.school_id == context.school_id &&
-          (source.user_id == viewer.id || teaches?(viewer, enrollment.cohort_id, context, preloaded) { enrollment.cohort })
+        return unavailable(message) unless context &&
+          SourceRecordAccess.submission?(source, user: viewer, context: context, cohorts: opened_cohorts(source, viewer, context, preloaded))
 
         block = source.content_block
         lesson = block&.lesson
-        cohort_id = enrollment.cohort_id
+        cohort_id = source.enrollment&.cohort_id
         payload(message, title: lesson&.title || block&.title, lesson_id: lesson&.id, cohort_id: cohort_id,
           learner_path: lesson && lesson_path(lesson.id, cohort_id, block_id: block.id))
       when HelpRequest
-        return unavailable(message) unless context && source.cohort&.school_id == context.school_id &&
-          (source.student_id == viewer.id || teaches?(viewer, source.cohort_id, context, preloaded) { source.cohort })
+        return unavailable(message) unless context &&
+          SourceRecordAccess.help_request?(source, user: viewer, context: context, cohorts: opened_cohorts(source, viewer, context, preloaded),
+            features: context.staff? ? nil : preloaded&.features || SourceRecordAccess.features(context))
 
         payload(message, title: source.context_label, lesson_id: nil, cohort_id: source.cohort_id,
           learner_path: internal_path(source.context_path))
       when Intervention
         # Staff only, and only staff who can open the plan: learners get no source at all.
-        enrollment = source.enrollment
-        return nil unless context && enrollment&.school_id == context.school_id &&
-          teaches?(viewer, enrollment.cohort_id, context, preloaded) { enrollment.cohort }
+        return nil unless context &&
+          SourceRecordAccess.intervention?(source, user: viewer, context: context, cohorts: opened_cohorts(source, viewer, context, preloaded))
 
-        payload(message, title: enrollment.user.full_name, lesson_id: nil, cohort_id: enrollment.cohort_id, learner_path: nil)
+        payload(message, title: source.enrollment.user.full_name, lesson_id: nil, cohort_id: source.enrollment.cohort_id, learner_path: nil)
       when Lesson
         return unavailable(message) unless context && source.school_id == context.school_id
 
@@ -272,35 +274,14 @@ class MessageSource
         learner_path: lesson_path(source.id, cohort_id))
     end
 
-    # User#can_teach_cohort?, answered from the preload when it decided it.
-    def teaches?(viewer, cohort_id, context, preloaded)
-      return false unless context.staff?
-      return preloaded.teachable[cohort_id] if preloaded&.teachable&.key?(cohort_id)
+    # The record's cohort ids the viewer's context can open, from the preload
+    # when it decided them.
+    def opened_cohorts(source, viewer, context, preloaded)
+      cohort_id = record_cohort_id(source)
+      return Set.new unless cohort_id
+      return preloaded.cohorts[cohort_id] ? Set[cohort_id] : Set.new if preloaded&.cohorts&.key?(cohort_id)
 
-      cohort = yield
-      cohort.present? && viewer.can_teach_cohort?(cohort, context: context)
-    end
-
-    # For each staff context in `contexts` (user id => SchoolContext, all for
-    # one school), the ids among `cohort_ids` that user can teach, as
-    # User#can_teach_cohort? decides it: admins every cohort the school owns,
-    # instructors the ones they're assigned to. At most two queries.
-    def teachable_cohort_ids(contexts, cohort_ids)
-      staff = contexts.select { |_user_id, context| context&.staff? }
-      cohort_ids = cohort_ids.compact.uniq
-      return {} if staff.empty? || cohort_ids.empty?
-
-      school = staff.each_value.first
-      owned = school.cohorts.where(id: cohort_ids).pluck(:id).to_set
-      instructor_ids = staff.select { |_user_id, context| context.instructor? }.keys
-      assigned = if owned.any? && instructor_ids.any?
-        school.scope(CohortInstructorAssignment).where(user_id: instructor_ids, cohort_id: owned.to_a)
-          .pluck(:user_id, :cohort_id)
-          .group_by(&:first).transform_values { |rows| rows.map(&:last).to_set }
-      else
-        {}
-      end
-      staff.to_h { |user_id, context| [ user_id, context.admin? ? owned : assigned.fetch(user_id, Set.new) ] }
+      SourceRecordAccess.cohort_ids({ viewer.id => context }, [ cohort_id ]).fetch(viewer.id, Set.new)
     end
 
     def record_cohort_id(source)

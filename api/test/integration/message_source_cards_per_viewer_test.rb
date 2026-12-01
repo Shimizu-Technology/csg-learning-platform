@@ -28,8 +28,10 @@ class MessageSourceCardsPerViewerTest < ActionDispatch::IntegrationTest
     @hafa_admin = person("hafa-admin", :admin)
     # Learner in CSG, admin in Hafa.
     @dual = person("dual", :admin)
+    @observer = person("observer", :student)
     { @admin => :admin, @teacher => :instructor, @outsider => :instructor, @student => :student, @other_student => :student, @classmate => :student, @dual => :student }
       .each { |user, role| @csg.school_memberships.create!(user: user, role: role, state: :active) }
+    @csg.school_memberships.create!(user: @observer, role: :observer, state: :active)
     @hafa.school_memberships.create!(user: @hafa_admin, role: :admin, state: :active)
     @hafa.school_memberships.create!(user: @dual, role: :admin, state: :active)
 
@@ -166,6 +168,103 @@ class MessageSourceCardsPerViewerTest < ActionDispatch::IntegrationTest
     [ @classmate, @dual ].each { |reader| assert_placeholder cards.fetch(reader.id), message, reader.last_name }
   end
 
+  test "a card shows exactly when the record's detail page would open" do
+    intervention = SchoolContext::Request.set(context: @csg_context.(@teacher)) do
+      Intervention.create!(enrollment: @enrollment, owner: @teacher, created_by: @admin, trigger_type: :manual, next_follow_up_at: 1.day.from_now)
+    end
+    # Legacy rows without a school, reachable only through a school-owned enrollment or cohort.
+    legacy_submission = Submission.create!(user: @student, enrollment: @enrollment, content_block: @block, text: "Legacy answer")
+    legacy_help = HelpRequest.create!(student: @student, cohort: @cohort, category: :concept, context_type: :lesson,
+      context_id: @later.id, context_label: "Legacy question", context_path: "/lessons/#{@later.id}", message: "Legacy")
+    legacy_plan = SchoolContext::Request.set(context: @csg_context.(@teacher)) do
+      Intervention.create!(enrollment: @other_enrollment, owner: @outsider, created_by: @admin, trigger_type: :manual, next_follow_up_at: 1.day.from_now)
+    end
+    [ legacy_submission, legacy_help, legacy_plan ].each do |record|
+      nulls = record.has_attribute?(:curriculum_id) ? { school_id: nil, curriculum_id: nil } : { school_id: nil }
+      record.class.where(id: record.id).update_all(nulls)
+      record.reload
+    end
+
+    records = {
+      @submission => "/api/v1/submissions/#{@submission.id}",
+      @other_submission => "/api/v1/submissions/#{@other_submission.id}",
+      legacy_submission => "/api/v1/submissions/#{legacy_submission.id}",
+      @help_request => "/api/v1/help_requests/#{@help_request.id}",
+      legacy_help => "/api/v1/help_requests/#{legacy_help.id}",
+      intervention => "/api/v1/interventions/#{intervention.id}",
+      legacy_plan => "/api/v1/interventions/#{legacy_plan.id}"
+    }
+    messages = records.keys.to_h { |record| [ record, sourced_message(@staff_dm, @admin, record) ] }
+    readers = [ @admin, @teacher, @outsider, @student, @classmate, @dual, @observer ]
+    readers.each do |reader|
+      context = @csg_context.(reader)
+      preloaded = MessageSource.preload(messages.values, viewer: reader, context: context)
+      records.each do |record, path|
+        get path, headers: auth(reader, "csg")
+        opens = response.status == 200
+        label = "#{reader.last_name} #{record.class.name} #{record.id} (#{response.status})"
+        [ preloaded, nil ].each do |preload|
+          card = MessageSource.json(messages.fetch(record), viewer: reader, context: context, preloaded: preload)
+          if opens
+            assert_equal record.id, card&.fetch(:id), label
+          elsif record.is_a?(Intervention)
+            assert_nil card, label
+          else
+            assert_placeholder card.as_json, messages.fetch(record), label
+          end
+        end
+      end
+    end
+
+    # The legacy rows never show, even to their owner and the admin.
+    [ legacy_submission, legacy_help ].each do |record|
+      [ @student, @admin ].each { |reader| assert_placeholder MessageSource.json(messages.fetch(record), viewer: reader, context: @csg_context.(reader)).as_json, messages.fetch(record) }
+    end
+    assert_nil MessageSource.json(messages.fetch(legacy_plan), viewer: @admin, context: @csg_context.(@admin))
+  end
+
+  test "a help request's owner who is staff in the selected school sees it only in cohorts they teach" do
+    message = sourced_message(@staff_dm, @admin, @help_request)
+    submission_message = sourced_message(@staff_dm, @admin, @submission)
+    @csg.school_memberships.find_by!(user: @student).update!(role: :instructor)
+    context = @csg_context.(@student)
+
+    assert_placeholder MessageSource.json(message, viewer: @student, context: context).as_json, message
+    get "/api/v1/help_requests/#{@help_request.id}", headers: auth(@student, "csg")
+    assert_response :not_found
+    # Their own submission still opens, as its page does for its author.
+    assert_equal @submission.id, MessageSource.json(submission_message, viewer: @student, context: context)[:id]
+    get "/api/v1/submissions/#{@submission.id}", headers: auth(@student, "csg")
+    assert_response :success
+
+    @cohort.cohort_instructor_assignments.create!(user: @student)
+    assert_equal @help_request.id, MessageSource.json(message, viewer: @student, context: context)[:id]
+  end
+
+  test "observers see a submission card only where the observer rule opens the submission" do
+    message = sourced_message(@staff_dm, @admin, @submission)
+    context = @csg_context.(@observer)
+    assert_equal @submission.id, MessageSource.json(message, viewer: @observer, context: context)[:id]
+
+    @lesson.update_columns(published: false)
+    assert_placeholder MessageSource.json(message.reload, viewer: @observer, context: context).as_json, message
+    get "/api/v1/submissions/#{@submission.id}", headers: auth(@observer, "csg")
+    assert_response :not_found
+    # A help request isn't theirs, and observers aren't staff.
+    help = sourced_message(@staff_dm, @admin, @help_request)
+    assert_placeholder MessageSource.json(help, viewer: @observer, context: context).as_json, help
+  end
+
+  test "a learner's own help request hides with its cohort's help request switch" do
+    message = sourced_message(@staff_dm, @admin, @help_request)
+    @cohort.update!(settings: (@cohort.settings || {}).merge("features" => { "help_requests" => false }))
+    assert_placeholder MessageSource.json(message.reload, viewer: @student, context: @csg_context.(@student)).as_json, message
+    assert_equal @help_request.id, MessageSource.json(message, viewer: @teacher, context: @csg_context.(@teacher))[:id]
+    cards = broadcast_cards(message, sender: @admin)
+    assert_placeholder cards.fetch(@student.id), message
+    assert_equal @help_request.id, cards.fetch(@teacher.id)["id"]
+  end
+
   test "card resolution costs the same however many messages or recipients there are" do
     shown_cards(@staff_dm, @teacher) # first sign-in writes aren't part of the read
     reads = [ 3, 9 ].map do |count|
@@ -175,6 +274,32 @@ class MessageSourceCardsPerViewerTest < ActionDispatch::IntegrationTest
     end
     assert_equal reads.first, reads.last, "conversation read queries by message count"
     puts "QC read #{reads.inspect}" if ENV["QUERY_COUNTS"]
+
+    # A learner's lesson cards spanning more conversation cohorts cost the same.
+    third_cohort = Cohort.create!(name: "Cards Cohort C", curriculum: @curriculum, school_id: @csg.id, start_date: Date.current - 5, status: :active)
+    [ @other_cohort, third_cohort ].each { |cohort| cohort.enrollments.create!(user: @student, status: :active) }
+    lesson_cards = [ @cohort, @other_cohort, third_cohort ].map do |cohort|
+      workspace = cohort == @cohort ? @workspace : Workspace.create!(name: "WS #{cohort.id}", slug: "cards-ws-#{cohort.id}", workspace_type: :cohort, cohort: cohort, school_id: @csg.id)
+      dm = conversation(@teacher, @student, workspace: workspace)
+      [ sourced_message(dm, @teacher, @lesson), sourced_message(dm, @teacher, @later) ]
+    end
+    spans = [ lesson_cards.first, lesson_cards.flatten ].map do |messages|
+      fresh = Message.where(id: messages.map(&:id)).to_a
+      context = @csg_context.(@student)
+      count_queries { MessageSource.preload(fresh, viewer: @student, context: context) }
+    end
+    puts "QC learner lesson cohorts #{spans.inspect}" if ENV["QUERY_COUNTS"]
+    # The batch decides each lesson and cohort as the one-lesson rule does.
+    @other_cohort.enrollments.find_by!(user: @student).module_assignments.create!(curriculum_module: @lesson.curriculum_module, unlocked: true)
+    context = @csg_context.(@student)
+    batched = MessageSource.preload(Message.where(id: lesson_cards.flatten.map(&:id)).to_a, viewer: @student, context: context).lesson_access
+    expected = lesson_cards.flatten.to_h do |message|
+      cohort_id = message.direct_conversation.cohort_id
+      [ [ message.source_id, cohort_id ], LessonReadAccess.allowed?(@student, message.source, cohort_id: cohort_id, context: context) ]
+    end
+    assert_equal expected, batched
+    assert_equal [ true, true, false ], [ @cohort, @other_cohort, third_cohort ].map { |cohort| batched.fetch([ @lesson.id, cohort.id ]) }
+    assert_equal spans.first, spans.last, "learner lesson card queries by conversation cohort count"
 
     small = [ @teacher, @student ]
     large = small + [ @admin, @classmate, @dual ]
@@ -197,9 +322,9 @@ class MessageSourceCardsPerViewerTest < ActionDispatch::IntegrationTest
       role: role, community_terms_accepted_at: Time.current, community_terms_version: CommunityPolicy::VERSION)
   end
 
-  def conversation(*users)
+  def conversation(*users, workspace: @workspace)
     members = users.uniq
-    DirectConversation.create!(workspace: @workspace, cohort: @cohort, school_id: @csg.id,
+    DirectConversation.create!(workspace: workspace, cohort: workspace.cohort, school_id: @csg.id,
       # Several test conversations share members; a unique suffix keeps their keys apart.
       member_key: "#{DirectConversation.member_key_for(members.map(&:id))}:#{SecureRandom.hex(4)}").tap do |dm|
       members.each { |user| dm.direct_conversation_members.create!(user: user, school_id: @csg.id) }

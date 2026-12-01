@@ -88,8 +88,13 @@ module Api
       end
 
       def set_intervention
+        if current_school_context
+          # The rule message source cards share (SourceRecordAccess).
+          @intervention = detail_scope.merge(SourceRecordAccess.interventions(context: current_school_context, user: current_user)).find(params[:id])
+          return
+        end
+
         scope = detail_scope.joins(:enrollment).where(enrollments: { cohort_id: school_staff_scope.visible_cohorts.select(:id) })
-        scope = scope.where(enrollments: { school_id: current_school_context.school_id }) if current_school_context
         @intervention = scope.find(params[:id])
       end
 

@@ -76,6 +76,31 @@ class LessonReadAccess
     results
   end
 
+  # `check_many` for lessons grouped by cohort (cohort id => lessons, a page
+  # of message cards spanning several cohorts), keyed [lesson id, cohort id].
+  # The learner's enrollments in all those cohorts load in one query instead
+  # of one per cohort. Staff and refusals that need no enrollment take none.
+  def self.check_cohorts(user, lessons_by_cohort, context: SchoolContext.current)
+    checks = lessons_by_cohort.flat_map do |cohort_id, lessons|
+      lessons.uniq.map { |lesson| [ [ lesson.id, cohort_id ], new(user, lesson, cohort_id: cohort_id, context: context) ] }
+    end.to_h
+    ActiveRecord::Associations::Preloader.new(records: lessons_by_cohort.values.flatten.uniq, associations: :curriculum_module).call
+    results = checks.transform_values(&:precheck)
+    pending = checks.reject { |key, _check| results[key] }
+    return results if pending.empty?
+
+    cohort_ids = pending.keys.map(&:last).uniq
+    loaded = pending.each_value.first.send(:cohort_enrollments, cohort_ids)
+      .includes(*ENROLLMENT_INCLUDES, :lesson_assignments).group_by(&:cohort_id).transform_values(&:first)
+    pending.each do |(lesson_id, cohort_id), check|
+      enrollment = loaded[cohort_id]
+      curriculum_id = check.send(:curriculum_id)
+      cached = enrollment&.cohort&.curriculum_id == curriculum_id ? enrollment : nil
+      results[[ lesson_id, cohort_id ]] = check.check(enrollments: { curriculum_id => cached })
+    end
+    results
+  end
+
   # A learner's access to lesson `lesson_id`, or nil when there is no such
   # lesson (or it has no module). Same rule as `check`, decided in at most two
   # queries that read only LOOKUP_COLUMNS: one for the lesson and its module,
@@ -189,6 +214,15 @@ class LessonReadAccess
 
   def denied(enrollment = nil)
     Result.new(enrollment: enrollment, error: NOT_ACCESSIBLE)
+  end
+
+  def curriculum_id = @lesson.curriculum_module&.curriculum_id
+
+  # readable_enrollments with `cohort_id` set, for several cohorts at once
+  # (check_cohorts), before the curriculum filter: newest first in each cohort.
+  def cohort_enrollments(cohort_ids)
+    enrollments = @scoped ? @context.enrollments_for(@user).joins(:cohort).where(cohorts: { school_id: @context.school_id }) : @user.enrollments
+    enrollments.with_read_access.where(cohort_id: cohort_ids).order(enrolled_at: :desc, id: :desc)
   end
 
   # Newest first; the caller takes the first. `user_ids` widens it to several
