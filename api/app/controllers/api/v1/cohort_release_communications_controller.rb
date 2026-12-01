@@ -8,7 +8,7 @@ module Api
       before_action :require_staff!
 
       def show
-        cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort
+        cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
         cohort = cohort_scope.includes(:curriculum, :cohort_module_schedules).find_by(id: params[:cohort_id])
         unless cohort
           render json: { error: "Cohort not found" }, status: :not_found

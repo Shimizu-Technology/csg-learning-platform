@@ -96,6 +96,7 @@ class Notification < ApplicationRecord
   scope :visible_to, lambda { |user, context: SchoolContext.current|
     visible = where.not(notifiable_type: "School").or(where(notifiable_type: "School").where.not("path LIKE ?", "#{LearnerWorkExport::PENDING_PREFIX}%"))
     if SchoolContext.enabled?
+      context = SchoolContext.required(context, "Notification.visible_to")
       next none unless context&.for_user?(user) && !context.observer?
 
       scope = visible.where(school_id: context.school_id)

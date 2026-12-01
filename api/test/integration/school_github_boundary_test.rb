@@ -140,19 +140,31 @@ class SchoolGithubBoundaryTest < ActionDispatch::IntegrationTest
       action: "completed", installation: { id: 123 }, repository: { id: 98765, full_name: "app-learner/prework-exercises" },
       check_run: { id: 44, name: "tests", head_sha: SHA, status: "completed", conclusion: "success" }
     }.to_json
-    secret = "synthetic-school-webhook"
-    signature = OpenSSL::HMAC.hexdigest("SHA256", secret, body)
-    stub_app_method(GithubAppCredentials, :webhook_secret, secret) do
-      post "/api/v1/webhooks/github", params: body, headers: {
-        "CONTENT_TYPE" => "application/json", "X-GitHub-Event" => "check_run",
-        "X-GitHub-Delivery" => "school-owned-1", "X-Hub-Signature-256" => "sha256=#{signature}",
-        SchoolContext::SELECTOR_HEADER => "csg"
-      }
-    end
+    post_signed_webhook("check_run", body, "school-owned-1")
     assert_response :ok
     assert_equal "processed", response.parsed_body.fetch("status")
     assert_empty @local[:submission].github_check_runs
     assert_equal 44, @foreign[:submission].github_check_runs.sole.external_id
+  end
+
+  test "signed installation events revoke opted-in Actualize records and leave opted-out CSG records alone" do
+    SchoolSetting.for_school_id(@csg.id).update!(features: FEATURES.merge("github_webhooks" => false))
+    updated_at = 1.minute.from_now.iso8601
+    removed = { action: "removed", installation: { id: 123, updated_at: updated_at },
+      repositories_removed: [ { id: 98765 } ] }.to_json
+    deleted = { action: "deleted", installation: { id: 123, updated_at: updated_at } }.to_json
+
+    post_signed_webhook("installation_repositories", removed, "school-owned-removal")
+    assert_response :ok
+    assert_equal "processed", response.parsed_body.fetch("status")
+    assert_equal "failed", @foreign[:binding].reload.verification_state
+    assert_equal "verified", @local[:binding].reload.verification_state
+
+    post_signed_webhook("installation", deleted, "school-owned-deletion")
+    assert_response :ok
+    assert_equal "processed", response.parsed_body.fetch("status")
+    assert_equal "failed", @foreign[:installation].reload.connection_state
+    assert_equal "connected", @local[:installation].reload.connection_state
   end
 
   test "workers use the owning school's settings without a request context" do
@@ -177,6 +189,18 @@ class SchoolGithubBoundaryTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def post_signed_webhook(event, body, delivery_id)
+    secret = "synthetic-school-webhook"
+    signature = OpenSSL::HMAC.hexdigest("SHA256", secret, body)
+    stub_app_method(GithubAppCredentials, :webhook_secret, secret) do
+      post "/api/v1/webhooks/github", params: body, headers: {
+        "CONTENT_TYPE" => "application/json", "X-GitHub-Event" => event,
+        "X-GitHub-Delivery" => delivery_id, "X-Hub-Signature-256" => "sha256=#{signature}",
+        SchoolContext::SELECTOR_HEADER => "csg"
+      }
+    end
+  end
 
   def member(school, role)
     key = "#{school.slug}-github-#{role}"

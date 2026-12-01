@@ -461,7 +461,7 @@ class GithubWebhookReceiver
   end
 
   def log_school_skip(delivery, cohort, reason:)
-    Rails.logger.info("[GithubWebhooks] school_skipped delivery_id=#{delivery.id} installation_id=#{delivery.installation_id} repository_id=#{delivery.repository_id} school_id=#{cohort.school_id} reason=#{reason}")
+    Rails.logger.info("[GithubWebhooks] school_skipped delivery_id=#{delivery.id} installation_id=#{delivery.installation_id} repository_id=#{delivery.repository_id} cohort_id=#{cohort.id} school_id=#{cohort.school_id} reason=#{reason}")
   end
 
   def normalize_attributes(delivery_id:, event:, parsed:)

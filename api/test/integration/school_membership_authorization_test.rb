@@ -614,7 +614,8 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_empty csg.scope(SchoolMembership).where(user: @foreign)
     assert_equal [ @foreign.id ], actualize.scope(SchoolMembership).where(user: @foreign).pluck(:user_id)
     assert_equal false, @admin.can_access_cohort?(cohort, context: csg)
-    assert_equal false, @admin.can_teach_cohort?(cohort, context: nil)
+    SchoolContext::Request.set(resolved: true) { assert_equal false, @admin.can_teach_cohort?(cohort, context: nil) }
+    assert_raises(SchoolContext::MissingContext) { @admin.can_teach_cohort?(cohort, context: nil) }
     assert_empty @admin.accessible_cohorts(context: csg)
     refute StaffCohortScope.new(@admin, context: csg).visible?(cohort.id)
     refute LessonEditAccess.for(@admin, cohort.curriculum, context: csg).can_edit?

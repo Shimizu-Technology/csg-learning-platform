@@ -162,7 +162,7 @@ module Api
           scope = scope.where(subject_user_id: learner.id)
         end
         if @filters[:feed] == "school" && @filters[:cohort_id]
-          scope = scope.where(cohort_id: Cohort.find(@filters[:cohort_id]).id)
+          scope = scope.where(cohort_id: Cohort.legacy_csg.find(@filters[:cohort_id]).id)
         end
         scope = scope.where(actor_id: @filters[:actor_id]) if @filters[:actor_id]
         scope = scope.where(event_type: @filters[:event_type]) if @filters[:event_type]
