@@ -10,10 +10,25 @@ vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => mocks.confir
 vi.mock('../../lib/api', () => ({ api: mocks }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => session }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: mocks.error, success: mocks.success }) }))
-vi.mock('../../contexts/UploadContext', () => ({ useUpload: () => ({ attachUpload: vi.fn() }) }))
+const startVideoUpload = vi.hoisted(() => vi.fn())
+vi.mock('../../contexts/UploadContext', () => ({ useUpload: () => ({ attachUpload: vi.fn(), startVideoUpload }) }))
 vi.mock('./CourseResourcesPanel', () => ({ CourseResourcesPanel: () => null }))
 vi.mock('../../components/admin/CurriculumTemplateFilesPanel', () => ({ CurriculumTemplateFilesPanel: () => null }))
-vi.mock('./NewExerciseModal', () => ({ NewExerciseModal: (props: { defaultWeek: number; defaultDayIndex: number; onCreate: (data: { title: string }) => Promise<void> }) => <><div data-testid="exercise-placement">{props.defaultWeek}:{props.defaultDayIndex}</div><button onClick={() => void props.onCreate({ title: "New exercise" })}>Create test exercise</button></> }))
+vi.mock('./NewExerciseModal', () => ({
+  NewExerciseModal: (props: {
+    defaultWeek: number
+    defaultDayIndex: number
+    onCreate: (data: { title: string; pending_video_file?: File }) => Promise<void>
+  }) => <>
+    <div data-testid="exercise-placement">{props.defaultWeek}:{props.defaultDayIndex}</div>
+    <button onClick={() => void props.onCreate({ title: 'New exercise' })}>Create test exercise</button>
+    <button onClick={() => void props.onCreate({
+      title: 'Hosted exercise',
+      pending_video_file: new File(['video'], 'demo.mp4', { type: 'video/mp4' }),
+    })}>Create exercise with hosted video</button>
+  </>,
+}))
+
 import { ContentManagement } from './ContentManagement'
 
 let container: HTMLDivElement
@@ -408,6 +423,19 @@ it('opens and scrolls the saved new module, then opens the created exercise edit
   await act(async () => button('Return to content').click())
   expect(button('Created module').getAttribute('aria-expanded')).toBe('true')
   delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
+})
+
+it('starts a school video upload only after the exercise reserves a video block', async () => {
+  await mount()
+  mocks.createExercise.mockImplementation(async () => {
+    expect(startVideoUpload).not.toHaveBeenCalled()
+    return { data: { lesson: { id: 88, title: 'Hosted exercise', content_blocks: [{ id: 91, block_type: 'video' }] } } }
+  })
+  const section = button('Foundations').closest('[id="module-10"]')!
+  await act(async () => Array.from(section.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Exercise')!.click())
+  await act(async () => button('Create exercise with hosted video').click())
+  expect(mocks.createExercise).toHaveBeenCalledWith(10, { title: 'Hosted exercise', video_upload_pending: true })
+  expect(startVideoUpload).toHaveBeenCalledWith(expect.objectContaining({ name: 'demo.mp4' }), expect.objectContaining({ contentBlockId: 91 }))
 })
 
 it('switches between Outline and Learner files tabs and avoids duplicating matching module type names', async () => {

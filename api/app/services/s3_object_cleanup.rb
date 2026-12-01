@@ -107,10 +107,9 @@ class S3ObjectCleanup
       MANAGED_KEY_PATTERNS.any? { |pattern| pattern.match?(key.to_s) }
     end
 
-    def deny_school_video_attachment!(*keys)
+    def deny_school_video_copy!(*keys)
       return unless SchoolContext.enabled? && keys.any? { |key| managed_key?(key) }
 
-      # TODO(#411): consume a school-bound grant for each new video reference.
       raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
     end
 

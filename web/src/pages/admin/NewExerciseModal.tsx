@@ -43,6 +43,7 @@ interface Props {
     s3_video_content_type?: string
     s3_video_size?: number
     upload_id?: string
+    pending_video_file?: File
   }) => Promise<void>
 }
 
@@ -57,7 +58,7 @@ export function NewExerciseModal({
   onClose,
   onCreate,
 }: Props) {
-  const { user } = useAuthContext()
+  const { user, schoolSlug } = useAuthContext()
   const [title, setTitle] = useState('')
   const [week, setWeek] = useState(defaultWeek)
   const [dayIndex, setDayIndex] = useState(defaultDayIndex)
@@ -65,6 +66,7 @@ export function NewExerciseModal({
   const [instructions, setInstructions] = useState('')
   const [solution, setSolution] = useState('')
   const [s3Video, setS3Video] = useState<{ s3_video_key: string; s3_video_content_type: string; s3_video_size: number } | null>(null)
+  const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null)
   const [uploadId, setUploadId] = useState<string | null>(null)
   const [filename, setFilename] = useState('')
   const [submissionType, setSubmissionType] = useState('manual_complete')
@@ -95,7 +97,7 @@ export function NewExerciseModal({
       setValidationError('Title is required')
       return
     }
-    if (!videoUrl.trim() && !instructions.trim() && !s3Video) {
+    if (!videoUrl.trim() && !instructions.trim() && !s3Video && !pendingVideoFile) {
       setValidationError('Add instructions, a video, or both. An exercise can\'t be empty.')
       return
     }
@@ -121,6 +123,7 @@ export function NewExerciseModal({
       submission_config: buildSubmissionConfigWithRunner(undefined, submissionRunnerConfig),
       ...(s3Video || {}),
       upload_id: uploadId || undefined,
+      ...(pendingVideoFile ? { pending_video_file: pendingVideoFile } : {}),
     })
   }
 
@@ -195,7 +198,9 @@ export function NewExerciseModal({
             onVideoUrlChange={setVideoUrl}
             s3VideoKey={s3Video?.s3_video_key || null}
             onS3VideoUploaded={(data) => setS3Video(data)}
-            onS3VideoRemoved={() => { setS3Video(null); setUploadId(null) }}
+            onS3VideoRemoved={() => { setS3Video(null); setUploadId(null); setPendingVideoFile(null) }}
+            onSelectFile={schoolSlug ? setPendingVideoFile : undefined}
+            pendingFile={pendingVideoFile}
             onUploadStarted={(id) => setUploadId(id)}
             contextLabel={title.trim() ? `Exercise: ${title.trim()}` : 'New exercise'}
             compact
