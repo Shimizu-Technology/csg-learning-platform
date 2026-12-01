@@ -1,14 +1,15 @@
-import { Building2, History, KeyRound, SlidersHorizontal } from 'lucide-react'
+import { Building2, History, KeyRound, Send, SlidersHorizontal } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { AgentPostingTokens } from '../../components/admin/AgentPostingTokens'
 import { FeatureSettings } from '../../components/admin/FeatureSettings'
 import { FeatureSwitchChanges } from '../../components/admin/FeatureSwitchChanges'
 import { SchoolIdentityPreview } from '../../components/admin/SchoolIdentityPreview'
+import { SchoolSending } from '../../components/admin/SchoolSending'
 import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { urlParsers, useUrlParam } from '../../lib/useUrlState'
 
-const SETTINGS_TAB = urlParsers.oneOf(['features', 'identity', 'changes', 'tokens'] as const, 'features')
+const SETTINGS_TAB = urlParsers.oneOf(['features', 'identity', 'changes', 'tokens', 'sending'] as const, 'features')
 
 export function SchoolSettings() {
   const [tab, setTab] = useUrlParam('tab', SETTINGS_TAB)
@@ -27,7 +28,7 @@ export function SchoolSettings() {
       <PageHeader
         eyebrow="Administration"
         title="School settings"
-        description="Manage school-wide feature defaults, verify white-label identity, review switch changes, and manage assistant posting tokens."
+        description="Manage school-wide feature defaults, verify white-label identity, review switch changes, manage assistant posting tokens, and check sending limits."
       />
 
       <SegmentedControl label="School settings section" className="max-sm:flex max-sm:flex-wrap">
@@ -46,6 +47,10 @@ export function SchoolSettings() {
         <SegmentButton dense selected={tab === 'tokens'} onClick={() => setTab('tokens')}>
           <KeyRound className="h-4 w-4" aria-hidden="true" />
           Assistant tokens
+        </SegmentButton>
+        <SegmentButton dense selected={tab === 'sending'} onClick={() => setTab('sending')}>
+          <Send className="h-4 w-4" aria-hidden="true" />
+          Sending
         </SegmentButton>
       </SegmentedControl>
 
@@ -69,6 +74,7 @@ export function SchoolSettings() {
         </div>
       )}
       {tab === 'tokens' && <AgentPostingTokens />}
+      {tab === 'sending' && <SchoolSending />}
     </div>
   )
 }

@@ -2,10 +2,12 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, render, waitFor } from '@testing-library/react-native';
 import { useEffect } from 'react';
-import { Text } from 'react-native';
+import { AppState, Text, type AppStateStatus } from 'react-native';
 
 import { ApiError } from '@/lib/api';
 import { activateUserConversationStorage, loadConversationDraft, saveConversationDraft } from '@/lib/conversation-storage';
+import { clearMaintenanceState, getMaintenanceState, resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
+import type { ActiveSchool } from '@/lib/school-context';
 import { serializeCachedSession, serializeCachedSessionUser } from '@/lib/session-access';
 import type { SessionEnrollment, SessionUser } from '@/lib/types';
 import { SessionProvider, useSession } from '../session-provider';
@@ -21,6 +23,8 @@ const mockAuthState = {
   },
 };
 const mockSession = jest.fn();
+const mockReadSession = jest.fn();
+const mockMaintenanceStatus = jest.fn();
 const mockUpdateTimeZone = jest.fn();
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
 
@@ -30,6 +34,8 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: mockSession,
+    readSession: mockReadSession,
+    maintenanceStatus: mockMaintenanceStatus,
     updateTimeZone: mockUpdateTimeZone,
     unregisterDevice: mockUnregisterDevice,
   })),
@@ -69,9 +75,13 @@ const alumniEnrollment: SessionEnrollment = {
 type ObservedSession = {
   user: SessionUser | null;
   enrollments: SessionEnrollment[];
+  school: ActiveSchool | null;
+  loading: boolean;
+  error: string | null;
   accessDenied: boolean;
   accessRefreshError: boolean;
   refresh: () => Promise<void>;
+  selectSchool: (slug: string, options?: { id?: number | null; name?: string | null; shortName?: string | null }) => Promise<void>;
   updateTimeZone?: (zone: string | null, source: 'auto' | 'manual') => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -104,6 +114,8 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   jest.restoreAllMocks();
   mockSession.mockReset();
+  mockReadSession.mockReset();
+  mockMaintenanceStatus.mockReset();
   mockUpdateTimeZone.mockReset();
   mockedRegisterPushNotifications.mockClear();
 });
@@ -506,4 +518,185 @@ it('dismisses delivered notifications when Clerk expires the session', async () 
   mockAuthState.current = { ...mockAuthState.current, signedIn: false, subject: null };
   view.rerender(<SessionProvider><SessionObserver /></SessionProvider>);
   await waitFor(() => expect(dismiss).toHaveBeenCalled());
+});
+
+test('503 maintenance response keeps cached session, preserves conversation drafts and caches, and does not log the user out', async () => {
+  await AsyncStorage.setItem('csg.session.user.account-a', serializeCachedSession(userA, [], 'account-a'));
+  activateUserConversationStorage(userA.id);
+  await saveConversationDraft(userA.id, 'channel', 1, 'Unsaved message during maintenance');
+
+  const maintenanceMessage = "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.";
+  mockAuthState.current.loaded = true;
+  mockSession.mockRejectedValue(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+  mockReadSession.mockRejectedValue(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+
+  render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+  await waitFor(() => expect(observedSession?.loading).toBe(false));
+  expect(observedSession?.user?.id).toBe(userA.id);
+  expect(observedSession?.accessDenied).toBe(false);
+  expect(observedSession?.error).toBe(maintenanceMessage);
+  expect(await AsyncStorage.getItem('csg.session.user.account-a')).not.toBeNull();
+  expect(await loadConversationDraft(userA.id, 'channel', 1)).toBe('Unsaved message during maintenance');
+});
+
+test('falls back to GET /api/v1/session (readSession) on 503 maintenance and passes selected school slug when switching schools', async () => {
+  resetMaintenanceStateForTests();
+  const maintenanceMessage = "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.";
+  mockAuthState.current.loaded = true;
+  mockSession.mockRejectedValueOnce(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+  mockReadSession.mockResolvedValueOnce({
+    user: userB,
+    school: { id: 1, slug: 'csg', name: 'Code School of Guam' },
+    schools: [
+      { id: 1, slug: 'csg', name: 'Code School of Guam', role: 'student' },
+      { id: 2, slug: 'actualize', name: 'Actualize', role: 'student' },
+    ],
+    enrollments: [],
+  });
+
+  render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+  await waitFor(() => expect(observedSession?.loading).toBe(false));
+  expect(mockReadSession).toHaveBeenCalledWith(undefined);
+  expect(observedSession?.user?.id).toBe(userB.id);
+  expect(observedSession?.accessDenied).toBe(false);
+  expect(observedSession?.error).toBeNull();
+
+  // School switch during maintenance passes the selected school slug to readSession.
+  mockSession.mockRejectedValueOnce(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+  mockReadSession.mockResolvedValueOnce({
+    user: userB,
+    school: { id: 2, slug: 'actualize', name: 'Actualize' },
+    schools: [
+      { id: 1, slug: 'csg', name: 'Code School of Guam', role: 'student' },
+      { id: 2, slug: 'actualize', name: 'Actualize', role: 'student' },
+    ],
+    enrollments: [],
+  });
+
+  await act(async () => {
+    await observedSession!.selectSchool('actualize', { id: 2, name: 'Actualize' });
+  });
+
+  expect(mockSession).toHaveBeenLastCalledWith('actualize');
+  expect(mockReadSession).toHaveBeenLastCalledWith('actualize');
+  expect(observedSession?.school?.slug).toBe('actualize');
+  resetMaintenanceStateForTests();
+});
+
+test('skips push registration during maintenance and retries on foreground resume once maintenance ends', async () => {
+  resetMaintenanceStateForTests();
+  let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    onAppStateChange = listener;
+    return { remove: jest.fn() };
+  });
+
+  try {
+    setMaintenanceState({ active: true, message: 'Maint', endsAt: null, retryAfter: 300 });
+    mockAuthState.current.loaded = true;
+    mockSession.mockRejectedValueOnce(new ApiError('Maint', 503, 'maintenance', undefined, 300, null));
+    mockReadSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+    mockMaintenanceStatus.mockResolvedValueOnce({ active: false, message: null, ends_at: null, retry_after: null });
+
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(userA.id));
+    expect(mockedRegisterPushNotifications).not.toHaveBeenCalled();
+
+    await act(async () => {
+      onAppStateChange?.('active');
+    });
+
+    await waitFor(() => expect(mockMaintenanceStatus).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(1));
+  } finally {
+    appStateSpy.mockRestore();
+    resetMaintenanceStateForTests();
+  }
+});
+
+test('restores deferred push registration on 503 maintenance error in both initial and retry paths, and retries immediately when maintenance already cleared', async () => {
+  resetMaintenanceStateForTests();
+  mockAuthState.current.loaded = true;
+  mockSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+  mockedRegisterPushNotifications
+    // Initial registration hits 503 while maintenance turns active.
+    .mockImplementationOnce(async () => {
+      setMaintenanceState({ active: true, message: 'Maint 1', endsAt: null, retryAfter: 300 });
+      throw new ApiError('Maint 1', 503, 'maintenance', undefined, 300, null);
+    })
+    // First deferred retry hits another 503 while maintenance is already cleared (race).
+    .mockImplementationOnce(async () => {
+      throw new ApiError('Maint 2', 503, 'maintenance', undefined, 300, null);
+    })
+    // Immediate retry succeeds.
+    .mockResolvedValueOnce('ExponentPushToken[ok]');
+
+  try {
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(userA.id));
+    await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(1));
+    expect(getMaintenanceState().active).toBe(true);
+
+    // Clearing maintenance triggers retry #1 (which throws 503 while maintenance is inactive),
+    // which restores the pending flag and retries immediately once (#2).
+    await act(async () => {
+      clearMaintenanceState();
+    });
+
+    await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(3));
+  } finally {
+    resetMaintenanceStateForTests();
+  }
+});
+
+test('does not clear maintenance or retry push registration from a stale inactive status response after a newer active observation', async () => {
+  resetMaintenanceStateForTests();
+  const appStateListeners: ((state: AppStateStatus) => void)[] = [];
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    appStateListeners.push(listener);
+    return { remove: jest.fn() };
+  });
+
+  let resolveStatus!: (value: { active: boolean; message: string | null; ends_at: string | null; retry_after: number | null }) => void;
+
+  try {
+    setMaintenanceState({ active: true, message: 'Maint initial', endsAt: null, retryAfter: 300 });
+    mockAuthState.current.loaded = true;
+    mockSession.mockRejectedValueOnce(new ApiError('Maint initial', 503, 'maintenance', undefined, 300, null));
+    mockReadSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+    mockMaintenanceStatus.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStatus = resolve; }),
+    );
+
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+    await waitFor(() => expect(observedSession?.user?.id).toBe(userA.id));
+    expect(mockedRegisterPushNotifications).not.toHaveBeenCalled();
+
+    // Foreground triggers maintenanceStatus() poll.
+    await act(async () => {
+      appStateListeners.forEach((listener) => listener('active'));
+    });
+    await waitFor(() => expect(mockMaintenanceStatus).toHaveBeenCalledTimes(1));
+
+    // While the poll is in flight, a newer active observation arrives.
+    act(() => {
+      setMaintenanceState({ active: true, message: 'Maint extended', endsAt: '2026-12-02T23:30:00Z', retryAfter: 600 });
+    });
+
+    // Stale poll resolves inactive: must NOT clear maintenance or retry push registration.
+    await act(async () => {
+      resolveStatus({ active: false, message: null, ends_at: null, retry_after: null });
+    });
+
+    expect(getMaintenanceState().active).toBe(true);
+    expect(getMaintenanceState().message).toBe('Maint extended');
+    expect(mockedRegisterPushNotifications).not.toHaveBeenCalled();
+  } finally {
+    appStateSpy.mockRestore();
+    resetMaintenanceStateForTests();
+  }
 });

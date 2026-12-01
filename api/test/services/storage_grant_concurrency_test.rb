@@ -32,6 +32,8 @@ class StorageGrantConcurrencyTest < ActiveSupport::TestCase
     Curriculum.where(id: @curriculum&.id).delete_all
     SchoolMembership.where(id: @membership&.id).delete_all
     User.where(id: @admin&.id).delete_all
+    SchoolAuditEvent.where(subject_type: "SchoolMembership", subject_id: @membership&.id).delete_all
+    SchoolAuditEvent.where(school_id: @csg&.id).delete_all if @created_csg
     School.where(id: @csg&.id).delete_all if @created_csg
   end
 

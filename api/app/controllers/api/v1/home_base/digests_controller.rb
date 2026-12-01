@@ -20,7 +20,12 @@ module Api
           else
             HomeBaseDigest.new(token.user).call
           end
-          token.update_column(:last_used_at, Time.current)
+
+          if MaintenanceMode.enabled?
+            response.set_header("X-Maintenance-Mode", "true")
+          else
+            token.update_column(:last_used_at, Time.current)
+          end
           render json: digest
         end
 

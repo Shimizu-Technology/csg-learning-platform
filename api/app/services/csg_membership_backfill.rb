@@ -3,6 +3,7 @@ class CsgMembershipBackfill
   class Refused < StandardError; end
 
   CONFIRMATION = "backfill-csg-memberships"
+  AUDIT_LABEL = "task:schools:backfill_csg_memberships".freeze
   BATCH_SIZE = 100
   ADVISORY_LOCK_KEY = 1_983_147_601
   RECIPIENT_RECONCILIATION = "Accept or resolve pending staff invites. Clear stale student-role instructor assignments."
@@ -131,8 +132,11 @@ class CsgMembershipBackfill
       end
 
       # Match the legacy account writers: take user locks before reading or
-      # acquiring membership locks and read state from the locked rows.
-      inspect_batch(batch.lock)
+      # acquiring membership locks and read state from the locked rows. Each
+      # batch's ledger rows go out in one INSERT inside this transaction.
+      SchoolAuditLedger.as_system(AUDIT_LABEL) do
+        SchoolAuditLedger.batch { inspect_batch(batch.lock) }
+      end
     end
   end
 
@@ -164,6 +168,9 @@ class CsgMembershipBackfill
       unique_by: %i[school_id user_id], returning: %w[id created_at]
     ).first
     if inserted
+      SchoolAuditLedger.record!(school_id: School::CSG_ID, action: "membership.added", subject_type: "SchoolMembership",
+        subject_id: inserted.fetch("id"), changeset: { "role" => [ nil, role ], "state" => [ nil, state ] },
+        details: { "user_id" => user.id })
       result.merge(event: "created", membership_id: inserted.fetch("id"),
         created_at: inserted.fetch("created_at").iso8601(6))
     else

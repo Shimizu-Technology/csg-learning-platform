@@ -23,6 +23,8 @@ import type { ChannelMessageEvent, ChannelSummary, DirectConversationSummary } f
 import { CommandPalette } from './CommandPalette'
 import { CohortSwitcher } from './CohortSwitcher'
 import { AccountMenu } from './AccountMenu'
+import { MaintenanceBanner } from './MaintenanceBanner'
+import { useMaintenanceMode } from '../../lib/maintenance'
 import { IconButton } from '../ui/Button'
 import { useKeyboardAwareViewport } from '../../lib/visualViewport'
 import { shellNavigation } from '../../lib/shellNavigation'
@@ -66,6 +68,7 @@ export function Layout({ children }: LayoutProps) {
   // Messages pins its composer; staff forms and grading bars hide pinned chrome while iOS pans the visual viewport.
   useKeyboardAwareViewport(isMessagesRoute || isStaffWorkspaceRoute || isStaffGradingRoute)
   const { user, enrollments, isLoading, schoolFeatures, schools, schoolSlug } = useAuthContext()
+  const maintenance = useMaintenanceMode()
   const activeSchoolName = (schools?.length ?? 0) > 1 ? schools?.find((school) => school.slug === schoolSlug)?.name ?? brand.schoolName : null
   const activeSchoolPill = (standalone = false) => activeSchoolName && (
     <span title={activeSchoolName} className="inline-block min-w-0 max-w-full truncate rounded-lg border border-primary-soft-line bg-primary-soft px-1.5 py-1 text-center text-xs font-semibold text-primary-soft-ink">
@@ -225,7 +228,7 @@ export function Layout({ children }: LayoutProps) {
   }, [user, summaryFreshness])
 
   useEffect(() => {
-    if (!user) return
+    if (!user || maintenance.active) return
 
     const updatePresence = () => {
       const now = Date.now()
@@ -252,7 +255,7 @@ export function Layout({ children }: LayoutProps) {
       window.removeEventListener('focus', updatePresenceWhenVisible)
       document.removeEventListener('visibilitychange', updatePresenceWhenVisible)
     }
-  }, [user])
+  }, [maintenance.active, user])
 
   const toggleCollapsed = () => {
     const next = !collapsed
@@ -653,8 +656,9 @@ export function Layout({ children }: LayoutProps) {
         </aside>
 
         {/* Main content */}
-        <main ref={mainRef} id="main-content" tabIndex={-1} className={`flex-1 min-w-0 ${mainMargin} ${isMessagesRoute ? `overflow-x-hidden keyboard-shell-main h-[calc(100dvh-7.75rem-env(safe-area-inset-bottom,0px))] [--composer-safe-bottom:0px] lg:[--composer-safe-bottom:env(safe-area-inset-bottom,0px)] overflow-hidden lg:h-dvh` : 'overflow-x-clip'}`}>
-          <div className={pageContentClassName}><ReturnOrigin label={originLabel(`${location.pathname}${location.search}`)}>{children ?? <Outlet />}</ReturnOrigin></div>
+        <main ref={mainRef} id="main-content" tabIndex={-1} className={`flex-1 min-w-0 ${mainMargin} ${isMessagesRoute ? `flex flex-col overflow-x-hidden keyboard-shell-main h-[calc(100dvh-7.75rem-env(safe-area-inset-bottom,0px))] [--composer-safe-bottom:0px] lg:[--composer-safe-bottom:env(safe-area-inset-bottom,0px)] overflow-hidden lg:h-dvh` : 'overflow-x-clip'}`}>
+          <MaintenanceBanner className="shrink-0" />
+          <div className={isMessagesRoute ? 'min-h-0 flex-1 p-0 lg:p-4' : pageContentClassName}><ReturnOrigin label={originLabel(`${location.pathname}${location.search}`)}>{children ?? <Outlet />}</ReturnOrigin></div>
         </main>
       </div>
 

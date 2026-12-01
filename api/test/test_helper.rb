@@ -9,8 +9,14 @@ require "rails/test_help"
 class ActiveSupport::TestCase
   parallelize(workers: :number_of_processors)
 
-  # Each example models an independent rate-limit window.
-  setup { ApiRateLimits::STORE.clear }
+  # Each example models an independent rate-limit window and warm maintenance state cache
+  # so the first request in a test does not pay a one-off cache miss that skews query-count assertions.
+  # Skip warming in DDL migration tests so setup does not register a prepared statement before clear_cache!.
+  setup do
+    ApiRateLimits::STORE.clear
+    MaintenanceMode.reset_cache!
+    MaintenanceMode.current unless @migration_test
+  end
 end
 
 require_relative "support/non_transactional_test_cleanup"

@@ -1412,6 +1412,7 @@ end
 class GithubReconciliationOverlapTest < ActiveSupport::TestCase
   include NonTransactionalTestCleanup
   self.use_transactional_tests = false
+  teardown { NonTransactionalTestCleanup.clean_delivery_signals! }
 
   test "concurrent overlapping ticks honor durable claim lease without holding DB locks across GitHub HTTP" do
     now = Time.utc(2026, 11, 22, 12, 0, 0)

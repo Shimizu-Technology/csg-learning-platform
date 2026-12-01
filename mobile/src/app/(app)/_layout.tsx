@@ -15,6 +15,8 @@ import { useSession } from '@/providers/session-provider';
 import { fonts } from '@/constants/csg-theme';
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { CommunityStandardsGate } from '@/components/community-standards-gate';
+import { MaintenanceBanner } from '@/components/maintenance-banner';
+import { useMaintenanceMode } from '@/lib/maintenance-mode';
 import { requiresStaff } from '@/lib/notification-path';
 
 // SDK 57 getRoutesCore supports initialRouteName (and the newer anchor alias).
@@ -62,10 +64,11 @@ export default function AppLayout() {
   } = useSession();
   const router = useRouter();
   const pathname = usePathname();
+  const maintenance = useMaintenanceMode();
   const lastPresenceAtRef = useRef(0);
 
   useEffect(() => {
-    if (!loaded || !signedIn || demo || !user || user.role === 'observer' || typeof api.presence !== 'function') return;
+    if (!loaded || !signedIn || demo || !user || user.role === 'observer' || maintenance.active || typeof api.presence !== 'function') return;
     let active = AppState.currentState === 'active';
     let controller: AbortController | null = null;
     const ping = () => {
@@ -89,7 +92,7 @@ export default function AppLayout() {
       clearInterval(interval);
       sub.remove();
     };
-  }, [api, demo, loaded, signedIn, user]);
+  }, [api, demo, loaded, maintenance.active, signedIn, user]);
   if (!loaded) return null;
   if (!signedIn) return <Redirect href="/(auth)/sign-in" />;
   if (loading) return <View style={styles.gate}><LoadingState label={`Opening your ${brand.schoolAbbreviation} account`} /></View>;
@@ -140,7 +143,9 @@ export default function AppLayout() {
   if (!user.is_staff && requiresStaff(pathname)) return <Redirect href={'/link-unavailable' as Href} />;
   const closeButton = () => <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><X color={c.text.body} size={22} /></Pressable>;
   return (
-    <Stack screenOptions={{ statusBarStyle: dark ? 'light' : 'dark', headerStyle: { backgroundColor: c.surface.page }, headerTintColor: c.text.strong, headerBackButtonDisplayMode: 'minimal', headerBackTitle: 'Back', headerShadowVisible: false, contentStyle: { backgroundColor: c.surface.page } }}>
+    <View style={styles.root}>
+      <MaintenanceBanner />
+      <Stack screenOptions={{ statusBarStyle: dark ? 'light' : 'dark', headerStyle: { backgroundColor: c.surface.page }, headerTintColor: c.text.strong, headerBackButtonDisplayMode: 'minimal', headerBackTitle: 'Back', headerShadowVisible: false, contentStyle: { backgroundColor: c.surface.page } }}>
       <Stack.Screen name="observer/[...view]" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="activity" options={{ headerShown: false }} />
@@ -171,11 +176,13 @@ export default function AppLayout() {
       <Stack.Screen name="search" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, headerShown: false }} />
       <Stack.Screen name="manage-communications" options={{ title: 'Communication settings' }} />
       <Stack.Screen name="link-unavailable" options={{ headerShown: false, title: 'Link unavailable' }} />
-    </Stack>
+      </Stack>
+    </View>
   );
 }
 
 const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: c.surface.page },
   gate: { flex: 1, justifyContent: 'center', backgroundColor: c.surface.page },
   signOut: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 20, marginTop: -10 },
   support: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 20, marginTop: 2 },

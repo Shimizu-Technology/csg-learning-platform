@@ -165,6 +165,7 @@ class MessageDeliveryService
 
       true
     rescue StandardError => delivery_error
+      signal_failure(message, delivery_error)
       safely_release_delivery(message, :notifications_delivery_started_at, :notifications_delivery_claim, claim) if claim.is_a?(String)
       raise delivery_error
     end
@@ -239,9 +240,19 @@ class MessageDeliveryService
 
       true
     rescue StandardError => delivery_error
+      signal_failure(message, delivery_error)
       safely_checkpoint_recipients(message, recipients_attribute, started_attribute, claim_attribute, claim, pending_ids) if claim.is_a?(String) && pending_ids&.any?
       safely_release_delivery(message, started_attribute, claim_attribute, claim) if claim.is_a?(String)
       raise delivery_error
+    end
+
+    # A per-school delivery signal (W5-SIGNALS). Lease contention and a push
+    # deadline are retried by design, so they are not failures.
+    def signal_failure(message, error)
+      return if error.is_a?(StaleDeliveryClaim) || error.is_a?(DeliveryLockTimeout) || error.is_a?(PushDeliveryNotStarted)
+
+      school_id = message.school_id || (School::CSG_ID unless SchoolContext.enabled?)
+      DeliverySignals.failure!(school_id, :message_fanout, detail: "message_id=#{message.id} error_class=#{error.class.name}")
     end
 
     def claim_delivery(message, completed_attribute, started_attribute, claim_attribute)

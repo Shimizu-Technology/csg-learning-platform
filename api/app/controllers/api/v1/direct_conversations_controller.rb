@@ -48,7 +48,23 @@ module Api
 
       # GET /api/v1/direct_conversations/available_users?workspace_id=1
       def available_users
-        workspace = resolved_workspace
+        workspace = resolved_workspace(allow_create: !MaintenanceMode.enabled?)
+        if workspace.nil? && MaintenanceMode.enabled? && conversation_params[:cohort_id].present?
+          cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
+          cohort = cohort_scope.find(conversation_params[:cohort_id])
+          prospective = Workspace.new(
+            cohort: cohort,
+            workspace_type: :cohort,
+            status: cohort.archived? ? :archived : :active,
+            school_id: cohort.school_id
+          )
+          unless prospective.visible_to?(current_user, context: current_school_context)
+            render_forbidden("Workspace is not visible")
+            return
+          end
+          render json: { users: [] }
+          return
+        end
         unless workspace&.visible_to?(current_user, context: current_school_context)
           render_forbidden("Workspace is not visible")
           return
@@ -109,6 +125,8 @@ module Api
           render json: { error: "This direct conversation is unavailable because one of its members is blocked" }, status: :forbidden
           return
         end
+        return if new_conversation_limited?(workspace, users)
+
         conversation = DirectConversation.find_or_create_for!(workspace: workspace, users: users, context: current_school_context)
         school_roles = school_roles_for(conversation.users)
 
@@ -156,6 +174,23 @@ module Api
       end
 
       private
+
+      # Starting a new conversation counts against the sender's hourly limit
+      # (NewDirectConversationLimit); reopening an existing one does not.
+      def new_conversation_limited?(workspace, users)
+        member_key = DirectConversation.member_key_for(users.map(&:id).uniq.sort)
+        return false if workspace.direct_conversations.exists?(member_key: member_key)
+
+        staff = SchoolContext.enabled? ? current_school_staff? : current_user.staff?
+        retry_after = NewDirectConversationLimit.check(school_id: workspace.school_id, user: current_user, staff: staff)
+        return false unless retry_after
+
+        response.set_header("Retry-After", retry_after.to_s)
+        response.set_header("Cache-Control", "no-store")
+        minutes = (retry_after / 60.0).ceil
+        render json: { error: "You've started a lot of new conversations this hour. Try again in #{minutes} #{"minute".pluralize(minutes)}, or continue an existing conversation.", retry_after: retry_after }, status: :too_many_requests
+        true
+      end
 
       def set_conversation
         scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation
@@ -314,13 +349,15 @@ module Api
           .pluck(:target_id)
       end
 
-      def resolved_workspace
+      def resolved_workspace(allow_create: true)
         if conversation_params[:workspace_id].present?
           scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace.legacy_csg
           scope.find(conversation_params[:workspace_id])
         elsif conversation_params[:cohort_id].present?
           cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
           cohort = cohort_scope.find(conversation_params[:cohort_id])
+          return cohort.workspace unless allow_create
+
           Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
         end
       end

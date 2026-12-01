@@ -1,5 +1,16 @@
 import type { components } from '../types/api.generated';
 import { SCHOOL_SELECTOR_HEADER } from './schoolContext';
+import {
+  clearMaintenanceStateIfEpoch,
+  DEFAULT_MAINTENANCE_MESSAGE,
+  getMaintenanceEpoch,
+  getMaintenanceState,
+  isMaintenanceErrorBody,
+  maintenanceMessageFromBody,
+  recordActiveMaintenanceHeader,
+  refreshMaintenanceStatus,
+  setMaintenanceState,
+} from './maintenance';
 import type { GradingScale } from './gradingScale';
 import type {
   VideoProgressInput,
@@ -255,6 +266,8 @@ export interface ApiResponse<T> {
   status?: number;
   errorKind?: ApiErrorKind;
   errorCode?: string;
+  retryAfter?: number;
+  endsAt?: string | null;
   schools?: SelectableSchool[];
   /** Blocks an error is about, e.g. the videos a save would reset watch progress on (confirm_watch_reset). */
   errorBlockIds?: number[];
@@ -333,6 +346,7 @@ async function fetchApi<T>(
         }
       }
       if (options.signal?.aborted) return canceledRequest();
+      const maintenanceEpoch = getMaintenanceEpoch();
       const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
         ...options,
         headers,
@@ -341,10 +355,24 @@ async function fetchApi<T>(
 
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
+        const maintenance = isMaintenanceErrorBody(errorBody, response.status);
+        const retryAfterHeader = Number(response.headers?.get?.('Retry-After'));
+        const retryAfter = typeof errorBody.retry_after === 'number'
+          ? errorBody.retry_after
+          : Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined;
+        const endsAt = typeof errorBody.ends_at === 'string' ? errorBody.ends_at : null;
+        if (maintenance) {
+          setMaintenanceState({
+            active: true,
+            message: typeof errorBody.message === 'string' ? errorBody.message : DEFAULT_MAINTENANCE_MESSAGE,
+            endsAt,
+            retryAfter: retryAfter ?? null,
+          });
+        }
         const error = errorMessage(errorBody, response.status);
-        const errorCode = apiErrorCode(errorBody);
+        const errorCode = maintenance ? 'maintenance' : apiErrorCode(errorBody);
         const retryUnauthorized = response.status === 401 && !didRetryUnauthorized;
-        const retryTransient = canRetry && RETRYABLE_STATUSES.has(response.status);
+        const retryTransient = canRetry && RETRYABLE_STATUSES.has(response.status) && !maintenance;
 
         if (retryUnauthorized && attempt < maxAttempts) {
           didRetryUnauthorized = true;
@@ -361,7 +389,7 @@ async function fetchApi<T>(
         if (canUseCache() && CACHE_FALLBACK_STATUSES.has(response.status)) {
           const cached = readCachedResponse<T>(cacheScope, endpoint);
           if (cached) {
-            return { ...cached, error, errorCode, status: response.status, errorKind: errorKindForStatus(response.status) };
+            return { ...cached, error, errorCode, ...(retryAfter !== undefined ? { retryAfter } : {}), ...(maintenance ? { endsAt } : {}), status: response.status, errorKind: errorKindForStatus(response.status) };
           }
         }
 
@@ -369,6 +397,8 @@ async function fetchApi<T>(
           data: null,
           error,
           errorCode,
+          ...(retryAfter !== undefined ? { retryAfter } : {}),
+          ...(maintenance ? { endsAt } : {}),
           ...(errorCode === 'school_selection_required' && Array.isArray(errorBody.schools) ? { schools: errorBody.schools } : {}),
           latestSubmissionId: typeof errorBody.latest_submission_id === 'number' ? errorBody.latest_submission_id : undefined,
           errorSkipped: Array.isArray(errorBody.skipped) ? errorBody.skipped : undefined,
@@ -378,6 +408,16 @@ async function fetchApi<T>(
           status: response.status,
           errorKind: errorKindForStatus(response.status),
         };
+      }
+
+      const maintenanceHeader = response.headers?.get?.('X-Maintenance-Mode');
+      if (maintenanceHeader === 'true') {
+        const activated = recordActiveMaintenanceHeader(maintenanceEpoch);
+        if (activated && endpoint !== '/api/v1/maintenance') {
+          void refreshMaintenanceStatus(() => api.getMaintenanceStatus(), { minIntervalMs: 5_000 });
+        }
+      } else if (getMaintenanceState().active && endpoint !== '/api/v1/maintenance' && endpoint.startsWith('/api/v1/')) {
+        clearMaintenanceStateIfEpoch(maintenanceEpoch);
       }
 
       if (response.status === 204) {
@@ -505,6 +545,9 @@ function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number):
 }
 
 function errorMessage(errorBody: unknown, status: number) {
+  if (isMaintenanceErrorBody(errorBody, status)) {
+    return maintenanceMessageFromBody(errorBody);
+  }
   if (errorBody && typeof errorBody === 'object') {
     const body = errorBody as { error?: unknown; errors?: unknown };
     if (typeof body.error === 'string') return body.error;
@@ -830,8 +873,12 @@ export const api = {
     fetchApi<{ purchases: Array<{ id: number; cohort_id: number }> }>('/api/v1/course_checkouts', { cache: 'no-store' }),
   startCourseCheckout: (cohortId: number) =>
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
+  getMaintenanceStatus: () =>
+    fetchApi<components['schemas']['MaintenanceStatusResponse']>('/api/v1/maintenance', { cache: 'no-store' }, false),
   createSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug, schoolInvite, signal }: { forceTokenRefresh?: boolean; schoolSlug?: string | null; schoolInvite?: string; signal?: AbortSignal } = {}) =>
     fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST', signal, headers: schoolInvite ? { 'X-School-Invite': schoolInvite } : undefined }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, schoolSlug, true),
+  getSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug, signal }: { forceTokenRefresh?: boolean; schoolSlug?: string | null; signal?: AbortSignal } = {}) =>
+    fetchApi<SessionResponse>('/api/v1/session', { method: 'GET', cache: 'no-store', signal }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, schoolSlug, true),
   getMySchools: () => fetchApi<components['schemas']['MySchoolsResponse']>('/api/v1/my_schools', { cache: 'no-store' }, true, REQUEST_TIMEOUT_MS, false, null),
   updatePresence: () =>
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),
@@ -1202,6 +1249,14 @@ export const api = {
   createAgentPostingToken: (data: { name: string; expires_in_days: number | null }) =>
     fetchApi<components['schemas']['AgentPostingTokenCreatedResponse']>('/api/v1/agent_posting_tokens', {
       method: 'POST', body: JSON.stringify(data),
+    }),
+  /** The school's send hold, daily budgets and delivery failures (staff; W5-SIGNALS / W5-SEND-BUDGET). */
+  getSchoolSending: () =>
+    fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending', { cache: 'no-store' }),
+  /** Release the school's send hold (admins). 409 when the displayed hold is no longer the active one. */
+  releaseSchoolSendHold: (holdId: number, note: string) =>
+    fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending/release', {
+      method: 'POST', body: JSON.stringify({ hold_id: holdId, note }),
     }),
   revokeAgentPostingToken: (id: number) =>
     fetchApi<components['schemas']['AgentPostingTokenResponse']>(`/api/v1/agent_posting_tokens/${id}/revoke`, { method: 'PATCH' }),

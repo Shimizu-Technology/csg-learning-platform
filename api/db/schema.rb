@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -647,6 +647,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.index ["resolved_by_id"], name: "index_data_deletion_requests_on_resolved_by_id"
     t.index ["user_id"], name: "index_data_deletion_requests_on_user_id"
     t.index ["user_id"], name: "index_one_open_deletion_request_per_user", unique: true, where: "(status = ANY (ARRAY[0, 1]))"
+  end
+
+  create_table "delivery_counters", force: :cascade do |t|
+    t.string "key", limit: 160, null: false
+    t.datetime "window_start", null: false
+    t.bigint "count", default: 0, null: false
+    t.datetime "updated_at", null: false
+    t.index ["key", "window_start"], name: "index_delivery_counters_on_key_and_window_start", unique: true
+    t.index ["window_start"], name: "index_delivery_counters_on_window_start"
   end
 
   create_table "direct_conversation_members", force: :cascade do |t|
@@ -1413,6 +1422,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.bigint "school_id"
+    t.string "legacy_push_retirement_reason"
+    t.jsonb "legacy_push_retirement_audit"
     t.index ["actor_id"], name: "index_notifications_on_actor_id"
     t.index ["notifiable_type", "notifiable_id", "user_id"], name: "index_notifications_unique_source_per_user", unique: true
     t.index ["notifiable_type", "notifiable_id"], name: "index_notifications_on_notifiable"
@@ -1464,6 +1475,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.index ["created_by_id"], name: "index_office_hours_on_created_by_id"
   end
 
+  create_table "ownership_stamp_entries", force: :cascade do |t|
+    t.string "run_id", limit: 64, null: false
+    t.string "table_name", limit: 63, null: false
+    t.bigint "row_id", null: false
+    t.string "key_columns", default: [], null: false, array: true
+    t.datetime "stamped_at", null: false
+    t.datetime "unstamped_at"
+    t.string "unstamped_by_run_id", limit: 64
+    t.index ["run_id", "table_name", "row_id"], name: "idx_ownership_stamp_entries_run_table_row", unique: true
+    t.index ["table_name", "row_id"], name: "idx_ownership_stamp_entries_table_row"
+  end
+
+  create_table "ownership_stamp_runs", force: :cascade do |t|
+    t.string "run_id", limit: 64, null: false
+    t.string "kind", limit: 16, null: false
+    t.string "status", limit: 16, default: "running", null: false
+    t.string "target_run_id", limit: 64
+    t.string "release", limit: 64
+    t.bigint "row_count", default: 0, null: false
+    t.datetime "started_at", null: false
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "(1)", name: "idx_ownership_stamp_runs_one_running", unique: true, where: "((status)::text = 'running'::text)"
+    t.index ["run_id"], name: "index_ownership_stamp_runs_on_run_id", unique: true
+    t.check_constraint "kind::text = ANY (ARRAY['stamp'::character varying::text, 'unstamp'::character varying::text])", name: "chk_ownership_stamp_runs_kind"
+    t.check_constraint "status::text = ANY (ARRAY['running'::character varying::text, 'finished'::character varying::text, 'interrupted'::character varying::text, 'abandoned'::character varying::text])", name: "chk_ownership_stamp_runs_status"
+  end
+
   create_table "pending_s3_deletions", force: :cascade do |t|
     t.string "key", limit: 1024, null: false
     t.string "reason", limit: 80, null: false
@@ -1484,6 +1524,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.string "recipient_digest", null: false
     t.datetime "created_at", null: false
     t.index ["provider_id"], name: "index_pending_school_mail_acceptances_on_provider_id", unique: true
+  end
+
+  create_table "platform_maintenance_states", force: :cascade do |t|
+    t.boolean "enabled", default: false, null: false
+    t.text "reason"
+    t.datetime "ends_at"
+    t.integer "retry_after_seconds", default: 300, null: false
+    t.string "updated_by", limit: 120
+    t.datetime "enabled_at"
+    t.datetime "disabled_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.check_constraint "id = 1", name: "platform_maintenance_states_singleton"
+    t.check_constraint "retry_after_seconds > 0 AND retry_after_seconds <= 86400", name: "platform_maintenance_states_retry_after_valid"
   end
 
   create_table "private_meeting_booking_events", force: :cascade do |t|
@@ -1685,6 +1739,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.string "kind", null: false
     t.boolean "suppress", null: false
     t.datetime "created_at", null: false
+    t.datetime "reputation_checked_at"
+    t.index ["created_at"], name: "index_resend_mail_events_reputation_pending", where: "(reputation_checked_at IS NULL)"
     t.index ["provider_id", "recipient_digest"], name: "index_resend_mail_events_on_provider_id_and_recipient_digest"
     t.index ["webhook_id"], name: "index_resend_mail_events_on_webhook_id", unique: true
   end
@@ -1784,6 +1840,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.check_constraint "row_count >= 0", name: "school_access_audits_nonnegative_row_count"
   end
 
+  create_table "school_audit_events", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "actor_id"
+    t.string "actor_kind", null: false
+    t.string "actor_label"
+    t.string "action", null: false
+    t.string "subject_type", null: false
+    t.bigint "subject_id"
+    t.jsonb "changeset", default: {}, null: false
+    t.jsonb "details", default: {}, null: false
+    t.string "request_id"
+    t.datetime "created_at", null: false
+    t.index ["school_id", "action"], name: "idx_school_audit_events_school_action"
+    t.index ["school_id", "created_at", "id"], name: "idx_school_audit_events_school_created"
+    t.check_constraint "actor_kind::text = 'system'::text OR actor_id IS NOT NULL", name: "school_audit_events_actor_present"
+    t.check_constraint "actor_kind::text = ANY (ARRAY['user'::character varying, 'platform_owner'::character varying, 'system'::character varying]::text[])", name: "school_audit_events_actor_kind_valid"
+  end
+
   create_table "school_community_policies", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.string "version", limit: 32, null: false
@@ -1794,6 +1868,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
     t.datetime "updated_at", null: false
     t.index ["school_id"], name: "idx_school_community_policies_school_id", unique: true
     t.check_constraint "btrim(version::text) <> ''::text", name: "chk_school_community_policies_version_present"
+  end
+
+  create_table "school_delivery_alerts", force: :cascade do |t|
+    t.bigint "school_id"
+    t.string "kind", limit: 64, null: false
+    t.integer "count", null: false
+    t.integer "threshold", null: false
+    t.datetime "window_start", null: false
+    t.string "dedupe_key", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.index "COALESCE(school_id, (0)::bigint), kind, dedupe_key", name: "index_school_delivery_alerts_dedupe", unique: true
+    t.index ["school_id", "kind", "created_at"], name: "index_school_delivery_alerts_on_school_kind_created"
   end
 
   create_table "school_mail_deliveries", force: :cascade do |t|
@@ -1829,6 +1915,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   end
 
   add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying, 'observer'::character varying]::text[])", name: "school_memberships_observer_role_valid", validate: false
+
+  create_table "school_send_holds", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "reason", limit: 32, null: false
+    t.jsonb "detail", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "released_at"
+    t.bigint "released_by_id"
+    t.string "release_note", limit: 500
+    t.index ["school_id", "created_at"], name: "index_school_send_holds_on_school_id_and_created_at"
+    t.index ["school_id"], name: "index_school_send_holds_one_active", unique: true, where: "(released_at IS NULL)"
+    t.check_constraint "reason::text = ANY (ARRAY['email_budget'::character varying, 'push_budget'::character varying, 'announcement_budget'::character varying, 'complaint_rate'::character varying, 'bounce_rate'::character varying]::text[])", name: "school_send_holds_reason_valid"
+  end
 
   create_table "school_settings", force: :cascade do |t|
     t.jsonb "features", default: {}, null: false
@@ -2413,6 +2512,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "help_request_replies", "users", column: "author_id"
   add_foreign_key "help_requests", "cohorts"
   add_foreign_key "help_requests", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_help_requests_cohort_school", validate: false
+  add_foreign_key "help_requests", "school_memberships", column: ["school_id", "owner_id"], primary_key: ["school_id", "user_id"], name: "fk_help_requests_owner_membership", validate: false
   add_foreign_key "help_requests", "school_memberships", column: ["school_id", "student_id"], primary_key: ["school_id", "user_id"], name: "fk_help_requests_student_membership", validate: false
   add_foreign_key "help_requests", "users", column: "owner_id"
   add_foreign_key "help_requests", "users", column: "student_id"
@@ -2426,6 +2526,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "interventions", "help_requests"
   add_foreign_key "interventions", "help_requests", column: ["school_id", "help_request_id"], primary_key: ["school_id", "id"], name: "fk_interventions_help_request_school", validate: false
   add_foreign_key "interventions", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_interventions_created_by_membership", validate: false
+  add_foreign_key "interventions", "school_memberships", column: ["school_id", "owner_id"], primary_key: ["school_id", "user_id"], name: "fk_interventions_owner_membership", validate: false
   add_foreign_key "interventions", "users", column: "created_by_id"
   add_foreign_key "interventions", "users", column: "owner_id"
   add_foreign_key "knowledge_check_attempts", "enrollments"
@@ -2444,6 +2545,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "learner_extensions", "lessons", on_delete: :nullify
   add_foreign_key "learner_extensions", "modules"
   add_foreign_key "learner_extensions", "modules", column: ["school_id", "curriculum_id", "module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_learner_extensions_module_school", deferrable: :immediate, validate: false
+  add_foreign_key "learner_extensions", "school_memberships", column: ["school_id", "granted_by_id"], primary_key: ["school_id", "user_id"], name: "fk_learner_extensions_granted_by_membership", validate: false
   add_foreign_key "learner_extensions", "users", column: "granted_by_id"
   add_foreign_key "learner_nudges", "enrollments", column: ["school_id", "enrollment_id"], primary_key: ["school_id", "id"], name: "fk_learner_nudges_enrollment_school", on_delete: :cascade, validate: false
   add_foreign_key "learner_nudges", "enrollments", on_delete: :cascade
@@ -2511,6 +2613,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "office_hours", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_office_hours_cohort_school", validate: false
   add_foreign_key "office_hours", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_office_hours_created_by_membership", validate: false
   add_foreign_key "office_hours", "users", column: "created_by_id"
+  add_foreign_key "ownership_stamp_entries", "ownership_stamp_runs", column: "run_id", primary_key: "run_id", name: "fk_ownership_stamp_entries_run"
   add_foreign_key "pending_s3_deletions", "schools", name: "fk_pending_s3_deletions_school", validate: false
   add_foreign_key "pending_school_mail_acceptances", "schools", name: "fk_pending_school_mail_acceptances_school"
   add_foreign_key "private_meeting_booking_events", "private_meeting_bookings"
@@ -2527,6 +2630,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "private_meeting_bookings", "users", column: "student_id"
   add_foreign_key "private_meeting_configs", "cohorts"
   add_foreign_key "private_meeting_configs", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_pm_configs_cohort_school", validate: false
+  add_foreign_key "private_meeting_configs", "school_memberships", column: ["school_id", "instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_pm_configs_instructor_membership", validate: false
   add_foreign_key "private_meeting_configs", "users", column: "instructor_id"
   add_foreign_key "private_meeting_slots", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_pm_slots_cohort_school", validate: false
   add_foreign_key "private_meeting_slots", "private_meeting_configs"
@@ -2555,6 +2659,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "recovery_plans", "interventions"
   add_foreign_key "recovery_plans", "interventions", column: ["school_id", "enrollment_id", "intervention_id"], primary_key: ["school_id", "enrollment_id", "id"], name: "fk_recovery_plans_intervention_school", validate: false
   add_foreign_key "recovery_plans", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_recovery_plans_created_by_membership", validate: false
+  add_foreign_key "recovery_plans", "school_memberships", column: ["school_id", "owner_id"], primary_key: ["school_id", "user_id"], name: "fk_recovery_plans_owner_membership", validate: false
   add_foreign_key "recovery_plans", "users", column: "created_by_id"
   add_foreign_key "recovery_plans", "users", column: "owner_id"
   add_foreign_key "rubric_criteria", "learning_objectives"
@@ -2568,11 +2673,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "school_access_audits", "cohorts", column: "cohort_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_access_audits", "schools", validate: false
   add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
+  add_foreign_key "school_audit_events", "schools", validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
+  add_foreign_key "school_delivery_alerts", "schools", name: "fk_school_delivery_alerts_school"
   add_foreign_key "school_mail_deliveries", "schools", name: "fk_school_mail_deliveries_school"
   add_foreign_key "school_mail_suppression_reversals", "resend_mail_events"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"
+  add_foreign_key "school_send_holds", "schools", name: "fk_school_send_holds_school"
+  add_foreign_key "school_send_holds", "users", column: "released_by_id", on_delete: :nullify
   add_foreign_key "school_settings", "schools", validate: false
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
@@ -2582,6 +2691,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "submission_audit_reviews", "content_blocks"
   add_foreign_key "submission_audit_reviews", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_audit_reviews_content_block_school", validate: false
+  add_foreign_key "submission_audit_reviews", "school_memberships", column: ["school_id", "reviewed_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_audit_reviews_reviewed_by_membership", validate: false
   add_foreign_key "submission_audit_reviews", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "submission_criterion_results", "rubric_criteria", column: "rubric_criterion_id"
   add_foreign_key "submission_criterion_results", "rubric_criteria", column: ["school_id", "rubric_id", "rubric_criterion_id"], primary_key: ["school_id", "rubric_id", "id"], name: "fk_criterion_results_criterion_school", deferrable: :immediate, validate: false
@@ -2596,6 +2706,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "submission_grade_suggestions", "enrollments", on_delete: :cascade
   add_foreign_key "submission_grade_suggestions", "exercise_check_policies", column: ["school_id", "curriculum_id", "exercise_check_policy_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_grade_suggestions_exercise_check_policy_school", deferrable: :immediate, validate: false
   add_foreign_key "submission_grade_suggestions", "exercise_check_policies", on_delete: :nullify
+  add_foreign_key "submission_grade_suggestions", "school_memberships", column: ["school_id", "decided_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_grade_suggestions_decided_by_membership", validate: false
   add_foreign_key "submission_grade_suggestions", "submissions", column: ["school_id", "submission_id"], primary_key: ["school_id", "id"], name: "fk_submission_grade_suggestions_submission_school", on_delete: :cascade, validate: false
   add_foreign_key "submission_grade_suggestions", "submissions", on_delete: :cascade
   add_foreign_key "submission_grade_suggestions", "users", column: "decided_by_id", on_delete: :nullify
@@ -2604,6 +2715,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   add_foreign_key "submissions", "enrollments"
   add_foreign_key "submissions", "enrollments", column: ["school_id", "curriculum_id", "enrollment_id", "user_id"], primary_key: ["school_id", "curriculum_id", "id", "user_id"], name: "fk_submissions_enrollment_school", deferrable: :immediate, validate: false
   add_foreign_key "submissions", "rubrics", column: ["school_id", "curriculum_id", "rubric_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submissions_rubric_school", deferrable: :immediate, validate: false
+  add_foreign_key "submissions", "school_memberships", column: ["school_id", "graded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submissions_graded_by_membership", validate: false
   add_foreign_key "submissions", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_submissions_user_membership", validate: false
   add_foreign_key "submissions", "users"
   add_foreign_key "submissions", "users", column: "graded_by_id"

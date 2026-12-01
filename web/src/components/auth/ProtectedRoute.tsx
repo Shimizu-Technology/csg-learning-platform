@@ -11,6 +11,7 @@ import { EmptyState } from '../shared/EmptyState'
 import { AnchorButton, Button } from '../ui/Button'
 import { CommunityStandardsGate } from './CommunityStandardsGate'
 import { SchoolSelectionPage } from './SchoolPicker'
+import { MaintenanceBanner } from '../shared/MaintenanceBanner'
 
 interface ProtectedRouteProps {
   requiredRole?: 'admin' | 'instructor' | 'staff'
@@ -92,8 +93,10 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
 
   if (!user) {
     return (
-      <main className="flex min-h-svh items-center justify-center bg-surface-page px-4">
-        <EmptyState
+      <div className="flex min-h-svh flex-col bg-surface-page">
+        <MaintenanceBanner />
+        <main className="flex flex-1 items-center justify-center px-4">
+          <EmptyState
           headingLevel={1}
           icon={WifiOff}
           title="Could not connect to your account"
@@ -117,8 +120,9 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
               </AnchorButton>
             </>
           }
-        />
-      </main>
+          />
+        </main>
+      </div>
     )
   }
 

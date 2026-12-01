@@ -70,9 +70,10 @@ module Api
             } } }
           return
         end
-        enrollment.mark_joined! if enrollment.active?
-
-        enrollment.record_first_course_open! if enrollment.active?
+        if enrollment.active? && !maintenance_read_only_request?
+          enrollment.mark_joined!
+          enrollment.record_first_course_open!
+        end
 
         cohort = enrollment.cohort
         content = AssignedLearningContent.new(enrollment)
