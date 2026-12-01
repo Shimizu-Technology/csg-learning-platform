@@ -263,6 +263,15 @@ class MessageBroadcastServiceTest < ActiveSupport::TestCase
     assert_equal small_dm, count_queries(&broadcast)
     assert_equal [ dm_key ], signs
     assert_equal 10, messages.size
+
+    messages.clear
+    S3Service.define_singleton_method(:generate_presigned_url) { |*, **| raise IOError, "signing unavailable" }
+    MessageBroadcastService.created(Message.find(message.id), raise_on_failure: false)
+    redacted = messages.fetch(blocked.id)
+    assert redacted.fetch(:blocked)
+    assert_empty redacted.fetch(:body)
+    assert_empty redacted.fetch(:attachments)
+    refute messages.key?(author.id)
   ensure
     ENV["ACTIVE_SCHOOL_SLUGS"] = activation
     UserMessagesChannel.define_singleton_method(:broadcast_to_user, original_broadcast) if original_broadcast

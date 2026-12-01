@@ -38,6 +38,7 @@ module Api
         return render json: { error: error.message, code: error.code }, status: :conflict if error.code == "busy"
         # The cohort moved off this curriculum (another copy, or a curriculum
         # change) after the page loaded: reload, like any other moved content.
+        return render json: { error: error.message, code: error.code }, status: :conflict if error.code == "cohort_source_mismatch"
         return render json: { error: error.message, code: "content_moved" }, status: :conflict if error.code == "source_changed"
 
         render json: { error: error.message, code: error.code }, status: :unprocessable_entity

@@ -269,7 +269,7 @@ class CurriculumCopyForCohort
     ApplicationRecord.transaction do
       @now = Time.current
       set_timeouts!
-      verified = @scoped && @cohort.curriculum_id != @source_id ? {} : verify_video_keys!
+      verified = verify_video_keys!
       lock!
       cohort = @locked_cohort
       if (existing = existing_copy(cohort))
@@ -345,6 +345,8 @@ class CurriculumCopyForCohort
   # before any row lock (sorted, so two copies take the advisory locks in the
   # same order).
   def verify_video_keys!
+    return {} if @scoped && !cohort_scope.exists?(id: @cohort.id, curriculum_id: @source_id)
+
     keys = ApplicationRecord.uncached do
       blocks = content_block_scope.joins(lesson: :curriculum_module)
         .where(modules: { curriculum_id: @source_id }).merge(module_scope)
@@ -804,6 +806,9 @@ class CurriculumCopyForCohort
   # [[code, message], ...]; empty when the copy can go ahead.
   def blockers_for(cohort, source)
     return [ [ "source_missing", "That curriculum no longer exists." ] ] unless source
+    if @scoped && cohort.curriculum_id != source.id
+      return [ [ "cohort_source_mismatch", "#{cohort.name} uses a different curriculum. Reload this cohort and copy its current curriculum." ] ]
+    end
     return [ [ "source_changed", "#{cohort.name} no longer uses #{display_name(source)}. Reload to see its current curriculum." ] ] unless cohort.curriculum_id == source.id
 
     blockers = []

@@ -869,6 +869,24 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "copy for cohort explains when it uses a different source curriculum" do
+    other_source = Curriculum.create!(name: "Different curriculum", school_id: @csg.id)
+    get "/api/v1/cohorts/#{@cohort.id}/curriculum_copy",
+      params: { source_curriculum_id: other_source.id }, headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal "cohort_source_mismatch", response.parsed_body.dig("curriculum_copy_preview", "blockers", 0, "code")
+
+    with_stubbed_s3 do
+      assert_no_difference "CurriculumCopy.count" do
+        post "/api/v1/cohorts/#{@cohort.id}/curriculum_copy",
+          params: { source_curriculum_id: other_source.id }, headers: auth(@admin, "csg"), as: :json
+        assert_response :conflict
+        assert_equal "cohort_source_mismatch", response.parsed_body.fetch("code")
+        assert_match(/reload this cohort and copy its current curriculum/i, response.parsed_body.fetch("error"))
+      end
+    end
+  end
+
   test "Actualize staff can duplicate a completed hosted upload without another grant" do
     headers = auth(@foreign_admin, "actualize")
     with_stubbed_s3 do

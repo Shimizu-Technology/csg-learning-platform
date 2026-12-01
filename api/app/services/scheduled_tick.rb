@@ -38,7 +38,7 @@ class ScheduledTick
     # Storage calls run outside the global advisory-lock transaction; each key
     # takes its own short lock in S3ObjectCleanup.
     Task.new(name: "s3_cleanup_retries", daily_hour: nil, hold_lock: false, call: ->(now, _last_date, metrics) { CohortFile.purge_expired_pending!(now: now)
-      S3ObjectGrant.sweep_expired_editor_uploads!(now: now)
+      S3ObjectGrant.sweep_expired_editor_uploads!(now: now, metrics: metrics)
       PendingS3Deletion.drain!(now: now, metrics: metrics) }),
     Task.new(name: "learner_work_export_retention", daily_hour: nil, hold_lock: false,
       call: ->(now, _last_date, _metrics) { LearnerWorkExport.maintain!(now: now) }),

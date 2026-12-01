@@ -57,12 +57,6 @@ class MessageBroadcastService
         next if recipients.empty?
 
         batch_context = build_batch_context(message, recipients, shared)
-        if SchoolContext.enabled?
-          context = batch_context[:recipient_contexts]&.values&.first
-          if context && !shared.key?(:attachment_urls)
-            shared[:attachment_urls] = MessageJson.scoped_attachment_urls(message, context: context, require_actor: false)
-          end
-        end
         recipients.each do |user|
           begin
             # The event is sent before its durable recipient checkpoint. This is
@@ -247,6 +241,13 @@ class MessageBroadcastService
       blocked_pairs = batch[:blocked_pairs]
       message_blocked = user.id != message.author_id && blocked_pairs.include?([ user.id, message.author_id ])
 
+      recipients_context = batch[:recipient_contexts]
+      context = recipients_context ? recipients_context[user.id] : SchoolContext.current
+      attachment_urls = {}
+      if !message_blocked && recipients_context && context
+        attachment_urls = shared[:attachment_urls] ||= MessageJson.scoped_attachment_urls(message, context: context, require_actor: false)
+      end
+
       {
         event: event,
         channel_id: message.channel_id,
@@ -260,8 +261,8 @@ class MessageBroadcastService
           reply_count: shared[:reply_count],
           school_roles: batch[:school_roles],
           school_id: shared[:school_id],
-          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current,
-          preauthorized_attachment_urls: (batch[:recipient_contexts]&.key?(user.id) ? shared[:attachment_urls] : {})
+          context: context,
+          preauthorized_attachment_urls: attachment_urls
         ),
         channel: shared[:channel] && channel_json(shared[:channel], user, shared:, batch:),
         direct_conversation: message.direct_conversation && direct_conversation_json(message.direct_conversation, user, shared:, batch:)
