@@ -86,7 +86,7 @@ module Api
         @cohort ||= if current_school_context
           current_school_context.cohorts.find(params[:cohort_id])
         else
-          Cohort.find(params[:cohort_id])
+          Cohort.legacy_csg.find(params[:cohort_id])
         end
       end
 

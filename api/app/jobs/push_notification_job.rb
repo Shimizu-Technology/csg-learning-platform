@@ -11,6 +11,11 @@ class PushNotificationJob < ApplicationJob
       notifications = Notification.where(id: notification_ids, notifiable_type: notifiable_type, notifiable_id: notifiable_id)
       LegacyPushSettlement.run(notifications, apply: true)
       notifications = LegacyPushSettlement.delivery_scope(notifications)
+      unless grade_version || grade_intent_id
+        # Older queued jobs reference only the row ID. A later occurrence can
+        # reuse that row, but it cannot make an already retired job deliverable.
+        notifications = notifications.where("legacy_push_retirement_audit IS NULL OR (legacy_push_retirement_audit->>'reopened_at')::timestamptz <= ?", enqueued_at)
+      end
     else
       return unless notifiable
 
@@ -116,7 +121,7 @@ class PushNotificationJob < ApplicationJob
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
       if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
-        school_id = notifiable.is_a?(CoursePurchase) ? notifiable.cohort&.school_id : notifiable.try(:school_id)
+        school_id = NotificationDeliveryService.admin_alert_school_id(notifiable)
         return unless school_id
 
         admin_ids = SchoolRecipients.admins(school: school_id).select(:id)
