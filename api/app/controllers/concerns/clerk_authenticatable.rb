@@ -49,6 +49,8 @@ module ClerkAuthenticatable
     end
 
     if @current_user
+      # Before school resolution, which can redeem a school invitation.
+      SchoolAuditLedger::Current.actor = @current_user
       authorize_school_request! if SchoolContext.enabled?
       return if performed?
 

@@ -19,6 +19,7 @@ require Rails.root.join("db/migrate/20261130120000_scope_school_settings_to_scho
 require Rails.root.join("db/migrate/20261130150000_add_observer_membership_and_access_audits").to_s
 require Rails.root.join("db/migrate/20261201010000_create_school_mail_delivery_tracking").to_s
 require Rails.root.join("db/migrate/20261201011000_create_school_mail_suppression_reversals").to_s
+require Rails.root.join("db/migrate/20261201100000_create_school_audit_events").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -28,6 +29,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      CreateSchoolAuditEvents,
       CreateSchoolMailSuppressionReversals,
       CreateSchoolMailDeliveryTracking,
       AddObserverMembershipAndAccessAudits,
@@ -128,7 +130,8 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   def reset_cache
     # Discard prepared SELECT plans before models read a different column shape.
     ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
-    [ School, SchoolMembership, SchoolSetting, User ].each(&:reset_column_information)
+    [ School, SchoolMembership, SchoolSetting, SchoolAuditEvent, User ].each(&:reset_column_information)
+    ActiveRecord::Base.connection.schema_cache.clear_data_source_cache!("school_audit_events")
     User.instance_variable_set(:@user_foreign_key_references, nil)
   end
 end

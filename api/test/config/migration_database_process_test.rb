@@ -77,6 +77,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   OBSERVER_VERSION = "20261130150000"
   MAIL_DELIVERY_VERSION = "20261201010000"
   MAIL_RECOVERY_VERSION = "20261201011000"
+  AUDIT_LEDGER_VERSION = "20261201100000"
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -106,6 +107,40 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_equal [ [ "cohorts", "f", "n" ], [ "schools", "f", "a" ], [ "users", "f", "n" ] ], foreign_keys
       %w[actor_reference_id cohort_reference_id].each do |column|
         index = "index_school_access_audits_on_#{column}"
+        assert_equal index, db.exec_params("SELECT to_regclass($1)", [ index ]).getvalue(0, 0)
+      end
+    end
+  end
+
+  test "school audit ledger migration explicitly rolls back, refuses to drop history and restores" do
+    assert_migration_succeeds("db:schema:load")
+    with_probe_database do |db|
+      db.exec("INSERT INTO schools (id, slug, name, time_zone, created_at, updated_at) VALUES (1, 'csg', 'CSG', 'UTC', NOW(), NOW())")
+      db.exec(<<~SQL)
+        INSERT INTO school_audit_events (school_id, actor_kind, action, subject_type, created_at)
+        VALUES (1, 'system', 'school.created', 'School', NOW())
+      SQL
+      assert_raises(PG::CheckViolation) do
+        db.exec("INSERT INTO school_audit_events (school_id, actor_kind, action, subject_type, created_at) VALUES (1, 'user', 'x', 'School', NOW())")
+      end
+      assert_raises(PG::ForeignKeyViolation) do
+        db.exec("INSERT INTO school_audit_events (school_id, actor_kind, action, subject_type, created_at) VALUES (999, 'system', 'x', 'School', NOW())")
+      end
+      _out, err, status = run_rails("db:migrate:down", "VERSION=#{AUDIT_LEDGER_VERSION}")
+      refute status.success?
+      assert_includes err, "Preserve school audit history"
+      db.exec("DELETE FROM school_audit_events")
+    end
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{AUDIT_LEDGER_VERSION}")
+    with_probe_database { |db| assert_nil db.exec("SELECT to_regclass('school_audit_events')").getvalue(0, 0) }
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{AUDIT_LEDGER_VERSION}")
+    with_probe_database do |db|
+      foreign_keys = db.exec(<<~SQL).map { |row| row.values_at("target", "convalidated") }
+        SELECT confrelid::regclass::text AS target, convalidated
+        FROM pg_constraint WHERE conrelid = 'school_audit_events'::regclass AND contype = 'f'
+      SQL
+      assert_equal [ %w[schools f] ], foreign_keys
+      %w[idx_school_audit_events_school_created idx_school_audit_events_school_action].each do |index|
         assert_equal index, db.exec_params("SELECT to_regclass($1)", [ index ]).getvalue(0, 0)
       end
     end

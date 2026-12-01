@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_011000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1778,6 +1778,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_011000) do
     t.check_constraint "row_count >= 0", name: "school_access_audits_nonnegative_row_count"
   end
 
+  create_table "school_audit_events", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "actor_id"
+    t.string "actor_kind", null: false
+    t.string "actor_label"
+    t.string "action", null: false
+    t.string "subject_type", null: false
+    t.bigint "subject_id"
+    t.jsonb "changeset", default: {}, null: false
+    t.jsonb "details", default: {}, null: false
+    t.string "request_id"
+    t.datetime "created_at", null: false
+    t.index ["school_id", "action"], name: "idx_school_audit_events_school_action"
+    t.index ["school_id", "created_at", "id"], name: "idx_school_audit_events_school_created"
+    t.check_constraint "actor_kind::text = 'system'::text OR actor_id IS NOT NULL", name: "school_audit_events_actor_present"
+    t.check_constraint "actor_kind::text = ANY (ARRAY['user'::character varying, 'platform_owner'::character varying, 'system'::character varying]::text[])", name: "school_audit_events_actor_kind_valid"
+  end
+
   create_table "school_community_policies", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.string "version", limit: 32, null: false
@@ -2552,6 +2570,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_011000) do
   add_foreign_key "school_access_audits", "cohorts", column: "cohort_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_access_audits", "schools", validate: false
   add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
+  add_foreign_key "school_audit_events", "schools", validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_mail_deliveries", "schools", name: "fk_school_mail_deliveries_school"
   add_foreign_key "school_mail_suppression_reversals", "resend_mail_events"

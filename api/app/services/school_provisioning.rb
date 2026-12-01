@@ -20,19 +20,24 @@ class SchoolProvisioning
   def run
     guard!
     if @apply
-      School.transaction(requires_new: true) do
-        # Provisioning can race before either the school or account exists.
-        School.with_connection do |connection|
-          [ "schools:provision:slug:#{@slug}", "schools:provision:admin:#{@email}" ].each do |key|
-            connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(#{connection.quote(key)}, 0))")
-          end
-        end
-        provision(School.lock.find_by(slug: @slug))
-      end
+      SchoolAuditLedger.as_system("task:schools:provision") { apply }
     else
       ApplicationRecord.while_preventing_writes { provision(School.find_by(slug: @slug)) }
     end
   end
+
+  def apply
+    School.transaction(requires_new: true) do
+      # Provisioning can race before either the school or account exists.
+      School.with_connection do |connection|
+        [ "schools:provision:slug:#{@slug}", "schools:provision:admin:#{@email}" ].each do |key|
+          connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(#{connection.quote(key)}, 0))")
+        end
+      end
+      provision(School.lock.find_by(slug: @slug))
+    end
+  end
+  private :apply
 
   def self.readiness(slug)
     ApplicationRecord.while_preventing_writes do

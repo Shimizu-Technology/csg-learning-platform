@@ -19,7 +19,9 @@ class UserInvitationDispatchService
         return Result.new(status: @user.invite_delivery_status, error: nil)
       end
 
+      resend = @user.invite_sent_at.present? || @user.invite_delivery_status != "not_sent"
       @user.update!(invite_delivery_status: "queued", invite_last_error: nil)
+      record_audit(resend)
     end
     invitation_url = clerk_invitation_url
     job = SendUserInviteEmailJob.perform_later(@user.id, @invited_by&.id, invitation_url)
@@ -33,6 +35,13 @@ class UserInvitationDispatchService
   end
 
   private
+
+  # Same transaction as the queued status. A selected school files the row
+  # there; the legacy CSG path files it under the account's CSG membership.
+  def record_audit(resend)
+    school_id = SchoolContext.current&.school_id || @user.csg_membership&.school_id
+    SchoolAuditLedger.invite_dispatched(school_id: school_id, user_id: @user.id, resend: resend)
+  end
 
   def clerk_invitation_url
     clerk = ClerkInvitationService.new

@@ -188,6 +188,8 @@ class Cohort < ApplicationRecord
   after_create :initialize_content_defaults!
   after_create :provision_workspace
   after_update :complete_alumni_enrollments, if: :became_alumni?
+  # Cohort feature-switch overrides go to the school audit ledger (W5-AUDIT).
+  after_update { SchoolAuditLedger.cohort_updated(self) }
   after_update :realign_personal_pace_plans, if: -> { saved_change_to_start_date? && personal_pace? }
   # Who saved this cohort, for revisions written by its callbacks (set by the controller).
   attr_accessor :edited_by
