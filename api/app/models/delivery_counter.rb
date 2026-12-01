@@ -9,6 +9,14 @@ class DeliveryCounter < ApplicationRecord
   RETENTION = 8.days
   PRUNE_BATCH = 5_000
 
+  # Runs counter, budget, hold and alert writes in their own savepoint (or
+  # their own transaction when none is open). A failed statement then rolls
+  # back only that savepoint, and the caller's business transaction, such as
+  # an announcement being posted, stays usable. Callers rescue outside it.
+  def self.isolated(&block)
+    transaction(requires_new: true, &block)
+  end
+
   # Returns the count after adding `by` to the key's current window.
   def self.increment!(key, window:, now: Time.current, by: 1)
     window_start = window_start(now, window)
@@ -26,10 +34,12 @@ class DeliveryCounter < ApplicationRecord
   # would replay a cached RETURNING value instead of incrementing, so the
   # write uses exec_query and then clears the connection's cache.
   def self.write(sql)
-    with_connection do |connection|
-      connection.exec_query(sql, "DeliveryCounter Upsert").rows
-    ensure
-      connection.clear_query_cache
+    isolated do
+      with_connection do |connection|
+        connection.exec_query(sql, "DeliveryCounter Upsert").rows
+      ensure
+        connection.clear_query_cache
+      end
     end
   end
 

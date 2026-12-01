@@ -51,9 +51,21 @@ module SendBudget
   class << self
     # Counts `by` sends and decides whether they may go out. One round trip
     # reads the school's slug and active hold and increments the counter.
+    #
+    # Everything it writes (the count, a new hold and its alert) shares one
+    # savepoint. A failure rolls back only that savepoint and fails open, so
+    # the caller's own transaction is never left aborted.
     def consume(school_id, channel, by: 1, now: Time.current)
       channel = channel.to_s
       school_id ||= School::CSG_ID
+      DeliveryCounter.isolated { charge(school_id, channel, by, now) }
+    rescue ActiveRecord::ActiveRecordError => error
+      # Counting must never stop a send: fail open and say so in the logs.
+      Rails.logger.error("[SendBudget] check_failed school_id=#{school_id} channel=#{channel} error_class=#{error.class.name}")
+      decision(:allowed, school_id, channel, 0, nil)
+    end
+
+    def charge(school_id, channel, by, now)
       key = key_for(school_id, channel)
       window_start = DeliveryCounter.window_start(now, WINDOW)
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { school_id: school_id, key: key, window_start: window_start, by: by, now: now } ])
@@ -85,11 +97,8 @@ module SendBudget
       hold = trip!(school_id, HOLD_REASONS.fetch(channel), { "channel" => channel, "count" => count, "limit" => limit,
         "window_start" => window_start.iso8601 }, now: now)
       decision(:held, school_id, channel, count, limit, hold)
-    rescue ActiveRecord::ActiveRecordError => error
-      # Counting must never stop a send: fail open and say so in the logs.
-      Rails.logger.error("[SendBudget] check_failed school_id=#{school_id} channel=#{channel} error_class=#{error.class.name}")
-      decision(:allowed, school_id, channel, 0, nil)
     end
+    private :charge
 
     # Records the school's hold (if it has none) and alerts once per hold.
     def trip!(school_id, reason, detail, now: Time.current)

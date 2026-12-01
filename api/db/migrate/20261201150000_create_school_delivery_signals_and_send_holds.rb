@@ -4,6 +4,9 @@
 # new direct conversations). Each increment is one atomic upsert, so it is
 # safe behind the transaction pooler and across Puma workers without Redis.
 # Rows are pruned by the hourly tick.
+#
+# It also adds reputation_checked_at to W5-MAIL's resend_mail_events (a
+# nullable column, no rewrite) so bounce and complaint evaluation is retried.
 class CreateSchoolDeliverySignalsAndSendHolds < ActiveRecord::Migration[8.1]
   HOLD_REASONS = %w[email_budget push_budget announcement_budget complaint_rate bounce_rate].freeze
 
@@ -26,9 +29,20 @@ class CreateSchoolDeliverySignalsAndSendHolds < ActiveRecord::Migration[8.1]
       t.integer :count, null: false
       t.integer :threshold, null: false
       t.datetime :window_start, null: false
+      # One alert per school, kind and key: "cooldown:<6-hour UTC bucket>"
+      # for failures, "hold:<hold id>" for a send hold. Inserts use
+      # ON CONFLICT DO NOTHING, so concurrent crossings raise one alert.
+      t.string :dedupe_key, null: false, limit: 64
       t.datetime :created_at, null: false
       t.index [ :school_id, :kind, :created_at ], name: "index_school_delivery_alerts_on_school_kind_created"
+      t.index "COALESCE(school_id, 0), kind, dedupe_key", unique: true, name: "index_school_delivery_alerts_dedupe"
     end
+
+    # A bounce or complaint is evaluated against its school's rates once its
+    # accepted send is known; until then (or after a failed check) the tick
+    # reconciles it (SendBudget.reconcile_reputation_events!).
+    add_column :resend_mail_events, :reputation_checked_at, :datetime
+    add_index :resend_mail_events, :created_at, where: "reputation_checked_at IS NULL", name: "index_resend_mail_events_reputation_pending"
 
     create_table :school_send_holds do |t|
       t.references :school, null: false, foreign_key: { name: "fk_school_send_holds_school" }, index: false
@@ -46,6 +60,8 @@ class CreateSchoolDeliverySignalsAndSendHolds < ActiveRecord::Migration[8.1]
 
   def down
     set_timeouts
+    remove_index :resend_mail_events, name: "index_resend_mail_events_reputation_pending"
+    remove_column :resend_mail_events, :reputation_checked_at
     drop_table :school_send_holds
     drop_table :school_delivery_alerts
     drop_table :delivery_counters
