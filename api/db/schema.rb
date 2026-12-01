@@ -496,12 +496,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.integer "status", default: 0, null: false
     t.datetime "updated_at", null: false
     t.text "resolution_note"
+    t.bigint "school_id"
     t.index ["message_id"], name: "index_content_reports_on_message_id"
     t.index ["reported_user_id"], name: "index_content_reports_on_reported_user_id"
     t.index ["reporter_id", "message_id"], name: "index_unique_message_reports", unique: true, where: "(message_id IS NOT NULL)"
     t.index ["reporter_id", "reported_user_id"], name: "index_one_open_user_report", unique: true, where: "((message_id IS NULL) AND (status = ANY (ARRAY[0, 1])))"
     t.index ["reporter_id"], name: "index_content_reports_on_reporter_id"
     t.index ["reviewed_by_id"], name: "index_content_reports_on_reviewed_by_id"
+    t.index ["school_id", "status", "created_at"], name: "idx_content_reports_school_id_status_created_at"
     t.index ["status", "created_at"], name: "index_content_reports_on_status_and_created_at"
   end
 
@@ -1688,6 +1690,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.string "kind", null: false
     t.boolean "suppress", null: false
     t.datetime "created_at", null: false
+    t.datetime "reputation_checked_at"
+    t.index ["created_at"], name: "index_resend_mail_events_reputation_pending", where: "(reputation_checked_at IS NULL)"
     t.index ["provider_id", "recipient_digest"], name: "index_resend_mail_events_on_provider_id_and_recipient_digest"
     t.index ["webhook_id"], name: "index_resend_mail_events_on_webhook_id", unique: true
   end
@@ -1805,7 +1809,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.integer "count", null: false
     t.integer "threshold", null: false
     t.datetime "window_start", null: false
+    t.string "dedupe_key", limit: 64, null: false
     t.datetime "created_at", null: false
+    t.index "COALESCE(school_id, (0)::bigint), kind, dedupe_key", name: "index_school_delivery_alerts_dedupe", unique: true
     t.index ["school_id", "kind", "created_at"], name: "index_school_delivery_alerts_on_school_kind_created"
   end
 
@@ -2195,6 +2201,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.string "github_authorization_nonce_digest"
     t.string "github_authorization_generation"
     t.boolean "learner_nudges_enabled", default: true, null: false
+    t.string "time_zone"
+    t.string "time_zone_source"
     t.index "lower((github_user_id)::text)", name: "index_users_on_verified_github_user_id", unique: true, where: "(github_user_id IS NOT NULL)"
     t.index "to_tsvector('simple'::regconfig, (((((COALESCE(first_name, ''::character varying))::text || ' '::text) || (COALESCE(last_name, ''::character varying))::text) || ' '::text) || (COALESCE(handle, ''::character varying))::text))", name: "index_users_search_document", using: :gin
     t.index ["archived_at"], name: "index_users_on_archived_at"
@@ -2359,6 +2367,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
   add_foreign_key "content_redirects", "lessons", column: ["school_id", "destination_curriculum_id", "new_lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_lesson_school", validate: false
   add_foreign_key "content_redirects", "modules", column: ["school_id", "destination_curriculum_id", "new_module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_module_school", validate: false
   add_foreign_key "content_reports", "messages"
+  add_foreign_key "content_reports", "messages", column: ["school_id", "message_id"], primary_key: ["school_id", "id"], name: "fk_content_reports_message_school", validate: false
+  add_foreign_key "content_reports", "schools", name: "fk_content_reports_school", validate: false
   add_foreign_key "content_reports", "users", column: "reported_user_id"
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"

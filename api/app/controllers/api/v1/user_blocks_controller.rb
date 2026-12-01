@@ -1,6 +1,12 @@
 module Api
   module V1
+    # A block is the blocker's own safety preference about another person and
+    # applies everywhere they could meet, in every school. Listing and lifting
+    # your blocks is account-level. Adding one is school-scoped: you can only
+    # find and block someone you can see in the selected school.
     class UserBlocksController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -12,6 +18,9 @@ module Api
       def create
         blocked_user = User.not_archived.find(params[:blocked_user_id])
         unless visible_to_current_user?(blocked_user)
+          # Activated, someone outside the school looks the same as no one.
+          raise ActiveRecord::RecordNotFound if SchoolContext.enabled?
+
           render_forbidden("User is not visible")
           return
         end
@@ -30,8 +39,14 @@ module Api
 
       private
 
+      def account_only_action? = action_name != "create"
+
       def visible_to_current_user?(user)
-        return true if current_user.staff?
+        if SchoolContext.enabled?
+          return SchoolRecipients.eligible?(user: user, school: current_school_context) if current_school_staff?
+        elsif current_user.staff?
+          return true
+        end
 
         Workspace.visible_for(current_user).any? do |workspace|
           workspace.recipient_users.reorder(nil).exists?(id: user.id)

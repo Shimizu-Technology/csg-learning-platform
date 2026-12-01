@@ -406,6 +406,9 @@ export class CsgApi {
   profile = (signal?: AbortSignal) => this.request<ProfilePayload>('/api/v1/profile', { signal });
   getLearnerWorkExport = (signal?: AbortSignal) => this.request<components['schemas']['LearnerWorkExportStatus']>('/api/v1/learner_work_export', { signal });
   requestLearnerWorkExport = (signal?: AbortSignal) => this.request<components['schemas']['LearnerWorkExportQueued']>('/api/v1/learner_work_export', { method: 'POST', signal });
+  updateTimeZone = (preferences: { time_zone: string | null; time_zone_source: 'auto' | 'manual'; explicit?: boolean }, signal?: AbortSignal) =>
+    this.request<components['schemas']['TimeZonePreference']>('/api/v1/time_zone_preferences', { method: 'PATCH', body: JSON.stringify(preferences), signal });
+
   updateProfile = (data: { github_username?: string | null; handle?: string | null }) => this.request<components['schemas']['ProfileUpdateResponse']>('/api/v1/profile', { method: 'PATCH', body: JSON.stringify(data) });
   checkoutReceipt = (purchaseId: number) => this.request<operations['getCourseReceipt']['responses']['200']['content']['application/json']>(`/api/v1/course_checkouts/${purchaseId}/receipt`);
   gradeProgressCsv = (cohortId: number) => this.request<string>(
