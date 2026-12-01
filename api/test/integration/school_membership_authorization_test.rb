@@ -816,9 +816,13 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   test "unreviewed authenticated action fails closed during activation" do
+    # Every routed controller may be migrated, so un-review one for this check.
+    Api::V1::DashboardController.school_access = :unmigrated
     get "/api/v1/dashboard", headers: auth(@admin, "csg")
     assert_response :forbidden
     assert_equal "school_action_unavailable", body["code"]
+  ensure
+    Api::V1::DashboardController.school_access = :required
   end
 
   test "flag off keeps legacy response bytes for accounts without memberships and equivalent CSG memberships" do

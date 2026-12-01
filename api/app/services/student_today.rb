@@ -241,6 +241,14 @@ class StudentToday
   # (picked in SQL before ordering), so a busy conversation can't hide the
   # others; every conversation with something unread is listed. Blocked
   # people's messages are left out.
+  # Staff of the school under activation; the stored role flag off.
+  def staff_authors
+    return User.where(role: %i[instructor admin]) unless SchoolContext.enabled?
+    return User.none unless (context = SchoolContext.current)
+
+    User.where(id: context.memberships.where(role: %w[instructor admin]).select(:user_id))
+  end
+
   def unread_messages
     member_join = ApplicationRecord.sanitize_sql_array([
       "INNER JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ?",
@@ -250,7 +258,7 @@ class StudentToday
     # Thread replies count too, as in the conversation's unread badge.
     scope = Message.visible.where(direct_conversation_id: conversations)
       .where.not(author_id: [ @student.id, *@student.blocked_relationship_user_ids ])
-      .where(author_id: User.where(role: %i[instructor admin]).select(:id))
+      .where(author_id: staff_authors.select(:id))
       .joins(member_join)
     MessageReadCursor.after_joined(scope, "current_members")
       .select("DISTINCT ON (messages.direct_conversation_id) messages.*")
@@ -278,7 +286,7 @@ class StudentToday
 
   # One support message for the course (U-5.5), from the same rules lessons use.
   def support_json
-    capabilities = EnrollmentCapabilities.for(@enrollment, features: @features)
+    capabilities = EnrollmentCapabilities.for(@enrollment, features: @features, context: (SchoolContext.current if SchoolContext.enabled?))
     {
       mode: capabilities[:support_mode],
       live_support: capabilities[:live_support],

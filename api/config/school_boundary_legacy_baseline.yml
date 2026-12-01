@@ -1,6 +1,5 @@
 # Wave 0-A legacy classifications before the fix pass. Keep this list frozen.
 # New legacy classifications must carry a reason in the boundary manifest.
-- api/v1/activity_events#index
 - api/v1/announcements#create
 - api/v1/announcements#destroy
 - api/v1/announcements#index
@@ -49,7 +48,6 @@
 - api/v1/curriculum_resources#complete
 - api/v1/curriculum_resources#create
 - api/v1/curriculum_resources#destroy
-- api/v1/dashboard#show
 - api/v1/data_deletion_requests#index
 - api/v1/data_deletion_requests#show
 - api/v1/data_deletion_requests#update
@@ -95,17 +93,12 @@
 - api/v1/modules#reorder
 - api/v1/modules#show
 - api/v1/modules#update
-- api/v1/record_summaries#detail
-- api/v1/record_summaries#related
-- api/v1/record_summaries#show
-- api/v1/record_summaries#usage
 - api/v1/resources#index
 - api/v1/rubrics#destroy
 - api/v1/rubrics#index
 - api/v1/rubrics#update
 - api/v1/safety_user_blocks#index
 - api/v1/school_identities#show
-- api/v1/search#index
 - api/v1/sessions#create
 - api/v1/staff_private_meeting_configs#create
 - api/v1/staff_private_meetings#index

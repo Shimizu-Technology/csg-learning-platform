@@ -18,7 +18,7 @@ class RecordDetail
     private
 
     def authorized?
-      admin? && Cohort.where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
+      admin? && (school_scoped? ? school_context.cohorts : Cohort).where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
     end
 
     def build
@@ -42,7 +42,7 @@ class RecordDetail
         public_slug: cohort.public_slug,
         checkout_enabled: cohort.public_checkout_enabled,
         unlisted: cohort.unlisted?,
-        **cohort.seat_capacity(include_breakdown: true),
+        **cohort.seat_capacity(include_breakdown: true, context: school_context),
         price_cents: cohort.public_price_cents,
         access_months: access_months,
         support_weeks: support_weeks,
