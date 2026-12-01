@@ -116,6 +116,62 @@ class ClerkProductionProvisionerTest < ActiveSupport::TestCase
     assert_empty @active.clerk_identities
   end
 
+  test "reviewer provisioning sends the password only to Clerk and attaches the reserved subject once" do
+    reviewer = User.create!(clerk_id: AppReviewIsolation::REVIEWER_LOCAL_ID, email: "reviewer@example.com", role: :student)
+    password = "synthetic-placeholder-for-test"
+    calls = []
+    provisioner = ClerkProductionProvisioner.new(environment: @environment, apply: true)
+    with_http(
+      get: ->(url, _options) { assert_includes url, "email_address=reviewer%40example.com"; successful_response([]) },
+      post: ->(_url, options) do
+        calls << JSON.parse(options.fetch(:body))
+        successful_response(clerk_payload(id: "prod_reviewer", user: reviewer))
+      end
+    ) do
+      subject = provisioner.find_or_create_app_reviewer(reviewer, password: password)
+      assert_empty reviewer.clerk_identities
+      provisioner.attach_app_reviewer(reviewer, subject)
+    end
+    assert_equal password, calls.sole.fetch("password")
+    assert_equal "prod_reviewer", reviewer.clerk_identities.sole.clerk_user_id
+    assert_equal AppReviewIsolation::REVIEWER_LOCAL_ID, reviewer.reload.clerk_id
+  end
+
+  test "reviewer provisioning refuses a preexisting Clerk email without the matching external ID" do
+    reviewer = User.create!(clerk_id: AppReviewIsolation::REVIEWER_LOCAL_ID, email: "reviewer@example.com", role: :student)
+    existing = clerk_payload(id: "prod_unrelated", user: reviewer).merge("external_id" => nil)
+    with_http(
+      get: ->(*_arguments) { successful_response([ existing ]) },
+      post: ->(*_arguments) { flunk "unexpected POST" }
+    ) do
+      provisioner = ClerkProductionProvisioner.new(environment: @environment, apply: true)
+      assert_raises(AppReviewSandbox::Refused) { provisioner.find_or_create_app_reviewer(reviewer, password: "synthetic-test") }
+    end
+    assert_empty reviewer.clerk_identities
+  end
+
+  [ 422, 503 ].each do |status|
+    test "reviewer provisioning redacts Clerk HTTP #{status} response and password" do
+      reviewer = User.create!(clerk_id: AppReviewIsolation::REVIEWER_LOCAL_ID, email: "reviewer@example.com", role: :student)
+      password = "private-synthetic-password"
+      failure = Struct.new(:code, :body) { def success? = false }.new(status, "provider details: #{password}")
+      provisioner = ClerkProductionProvisioner.new(environment: @environment, apply: true)
+      with_http(
+        get: ->(*_arguments) { successful_response([]) },
+        post: ->(*_arguments) { failure }
+      ) do
+        stdout, stderr = capture_io do
+          error = assert_raises(AppReviewSandbox::Refused) do
+            provisioner.find_or_create_app_reviewer(reviewer, password: password)
+          end
+          assert_equal "Clerk reviewer creation failed (HTTP #{status})", error.message
+        end
+        refute_includes stdout + stderr, password
+        refute_includes stdout + stderr, "provider details"
+      end
+    end
+  end
+
   private
 
   def clerk_payload(id:, user:)

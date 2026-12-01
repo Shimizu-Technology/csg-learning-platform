@@ -624,6 +624,8 @@ class Cohort < ApplicationRecord
   end
 
   def provision_workspace
+    return if AppReviewIsolation.cohort?(self)
+
     return if SchoolContext.enabled? && self[:school_id]
 
     Workspace.find_or_create_for_cohort!(self)

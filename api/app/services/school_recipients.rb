@@ -38,6 +38,7 @@ class SchoolRecipients
           .where.not(id: legacy_observer_ids)
       end
 
+      relation = AppReviewIsolation.exclude_reviewer(relation) if audience == :school_wide
       apply_exclusions(relation, exclude)
     end
 
