@@ -1,0 +1,63 @@
+[
+  [
+    200,
+    "{\"generated_at\":\"2026-11-29T10:00:00Z\",\"unread_direct_messages\":[{\"conversation_id\":47311,\"conversation\":\"Jane Learner\",\"unread_count\":1,\"latest_message_at\":\"2026-11-29T08:01:00Z\",\"sender_name\":\"Jane Learner\",\"snippet\":\"Email me at [email redacted] or [phone redacted]\",\"age_seconds\":7140},{\"conversation_id\":47312,\"conversation\":\"Blocked Learner\",\"unread_count\":1,\"latest_message_at\":\"2026-11-29T08:00:00Z\",\"sender_name\":\"Blocked Learner\",\"snippet\":\"Message hidden\",\"age_seconds\":7200}],\"unread_mentions\":[{\"message_id\":47412,\"channel_id\":47301,\"channel\":\"Class Chat\",\"created_at\":\"2026-11-29T08:02:00Z\",\"age_seconds\":7080,\"sender_name\":\"Jane Learner\",\"snippet\":\"@everyone please check\"},{\"message_id\":47411,\"channel_id\":47301,\"channel\":\"Class Chat\",\"created_at\":\"2026-11-29T08:01:00Z\",\"age_seconds\":7140,\"sender_name\":\"Jane Learner\",\"snippet\":\"Hello explicit\"}],\"help_requests\":[{\"id\":47511,\"student_name\":\"Jane Learner\",\"cohort_id\":47201,\"status\":\"open\",\"urgency\":\"urgent\",\"owner_id\":null,\"created_at\":\"2026-11-27T10:00:00Z\",\"age_seconds\":172800}],\"grading\":[{\"cohort_id\":47201,\"cohort\":\"HB Parity Cohort\",\"module_id\":47601,\"module\":\"Parity Module\",\"count\":1,\"oldest_waiting_at\":\"2026-11-26T10:00:00Z\",\"oldest_waiting_age_seconds\":259200}],\"upcoming_private_meetings\":[{\"id\":47721,\"student_name\":\"Jane Learner\",\"cohort_id\":47201,\"starts_at\":\"2026-11-29T12:00:00Z\",\"ends_at\":\"2026-11-29T12:30:00Z\"}],\"due_interventions\":[{\"id\":47801,\"student_name\":\"Jane Learner\",\"cohort_id\":47201,\"due_at\":\"2026-11-28T10:00:00Z\",\"overdue_seconds\":86400}],\"due_recovery_plans\":[{\"id\":47811,\"student_name\":\"Jane Learner\",\"cohort_id\":47201,\"due_at\":\"2026-11-27T10:00:00Z\",\"overdue_seconds\":172800}]}",
+    {
+      "cache-control": "no-store",
+      "content-length": "1682",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"56f6549b05f63212e9868940f460d320\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Authorization, Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    401,
+    "{\"error\":\"Unauthorized\"}",
+    {
+      "cache-control": "no-store",
+      "content-length": "24",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Authorization, Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    401,
+    "{\"error\":\"Unauthorized\"}",
+    {
+      "cache-control": "no-store",
+      "content-length": "24",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Authorization, Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    401,
+    "{\"error\":\"Unauthorized\"}",
+    {
+      "cache-control": "no-store",
+      "content-length": "24",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Authorization, Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ]
+]
