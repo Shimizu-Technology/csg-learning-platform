@@ -372,6 +372,18 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     end
   end
 
+  test "a flag-off import refuses a package key held by both a NULL and a CSG curriculum" do
+    key = package.fetch("key")
+    Curriculum.create!(name: "Legacy draft", course_package_key: key)
+    csg = Curriculum.create!(name: "CSG draft", course_package_key: "temp-#{key}")
+    Curriculum.where(id: csg.id).update_all(school_id: School::CSG_ID, course_package_key: key)
+
+    assert_raises(CoursePackageImporter::InvalidPackage) { CoursePackageImporter.new(package).preview }
+    assert_no_difference "Curriculum.count" do
+      assert_raises(CoursePackageImporter::InvalidPackage) { CoursePackageImporter.new(package).call }
+    end
+  end
+
   test "a NULL curriculum whose package key a CSG curriculum already holds is reported" do
     stamped = Curriculum.create!(name: "Package A", course_package_key: "pkg-a")
     Curriculum.where(id: stamped.id).update_all(school_id: School::CSG_ID)

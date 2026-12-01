@@ -16,7 +16,9 @@ ledger migration `20261201130000` (two additive tables); the dry run does not.
    membership are reported as `missing_csg_membership:*` and left NULL.
 2. `schools:stamp_legacy_ownership` (this task): dry run, read the report, then apply.
 3. Settle NULL-school pending pushes (#465).
-4. `schools:ownership_validate_plan COUNTS=1`, then the VALIDATE statements it prints.
+4. `schools:ownership_validate_plan COUNTS=1`. Run a VALIDATE statement only
+   when its constraint reports 0 violations. Investigate any positive count,
+   fix or stamp the rows, and rerun the pre-checks first.
 5. Activation.
 
 Rerun the stamp (it is idempotent) right before VALIDATE and again right

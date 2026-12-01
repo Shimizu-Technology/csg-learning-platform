@@ -234,7 +234,9 @@ class LegacyOwnershipStamp
       emit(event: "table", **result)
     end
     total = results.sum { |r| r[:stamped] }
-    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "finished", row_count: total) if @apply
+    if @apply && OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "finished", row_count: total) != 1
+      raise Refused, "Run #{@run_id} lost its slot before finishing (taken over); its committed batches stay recorded under this run"
+    end
     summary = {
       event: "summary", mode: mode, run_id: @run_id,
       (@apply ? :stamped : :would_stamp) => total,

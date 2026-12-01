@@ -17,10 +17,14 @@ class CreateOwnershipStampLedgerTest < ActiveSupport::TestCase
     OwnershipStampLedger.finish!(connection, run_id: "run-a", status: "finished", row_count: 1)
     OwnershipStampLedger.start!(connection, run_id: "run-b", kind: "unstamp", target_run_id: "run-a")
 
+    error = assert_raises(ActiveRecord::IrreversibleMigration) { migration.migrate(:down) }
+    assert_match(/still running/, error.message)
+    OwnershipStampLedger.finish!(connection, run_id: "run-b", status: "finished", row_count: 0)
     connection.execute(<<~SQL)
       INSERT INTO ownership_stamp_entries (run_id, table_name, row_id, stamped_at) VALUES ('run-a', 'curricula', 1, now())
     SQL
-    assert_raises(ActiveRecord::IrreversibleMigration) { migration.migrate(:down) }
+    error = assert_raises(ActiveRecord::IrreversibleMigration) { migration.migrate(:down) }
+    assert_match(/Stamped rows are still recorded/, error.message)
     assert_raises(ActiveRecord::InvalidForeignKey) do
       connection.transaction(requires_new: true) do
         connection.execute("INSERT INTO ownership_stamp_entries (run_id, table_name, row_id, stamped_at) VALUES ('nope', 't', 1, now())")

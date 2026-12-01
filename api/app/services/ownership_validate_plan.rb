@@ -105,11 +105,16 @@ class OwnershipValidatePlan
 
   def truthy?(value) = ActiveModel::Type::Boolean.new.cast(value)
 
+  # Rolled back, not committed: inside a caller's transaction that undoes the
+  # SET LOCAL timeout instead of leaving it on the caller's later statements.
   def read_only(&block)
+    result = nil
     ActiveRecord::Base.transaction(requires_new: true) do
       @connection.execute("SET TRANSACTION READ ONLY") if @connection.open_transactions == 1
       @connection.execute("SET LOCAL statement_timeout = '#{STATEMENT_TIMEOUT}'")
-      block.call
+      result = block.call
+      raise ActiveRecord::Rollback
     end
+    result
   end
 end

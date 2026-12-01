@@ -49,7 +49,9 @@ class LegacyOwnershipUnstamp
       result.merge(blocked_count: blocked.size, blocked: blocked.first(LegacyOwnershipStamp::SAMPLE_IDS).to_h)
     end
     total = results.sum { |r| r[:unstamped] }
-    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "finished", row_count: total) if @apply
+    if @apply && OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "finished", row_count: total) != 1
+      raise Refused, "Run #{@run_id} lost its slot before finishing (taken over); its reversals stay recorded"
+    end
     summary = { event: "summary", mode: mode, run_id: @run_id, target_run_id: @target,
                 (@apply ? :unstamped : :would_unstamp) => total,
                 not_csg_anymore: results.sum { |r| r[:not_csg] }, missing: results.sum { |r| r[:missing] },
