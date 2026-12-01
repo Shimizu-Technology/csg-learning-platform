@@ -3749,7 +3749,17 @@ api/v1/schools#index:
   policy: "require_platform_owner! (PlatformOwner: configured account ID if activated, legacy email-listed admin otherwise)"
   routes:
     - "GET /api/v1/schools(.:format)"
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - &school_suppressed_email_count
+      lookup: "school_json: SchoolMailDelivery.suppressed.where(school_id: school.id)"
+      guard: "Only a platform owner can serialize schools. The aggregate filters by the serialized school and exposes a count only."
 api/v1/schools#observer_invitations:
   observer: deny
   scope: platform_global
@@ -3784,6 +3794,7 @@ api/v1/schools#show:
     - *clerk_legacy_subject
     - lookup: "show: School.find_by(id: params[:id])"
       guard: "require_platform_owner! runs first; only platform owners reach this lookup, and schools are platform records."
+    - *school_suppressed_email_count
 api/v1/schools#update:
   observer: deny
   scope: platform_global
@@ -3802,6 +3813,7 @@ api/v1/schools#update:
     - *clerk_legacy_subject
     - lookup: "update: School.find_by(id: params[:id])"
       guard: "require_platform_owner! runs first; only platform owners reach this lookup, and schools are platform records."
+    - *school_suppressed_email_count
 api/v1/search#index:
   observer: deny
   scope: school_scoped
@@ -4672,4 +4684,14 @@ readiness#show:
   policy: "none (readiness)"
   routes:
     - "GET /api/v1/ready(.:format)"
+  reviewed_lookups: []
+resend_mail_webhook_endpoint#call:
+  observer: deny
+  scope: webhook
+  school_path: user
+  policy: "Unauthenticated by Clerk; per-IP throttle, fresh Svix signature and idempotent Svix event ID. School comes only from the local accepted delivery with matching Resend ID and recipient digest."
+  routes:
+    - "POST /api/v1/webhooks/resend(.:format)"
+  tests:
+    - test/integration/resend_mail_webhook_test.rb
   reviewed_lookups: []
