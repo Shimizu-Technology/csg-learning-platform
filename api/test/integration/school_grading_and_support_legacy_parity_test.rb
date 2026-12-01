@@ -319,14 +319,14 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     assert_nil hr.replies.last.school_id
   end
 
-  test "flag-off rollback allows global admin without membership to update rows tagged before rollback and regrade after rubric replacement" do
+  test "flag-off backfilled staff can update stamped rows with byte-identical responses" do
     skip "Runs only once ownership columns exist" unless Submission.column_names.include?("school_id")
 
     csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
 
     csg_admin = User.create!(email: "w2p4-pre-admin@example.test", clerk_id: "w2p4-pre-admin", role: :admin, first_name: "Csg", last_name: "Admin")
-    unaffiliated_admin = User.create!(email: "w2p4-unaff-admin@example.test", clerk_id: "w2p4-unaff-admin", role: :admin, first_name: "Global", last_name: "Admin")
+    backfilled_admin = User.create!(email: "w2p4-unaff-admin@example.test", clerk_id: "w2p4-unaff-admin", role: :admin, first_name: "Global", last_name: "Admin")
     student = User.create!(email: "w2p4-pre-stu@example.test", clerk_id: "w2p4-pre-stu", role: :student, first_name: "Pre", last_name: "Student")
     csg.school_memberships.create!(user: csg_admin, role: :admin, state: :active)
     csg.school_memberships.create!(user: student, role: :student, state: :active)
@@ -401,15 +401,28 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
       week_number: tagged_cfg.week_for(slot_start), starts_at: slot_start, ends_at: slot_start + 30.minutes
     )
     assert_equal csg.id, tagged_booking.school_id
-    tagged_audit = SubmissionAuditReview.create!(content_block: audit_block, reviewed_by: csg_admin, content_digest: "pre-rollback-digest")
-    assert_equal csg.id, tagged_audit.school_id
-
     # Seed a historical rubric replacement. The authoring guard now prevents
     # replacing the exercise rubric while criterion feedback exists.
     block.update_columns(rubric_id: rubric_b.id)
     assert_equal rubric_a.id, tagged_sub.reload.rubric_id
     assert tagged_sub.submission_criterion_results.sole.valid?
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    tagged_audit = SubmissionAuditReview.create!(
+      content_block: audit_block, reviewed_by: csg_admin, content_digest: "legacy-digest"
+    )
+    assert_nil tagged_audit.school_id
+    refute csg.school_memberships.exists?(user: backfilled_admin)
+    with_env_owner(backfilled_admin) do
+      CsgMembershipBackfill.new(apply: true, confirm: CsgMembershipBackfill::CONFIRMATION, output: StringIO.new).run
+    end
+    assert csg.school_memberships.find_by!(user: backfilled_admin).active?
+
+    new_staff = User.create!(email: "w2p4-new-staff@example.test", clerk_id: "w2p4-new-staff", role: :instructor)
+    assert_equal [ "instructor", "active" ], new_staff.csg_membership.values_at(:role, :state)
+    promoted = User.create!(email: "w2p4-promoted@example.test", clerk_id: "w2p4-promoted", role: :student)
+    promoted.update!(role: :admin)
+    assert_equal [ "admin", "active" ], promoted.reload.csg_membership.values_at(:role, :state)
 
     require Rails.root.join("db/migrate/20261201140000_constrain_mutable_staff_attribution").to_s
     features = { "github_app" => true, "github_grade_suggestions" => true }
@@ -421,37 +434,55 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
       outcome: "suggest_b", suggested_grade: "B", reason_code: "all_required_checks_passed",
       reason_summary: "Checks passed", evaluated_at: Time.current
     )
+    meeting_cohort = Cohort.create!(
+      name: "Backfilled meeting cohort", curriculum: curriculum, school_id: csg.id, start_date: Date.current, status: :active
+    )
+    # Stamp the legacy audit using the same ownership values as #467.
+    SubmissionAuditReview.where(id: tagged_audit.id).update_all(school_id: csg.id, curriculum_id: curriculum.id)
+    assert_equal csg.id, tagged_audit.reload.school_id
     requests = [
-      [ :patch, "/api/v1/submissions/#{tagged_sub.id}/grade", unaffiliated_admin, {
+      [ :patch, "/api/v1/submissions/#{tagged_sub.id}/grade", backfilled_admin, {
         grade: "B", base_submission_updated_at: tagged_sub.reload.updated_at.iso8601(6), suggestion_decision: "accepted"
       }, :ok, -> {
-        assert_equal unaffiliated_admin.id, tagged_sub.reload.graded_by_id
-        assert_equal unaffiliated_admin.id, suggestion.reload.decided_by_id
+        assert_equal backfilled_admin.id, tagged_sub.reload.graded_by_id
+        assert_equal backfilled_admin.id, suggestion.reload.decided_by_id
       } ],
-      [ :put, "/api/v1/submission_audits/#{audit_block.id}", unaffiliated_admin, {
+      [ :put, "/api/v1/submission_audits/#{audit_block.id}", backfilled_admin, {
         content_digest: SubmissionAudit.digest(audit_block)
-      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_audit.reload.reviewed_by_id } ],
-      [ :patch, "/api/v1/help_requests/#{tagged_hr.id}", unaffiliated_admin, {
-        help_request: { status: "acknowledged", owner_id: unaffiliated_admin.id }
-      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_hr.reload.owner_id } ],
-      [ :patch, "/api/v1/interventions/#{tagged_int.id}", unaffiliated_admin, {
-        intervention: { owner_id: unaffiliated_admin.id }
-      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_int.reload.owner_id } ],
-      [ :patch, "/api/v1/recovery_plans/#{tagged_rp.id}", unaffiliated_admin, {
-        recovery_plan: { owner_id: unaffiliated_admin.id }
-      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_rp.reload.owner_id } ]
+      }, :ok, -> { assert_equal backfilled_admin.id, tagged_audit.reload.reviewed_by_id } ],
+      [ :patch, "/api/v1/help_requests/#{tagged_hr.id}", backfilled_admin, {
+        help_request: { status: "acknowledged", owner_id: backfilled_admin.id }
+      }, :ok, -> { assert_equal backfilled_admin.id, tagged_hr.reload.owner_id } ],
+      [ :patch, "/api/v1/interventions/#{tagged_int.id}", backfilled_admin, {
+        intervention: { owner_id: backfilled_admin.id }
+      }, :ok, -> { assert_equal backfilled_admin.id, tagged_int.reload.owner_id } ],
+      [ :patch, "/api/v1/recovery_plans/#{tagged_rp.id}", backfilled_admin, {
+        recovery_plan: { owner_id: backfilled_admin.id }
+      }, :ok, -> { assert_equal backfilled_admin.id, tagged_rp.reload.owner_id } ],
+      [ :patch, "/api/v1/enrollments/#{enrollment.id}/extensions/#{tagged_ext.id}", backfilled_admin, {
+        submissions_close_at: 7.days.from_now.iso8601, reason: "Updated after backfill"
+      }, :ok, -> { assert_equal backfilled_admin.id, tagged_ext.reload.granted_by_id } ],
+      [ :post, "/api/v1/staff/private_meeting_configs", backfilled_admin, {
+        cohort_id: meeting_cohort.id, instructor_id: backfilled_admin.id
+      }, :created, -> { assert_equal backfilled_admin.id, PrivateMeetingConfig.find_by!(cohort: meeting_cohort).instructor_id } ]
     ]
     travel_to Time.current do
       before_migration = nil
       ActiveRecord::Base.transaction(requires_new: true) do
         ConstrainMutableStaffAttribution.new.migrate(:down)
+        tagged_cfg.update!(instructor: backfilled_admin)
         before_migration = legacy_responses(requests)
         raise ActiveRecord::Rollback
       end
-      assert_equal before_migration, legacy_responses(requests)
+      ActiveRecord::Base.transaction(requires_new: true) do
+        tagged_cfg.reload.update!(instructor: backfilled_admin)
+        assert_equal before_migration, legacy_responses(requests)
+        raise ActiveRecord::Rollback
+      end
+      tagged_cfg.reload
     end
 
-    # 1. Regrading the pre-tagged submission with Rubric B succeeds for unaffiliated global admin
+    # 1. Regrading the pre-tagged submission with Rubric B succeeds for the backfilled admin
     patch "/api/v1/submissions/#{tagged_sub.id}/grade",
       params: {
         grade: "A",
@@ -459,37 +490,37 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
         base_submission_updated_at: tagged_sub.reload.updated_at.iso8601(6),
         criterion_results: [ { rubric_criterion_id: criterion_b.id, rating: "exceeds" } ]
       },
-      headers: auth(unaffiliated_admin), as: :json
+      headers: auth(backfilled_admin), as: :json
     assert_response :ok
     assert_equal "A", tagged_sub.reload.grade
-    assert_equal unaffiliated_admin.id, tagged_sub.graded_by_id
+    assert_equal backfilled_admin.id, tagged_sub.graded_by_id
     assert_equal rubric_b.id, tagged_sub.rubric_id
     assert_equal [ criterion_b.id ], tagged_sub.submission_criterion_results.pluck(:rubric_criterion_id)
 
-    # 2. Updating all other pre-tagged rows via HTTP succeeds for unaffiliated global admin
+    # 2. Updating all other pre-tagged rows via HTTP succeeds for the backfilled admin
     patch "/api/v1/help_requests/#{tagged_hr.id}",
-      params: { help_request: { status: "acknowledged", owner_id: unaffiliated_admin.id } },
-      headers: auth(unaffiliated_admin), as: :json
+      params: { help_request: { status: "acknowledged", owner_id: backfilled_admin.id } },
+      headers: auth(backfilled_admin), as: :json
     assert_response :ok
-    assert_equal unaffiliated_admin.id, tagged_hr.reload.owner_id
+    assert_equal backfilled_admin.id, tagged_hr.reload.owner_id
 
     patch "/api/v1/interventions/#{tagged_int.id}",
-      params: { intervention: { owner_id: unaffiliated_admin.id } },
-      headers: auth(unaffiliated_admin), as: :json
+      params: { intervention: { owner_id: backfilled_admin.id } },
+      headers: auth(backfilled_admin), as: :json
     assert_response :ok
-    assert_equal unaffiliated_admin.id, tagged_int.reload.owner_id
+    assert_equal backfilled_admin.id, tagged_int.reload.owner_id
 
     patch "/api/v1/recovery_plans/#{tagged_rp.id}",
-      params: { recovery_plan: { owner_id: unaffiliated_admin.id } },
-      headers: auth(unaffiliated_admin), as: :json
+      params: { recovery_plan: { owner_id: backfilled_admin.id } },
+      headers: auth(backfilled_admin), as: :json
     assert_response :ok
-    assert_equal unaffiliated_admin.id, tagged_rp.reload.owner_id
+    assert_equal backfilled_admin.id, tagged_rp.reload.owner_id
 
     patch "/api/v1/enrollments/#{enrollment.id}/extensions/#{tagged_ext.id}",
       params: { submissions_close_at: 7.days.from_now.iso8601, reason: "Updated after rollback" },
-      headers: auth(unaffiliated_admin), as: :json
+      headers: auth(backfilled_admin), as: :json
     assert_response :ok
-    assert_equal unaffiliated_admin.id, tagged_ext.reload.granted_by_id
+    assert_equal backfilled_admin.id, tagged_ext.reload.granted_by_id
 
     legacy_slot = tagged_cfg.private_meeting_slots.create!(
       instructor: csg_admin, starts_at: slot_start + 1.hour, ends_at: slot_start + 90.minutes
@@ -501,31 +532,40 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     assert_equal [ legacy_slot.id, csg_admin.id, csg.id ],
       tagged_booking.reload.values_at(:private_meeting_slot_id, :instructor_id, :school_id)
 
-    refute csg.school_memberships.exists?(user: unaffiliated_admin)
-    tagged_cfg.update!(instructor: unaffiliated_admin)
+    tagged_cfg.update!(instructor: backfilled_admin)
     new_host_slot = tagged_cfg.private_meeting_slots.create!(
-      instructor: unaffiliated_admin, starts_at: slot_start + 2.hours, ends_at: slot_start + 150.minutes
+      instructor: backfilled_admin, starts_at: slot_start + 2.hours, ends_at: slot_start + 150.minutes
     )
     patch "/api/v1/staff/private_meetings/#{tagged_booking.id}",
-      params: { slot_id: new_host_slot.id }, headers: auth(unaffiliated_admin), as: :json
+      params: { slot_id: new_host_slot.id }, headers: auth(backfilled_admin), as: :json
     assert_response :ok
-    assert_equal [ new_host_slot.id, unaffiliated_admin.id, csg.id ],
+    assert_equal [ new_host_slot.id, backfilled_admin.id, csg.id ],
       tagged_booking.reload.values_at(:private_meeting_slot_id, :instructor_id, :school_id)
 
     put "/api/v1/submission_audits/#{audit_block.id}",
       params: { content_digest: SubmissionAudit.digest(audit_block) },
-      headers: auth(unaffiliated_admin), as: :json
+      headers: auth(backfilled_admin), as: :json
     assert_response :ok
-    assert_equal unaffiliated_admin.id, tagged_audit.reload.reviewed_by_id
+    assert_equal backfilled_admin.id, tagged_audit.reload.reviewed_by_id
   end
 
   private
+
+  def with_env_owner(user)
+    previous_id = ENV["PLATFORM_OWNER_USER_ID"]
+    previous_emails = ENV.delete("OWNER_ADMIN_EMAILS")
+    ENV["PLATFORM_OWNER_USER_ID"] = user.id.to_s
+    yield
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = previous_id
+    ENV["OWNER_ADMIN_EMAILS"] = previous_emails
+  end
 
   VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
   SEQUENCE_TABLES = %w[
     activity_events feedback_snippets help_request_replies help_requests
     knowledge_check_attempts notifications office_hours
-    private_meeting_booking_events private_meeting_bookings progresses
+    private_meeting_booking_events private_meeting_bookings private_meeting_configs progresses
     submission_criterion_results
   ].freeze
 

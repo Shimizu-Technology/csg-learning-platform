@@ -1,44 +1,38 @@
 class ConstrainMutableStaffAttribution < ActiveRecord::Migration[8.1]
-  # Historical actors remain attributable after staff leave. Support owners
-  # and meeting config hosts can also outlive membership while staff reassign
-  # or close records. Activated writes check eligibility in the application.
-  # NOT VALID still checks new writes, so a membership FK would break flag-off
-  # CSG for global staff without membership, including on stamped rows.
-  #
-  # OK B: validate these user keys after the #453 membership backfill and
-  # #467 legacy ownership stamp, using the ownership validation plan.
-  USER_EDGES = {
-    submissions: { graded_by_id: nil },
-    submission_audit_reviews: { reviewed_by_id: :nullify },
-    submission_grade_suggestions: { decided_by_id: :nullify },
-    help_requests: { owner_id: nil },
-    interventions: { owner_id: nil },
-    recovery_plans: { owner_id: nil },
-    learner_extensions: { granted_by_id: nil },
-    private_meeting_configs: { instructor_id: nil }
+  # Revocation retains the membership row, so former staff remain attributable.
+  # Apply after #453 backfills CSG memberships and #467 stamps legacy ownership.
+  # NOT VALID enforces new writes immediately. MATCH SIMPLE exempts legacy rows
+  # with NULL school_id and rows with no actor. Validate in the OK B window.
+  MEMBER_EDGES = {
+    submissions: [ :graded_by_id, "fk_submissions_graded_by_membership" ],
+    submission_audit_reviews: [ :reviewed_by_id, "fk_submission_audit_reviews_reviewed_by_membership" ],
+    submission_grade_suggestions: [ :decided_by_id, "fk_submission_grade_suggestions_decided_by_membership" ],
+    help_requests: [ :owner_id, "fk_help_requests_owner_membership" ],
+    interventions: [ :owner_id, "fk_interventions_owner_membership" ],
+    recovery_plans: [ :owner_id, "fk_recovery_plans_owner_membership" ],
+    learner_extensions: [ :granted_by_id, "fk_learner_extensions_granted_by_membership" ],
+    private_meeting_configs: [ :instructor_id, "fk_pm_configs_instructor_membership" ]
   }.freeze
 
   def up
-    replace_user_keys(validate: false, deferrable: :immediate)
+    set_timeouts
+    MEMBER_EDGES.each do |table, (column, name)|
+      add_foreign_key table, :school_memberships, column: [ :school_id, column ],
+        primary_key: %i[school_id user_id], name: name, validate: false
+    end
   end
 
   def down
-    replace_user_keys(validate: true, deferrable: false)
+    set_timeouts
+    MEMBER_EDGES.each do |table, (_, name)|
+      remove_foreign_key table, name: name
+    end
   end
 
   private
 
-  def replace_user_keys(validate:, deferrable:)
+  def set_timeouts
     execute "SET LOCAL lock_timeout = '2s'"
     execute "SET LOCAL statement_timeout = '30s'"
-
-    USER_EDGES.each do |table, edges|
-      edges.each do |column, on_delete|
-        key = foreign_keys(table).find { |fk| fk.to_table == "users" && fk.column == column.to_s }
-        remove_foreign_key table, name: key.name
-        add_foreign_key table, :users, column: column, name: key.name,
-          on_delete: on_delete, validate: validate, deferrable: deferrable
-      end
-    end
   end
 end
