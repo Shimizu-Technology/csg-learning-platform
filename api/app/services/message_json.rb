@@ -22,7 +22,7 @@ class MessageJson
         mine: current_user && message.author_id == current_user.id,
         blocked: blocked,
         author: user_json(message.author, school_roles: school_roles, school_id: effective_school_id),
-        attachments: blocked ? [] : message.message_attachments.map { |attachment| attachment_json(attachment, stream_url: stream_url, school_id: effective_school_id, viewer: current_user) },
+        attachments: blocked ? [] : message.message_attachments.map { |attachment| attachment_json(attachment, stream_url: stream_url, context: context, viewer: current_user) },
         reactions: blocked ? [] : reaction_json(message, current_user),
         reply_count: reply_count.nil? ? reply_count(message) : reply_count,
         sent_via_label: message.sent_via_label,
@@ -60,7 +60,7 @@ class MessageJson
       "#{count} attachments"
     end
 
-    def attachment_json(attachment, stream_url: false, school_id: nil, viewer: nil)
+    def attachment_json(attachment, stream_url: false, context: nil, viewer: nil)
       json = {
         id: attachment.id,
         filename: attachment.filename,
@@ -70,13 +70,18 @@ class MessageJson
       }
       if stream_url && S3Service.configured?
         if SchoolContext.enabled?
-          # TODO(#411): Sign attachment reads via #411's StorageGrant read API
-          # (scoped to the viewer's school context, never the sender's fan-out
-          # context) once PR #411 merges. Never sign S3 directly under activation.
+          message = attachment.message
+          if !message.deleted? && context&.for_user?(viewer) && !context.observer? &&
+              context.owns?(message) && message.destination.visible_to?(viewer, context: context)
+            json[:url] = StorageGrant.presign_read!(context: context, actor: viewer, record: attachment,
+              s3_key: attachment.s3_key, purpose: "message_attachment_read", expires_in: 900)
+          end
         else
           json[:url] = S3Service.generate_presigned_url(attachment.s3_key, expires_in: 900)
         end
       end
+      json
+    rescue StorageGrant::Denied
       json
     end
 

@@ -1,0 +1,38 @@
+# Controllers that still use the default `school_access = :unmigrated`.
+# Under activation (non-empty ACTIVE_SCHOOL_SLUGS), authorize_school_request!
+# fails closed for every school, CSG included, so each entry below breaks for
+# signed-in users the moment any school is activated.
+#
+# This list may only shrink: remove an entry in the PR that declares the
+# controller's school_access. UnmigratedControllersRatchetTest fails if a new
+# authenticated controller is :unmigrated or if a migrated controller stays here.
+unmigrated:
+  # Wave 2 slice 7: search, records, dashboard, analytics
+  - api/v1/activity_events
+  - api/v1/cohort_grading
+  - api/v1/cohort_learning_insights
+  - api/v1/dashboard
+  - api/v1/record_summaries
+  - api/v1/search
+  # Wave 2 slice 8: GitHub
+  - api/v1/github_app_installations
+  - api/v1/github_identities
+  - api/v1/github_repository_bindings
+  - api/v1/submission_github_checks
+  # Wave 2 slice 9: Stripe, catalog, certificates
+  - api/v1/course_checkouts
+  - api/v1/enrollment_certificates
+  # Wave 2 slice 10: safety and deletion
+  - api/v1/content_reports
+  - api/v1/data_deletion_requests
+  - api/v1/safety_user_blocks
+  - api/v1/user_blocks
+
+# Controllers that never run authenticate_user!, or that bypass
+# ApplicationController, and so never reach authorize_school_request!.
+# Each needs a reason; a new public controller must be added here on purpose.
+public_exceptions:
+  api/v1/certificates: "Public certificate verification link; read-only lookup by verification code."
+  api/v1/course_checkout_webhooks: "Stripe webhook; authenticated by the Stripe-Signature header, not a user session."
+  api/v1/course_offerings: "Public CSG course catalog; no signed-in user."
+  api/v1/home_base/digests: "Home-base digest for a HomeBaseToken bearer (ActionController::API). Denies itself under activation; migrate it before activation if the digest must keep working."
