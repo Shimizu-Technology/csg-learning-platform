@@ -11,10 +11,11 @@ class ActiveSupport::TestCase
 
   # Each example models an independent rate-limit window and warm maintenance state cache
   # so the first request in a test does not pay a one-off cache miss that skews query-count assertions.
+  # Skip warming in DDL migration tests so setup does not register a prepared statement before clear_cache!.
   setup do
     ApiRateLimits::STORE.clear
     MaintenanceMode.reset_cache!
-    MaintenanceMode.current
+    MaintenanceMode.current unless @migration_test
   end
 end
 
