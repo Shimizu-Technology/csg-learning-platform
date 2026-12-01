@@ -3,8 +3,16 @@
     {
       "fingerprint": "72178641e417740e981260b7821f6a01db5664e7a19a5ac68b8ac61769b52e2b",
       "note": "Intentional: only admins (require_admin!) can reach UsersController#update, so permitting :role is safe"
+    },
+    {
+      "fingerprint": "f9145dad75a634e1d1c3ccdb39353564cfb66b17568eb2dad3a214893c393552",
+      "note": "Operator rake task only: the table name comes from LegacyOwnershipStamp::TABLES and is quoted with quote_table_name; CSG_ID is an Integer constant"
+    },
+    {
+      "fingerprint": "8671b2a1b6bfdc9342b5e67010f18a2ca1474ccb437dda6850ef681223e7bc8f",
+      "note": "Operator rake task only: ledger tables must be in LegacyOwnershipStamp::TABLES and are quoted with quote_table_name; ids pass through Integer()"
     }
   ],
-  "updated": "2026-04-07",
+  "updated": "2026-12-01",
   "brakeman_version": "8.0.4"
 }
