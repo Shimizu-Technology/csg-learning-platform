@@ -235,6 +235,10 @@ api/test/integration/self_paced_course_access_test.rb:
   count: 1
   signature: b737bb0338f931cc5bc0141c45d8ab83ec95681cc08b7c6a5e0d811b945de3bd
   reason: Canonical CSG school fixture for the public catalog boundary.
+api/test/integration/slice9_school_boundary_test.rb:
+  count: 1
+  signature: 6d03f7ebbcb773e31d84d63e8dd48bf964e206b53e8a54138a40e7bbf9149408
+  reason: Canonical CSG school record in the activated checkout and certificate fixtures.
 api/test/integration/small_class_mode_test.rb:
   count: 1
   signature: e4a96320cf4be84540258ba2cc1d3f79323331cf87883ae77c590515463aad25

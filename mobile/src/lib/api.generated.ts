@@ -14044,7 +14044,7 @@ export interface components {
                 /** @enum {unknown} */
                 status: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired";
                 /** @enum {unknown} */
-                checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed";
+                checkout_state: "paid" | "pending" | "refunded" | "disputed" | "failed" | "expired" | "starting" | "setup_failed" | "needs_attention";
                 price_cents: number | null;
                 access_months: number | null;
                 support_weeks: number | null;

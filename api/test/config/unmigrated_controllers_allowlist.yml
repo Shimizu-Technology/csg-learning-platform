@@ -6,10 +6,7 @@
 # This list may only shrink: remove an entry in the PR that declares the
 # controller's school_access. UnmigratedControllersRatchetTest fails if a new
 # authenticated controller is :unmigrated or if a migrated controller stays here.
-unmigrated:
-  # Wave 2 slice 9: Stripe, catalog, certificates
-  - api/v1/course_checkouts
-  - api/v1/enrollment_certificates
+unmigrated: []
 
 # Controllers that never run authenticate_user!, or that bypass
 # ApplicationController, and so never reach authorize_school_request!.

@@ -525,7 +525,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.bigint "user_id", null: false
     t.boolean "over_capacity", default: false, null: false
     t.jsonb "terms_snapshot", default: {}
+    t.bigint "school_id"
     t.index ["cohort_id"], name: "index_course_purchases_on_cohort_id"
+    t.index ["school_id"], name: "index_course_purchases_on_school_id"
     t.index ["stripe_payment_intent_id"], name: "index_course_purchases_on_stripe_payment_intent_id", unique: true
     t.index ["stripe_session_id"], name: "index_course_purchases_on_stripe_session_id", unique: true
     t.index ["user_id", "cohort_id"], name: "index_course_purchases_on_user_id_and_cohort_id_lookup"
@@ -1485,8 +1487,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.datetime "updated_at", null: false
     t.index "(1)", name: "idx_ownership_stamp_runs_one_running", unique: true, where: "((status)::text = 'running'::text)"
     t.index ["run_id"], name: "index_ownership_stamp_runs_on_run_id", unique: true
-    t.check_constraint "kind::text = ANY (ARRAY['stamp'::character varying, 'unstamp'::character varying]::text[])", name: "chk_ownership_stamp_runs_kind"
-    t.check_constraint "status::text = ANY (ARRAY['running'::character varying, 'finished'::character varying, 'interrupted'::character varying, 'abandoned'::character varying]::text[])", name: "chk_ownership_stamp_runs_status"
+    t.check_constraint "kind::text = ANY (ARRAY['stamp'::character varying::text, 'unstamp'::character varying::text])", name: "chk_ownership_stamp_runs_kind"
+    t.check_constraint "status::text = ANY (ARRAY['running'::character varying::text, 'finished'::character varying::text, 'interrupted'::character varying::text, 'abandoned'::character varying::text])", name: "chk_ownership_stamp_runs_status"
   end
 
   create_table "pending_s3_deletions", force: :cascade do |t|
@@ -2366,6 +2368,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
   add_foreign_key "course_purchases", "cohorts"
+  add_foreign_key "course_purchases", "schools", name: "fk_course_purchases_school", validate: false
   add_foreign_key "course_purchases", "users"
   add_foreign_key "curricula", "schools", name: "fk_curricula_school", validate: false
   add_foreign_key "curriculum_copies", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_cohort_school", on_delete: :cascade, validate: false
