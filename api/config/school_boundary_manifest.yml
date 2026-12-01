@@ -1070,8 +1070,8 @@ api/v1/content_reports#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
-      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
 api/v1/content_reports#index:
   observer: deny
   scope: school_scoped
@@ -1090,8 +1090,8 @@ api/v1/content_reports#index:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
-      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
 api/v1/content_reports#show:
   observer: deny
   scope: school_scoped
@@ -1110,8 +1110,8 @@ api/v1/content_reports#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
-      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
 api/v1/content_reports#update:
   observer: deny
   scope: school_scoped
@@ -1131,8 +1131,8 @@ api/v1/content_reports#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
-      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
 api/v1/course_checkout_webhooks#create:
   observer: deny
   scope: webhook

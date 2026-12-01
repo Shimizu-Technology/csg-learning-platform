@@ -314,6 +314,35 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
     assert_equal 0, UserBlock.count
   end
 
+  test "a dual reporter re-reporting from another school sees nothing of the first school's report" do
+    # An Actualize admin who is also a CSG student, already reported by @dual in Actualize.
+    target = person("target", :student, @csg => :student, @act => :admin)
+    @csg_cohort.enrollments.create!(user: target, school_id: @csg.id, curriculum_id: @csg_cohort.curriculum_id, status: :active)
+    existing = ContentReport.create!(school: @act, reporter: @dual, reported_user: target, reason: :harassment, details: "First report",
+      status: :reviewing, reviewed_by: @act_admin, resolution_note: "Actualize-only note")
+
+    expected = {
+      "id" => existing.id, "reason" => "harassment", "details" => "First report", "status" => "pending", "resolved_at" => nil,
+      "reporter" => { "id" => @dual.id, "full_name" => @dual.full_name, "email" => @dual.email, "role" => "student" },
+      "reported_user" => { "id" => target.id, "full_name" => target.full_name, "email" => target.email, "role" => "student" },
+      "message" => nil, "reviewed_by" => nil
+    }
+    2.times do |attempt|
+      # The second attempt comes after @dual lost access to Actualize.
+      @act.school_memberships.find_by!(user: @dual).update!(state: :revoked) if attempt == 1
+      assert_no_difference -> { ContentReport.count } do
+        post "/api/v1/content_reports", headers: auth(@dual, "csg"), as: :json,
+          params: { content_report: { reported_user_id: target.id, reason: "spam", details: "Again" } }
+      end
+      assert_response :created
+      assert_equal expected, json["content_report"].except("created_at")
+      refute_includes response.body, "Actualize-only note"
+      refute_includes response.body, @act_admin.email
+      refute_includes response.body, "reviewing"
+    end
+    assert_equal [ @act.id, "reviewing" ], existing.reload.values_at(:school_id, :status)
+  end
+
   test "moderation payloads show each person's role in that school, not the global one" do
     # A CSG admin who is a student at Actualize.
     crossover = person("crossover", :admin, @csg => :admin, @act => :student)

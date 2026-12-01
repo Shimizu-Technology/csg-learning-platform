@@ -80,13 +80,13 @@ module Api
         report.save!
         # A repeat of the same report is not news; only a new one alerts admins.
         AdminAlertJob.perform_later("ContentReport", report.id) if created
-        render json: { content_report: report_json(report) }, status: :created
+        render json: { content_report: filed_report_json(report) }, status: :created
       rescue ActiveRecord::RecordNotUnique
         # A second request can arrive between the lookup and insert. The partial
         # unique indexes are the source of truth, so return the report that won
         # the race instead of surfacing a 500 to the reporter.
         report = find_open_report(message, reported_user)
-        render json: { content_report: report_json(report) }, status: :created
+        render json: { content_report: filed_report_json(report) }, status: :created
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
@@ -196,6 +196,24 @@ module Api
         scope.where(status: %i[pending reviewing]).first
       end
 
+      # The reporter's view of what they filed. Activated, the open report a
+      # repeat finds can belong to another school (person reports dedupe per
+      # reporter across schools) or predate activation. Acknowledge it with
+      # the reporter's own words only: none of that school's progress,
+      # reviewer, message or roles.
+      def filed_report_json(report)
+        return report_json(report) unless SchoolContext.enabled? && report.school_id != current_school_context.school_id
+
+        roles = SchoolRecipients.roles_by_user_id(user_ids: [ current_user.id, report.reported_user_id ], school: current_school_context)
+        person = ->(user) { { id: user.id, full_name: user.full_name, email: user.email, role: roles[user.id] } }
+        {
+          id: report.id, reason: report.reason, details: report.details, status: "pending",
+          created_at: report.created_at, resolved_at: nil,
+          reporter: person.call(current_user), reported_user: person.call(report.reported_user),
+          message: nil, reviewed_by: nil
+        }
+      end
+
       def report_json(report, access = nil, include_resolution_note: false)
         access ||= conversation_access([ report ])
         load_school_roles([ report ]) if @school_roles.nil?
@@ -229,12 +247,15 @@ module Api
 
       # Activated, a person's role is their active role in the report's school
       # (nil without one). The global role is CSG's and would show one school's
-      # staff to another school's admins.
+      # staff to another school's admins. Only the platform owner reads roles
+      # outside the selected school.
       def load_school_roles(reports)
         return @school_roles = {} unless SchoolContext.enabled?
 
         user_ids = reports.flat_map { |report| [ report.reporter_id, report.reported_user_id, report.reviewed_by_id ] }.compact.uniq
-        @school_roles = SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)
+        school_ids = reports.map(&:school_id).compact.uniq
+        school_ids &= [ current_school_context.school_id ] unless PlatformOwner.granted_to?(current_user)
+        @school_roles = SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)
           .pluck(:school_id, :user_id, :role).to_h { |school_id, user_id, role| [ [ school_id, user_id ], role ] }
       end
     end
