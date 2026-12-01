@@ -1,9 +1,16 @@
 module Api
   module V1
+    # Deleting an account removes the person from every school, so asking is
+    # account-level: any signed-in person files their own request without
+    # choosing a school. Processing is platform work. Once schools are active
+    # only the platform owner (PLATFORM_OWNER_USER_ID) sees and handles the
+    # queue, never a school admin. Flag-off keeps CSG's admin path.
     class DataDeletionRequestsController < ApplicationController
+      self.school_access = :account
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_admin!, only: [ :index, :show, :update ]
+      before_action :require_deletion_operator!, only: [ :index, :show, :update ]
 
       def index
         requests = DataDeletionRequest.includes(:user, :resolved_by).recent_first.limit(200)
@@ -50,6 +57,10 @@ module Api
       end
 
       private
+
+      def require_deletion_operator!
+        SchoolContext.enabled? ? require_platform_owner! : require_admin!
+      end
 
       def update_params
         params.require(:data_deletion_request).permit(:status, :retention_note)

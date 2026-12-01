@@ -4,7 +4,12 @@ module Api
     # Read-only: a block belongs to the person who made it, so admins can see
     # it but not lift it. Newest first, paginated. `user_id` lists only the
     # blocks that person made or received, with `person` naming them.
+    # Blocks themselves are account-level (UserBlocksController). Once schools
+    # are active, a school admin sees only blocks between two people who both
+    # belong to the selected school.
     class SafetyUserBlocksController < ApplicationController
+      self.school_access = :required
+
       PER_PAGE = 25
       MAX_PER_PAGE = 100
 
@@ -13,7 +18,7 @@ module Api
       before_action :require_admin!
 
       def index
-        scope = UserBlock.all
+        scope = school_blocks
         person = safety_person
         scope = scope.where(blocker_id: person.id).or(scope.where(blocked_user_id: person.id)) if person
         scope = scope.none if person == false
@@ -30,12 +35,25 @@ module Api
 
       private
 
+      def school_blocks
+        return UserBlock.all unless SchoolContext.enabled?
+
+        UserBlock.where(blocker_id: school_people.select(:id), blocked_user_id: school_people.select(:id))
+      end
+
+      # Everyone who joined the selected school, including paused and removed
+      # members, so past blocks stay visible to its admins. Invitations don't count.
+      def school_people
+        User.where(id: current_school_context.memberships.where.not(state: :pending).select(:user_id))
+      end
+
       # The person in `user_id`: the user, false when the id names nobody, or nil when absent.
       def safety_person
         return nil if params[:user_id].blank?
 
         id = Integer(params[:user_id].to_s, 10, exception: false)
-        (id&.positive? && User.find_by(id: id)) || false
+        people = SchoolContext.enabled? ? school_people : User.all
+        (id&.positive? && people.find_by(id: id)) || false
       end
 
       def page_param

@@ -187,6 +187,14 @@ api/test/integration/school_private_meeting_booking_race_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/school_safety_and_deletion_legacy_parity_test.rb:
+  count: 1
+  signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/school_safety_and_deletion_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/integration/school_teaching_spine_legacy_parity_test.rb:
   count: 1
   signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee

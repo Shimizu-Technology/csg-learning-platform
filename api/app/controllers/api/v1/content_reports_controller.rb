@@ -1,9 +1,15 @@
 module Api
   module V1
+    # A report is filed against content in the selected school and stamped
+    # with that school, whose admins moderate it and get its alert. The
+    # platform owner can open and moderate any school's report, and lists
+    # every school's with all_schools=true. Flag-off keeps CSG's global queue.
     class ContentReportsController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_admin!, only: [ :index, :show, :update ]
+      before_action :require_moderator!, only: [ :index, :show, :update ]
 
       OPEN_STATUSES = %w[pending reviewing].freeze
       RESOLVED_STATUSES = %w[actioned dismissed].freeze
@@ -20,7 +26,7 @@ module Api
       # with `person` naming them. An unknown person lists nothing.
       def index
         view = params[:view].to_s
-        reports = ContentReport.all
+        reports = moderated_reports(all_schools: params[:all_schools] == "true")
         reports = reports.where(status: params[:status]) if ContentReport.statuses.key?(params[:status])
         person = safety_person
         reports = reports.where(reporter_id: person.id).or(reports.where(reported_user_id: person.id)) if person
@@ -46,12 +52,12 @@ module Api
       # GET /api/v1/content_reports/:id — one report, for a Safety link to a
       # report that isn't in the list being shown (an alert for a report since resolved).
       def show
-        report = ContentReport.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort }).find(params[:id])
+        report = moderated_reports.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort }).find(params[:id])
         render json: { content_report: report_json(report, conversation_access([ report ]), include_resolution_note: true) }
       end
 
       def create
-        message = report_params[:message_id].present? ? Message.find(report_params[:message_id]) : nil
+        message = report_params[:message_id].present? ? reportable_messages.find(report_params[:message_id]) : nil
         unless message.nil? || message.destination.visible_to?(current_user)
           render_forbidden("Message is not visible")
           return
@@ -66,6 +72,7 @@ module Api
         report = find_or_initialize_report(message, reported_user)
         created = report.new_record?
         report.assign_attributes(reason: report_params[:reason], details: report_params[:details]) if created
+        report.school_id = current_school_context.school_id if created && SchoolContext.enabled?
         report.save!
         # A repeat of the same report is not news; only a new one alerts admins.
         AdminAlertJob.perform_later("ContentReport", report.id) if created
@@ -81,7 +88,7 @@ module Api
       end
 
       def update
-        report = ContentReport.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort }).find(params[:id])
+        report = moderated_reports.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort }).find(params[:id])
         status = review_params[:status].to_s
         unless %w[reviewing actioned dismissed].include?(status)
           render json: { errors: [ "Status must be reviewing, actioned, or dismissed" ] }, status: :unprocessable_entity
@@ -100,12 +107,37 @@ module Api
 
       private
 
+      def require_moderator!
+        return require_admin! unless SchoolContext.enabled?
+        return if current_school_admin? || PlatformOwner.granted_to?(current_user)
+
+        render_forbidden("Admin access required")
+      end
+
+      # Flag-off: every report (CSG). Activated: the selected school's, or for
+      # the platform owner any school's (in the list only when asked).
+      def moderated_reports(all_schools: true)
+        return ContentReport.all unless SchoolContext.enabled?
+        return ContentReport.all if all_schools && PlatformOwner.granted_to?(current_user)
+
+        current_school_context.scope(ContentReport)
+      end
+
+      def reportable_messages
+        SchoolContext.enabled? ? current_school_context.scope(Message) : Message
+      end
+
       # The person in `user_id`: the user, false when the id names nobody, or nil when absent.
+      # Activated, a school admin can only name someone who joined the school.
       def safety_person
         return nil if params[:user_id].blank?
 
         id = Integer(params[:user_id].to_s, 10, exception: false)
-        (id&.positive? && User.find_by(id: id)) || false
+        people = User.all
+        if SchoolContext.enabled? && !(params[:all_schools] == "true" && PlatformOwner.granted_to?(current_user))
+          people = people.where(id: current_school_context.memberships.where.not(state: :pending).select(:user_id))
+        end
+        (id&.positive? && people.find_by(id: id)) || false
       end
 
       def page_param
@@ -134,7 +166,11 @@ module Api
       end
 
       def shares_visible_workspace?(reported_user)
-        return true if current_user.staff?
+        if SchoolContext.enabled?
+          return SchoolRecipients.eligible?(user: reported_user, school: current_school_context) if current_school_staff?
+        elsif current_user.staff?
+          return true
+        end
 
         Workspace.visible_for(current_user).any? do |workspace|
           workspace.recipient_users.reorder(nil).exists?(id: reported_user.id)

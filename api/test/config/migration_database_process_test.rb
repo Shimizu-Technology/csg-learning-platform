@@ -75,6 +75,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   SITE_URL_VERSION = "20261130110000"
   SCHOOL_SETTINGS_VERSION = "20261130120000"
   OBSERVER_VERSION = "20261130150000"
+  CONTENT_REPORT_SCHOOL_VERSION = "20261201070000"
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -82,7 +83,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, CONTENT_REPORT_SCHOOL_VERSION ]).freeze
 
   test "observer migration explicitly rolls back and restores the role and audit boundary" do
     assert_migration_succeeds("db:schema:load")
@@ -106,6 +107,34 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         index = "index_school_access_audits_on_#{column}"
         assert_equal index, db.exec_params("SELECT to_regclass($1)", [ index ]).getvalue(0, 0)
       end
+    end
+  end
+
+  test "content report ownership migration explicitly rolls back and restores the nullable school and NOT VALID keys" do
+    assert_migration_succeeds("db:schema:load")
+    version = CONTENT_REPORT_SCHOOL_VERSION
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_equal 0, db.exec("SELECT 1 FROM information_schema.columns WHERE table_name = 'content_reports' AND column_name = 'school_id'").ntuples
+      assert_equal 0, db.exec("SELECT 1 FROM pg_constraint WHERE conname IN ('fk_content_reports_school', 'fk_content_reports_message_school')").ntuples
+      assert_nil db.exec("SELECT to_regclass('idx_content_reports_school_id_status_created_at')").getvalue(0, 0)
+    end
+    # The message key depends on the communications index, so that rollback now waits for this one.
+    _out, err, status = run_rails("db:migrate:up", "VERSION=#{version}")
+    assert status.success?, err
+    _out, err, status = run_rails("db:migrate:down", "VERSION=20261130022100")
+    refute status.success?
+    assert_includes err, "fk_content_reports_message_school"
+    with_probe_database do |db|
+      assert_equal "YES", db.exec("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'content_reports' AND column_name = 'school_id'").getvalue(0, 0)
+      keys = db.exec(<<~SQL).map { |row| row.values_at("conname", "target", "convalidated") }
+        SELECT conname, confrelid::regclass::text AS target, convalidated FROM pg_constraint
+        WHERE conrelid = 'content_reports'::regclass AND conname IN ('fk_content_reports_school', 'fk_content_reports_message_school')
+        ORDER BY conname
+      SQL
+      assert_equal [ [ "fk_content_reports_message_school", "messages", "f" ], [ "fk_content_reports_school", "schools", "f" ] ], keys
+      assert_equal "idx_content_reports_school_id_status_created_at",
+        db.exec("SELECT to_regclass('idx_content_reports_school_id_status_created_at')").getvalue(0, 0)
     end
   end
 

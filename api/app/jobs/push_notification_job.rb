@@ -101,8 +101,14 @@ class PushNotificationJob < ApplicationJob
       deliver(WebPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase
-      # Only people who are still admins when the push goes out.
-      if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
+      # Only people who are still admins when the push goes out. Under
+      # activation a deletion request goes only to the platform owner.
+      if SchoolContext.enabled? && notifiable.is_a?(DataDeletionRequest)
+        platform_owner = PlatformOwner.user
+        return unless platform_owner
+
+        notifications = notifications.where(user_id: platform_owner.id)
+      elsif SchoolContext.enabled?
         school_id = notifiable.try(:school_id)
         return unless school_id
 

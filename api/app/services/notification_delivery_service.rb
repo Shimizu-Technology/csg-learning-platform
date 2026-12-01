@@ -367,7 +367,12 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+    # Under activation account deletion is platform work: only the platform
+    # owner hears about it, never a school's admins. The alert keeps no school
+    # (notifications_scope_shape).
+    admins = if SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
+      User.where(id: PlatformOwner.user&.id)
+    elsif SchoolContext.enabled?
       school_id = record.try(:school_id) || SchoolContext.current&.school_id
       SchoolRecipients.admins(school: school_id)
     else
