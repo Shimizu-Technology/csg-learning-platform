@@ -15,7 +15,7 @@ module FileSchoolBoundary
   end
 
   def cohort_scope
-    current_school_context ? current_school_context.cohorts : Cohort.all
+    current_school_context ? current_school_context.cohorts : Cohort.legacy_csg
   end
 
   def curriculum_scope

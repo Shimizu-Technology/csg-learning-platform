@@ -1,6 +1,8 @@
 require "securerandom"
 
 class Workspace < ApplicationRecord
+  include LegacyCsgOwned
+
   attr_readonly :school_id
 
   enum :workspace_type, { cohort: 0, community: 1 }
@@ -25,18 +27,20 @@ class Workspace < ApplicationRecord
     return visible_for_school(user, context) if SchoolContext.enabled?
 
     return none unless user && !user.archived?
-    if user.staff?
-      return active.includes(:cohort) if user.admin?
 
-      cohort_scope = active.where(cohort_id: user.cohort_instructor_assignments.select(:cohort_id))
-      community_scope = active.community.where(id: user.workspace_memberships.select(:workspace_id))
+    visible = active.legacy_csg.where(cohort_id: nil).or(active.legacy_csg.where(cohort_id: Cohort.legacy_csg.select(:id)))
+    if user.staff?
+      return visible.includes(:cohort) if user.admin?
+
+      cohort_scope = visible.where(cohort_id: user.cohort_instructor_assignments.select(:cohort_id))
+      community_scope = visible.community.where(id: user.workspace_memberships.select(:workspace_id))
       return cohort_scope.or(community_scope).includes(:cohort)
     end
 
     enrollment_scope = where(cohort_id: user.enrollments.with_read_access.select(:cohort_id))
     membership_scope = community.joins(:workspace_memberships).where(workspace_memberships: { user_id: user.id })
 
-    active.where(id: enrollment_scope.select(:id)).or(active.where(id: membership_scope.select(:id))).distinct
+    visible.where(id: enrollment_scope.select(:id)).or(visible.where(id: membership_scope.select(:id))).distinct
   end
 
   def self.visible_for_school(user, context)
@@ -60,6 +64,7 @@ class Workspace < ApplicationRecord
       return context.admin? || context.scope(workspace_memberships).exists?(user_id: user.id)
     end
 
+    return false unless legacy_csg?
     return user.can_access_cohort?(cohort) if cohort?
     return true if user.admin?
 
@@ -89,6 +94,8 @@ class Workspace < ApplicationRecord
 
       return community? ? context.admin? : user.can_teach_cohort?(cohort, context: context)
     end
+
+    return false unless legacy_csg?
 
     community? ? user.admin? : user.can_teach_cohort?(cohort)
   end
@@ -172,7 +179,7 @@ class Workspace < ApplicationRecord
       end
 
     channels.find_or_create_by!(name: default_name) do |channel|
-      channel.school_id = school_id if SchoolContext.enabled? && school_id.present?
+      channel.school_id = school_id if (SchoolContext.enabled? || !legacy_csg?) && school_id.present?
       channel.cohort_id = cohort_id
       channel.description = default_description
       channel.visibility = :cohort
@@ -192,6 +199,10 @@ class Workspace < ApplicationRecord
       elsif cohort.school_id.present?
         sid = cohort.school_id
       end
+    elsif !cohort.legacy_csg?
+      # Flag-off, a non-CSG cohort (provisioned before activation) still gets
+      # a workspace owned by its school, never a NULL-school row under it.
+      sid = cohort.school_id
     end
 
     existing = cohort.workspace
@@ -212,7 +223,7 @@ class Workspace < ApplicationRecord
         status: cohort.archived? ? :archived : :active,
         description: "Workspace for #{cohort.name}"
       }
-      attributes[:school_id] = sid if SchoolContext.enabled? && sid
+      attributes[:school_id] = sid if sid
       workspace = create!(attributes)
       workspace.ensure_default_channels!
     end
