@@ -20,7 +20,7 @@ existing-row scan, but PostgreSQL enforces it for new writes immediately.
    any memberships, including current instructors and admins. It preserves
    existing CSG mirrors and skips other-school-only users. Those users cannot
    take staff actions through flag-off CSG authentication. Reconcile the
-   backfill's concurrent-write report and confirm zero missing eligible staff
+   backfill's concurrent-write report and confirm every account has a membership
    before continuing.
 2. Run the legacy ownership stamp (#467) and inspect its results. Run the
    precheck below against the tagged rows. Resolve nonzero counts before
@@ -44,21 +44,21 @@ accounts.
 ## Read-only precheck
 
 Run with an approved connection after checking the database URL. The first
-count detects legacy staff accounts that can still authenticate without a
-membership. The following query emits only edges with violations. There should
-be no result rows.
+count must be zero across all account roles and states, including students,
+pending invites, and archived users. Accounts with memberships only at other
+schools are the exception to having a CSG membership. #453 skips them because
+they already belong to another school and flag-off CSG authorization excludes
+them. Every account must have at least one membership. The second query emits
+only edges with violations and should return no rows.
 
 ```sql
 BEGIN READ ONLY;
 
-SELECT count(*) AS missing_legacy_staff_memberships
+SELECT count(*) AS users_without_any_membership
 FROM users u
-WHERE u.role IN (1, 2)
-  AND u.archived_at IS NULL
-  AND left(u.clerk_id, 8) <> 'pending_'
-  AND NOT EXISTS (
-    SELECT 1 FROM school_memberships m WHERE m.user_id = u.id
-  );
+WHERE NOT EXISTS (
+  SELECT 1 FROM school_memberships m WHERE m.user_id = u.id
+);
 
 WITH edges (edge, school_id, actor_id) AS (
   SELECT 'submissions.graded_by_id', school_id, graded_by_id FROM submissions
