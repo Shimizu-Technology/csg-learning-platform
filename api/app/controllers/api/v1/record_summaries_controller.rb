@@ -7,6 +7,10 @@ module Api
     # Anything the viewer can't open answers 404, the same as a record that
     # doesn't exist, so a peek never confirms another learner or cohort exists.
     class RecordSummariesController < ApplicationController
+      # Each record service resolves the record inside the selected school
+      # (RecordSchoolScope), so a foreign id is the same 404 as a missing one.
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 

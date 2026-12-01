@@ -34,6 +34,10 @@ class ApplicationController < ActionController::API
     render_forbidden(error.message, code: error.code, schools: error.schools)
   end
 
+  rescue_from StorageGrant::Denied do |error|
+    render json: { error: error.message, code: error.code }, status: error.status
+  end
+
   rescue_from CommunityPolicy::NotConfigured do |error|
     render json: { error: error.message, code: "community_policy_not_configured" }, status: :forbidden
   end
@@ -55,6 +59,9 @@ class ApplicationController < ActionController::API
 
     SchoolContext::Request.context = SchoolContext.resolve(user: current_user,
       selector: school_selector, optional: school_access == :optional, invitation: school_invitation_token)
+    # Only now has this request chosen its school (an optional action may
+    # choose none). Webhooks, public and account actions never get here.
+    SchoolContext::Request.resolved = true
     authorize_observer_request! if current_school_observer?
   rescue SchoolContext::Denied => error
     if school_selector && error.code == "school_access_required" && observer_read_action? &&
@@ -181,7 +188,7 @@ class ApplicationController < ActionController::API
   end
 
   def cache_school_settings(&block)
-    SchoolContext::Request.set(context: nil, legacy_csg_cache: {}) do
+    SchoolContext::Request.set(context: nil, legacy_csg_cache: {}, resolved: false) do
       SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
     end
   end

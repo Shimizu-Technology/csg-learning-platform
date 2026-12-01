@@ -59,6 +59,10 @@ api/test/fixtures/school_grading_and_support_legacy.json:
   count: 10
   signature: e04f125e36873fcdbe5cba6ad92d5c926a661ce24857225578bfa9c4adfdaa9e
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/fixtures/school_records_and_dashboard_legacy.json:
+  count: 2
+  signature: d1223fcfe04d7c3ad718b1486c3034b475e37ae2f341be9d820bcbbda3f42e5d
+  reason: Recorded flag-off CSG Today, search and record payloads that name the CSG school time zone.
 api/test/golden/personal_pace_off_cohorts.json:
   count: 8
   signature: c543e4d08e2f06210053b26646d03710dc1be23201cb14fd5d17bdd588be7438
@@ -103,10 +107,22 @@ api/test/integration/learning_plans_test.rb:
   count: 2
   signature: 501d548fd9ae07c8c53feefa46f1da45314573206e91c2f3570a11d45f49bf76
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/legacy_csg_reach_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/integration/lesson_deadlines_test.rb:
   count: 10
   signature: 383fa5d3efeff525d10621c571e097accbdbcb341bfca8114a0c02054e8bb9af
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/message_source_cards_legacy_parity_test.rb:
+  count: 1
+  signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
+  reason: Flag-off parity fixture creates the canonical CSG school with its real time zone when the test database lacks it.
+api/test/integration/message_source_cards_per_viewer_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Creates the canonical CSG school with its real time zone when the test database lacks it.
 api/test/integration/office_hours_test.rb:
   count: 3
   signature: 273800983c59c07be36acf13477fdd9f35e847a9d42266773b0fa1dc4145f3c6
@@ -187,6 +203,18 @@ api/test/integration/school_private_meeting_booking_race_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/school_records_and_dashboard_legacy_parity_test.rb:
+  count: 1
+  signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
+  reason: CSG school fixture for flag-off Today, search and record parity.
+api/test/integration/school_records_and_dashboard_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: CSG school fixture for Today, search and record isolation under activation.
+api/test/integration/school_request_resolution_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/integration/school_teaching_spine_legacy_parity_test.rb:
   count: 1
   signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
@@ -219,6 +247,10 @@ api/test/jobs/push_notification_job_test.rb:
   count: 1
   signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/jobs/school_job_context_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/migrations/csg_school_bootstrap_schema_test.rb:
   count: 2
   signature: 09c17e6be15c8c9e28c86c074589cc375f0fc00c3524cf487bf64f8e87c5fe6f
@@ -238,6 +270,10 @@ api/test/models/grading_learner_work_support_constraints_test.rb:
 api/test/models/office_hour_test.rb:
   count: 2
   signature: 0578615a02bc8488a1b173bca88f2a91602036b96471ad70db3f41624311d258
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/models/school_context_explicit_scope_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/models/school_setting_test.rb:
   count: 1

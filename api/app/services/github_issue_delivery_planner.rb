@@ -3,11 +3,11 @@
 # exercise content block, and verified GitHub App repository binding.
 class GithubIssueDeliveryPlanner
   def self.enabled_for?(cohort, school: nil)
-    # TODO(hafa-w2-pr8): delegate school-scoped GitHub issue planning to slice 8's provider service.
-    return false if SchoolContext.enabled?
     return false unless cohort.present?
 
-    features = FeatureSwitches.for(cohort: cohort, school: school)
+    return false if SchoolContext.enabled? && !GithubSchoolScope.active_cohort?(cohort)
+
+    features = FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort, legacy: school))
     features["github_sync"] == true &&
       features["github_app"] == true &&
       features["github_issue_delivery_v2"] == true
@@ -57,11 +57,10 @@ class GithubIssueDeliveryPlanner
   end
 
   def self.record!(submission:, grade:, feedback:, now: Time.current)
-    # TODO(hafa-w2-pr8): delegate school-scoped GitHub issue planning to slice 8's provider service.
-    return nil if SchoolContext.enabled?
-
     enrollment = submission.enrollment
     return nil unless enrollment && enabled_for?(enrollment.cohort)
+    return nil unless GithubSchoolScope.owns_enrollment?(enrollment.cohort, enrollment) &&
+      GithubSchoolScope.owns_submission?(enrollment, submission)
 
     curriculum_module_id = submission.content_block.lesson.module_id
     binding = GithubRepositoryAccess.binding_for(enrollment: enrollment, curriculum_module_id: curriculum_module_id)
