@@ -120,7 +120,14 @@ class PushNotificationJob < ApplicationJob
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
-      if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
+      if SchoolContext.enabled? && notifiable.is_a?(DataDeletionRequest)
+        owner = PlatformOwner.user
+        return unless owner
+
+        notifications = notifications.where(user_id: owner.id, school_id: nil)
+      elsif SchoolContext.enabled? && notifiable.is_a?(CoursePurchase) && notifiable.fulfillment_needs_attention?
+        notifications = notifications.where(school_id: notifiable.school_id, user_id: notifiable.fulfillment_alert_recipients.select(:id))
+      elsif SchoolContext.enabled?
         school_id = NotificationDeliveryService.admin_alert_school_id(notifiable)
         return unless school_id
 

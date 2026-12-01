@@ -16,12 +16,15 @@ action_cable/connection#connect:
   reviewed_lookups: []
 api/v1/activity_events#index:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "authorized_activity_scope"
+  policy: "authorize_school_request! (required) + school_activity (school cohorts, or no cohort and an active member's sign-in) + school roles + context admin/instructor/learner role + context.cohorts and school members for cohort_id/user_id filters"
   routes:
     - "GET /api/v1/activity_events(.:format)"
-  reviewed_lookups: &clerk_authentication_lookups
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
+  reviewed_lookups:
     - &clerk_attach_subject
       lookup: "attach_clerk_identity: ClerkIdentity.find_by(issuer: issuer, clerk_user_id: clerk_id)"
       guard: "authenticate_user! verifies the Clerk issuer and subject. attach_clerk_identity rejects an identity owned by another user."
@@ -41,6 +44,8 @@ api/v1/activity_events#index:
     - &clerk_legacy_subject
       lookup: "resolve_known_clerk_user: User.find_by(clerk_id: clerk_id)"
       guard: "resolve_known_clerk_user limits the unscoped subject fallback to the configured legacy issuer and calls authorized_user."
+    - lookup: "activity_roles: current_school_context.memberships.where(user_id: people.map(&:id))"
+      guard: "Roles to display for people on an already authorized page of events, read from the selected school's memberships."
 api/v1/agent/messages#create:
   observer: deny
   scope: school_scoped
@@ -63,7 +68,14 @@ api/v1/agent_posting_tokens#create:
     - "POST /api/v1/agent_posting_tokens(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups: &clerk_authentication_lookups
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
 api/v1/agent_posting_tokens#index:
   observer: deny
   scope: school_scoped
@@ -511,11 +523,14 @@ api/v1/cohort_files#versions:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_grading#export_csv:
   observer: read
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_teacher! + grade_progress_csv switch (school and cohort)"
+  policy: "authorize_school_request! (required) + require_staff_or_observer_read! + context.cohorts + authorize_cohort_teacher! + grade_progress_csv switch (FeatureSwitches.for_setting + cohort; observers via observer_grade_csv_enabled? with SchoolAccessAudit)"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/grade_progress(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -526,11 +541,14 @@ api/v1/cohort_grading#export_csv:
     - *clerk_legacy_subject
 api/v1/cohort_grading#index:
   observer: read
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_teacher!"
+  policy: "authorize_school_request! (required) + require_staff_or_observer_read! + context.cohorts + authorize_cohort_teacher! + school-scoped enrollments, lessons, blocks, submissions and progress"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/modules/:module_id/submissions(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -541,11 +559,14 @@ api/v1/cohort_grading#index:
     - *clerk_legacy_subject
 api/v1/cohort_grading#sync_all:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_teacher!"
+  policy: "authorize_school_request! (required) + require_staff! + context.cohorts + authorize_cohort_teacher! + require_deployment_github! (CSG only under activation)"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/modules/:module_id/sync_github(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -556,11 +577,14 @@ api/v1/cohort_grading#sync_all:
     - *clerk_legacy_subject
 api/v1/cohort_grading#sync_student:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + authorize_cohort_teacher!"
+  policy: "authorize_school_request! (required) + require_staff! + context.cohorts + authorize_cohort_teacher! + require_deployment_github! (CSG only under activation) + active enrollment in the cohort"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/modules/:module_id/sync_github/:user_id(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -569,8 +593,6 @@ api/v1/cohort_grading#sync_student:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "sync_student: User.find(params[:user_id])"
-      guard: "require_staff! + authorize_cohort_teacher!"
 api/v1/cohort_instructor_assignments#create:
   observer: deny
   scope: school_scoped
@@ -623,11 +645,14 @@ api/v1/cohort_instructor_assignments#lesson_editing:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_learning_insights#show:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_staff! + require_cohort_access!"
+  policy: "authorize_school_request! (required) + require_staff! + context.cohorts + require_cohort_access!(teacher)"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/learning_insights(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -636,8 +661,6 @@ api/v1/cohort_learning_insights#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "show: Cohort.includes(:curriculum).find(params[:cohort_id])"
-      guard: "require_staff! + require_cohort_access!"
 api/v1/cohort_module_submission_windows#update:
   observer: deny
   scope: school_scoped
@@ -1052,30 +1075,36 @@ api/v1/content_blocks#video_stream:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_reports#create:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "shares_visible_workspace? + destination.visible_to?"
+  policy: "authorize_school_request! (required) + reportable_messages (selected school) + destination.visible_to? / shares_visible_workspace? (school members for staff, school workspaces otherwise); stamps school_id from the selected school"
   routes:
     - "POST /api/v1/content_reports(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
+    - test/integration/school_safety_and_deletion_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: Message.find(report_params[:message_id])"
-      guard: "Message destination.visible_to? checks access after lookup."
     - lookup: "create: User.not_archived.find(report_params[:reported_user_id])"
-      guard: "shares_visible_workspace? checks visibility of the reported user after lookup."
+      guard: "shares_visible_workspace? checks the reported user is a member (staff) or shares a workspace in the selected school after lookup; flag-off keeps the legacy check."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/content_reports#index:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + require_moderator! (selected-school admin or PlatformOwner.granted_to?) + moderated_reports (selected school; platform owner across schools)"
   routes:
     - "GET /api/v1/content_reports(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
+    - test/integration/school_safety_and_deletion_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1084,15 +1113,18 @@ api/v1/content_reports#index:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "safety_person: User.find_by(id: id)"
-      guard: "require_admin! allows the safety queue to filter by any user."
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/content_reports#show:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + require_moderator! (selected-school admin or PlatformOwner.granted_to?) + moderated_reports (selected school; platform owner across schools)"
   routes:
     - "GET /api/v1/content_reports/:id(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
+    - test/integration/school_safety_and_deletion_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1101,16 +1133,19 @@ api/v1/content_reports#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "show: ContentReport.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort }).find(params[:id])"
-      guard: "require_admin!"
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/content_reports#update:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: workspace
-  policy: "require_admin!"
+  policy: "authorize_school_request! (required) + require_moderator! (selected-school admin or PlatformOwner.granted_to?) + moderated_reports (selected school; platform owner across schools)"
   routes:
     - "PATCH /api/v1/content_reports/:id(.:format)"
     - "PUT /api/v1/content_reports/:id(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
+    - test/integration/school_safety_and_deletion_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1119,30 +1154,29 @@ api/v1/content_reports#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "update: ContentReport.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort }).find(params[:id])"
-      guard: "require_admin!"
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/course_checkout_webhooks#create:
   observer: deny
   scope: webhook
   school_path: cohort
   policy: "Stripe::Webhook.construct_event"
-  reason: "Legacy-unscoped provider callback. The deployment's signed Stripe events must settle existing purchases and refunds without a user session. School-aware provider routing is deferred."
+  reason: "The signed Stripe callback settles the stored purchase without a user session. Paid fulfillment derives school ownership from the purchase and its cohort."
   routes:
     - "POST /api/v1/course_checkout_webhooks(.:format)"
   reviewed_lookups: []
 api/v1/course_checkouts#create:
   observer: deny
-  scope: legacy_unscoped
-  reason: "shared public catalog; any student can target any purchase-ready cohort; fulfilment alerts every admin"
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + require_community_terms! + CourseCheckout"
+  policy: "required school context + student and community terms + school-owned offering"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/course_checkouts(.:format)"
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: Cohort.find(params.require(:cohort_id))"
-      guard: "require_student! and require_community_terms! gate the buyer. CourseCheckout.start! checks purchase readiness in the shared catalog."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -1150,25 +1184,31 @@ api/v1/course_checkouts#create:
     - *clerk_legacy_subject
 api/v1/course_checkouts#index:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + current_user.course_purchases"
+  policy: "required school context + buyer and school-owned cohort boundary"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/course_checkouts#receipt:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + current_user.course_purchases"
+  policy: "required school context + buyer and school-owned cohort boundary"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts/:id/receipt(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/course_checkouts#status:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + current_user.course_purchases"
+  policy: "required school context + buyer and school-owned cohort boundary"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts/:id/status(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -1461,19 +1501,25 @@ api/v1/curriculum_resources#index:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/dashboard#dismiss_start_here:
   observer: deny
-  scope: platform_global
-  school_path: cohort
-  policy: "authenticate_user! + current_user"
+  scope: school_scoped
+  school_path: enrollment
+  policy: "authorize_school_request! (required) + context.enrollments_for(current_user)"
   routes:
     - "PATCH /api/v1/dashboard/start_here(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/dashboard#show:
   observer: read
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "User#can_access_cohort? + accessible_cohorts / current_user.enrollments"
+  policy: "authorize_school_request! (required) + context.cohorts / context.enrollments_for + context role; observers get school counts only"
   routes:
     - "GET /api/v1/dashboard(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1482,8 +1528,6 @@ api/v1/dashboard#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "show: Cohort.find_by(id: params[:cohort_id])"
-      guard: "User#can_access_cohort? + accessible_cohorts / current_user.enrollments"
     - lookup: "show: Enrollment.roster_for_school(context: current_school_context).where(cohort_id: cohorts.select(:id))"
       guard: "Observer branch only, scoped cohorts and roster from the selected school."
     - lookup: "show: cohorts.find(params[:cohort_id])"
@@ -1492,28 +1536,33 @@ api/v1/dashboard#show:
       guard: "Observer branch only, scoped cohorts and roster from the selected school."
 api/v1/data_deletion_requests#create:
   observer: deny
-  scope: legacy_unscoped
+  scope: platform_global
   school_path: user
-  policy: "authenticate_user! + current_user + AdminAlertJob"
-  reason: "AdminAlertJob notifies the shared admin population."
+  policy: "school_access :account + current_user.data_deletion_requests; activated alerts go only to PlatformOwner.user"
   routes:
     - "POST /api/v1/data_deletion_requests(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/data_deletion_requests#index:
   observer: deny
-  scope: legacy_unscoped
+  scope: platform_global
   school_path: user
-  policy: "require_admin!"
+  policy: "school_access :account + require_deletion_operator! (require_platform_owner! when activated; flag-off require_admin!)"
   routes:
     - "GET /api/v1/data_deletion_requests(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/data_deletion_requests#show:
   observer: deny
-  scope: legacy_unscoped
+  scope: platform_global
   school_path: user
-  policy: "require_admin!"
+  policy: "school_access :account + require_deletion_operator! (require_platform_owner! when activated; flag-off require_admin!)"
   routes:
     - "GET /api/v1/data_deletion_requests/:id(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1523,15 +1572,17 @@ api/v1/data_deletion_requests#show:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "show: DataDeletionRequest.includes(:user, :resolved_by).find(params[:id])"
-      guard: "require_admin!"
+      guard: "require_deletion_operator!: the platform owner when activated, legacy admin flag-off."
 api/v1/data_deletion_requests#update:
   observer: deny
-  scope: legacy_unscoped
+  scope: platform_global
   school_path: user
-  policy: "require_admin!"
+  policy: "school_access :account + require_deletion_operator! (require_platform_owner! when activated; flag-off require_admin!)"
   routes:
     - "PATCH /api/v1/data_deletion_requests/:id(.:format)"
     - "PUT /api/v1/data_deletion_requests/:id(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -1541,7 +1592,7 @@ api/v1/data_deletion_requests#update:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "update: DataDeletionRequest.find(params[:id])"
-      guard: "require_admin!"
+      guard: "require_deletion_operator!: the platform owner when activated, legacy admin flag-off."
 api/v1/direct_conversations#available_users:
   observer: deny
   scope: school_scoped
@@ -1615,6 +1666,15 @@ api/v1/direct_conversations#show:
     - test/integration/school_communications_boundary_test.rb
     - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/time_zone_preferences#update:
+  observer: own_account
+  scope: platform_global
+  school_path: user
+  policy: "Verified Clerk actor; updates only the current user's time zone and source"
+  tests: ["test/integration/time_zone_preferences_test.rb"]
+  routes:
+    - "PATCH /api/v1/time_zone_preferences(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/editor_preferences#update:
   observer: deny
   scope: platform_global
@@ -1626,9 +1686,11 @@ api/v1/editor_preferences#update:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollment_certificates#reissue:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_staff_enrollment"
+  policy: "required school context + school-owned enrollment + staff cohort teaching access"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/certificate/reissue(.:format)"
   reviewed_lookups:
@@ -1639,13 +1701,13 @@ api/v1/enrollment_certificates#reissue:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_staff_enrollment: Enrollment.find(params[:enrollment_id])"
-      guard: "require_staff! and require_cohort_access!(cohort, teacher: true) gate the loaded enrollment."
 api/v1/enrollment_certificates#revoke:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_staff_enrollment"
+  policy: "required school context + school-owned enrollment + staff cohort teaching access"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/certificate/revoke(.:format)"
   reviewed_lookups:
@@ -1656,21 +1718,23 @@ api/v1/enrollment_certificates#revoke:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_staff_enrollment: Enrollment.find(params[:enrollment_id])"
-      guard: "require_staff! and require_cohort_access!(cohort, teacher: true) gate the loaded enrollment."
 api/v1/enrollment_certificates#show:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_owned_enrollment"
+  policy: "required school context + school-owned enrollment + learner ownership"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/certificate(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollment_certificates#update:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_owned_enrollment"
+  policy: "required school context + school-owned enrollment + learner ownership"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "PATCH /api/v1/enrollments/:enrollment_id/certificate(.:format)"
     - "PUT /api/v1/enrollments/:enrollment_id/certificate(.:format)"
@@ -1918,75 +1982,89 @@ api/v1/feedback_snippets#use:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#callback:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "POST /api/v1/github_app/setup(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#create:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/github_app_installations(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#index:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/github_app_installations(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#prepare:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/github_app_installations/prepare(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_identities#callback:
   observer: deny
-  scope: cohort_gated
-  school_path: enrollment
-  policy: "GithubIdentityAuthorization.connect"
+  scope: platform_global
+  school_path: user
+  policy: "actor-bound signed enrollment + matching selector when supplied + active school membership + GithubIdentityAuthorization.connect"
   routes:
     - "POST /api/v1/github_identity/callback(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_identities#prepare:
   observer: deny
-  scope: cohort_gated
-  school_path: enrollment
-  policy: "current_user.enrollments + GithubIdentityAuthorization.prepare"
+  scope: platform_global
+  school_path: user
+  policy: "current_user.enrollments + matching selector when supplied + active school membership + GithubIdentityAuthorization.prepare"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/github_identity/prepare(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_repository_bindings#create:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment! + available_installations"
+  policy: "selected-school enrollment + set_enrollment! + available_installations"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/github_repository_bindings(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_repository_bindings#index:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment! + available_installations"
+  policy: "selected-school enrollment + set_enrollment! + available_installations"
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/github_repository_bindings(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_repository_bindings#verify:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment! + available_installations"
+  policy: "selected-school enrollment + set_enrollment! + available_installations"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/github_repository_bindings/:id/verify(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/grading_queue#index:
   observer: read
@@ -2414,6 +2492,7 @@ api/v1/lesson_block_editors#update:
     - "PATCH /api/v1/lessons/:lesson_id/block_editor(.:format)"
     - "PUT /api/v1/lessons/:lesson_id/block_editor(.:format)"
   tests:
+    - test/integration/lesson_block_editor_test.rb
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
@@ -2612,6 +2691,7 @@ api/v1/lessons#show:
   routes:
     - "GET /api/v1/lessons/:id(.:format)"
   tests:
+    - test/integration/lesson_block_editor_test.rb
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:
@@ -3392,35 +3472,47 @@ api/v1/push_subscriptions#update_web_preferences:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/record_summaries#detail:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "RecordDetail.for"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + RecordDetail.for (context staff role + StaffCohortScope in context; reports via school messages)"
   routes:
     - "GET /api/v1/records/:type/:id/detail(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/record_summaries#related:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "RecordRelated.for"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + RecordRelated.for (context role + school_rows + StaffCohortScope in context)"
   routes:
     - "GET /api/v1/records/:type/:id/related(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/record_summaries#show:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "RecordSummary.for"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + RecordSummary.for (context role + school_rows + context.accessible_cohorts)"
   routes:
     - "GET /api/v1/records/:type/:id/summary(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/record_summaries#usage:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "RecordUsage.for"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + RecordUsage.for (context staff role + school_rows + StaffCohortScope in context)"
   routes:
     - "GET /api/v1/records/:type/:id/usage(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/recordings#create:
   observer: deny
@@ -3665,21 +3757,15 @@ api/v1/rubrics#update:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/safety_user_blocks#index:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "require_admin!"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_admin! (selected-school admin) + school_blocks (both people joined the selected school)"
   routes:
     - "GET /api/v1/safety/user_blocks(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "safety_person: User.find_by(id: id)"
-      guard: "require_admin! allows the safety queue to filter by any user."
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
+    - test/integration/school_safety_and_deletion_legacy_parity_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/school_identities#show:
   observer: deny
   scope: school_scoped
@@ -3696,12 +3782,22 @@ api/v1/schools#index:
   policy: "require_platform_owner! (PlatformOwner: configured account ID if activated, legacy email-listed admin otherwise)"
   routes:
     - "GET /api/v1/schools(.:format)"
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - &school_suppressed_email_count
+      lookup: "school_json: SchoolMailDelivery.suppressed.where(school_id: school.id)"
+      guard: "Only a platform owner can serialize schools. The aggregate filters by the serialized school and exposes a count only."
 api/v1/schools#observer_invitations:
   observer: deny
   scope: platform_global
   school_path: membership
-  policy: "require_platform_owner! + active school slug + SchoolDirectory#invite (observer pending role only)"
+  policy: "require_platform_owner! + active school slug + SchoolDirectory#invite and school-bound delivery (observer pending role only)"
   routes:
     - "POST /api/v1/schools/:id/observer_invitations(.:format)"
   reviewed_lookups:
@@ -3731,6 +3827,7 @@ api/v1/schools#show:
     - *clerk_legacy_subject
     - lookup: "show: School.find_by(id: params[:id])"
       guard: "require_platform_owner! runs first; only platform owners reach this lookup, and schools are platform records."
+    - *school_suppressed_email_count
 api/v1/schools#update:
   observer: deny
   scope: platform_global
@@ -3749,19 +3846,23 @@ api/v1/schools#update:
     - *clerk_legacy_subject
     - lookup: "update: School.find_by(id: params[:id])"
       guard: "require_platform_owner! runs first; only platform owners reach this lookup, and schools are platform records."
+    - *school_suppressed_email_count
 api/v1/search#index:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "RecordSearch#call"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + RecordSearch#call (context role, school_rows and context.accessible_cohorts before ranking)"
   routes:
     - "GET /api/v1/search(.:format)"
+  tests:
+    - test/integration/school_records_and_dashboard_test.rb
+    - test/integration/school_records_and_dashboard_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/sessions#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext resolves verified identity, optional bound invite, school and role before selected-school enrollment query"
+  policy: "SchoolContext resolves verified identity, accepts eligible legacy CSG invitations or redeems an account- and school-bound grant atomically with identity attachment, then resolves the selected-school role and enrollments"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
@@ -3907,11 +4008,13 @@ api/v1/submission_batches#show:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_github_checks#create:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "authorize_read! + User#can_teach_cohort?"
+  policy: "school-owned submission and enrollment + authorize_read! + User#can_teach_cohort?"
   routes:
     - "POST /api/v1/submissions/:submission_id/github_checks(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3920,15 +4023,19 @@ api/v1/submission_github_checks#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "set_submission: context.scope(Submission).where(enrollment_id: enrollments.select(:id))\n          .includes(enrollment: :cohort).find(params[:submission_id])"
+      guard: "Resolves submissions and their enrollment within the selected school before looking up the request ID."
     - lookup: "set_submission: Submission.find(params[:submission_id])"
-      guard: "authorize_read! + User#can_teach_cohort?"
+      guard: "Flag-off lookup only. authorize_read! + User#can_teach_cohort?"
 api/v1/submission_github_checks#show:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "authorize_read! + require_feature!"
+  policy: "school-owned submission and enrollment + authorize_read! + require_feature!"
   routes:
     - "GET /api/v1/submissions/:submission_id/github_checks(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3937,8 +4044,10 @@ api/v1/submission_github_checks#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "set_submission: context.scope(Submission).where(enrollment_id: enrollments.select(:id))\n          .includes(enrollment: :cohort).find(params[:submission_id])"
+      guard: "Resolves submissions and their enrollment within the selected school before looking up the request ID."
     - lookup: "set_submission: Submission.find(params[:submission_id])"
-      guard: "authorize_read! + require_feature!"
+      guard: "Flag-off lookup only. authorize_read! + require_feature!"
 api/v1/submissions#create:
   observer: deny
   scope: school_scoped
@@ -3982,7 +4091,7 @@ api/v1/submissions#evaluate_grade_suggestion:
   observer: deny
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + slice 8 integration seam"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + enrollment-scoped GitHub service"
   routes:
     - "POST /api/v1/submissions/:id/evaluate_grade_suggestion(.:format)"
   tests:
@@ -3992,7 +4101,7 @@ api/v1/submissions#github_issue:
   observer: deny
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_submissions + authorize_submission_cohort! + slice 8 integration seam"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + authorize_submission_cohort! + enrollment-scoped GitHub service"
   routes:
     - "GET /api/v1/submissions/:id/github_issue(.:format)"
   tests:
@@ -4034,7 +4143,7 @@ api/v1/submissions#retry_github_issue:
   observer: deny
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + slice 8 integration seam"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + enrollment-scoped GitHub service"
   routes:
     - "POST /api/v1/submissions/:id/retry_github_issue(.:format)"
   tests:
@@ -4241,16 +4350,19 @@ api/v1/uploads#multipart_part_url:
       guard: "Flag-off CSG compatibility branch only; activated requests verify the school-bound S3ObjectGrant, actor, multipart_upload_id, and live parent."
 api/v1/user_blocks#create:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "visible_to_current_user? (staff bypass)"
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + visible_to_current_user? (selected-school member for staff, selected-school workspace otherwise); the block row is account-level"
   routes:
     - "POST /api/v1/user_blocks(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
+    - test/integration/school_safety_and_deletion_legacy_parity_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
     - lookup: "create: User.not_archived.find(params[:blocked_user_id])"
-      guard: "visible_to_current_user? checks workspace visibility for learners. Staff can target any non-archived user."
+      guard: "visible_to_current_user? checks the target is visible in the selected school after lookup (flag-off: workspace visibility, staff bypass)."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -4260,23 +4372,27 @@ api/v1/user_blocks#destroy:
   observer: deny
   scope: platform_global
   school_path: user
-  policy: "current_user.user_blocks"
+  policy: "account_only_action? + current_user.user_blocks (a block applies in every school)"
   routes:
     - "DELETE /api/v1/user_blocks/:blocked_user_id(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/user_blocks#index:
   observer: deny
   scope: platform_global
   school_path: user
-  policy: "current_user.user_blocks"
+  policy: "account_only_action? + current_user.user_blocks (a block applies in every school)"
   routes:
     - "GET /api/v1/user_blocks(.:format)"
+  tests:
+    - test/integration/school_safety_and_deletion_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/users#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin creates a pending selected-school membership with the same acknowledgment and local profile visibility regardless of platform account state"
+  policy: "SchoolContext admin creates and dispatches a pending selected-school invitation with a uniform acknowledgment and school-local profile visibility"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/users(.:format)"
@@ -4285,7 +4401,7 @@ api/v1/users#destroy:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; revokes selected-school membership without archiving the platform account"
+  policy: "SchoolContext admin; revokes selected-school membership and cancels its invitations without archiving the platform account"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "DELETE /api/v1/users/:id(.:format)"
@@ -4305,19 +4421,17 @@ api/v1/users#index:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext staff; roster begins at selected-school memberships with existing instructor cohort/peer gates"
+  policy: "SchoolContext staff; roster and invite delivery status come from selected-school memberships with existing instructor cohort/peer gates"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/users(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/users#resend_invite:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; selected-school membership lookup and deny until school-bound delivery is ready"
+  policy: "SchoolContext admin can retry delivery only for a pending selected-school membership. Recent delivery is deduplicated. A fresh send supersedes the old grant."
   tests: ["test/integration/school_membership_authorization_test.rb"]
-  activation_denied: true
-  reason: "Wave 2 slice 6 owns school-bound invite dispatch. Legacy CSG delivery runs only with activation off."
   routes:
     - "POST /api/v1/users/:id/resend_invite(.:format)"
   reviewed_lookups:
@@ -4336,7 +4450,7 @@ api/v1/users#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext staff; selected-school membership lookup with instructor cohort/peer gates"
+  policy: "SchoolContext staff; selected-school membership and invite delivery status with instructor cohort/peer gates"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/users/:id(.:format)"
@@ -4356,7 +4470,7 @@ api/v1/users#unarchive:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; restores selected-school membership to pending for verified redemption"
+  policy: "SchoolContext admin; restores selected-school membership to pending and requires a fresh grant"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "PATCH /api/v1/users/:id/unarchive(.:format)"
@@ -4580,8 +4694,8 @@ api/v1/workspaces#update:
 github_webhook_endpoint#call:
   observer: deny
   scope: webhook
-  school_path: curriculum
-  policy: "GithubWebhookReceiver#valid_signature?"
+  school_path: cohort
+  policy: "HMAC + provider installation and repository provenance + owning school and cohort feature switches"
   routes:
     - "POST /api/v1/webhooks/github(.:format)"
   reviewed_lookups: []
@@ -4608,4 +4722,14 @@ readiness#show:
   policy: "none (readiness)"
   routes:
     - "GET /api/v1/ready(.:format)"
+  reviewed_lookups: []
+resend_mail_webhook_endpoint#call:
+  observer: deny
+  scope: webhook
+  school_path: user
+  policy: "Unauthenticated by Clerk; per-IP throttle, fresh Svix signature and idempotent Svix event ID. School comes only from the local accepted delivery with matching Resend ID and recipient digest."
+  routes:
+    - "POST /api/v1/webhooks/resend(.:format)"
+  tests:
+    - test/integration/resend_mail_webhook_test.rb
   reviewed_lookups: []

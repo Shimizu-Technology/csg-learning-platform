@@ -321,7 +321,7 @@ class LearnerNudges
     if close_at && final_entry.available && !final_entry.completed && (threshold = before("final", close_at, now))
       list << Candidate.new(enrollment: enrollment, kind: "due_soon", threshold: threshold, essential: false, event_at: close_at, priority: 1,
         key: "due_soon/#{enrollment.id}/final/#{close_at.utc.iso8601}/#{threshold}",
-        title: "Final project due #{day_phrase(close_at, now, zone)}",
+        title: "Final project due #{day_phrase(close_at, now, zone, enrollment)}",
         body: "#{final.title} is due by #{deadline_time(close_at, zone, enrollment)}.",
         path: LearningDestination.lesson(lesson_id: final.id, cohort_id: cohort.id))
     end
@@ -341,8 +341,8 @@ class LearnerNudges
       title = group.map { |milestone| milestone[:title] }.compact_blank.uniq.join(", ").presence || "Your plan"
       list << Candidate.new(enrollment: enrollment, kind: "due_soon", threshold: threshold, essential: false, event_at: due_at, priority: 2,
         key: "due_soon/#{enrollment.id}/milestone/#{due_on.iso8601}/#{threshold}",
-        title: "#{title}: due #{day_phrase(due_at, now, zone)}",
-        body: "#{open.size} #{open.size == 1 ? 'lesson' : 'lessons'} left: #{lesson_list(open)}.",
+        title: "#{title}: due #{day_phrase(due_at, now, zone, enrollment)}",
+        body: "#{open.size} #{open.size == 1 ? 'lesson' : 'lessons'} left: #{lesson_list(open)}.#{local_deadline_sentence('Due', due_at, zone, enrollment)}",
         path: LearningDestination.lesson(lesson_id: open.first.id, cohort_id: cohort.id))
     end
     list
@@ -386,10 +386,15 @@ class LearnerNudges
 
     zone = LearningCalendar.time_zone(school_id: cohort.school_id)
     access = enrollment.access_expires_at
+    if access
+      viewer_zone = SchoolTime.viewer_zone_for(enrollment.user, school_zone: zone)
+      access_through = " through #{last_moment(access).in_time_zone(viewer_zone).strftime('%b %-d, %Y')}"
+    end
+    support_ends = local_deadline_sentence("Support ends", last_moment(ends_at), zone, enrollment)
     [ Candidate.new(enrollment: enrollment, kind: "support_ending", threshold: threshold, essential: false, event_at: ends_at, priority: 3,
       key: "support_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
-      title: "Your help period ends #{day_phrase(last_moment(ends_at), now, zone)}",
-      body: "Until then, use Ask for help on a lesson to reach #{cohort.name} staff. Your lessons stay open#{access ? " through #{last_moment(access).in_time_zone(zone).strftime('%b %-d, %Y')}" : ''}.",
+      title: "Your help period ends #{day_phrase(last_moment(ends_at), now, zone, enrollment)}",
+      body: "Until then, use Ask for help on a lesson to reach #{cohort.name} staff. Your lessons stay open#{access_through}.#{support_ends}",
       path: "/cohorts/#{cohort.id}") ]
   end
 
@@ -415,8 +420,8 @@ class LearnerNudges
     end
     [ Candidate.new(enrollment: enrollment, kind: "access_ending", threshold: threshold, essential: true, event_at: ends_at, priority: 0,
       key: "access_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
-      title: "Your #{access_label} ends #{day_phrase(last_moment(ends_at), now, zone)}",
-      body: body, path: export_reminder ? LearnerWorkExport::PROFILE_PATH : "/cohorts/#{cohort.id}") ]
+      title: "Your #{access_label} ends #{day_phrase(last_moment(ends_at), now, zone, enrollment)}",
+      body: "#{body}#{local_deadline_sentence('Access ends', last_moment(ends_at), zone, enrollment)}", path: export_reminder ? LearnerWorkExport::PROFILE_PATH : "/cohorts/#{cohort.id}") ]
   end
 
   def before(type, at, now)
@@ -431,14 +436,8 @@ class LearnerNudges
   def last_moment(ends_at) = ends_at - 1.second
 
   def deadline_time(at, zone, enrollment)
-    viewer_zone = SchoolTime.viewer_zone_for(enrollment.user, school_zone: zone)
-    if viewer_zone != zone
-      viewer_time = at.in_time_zone(viewer_zone).strftime("%a %-l:%M %p")
-      class_time = at.in_time_zone(zone).strftime("%a %-l:%M %p")
-      return viewer_time if viewer_time == class_time
-
-      return "#{viewer_time} your time · #{class_time} class time (#{SchoolTime.label(TZInfo::Timezone.get(zone), at: at)})"
-    end
+    paired = SchoolTime.format_zone_pair(at, recipient: enrollment.user, class_zone: zone, pattern: "%a %-l:%M %p")
+    return paired if paired
 
     clock = at.in_time_zone(zone).strftime("%-l:%M %p")
     return clock if SchoolContext.enabled? && enrollment.cohort.school_id != School::CSG_ID
@@ -447,7 +446,13 @@ class LearnerNudges
     "#{clock} #{label}"
   end
 
-  def day_phrase(at, now, zone)
+  def local_deadline_sentence(label, at, zone, enrollment)
+    paired = SchoolTime.format_zone_pair(at, recipient: enrollment.user, class_zone: zone, pattern: "%a %-l:%M %p")
+    paired ? " #{label} #{paired}." : ""
+  end
+
+  def day_phrase(at, now, zone, enrollment)
+    zone = SchoolTime.viewer_zone_for(enrollment.user, school_zone: zone)
     local = at.in_time_zone(zone)
     case (local.to_date - now.in_time_zone(zone).to_date).to_i
     when 0 then "today"
@@ -536,6 +541,8 @@ class LearnerNudges
 
     sent = NotificationEmailService.send_learner_nudge(user: user, cohort: candidate.enrollment.cohort,
       title: candidate.title, body: candidate.body, path: candidate.path, essential: candidate.essential)
+    return if sent == :suppressed
+
     record.update_all(email_status: sent ? "sent" : "failed")
     metrics[:email_failed] += 1 unless sent
   end

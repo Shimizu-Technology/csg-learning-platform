@@ -93,11 +93,12 @@ class CourseCompletion
     # Legacy accounts can lack a name or use an email in their name fields.
     # Never copy an address into a public snapshot.
     name = "Learner" if name.blank? || name.include?("@")
+    school = School.find_by(id: enrollment.school_id) if SchoolContext.enabled? && enrollment.school_id
     enrollment.certificates.create!(
       code: Certificate.generate_code,
       holder_name: name.first(120),
       course_title: cohort.public_title.presence || cohort.curriculum.name,
-      issuer_name: SchoolBrand.current.name,
+      issuer_name: SchoolBranding.for_school(school).name,
       wording_version: Certificate::WORDING_VERSION,
       issued_at: Time.current,
       issued_by: actor,

@@ -1,5 +1,7 @@
 # Search only authorized relations. Never return global counts or HTML snippets.
 class RecordSearch
+  include RecordSchoolScope
+
   LIMIT = 5
   BATCH_SIZE = 50
   SCAN_LIMIT = 100
@@ -46,14 +48,14 @@ class RecordSearch
     @cohorts = @viewer.accessible_cohorts.to_a
     @cohort_ids = @cohorts.map(&:id)
     @school = FeatureSwitches.school
-    @enrollments = @viewer.staff? ? [] : @viewer.enrollments.with_read_access.includes(*LessonReadAccess::ENROLLMENT_INCLUDES, module_assignments: :curriculum_module, lesson_assignments: :lesson).order(enrolled_at: :desc, id: :desc).to_a
+    @enrollments = viewer_staff? ? [] : viewer_enrollments.with_read_access.includes(*LessonReadAccess::ENROLLMENT_INCLUDES, module_assignments: :curriculum_module, lesson_assignments: :lesson).order(enrolled_at: :desc, id: :desc).to_a
     @curriculum_ids = @cohorts.map(&:curriculum_id).uniq
     people
-    add("cohort", matched(Cohort.where(id: @cohort_ids), "name")) { |r| row(r, r.name, "cohort", context: { staff: @viewer.staff? }) }
-    curricula = @viewer.admin? ? Curriculum.all : Curriculum.where(id: @curriculum_ids)
+    add("cohort", matched(Cohort.where(id: @cohort_ids), "name")) { |r| row(r, r.name, "cohort", context: { staff: viewer_staff? }) }
+    curricula = viewer_admin? ? school_rows(Curriculum) : Curriculum.where(id: @curriculum_ids)
     # A cohort copy names its cohort only for viewers who can see it (CurriculumName).
     names = CurriculumName.new(@viewer)
-    add("curriculum", matched(curricula, "name"), prepare: ->(batch) { names.preload(batch.map(&:id)) }) { |r| row(r, names.for(r), "curriculum", context: { staff: @viewer.staff?, cohort_id: @cohorts.find { |c| c.curriculum_id == r.id }&.id }) }
+    add("curriculum", matched(curricula, "name"), prepare: ->(batch) { names.preload(batch.map(&:id)) }) { |r| row(r, names.for(r), "curriculum", context: { staff: viewer_staff?, cohort_id: @cohorts.find { |c| c.curriculum_id == r.id }&.id }) }
     learning
     work
     conversations
@@ -119,7 +121,7 @@ class RecordSearch
             .or(priority.eq(cursor.search_priority).and(rank.lt(rank_cursor)))
             .or(priority.eq(cursor.search_priority).and(rank.eq(rank_cursor)).and(id.gt(cursor.id))))
         end
-        size = @viewer.staff? ? LIMIT : [ records.limit_value || BATCH_SIZE, BATCH_SIZE ].min
+        size = viewer_staff? ? LIMIT : [ records.limit_value || BATCH_SIZE, BATCH_SIZE ].min
         if records.order_values.size == 3
           priority, rank = records.order_values.first(2).map(&:expr)
           scope = scope.select(records.klass.arel_table[Arel.star], priority.as("search_priority"), rank.as("search_rank"))
@@ -136,7 +138,7 @@ class RecordSearch
           break if results.size == LIMIT
         end
         scanned += batch.size
-        break if @viewer.staff? || results.size == LIMIT || batch.size < size
+        break if viewer_staff? || results.size == LIMIT || batch.size < size
         if scanned >= SCAN_LIMIT
           @partial = true
           break
@@ -162,19 +164,19 @@ class RecordSearch
   end
 
   def people
-    if @viewer.staff?
-      students = User.where(role: :student)
-      students = students.where(id: Enrollment.where(cohort_id: @cohort_ids).select(:user_id)) unless @viewer.admin?
+    if viewer_staff?
+      students = users_with_school_role(:student)
+      students = students.where(id: Enrollment.where(cohort_id: @cohort_ids).select(:user_id)) unless viewer_admin?
       add("student", matched(students, "first_name").limit(LIMIT)) { |r| row(r, r.full_name, "student", snippet: r.handle) }
     end
     # Team is an admin-only record destination; learners do not get a directory.
-    if @viewer.admin?
-      add("staff", matched(User.where(role: [ :admin, :instructor ]), "first_name").limit(LIMIT)) { |r| row(r, r.full_name, "staff", snippet: r.handle) }
+    if viewer_admin?
+      add("staff", matched(users_with_school_role(:admin, :instructor), "first_name").limit(LIMIT)) { |r| row(r, r.full_name, "staff", snippet: r.handle) }
     end
   end
 
   def learning
-    mods = @viewer.admin? ? CurriculumModule.all : CurriculumModule.where(curriculum_id: @curriculum_ids)
+    mods = viewer_admin? ? school_rows(CurriculumModule) : CurriculumModule.where(curriculum_id: @curriculum_ids)
     add("lesson", matched(Lesson.where(module_id: mods.select(:id)).includes(:curriculum_module), "title")) do |r|
       access = lesson_access(r)
       next unless access.allowed?
@@ -182,7 +184,7 @@ class RecordSearch
       row(r, r.title, "lesson", context: { cohort_id: access.enrollment&.cohort_id })
     end
     module_lessons = {}
-    prepare_modules = unless @viewer.staff?
+    prepare_modules = unless viewer_staff?
       lambda do |batch|
         module_lessons = Lesson.active.where(module_id: batch.map(&:id)).reorder(nil).to_a.group_by(&:module_id)
         batch.each do |mod|
@@ -202,15 +204,15 @@ class RecordSearch
           lesson_assignment = e.lesson_assignments.find { |a| a.lesson_id == lesson.id }
           LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment)
         end)
-      end unless @viewer.staff?
-      next unless @viewer.staff? || enrollment
+      end unless viewer_staff?
+      next unless viewer_staff? || enrollment
 
       row(r, r.name, "module", context: { cohort_id: enrollment&.cohort_id })
     end
   end
 
   def lesson_access(lesson)
-    return LessonReadAccess::Result.new(enrollment: nil, error: nil) if @viewer.staff?
+    return LessonReadAccess::Result.new(enrollment: nil, error: nil) if viewer_staff?
 
     @lesson_access[lesson.id] ||= begin
       enrollment = @enrollments.find do |e|
@@ -232,24 +234,24 @@ class RecordSearch
   def readable_recording(id)
     recording = Recording.where(cohort_id: enabled("recordings")).find_by(id: id)
     enrollment = @enrollments.find { |e| e.cohort_id == recording&.cohort_id }
-    recording if recording && (@viewer.staff? || enrollment&.recording_available_for_read?(recording))
+    recording if recording && (viewer_staff? || enrollment&.recording_available_for_read?(recording))
   end
 
   def work
     enrollments = Enrollment.where(cohort_id: @cohort_ids)
-    enrollments = enrollments.where(user_id: @viewer.id) unless @viewer.staff?
+    enrollments = enrollments.where(user_id: @viewer.id) unless viewer_staff?
     submissions = matched(Submission.where(enrollment_id: enrollments.select(:id)).includes(content_block: :lesson), "text")
     add("submission", submissions) do |r|
-      if @viewer.staff?
+      if viewer_staff?
         row(r, "Submission ##{r.id}", "submission", snippet: r.text || r.notes)
       elsif lesson_access(r.content_block.lesson).allowed?
         row(r, "Submission ##{r.id}", "lesson", id: r.content_block.lesson_id, context: { cohort_id: @enrollments.find { |e| e.id == r.enrollment_id }&.cohort_id }, anchor: { block_id: r.content_block_id }, snippet: r.text || r.notes)
       end
     end
     help = HelpRequest.where(cohort_id: enabled("help_requests"))
-    help = help.where(student_id: @viewer.id) unless @viewer.staff?
+    help = help.where(student_id: @viewer.id) unless viewer_staff?
     add("help_request", matched(help, "context_label")) do |r|
-      if @viewer.staff?
+      if viewer_staff?
         row(r, r.context_label, "help_request", snippet: r.message)
       else
         target = RecordDestination.from_path(r.context_path)
@@ -265,7 +267,7 @@ class RecordSearch
         row(r, r.context_label, target[:kind], id: target[:id], context: { cohort_id: r.cohort_id }, anchor: target[:anchor], snippet: r.message)
       end
     end
-    return unless @viewer.staff?
+    return unless viewer_staff?
 
     plans = Intervention.where(enrollment_id: enrollments.where(cohort_id: enabled("interventions")).select(:id))
     add("follow_up", matched(plans, "action_summary").limit(LIMIT)) { |r| row(r, r.action_summary || "Follow-up plan", "follow_up") }
@@ -279,7 +281,8 @@ class RecordSearch
     member_ids = matched(User.all, "first_name").select(:id)
     dm_ids = DirectConversationMember.where(user_id: member_ids).select(:direct_conversation_id)
     add("dm", directs.where(id: dm_ids).includes(:users).order(:id).limit(LIMIT)) { |r| row(r, r.title_for(@viewer), "dm") }
-    messages = Message.visible.where(channel_id: channels.select(:id)).or(Message.visible.where(direct_conversation_id: directs.select(:id)))
+    visible = school_rows(Message).visible
+    messages = visible.where(channel_id: channels.select(:id)).or(visible.where(direct_conversation_id: directs.select(:id)))
     blocked = @viewer.blocked_relationship_user_ids - [ @viewer.id ]
     messages = messages.where.not(author_id: blocked)
     add("message", matched(messages, "body").limit(LIMIT)) do |r|
@@ -293,17 +296,17 @@ class RecordSearch
     recordings = matched(Recording.where(cohort_id: enabled("recordings")), "title")
     add("recording", recordings) do |r|
       enrollment = @enrollments.find { |e| e.cohort_id == r.cohort_id }
-      next unless @viewer.staff? || enrollment&.recording_available_for_read?(r)
+      next unless viewer_staff? || enrollment&.recording_available_for_read?(r)
 
       row(r, r.title, "recording", context: { cohort_id: r.cohort_id }, snippet: r.description)
     end
   end
 
   def resources
-    resource_cohorts = @viewer.staff? ? @cohorts.select { |c| c.active? || c.upcoming? } : @cohorts
+    resource_cohorts = viewer_staff? ? @cohorts.select { |c| c.active? || c.upcoming? } : @cohorts
     files = matched(CurriculumResource.ready.where(curriculum_id: resource_cohorts.map(&:curriculum_id)), "title")
     add("resource", files) do |r|
-      next unless @viewer.staff? || @enrollments.any? { |e| e.cohort.curriculum_id == r.curriculum_id && e.resource_available_for_read?(r) }
+      next unless viewer_staff? || @enrollments.any? { |e| e.cohort.curriculum_id == r.curriculum_id && e.resource_available_for_read?(r) }
 
       row(r, r.title, "resource", context: { cohort_id: @cohorts.find { |c| c.curriculum_id == r.curriculum_id }&.id, query: plain(r.title) }, snippet: r.filename)
     end
@@ -311,7 +314,7 @@ class RecordSearch
     links = resource_cohorts.flat_map do |cohort|
       check_deadline!
       enrollment = @enrollments.find { |e| e.cohort_id == cohort.id }
-      next [] unless @viewer.staff? || enrollment
+      next [] unless viewer_staff? || enrollment
       cohort.class_resources_for_read(enrollment).filter_map.with_index do |resource, index|
         check_deadline!
         text = [ resource["title"], resource["description"] ].join(" ")
@@ -331,7 +334,7 @@ class RecordSearch
   def drive_files
     return if @cohort_ids.empty?
 
-    if @viewer.staff?
+    if viewer_staff?
       eligible_students = Enrollment.joins(:user)
         .where(status: %i[active paused], users: { archived_at: nil })
         .where("enrollments.cohort_id = cohort_files.cohort_id AND enrollments.user_id = cohort_files.student_id")

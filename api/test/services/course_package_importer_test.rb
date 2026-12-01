@@ -4,6 +4,28 @@ require_relative "../support/course_package_fixture"
 class CoursePackageImporterTest < ActiveSupport::TestCase
   include CoursePackageFixture
 
+  test "a revision can make an extra-first lesson required while importing its reading" do
+    data = package
+    lesson_data = data.fetch("modules").first.fetch("lessons").first
+    reading = lesson_data.fetch("blocks").pop
+    lesson_data["required"] = false
+    curriculum = Curriculum.find(CoursePackageImporter.new(data).call.fetch(:curriculum_id))
+    lesson = curriculum.modules.first.lessons.find_by!(title: lesson_data.fetch("title"))
+    video = lesson.content_blocks.sole
+    video.update!(metadata: video.metadata.merge("optional_extra" => true))
+
+    data["revision"] = "2026-10-05"
+    lesson_data["required"] = true
+    lesson_data.fetch("blocks") << reading
+    CoursePackageImporter.new(data).call
+
+    lesson.reload
+    extra, required = lesson.content_blocks.to_a
+    assert lesson.required?
+    assert extra.optional_extra?
+    assert_equal [ required.id ], lesson.completion_block_ids
+  end
+
   test "Mon–Thu package previews and imports the Thursday to Monday boundary" do
     data = package
     mod = data.fetch("modules").first

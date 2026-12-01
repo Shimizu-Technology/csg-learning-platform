@@ -15,6 +15,7 @@ class LegacyPushSettlement
     "ContentReport" => { message: %i[channel direct_conversation] }
   }.freeze
 
+  # The ownership stamp in PR #467 depends on public pending and unsettled(scope).
   def self.pending
     pending = Notification.where(notifiable_type: "Announcement", notifiable_id: Announcement.push_pending.select(:id))
       .or(Notification.where(notifiable_type: "LearnerNudge", notifiable_id: LearnerNudge.push_pending.select(:id)))

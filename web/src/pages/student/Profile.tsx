@@ -1,3 +1,4 @@
+import { TimeZoneSettings } from '../../components/shared/TimeZoneSettings'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { GithubRepositorySettings } from '../../components/shared/GithubRepositorySettings'
 import { PurchaseReceipt } from '../../components/student/PurchaseReceipt'
@@ -209,6 +210,7 @@ export function Profile() {
       </header>}
 
       {loadError && <div role="alert" className="rounded-2xl border border-warning-line bg-warning-soft p-4 text-sm text-warning-ink"><p>{loadError}</p><Button variant="secondary" onClick={() => void loadProfile()}>Try again</Button></div>}
+      <TimeZoneSettings />
       {/* User info */}
       <div className="app-surface space-y-4 p-6">
         <div className="flex items-center gap-4">

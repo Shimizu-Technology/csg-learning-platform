@@ -1,0 +1,130 @@
+{
+  "index": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-length": "48",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"bb8338eab94c6482c43e231e361911b9\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"purchases\":[{\"id\":900001,\"cohort_id\":900001}]}"
+  },
+  "status": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-length": "180",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"849d63799f68696b44a5d7d4409bd42f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"status\":\"pending\",\"can_resume\":false,\"can_continue\":true,\"purchase_id\":900001,\"cohort\":{\"id\":900001,\"name\":\"Self-paced course\",\"slug\":null,\"unlisted\":false},\"enrollment_id\":null}"
+  },
+  "receipt": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-length": "41",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"5b36e3e885a875e121ac5a631b86af0f\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"url\":\"https://pay.stripe.test/receipt\"}"
+  },
+  "create": {
+    "status": 200,
+    "headers": {
+      "cache-control": "no-store",
+      "content-length": "45",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6ca0839d2e403a3de5c18aa139e0705b\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"url\":\"https://checkout.stripe.test/parity\"}"
+  },
+  "show": {
+    "status": 200,
+    "headers": {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "316",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b2aa86a6d5a435b2cff48451af11a791\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"enrollment_id\":900001,\"all_work_handed_in\":true,\"course_completed\":true,\"certificate\":{\"code\":\"0123456789AB\",\"holder_name\":\"A Learner\",\"course_title\":\"Fixture Course\",\"issuer_name\":\"Code School of Guam\",\"wording_version\":1,\"issued_at\":\"2026-11-30T04:00:00.000Z\",\"revoked\":false,\"revoked_at\":null},\"next_step\":null}"
+  },
+  "update": {
+    "status": 200,
+    "headers": {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "232",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b9e834c4bce079fb65b46c3c33c31c7c\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"certificate\":{\"code\":\"0123456789AB\",\"holder_name\":\"Updated Learner\",\"course_title\":\"Fixture Course\",\"issuer_name\":\"Code School of Guam\",\"wording_version\":1,\"issued_at\":\"2026-11-30T04:00:00.000Z\",\"revoked\":false,\"revoked_at\":null}}"
+  },
+  "reissue": {
+    "status": 200,
+    "headers": {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "235",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"d710e833e0268bb3913ca9d959b82692\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"certificate\":{\"code\":\"0123456789AC\",\"holder_name\":\"Updated Learner\",\"course_title\":\"Parity curriculum\",\"issuer_name\":\"Code School of Guam\",\"wording_version\":1,\"issued_at\":\"2026-11-30T04:00:00.000Z\",\"revoked\":false,\"revoked_at\":null}}"
+  },
+  "revoke": {
+    "status": 200,
+    "headers": {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "256",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"b35280681f87013deccb9c78eb5c9f6e\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    },
+    "body": "{\"certificate\":{\"code\":\"0123456789AC\",\"holder_name\":\"Updated Learner\",\"course_title\":\"Parity curriculum\",\"issuer_name\":\"Code School of Guam\",\"wording_version\":1,\"issued_at\":\"2026-11-30T04:00:00.000Z\",\"revoked\":true,\"revoked_at\":\"2026-11-30T04:00:00.000Z\"}}"
+  }
+}

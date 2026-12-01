@@ -4,6 +4,10 @@ class CoursePurchase < ApplicationRecord
 
   belongs_to :user
   belongs_to :cohort
+  belongs_to :school, optional: true
+
+  before_validation(on: :create) { self.school_id ||= cohort&.school_id }
+  validate :school_matches_cohort, if: -> { new_record? || will_save_change_to_school_id? || will_save_change_to_cohort_id? }
   # Admin alerts about this record (NotificationDeliveryService.admin_alert).
   has_many :notifications, as: :notifiable, dependent: :destroy
 
@@ -119,7 +123,19 @@ class CoursePurchase < ApplicationRecord
       Time.iso8601(checkout_attempt.fetch("requested_at")) > 23.hours.ago
   end
 
+  def fulfillment_needs_attention?
+    status == "paid" && terms_snapshot&.key?("fulfillment_attention")
+  end
+
+  def fulfillment_alert_recipients
+    return SchoolRecipients.admins(school: school_id) if school_id
+
+    User.where(id: PlatformOwner.user&.id)
+  end
+
   def checkout_state
+    return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?
+
     return "setup_failed" if status == "failed" && stripe_session_id.blank?
     return "starting" if status == "pending" && stripe_session_id.blank?
 
@@ -134,6 +150,10 @@ class CoursePurchase < ApplicationRecord
     if: -> { OPEN_ATTEMPT_STATUSES.include?(status) }
 
   private
+
+  def school_matches_cohort
+    errors.add(:school, "must match the cohort's school") if school_id && school_id != cohort&.school_id
+  end
 
   def parse_snapshot_date(value)
     return nil if value.blank?

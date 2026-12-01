@@ -18,23 +18,28 @@ export function SchoolIdentityPreview() {
   const [schools, setSchools] = useState<SchoolBrandRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [schoolListError, setSchoolListError] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
-    try {
-      const [response, list] = await Promise.all([api.getSchoolIdentity(), api.getSchools()])
-      if (response.data && !response.error && !response.fromCache) {
-        setIdentity(response.data.school_identity)
-      } else {
-        setError(response.error || 'Could not load server branding settings.')
-      }
-      if (list.data && !list.error) setSchools(list.data.schools)
-    } catch {
-      setError('Could not load server branding settings.')
-    } finally {
-      setLoading(false)
+    setSchoolListError(false)
+    const [identityResult, schoolsResult] = await Promise.allSettled([api.getSchoolIdentity(), api.getSchools()])
+    const response = identityResult.status === 'fulfilled' ? identityResult.value : null
+    if (response?.data && !response.error && !response.fromCache) {
+      setIdentity(response.data.school_identity)
+    } else {
+      setError(response?.error || 'Could not load server branding settings.')
     }
+
+    const list = schoolsResult.status === 'fulfilled' ? schoolsResult.value : null
+    if (list?.data && !list.error && !list.fromCache) {
+      setSchools(list.data.schools)
+    } else {
+      setSchools([])
+      setSchoolListError(list?.status !== 403 && list?.status !== 401)
+    }
+    setLoading(false)
   }, [])
 
   useEffect(() => {
@@ -186,6 +191,26 @@ export function SchoolIdentityPreview() {
           </p>
         </div>}
       </section>
+
+      {schoolListError && (
+        <p role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-4 text-sm text-warning-ink">
+          Could not load suppressed email counts. Select Refresh to try again.
+        </p>
+      )}
+
+      {schools.some((school) => school.suppressed_email_count !== undefined) && (
+        <section className="app-surface space-y-3 p-5 sm:p-6" aria-labelledby="mail-delivery-heading">
+          <h2 id="mail-delivery-heading" className="text-lg font-bold text-ink">Suppressed email addresses</h2>
+          <dl className="space-y-2 text-sm">
+            {schools.map((school) => school.suppressed_email_count !== undefined && (
+              <div key={school.id} className="flex justify-between gap-4">
+                <dt className="min-w-0 break-words text-ink-secondary">{school.name}</dt>
+                <dd className="font-semibold tabular-nums text-ink">{school.suppressed_email_count}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
 
       {schools.some((school) => school.editable) && (
         <section className="app-surface space-y-4 p-5 sm:p-6" aria-labelledby="school-brands-heading">

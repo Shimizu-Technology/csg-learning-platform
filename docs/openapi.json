@@ -4764,6 +4764,59 @@
         }
       }
     },
+    "/api/v1/time_zone_preferences": {
+      "patch": {
+        "operationId": "updateTimeZonePreference",
+        "summary": "Update your account time zone",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "time_zone",
+                  "time_zone_source"
+                ],
+                "properties": {
+                  "time_zone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "time_zone_source": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "manual"
+                    ]
+                  },
+                  "explicit": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account time zone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeZonePreference"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid time zone preference"
+          }
+        }
+      }
+    },
     "/api/v1/editor_preferences": {
       "patch": {
         "summary": "Save the signed-in person's editor mode and Enter-to-send choice",
@@ -9431,7 +9484,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -9467,7 +9524,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -9850,6 +9911,14 @@
           },
           "module_id": {
             "type": "number"
+          },
+          "video_layout": {
+            "type": "string",
+            "enum": [
+              "stacked",
+              "playlist",
+              "steps"
+            ]
           },
           "title": {
             "type": "string"
@@ -11869,6 +11938,9 @@
       "Submission": {
         "type": "object",
         "properties": {
+          "user_time_zone": {
+            "type": "string"
+          },
           "cohort_id": {
             "type": [
               "null",
@@ -13961,7 +14033,15 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
               }
             },
             "required": [
@@ -13985,7 +14065,15 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
               }
             },
             "required": [
@@ -14064,7 +14152,15 @@
                     "type": "string"
                   },
                   "role": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
                   }
                 },
                 "required": [
@@ -14301,6 +14397,10 @@
                 "type": "null"
               }
             ]
+          },
+          "unavailable": {
+            "type": "boolean",
+            "description": "Present and true when the viewer can't open the record in their school: the card is a neutral placeholder with no title or link."
           }
         },
         "required": [
@@ -14559,6 +14659,12 @@
       "UserSummary": {
         "type": "object",
         "properties": {
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cohort_name": {
             "anyOf": [
               {
@@ -15617,9 +15723,52 @@
         ],
         "additionalProperties": false
       },
+      "TimeZonePreference": {
+        "type": "object",
+        "properties": {
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "manual",
+              null
+            ]
+          }
+        },
+        "required": [
+          "time_zone",
+          "time_zone_source"
+        ]
+      },
       "SessionUser": {
         "type": "object",
         "properties": {
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time_zone_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "manual",
+              null
+            ]
+          },
           "id": {
             "type": "number"
           },
@@ -17018,6 +17167,14 @@
               "base_updated_at": {
                 "type": "string",
                 "description": "The lesson's updated_at from the last read. A different value returns 409 stale_editor."
+              },
+              "video_layout": {
+                "type": "string",
+                "enum": [
+                  "stacked",
+                  "playlist",
+                  "steps"
+                ]
               },
               "title": {
                 "type": "string",
@@ -21278,7 +21435,15 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
           },
           "archived": {
             "type": "boolean"
@@ -25596,6 +25761,12 @@
       "PrivateMeetingSlot": {
         "type": "object",
         "properties": {
+          "instructor_time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "integer"
           },
@@ -25628,6 +25799,12 @@
       "PrivateMeetingBooking": {
         "type": "object",
         "properties": {
+          "instructor_time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "integer"
           },
@@ -28312,7 +28489,11 @@
                           "type": "string"
                         },
                         "role": {
-                          "type": "string"
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
                         }
                       },
                       "required": [
@@ -28649,7 +28830,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -28669,7 +28854,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               }
             },
             "required": [
@@ -31152,8 +31341,11 @@
                 "enum": [
                   "student",
                   "instructor",
-                  "admin"
-                ]
+                  "admin",
+                  "observer",
+                  null
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               },
               "archived": {
                 "type": "boolean"
@@ -31180,8 +31372,11 @@
                 "enum": [
                   "student",
                   "instructor",
-                  "admin"
-                ]
+                  "admin",
+                  "observer",
+                  null
+                ],
+                "description": "The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise."
               },
               "archived": {
                 "type": "boolean"
@@ -31509,7 +31704,8 @@
                     "failed",
                     "expired",
                     "starting",
-                    "setup_failed"
+                    "setup_failed",
+                    "needs_attention"
                   ]
                 },
                 "price_cents": {
@@ -34915,6 +35111,11 @@
           },
           "sender_display_name": {
             "type": "string"
+          },
+          "suppressed_email_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Distinct school email addresses suppressed for a hard bounce or complaint."
           },
           "sender_mailbox": {
             "type": [

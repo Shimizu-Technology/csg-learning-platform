@@ -413,6 +413,7 @@ export interface CohortSummary extends Partial<CourseOfferingTerms>, ReviewAndGu
 }
 
 export interface CohortStudent {
+  time_zone?: string;
   invite_state?: InviteState;
   invite_expires_at?: string | null;
   last_seen_at?: string | null;
@@ -1228,6 +1229,7 @@ export interface OfficeHourResponse {
 }
 
 export interface PrivateMeetingSlot {
+  instructor_time_zone?: string | null;
   id: number;
   starts_at: string;
   ends_at: string;
@@ -1237,6 +1239,7 @@ export interface PrivateMeetingSlot {
 }
 
 export interface PrivateMeetingBooking {
+  instructor_time_zone?: string | null;
   id: number;
   cohort_id: number;
   student_name?: string;

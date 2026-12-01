@@ -9,7 +9,7 @@ class RecordDetail
 
     # Content isn't cohort-scoped: every staff member may open a rubric that exists.
     def authorized?
-      Rubric.exists?(id: @id)
+      school_rows(Rubric).exists?(id: @id)
     end
 
     def build

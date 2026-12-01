@@ -910,6 +910,40 @@ Neon provides point-in-time recovery. Check the Neon dashboard for backup settin
 
 ---
 
+### Hafa Class OK B channel ownership cutover
+
+Verify the approved releases and migrations, including #465 migration
+`20261201120000`. Keep `ACTIVE_SCHOOL_SLUGS` empty. Pause application writes
+and push-producing work, then drain in-flight writers. Apply this sequence in
+one maintenance window:
+
+1. Run the #453 CSG membership backfill.
+2. Run the #467 ownership stamp. It stamps source ownership and leaves pending,
+   unsettled push notifications with a NULL school ID, reporting them as
+   `pending_push_unsettled`. Follow #467's deployment prerequisites before
+   applying the stamp.
+3. Run #465 settlement from `api/`. Review `bin/rails schools:settle_legacy_pushes`
+   in dry-run mode, then apply with
+   `DRY_RUN=0 APPLY=1 CONFIRM=settle-legacy-pushes bin/rails schools:settle_legacy_pushes`.
+   Save the outcome counts and confirm a repeat dry run finds zero unsettled
+   candidates. Batches use a 5-second lock timeout and a 60-second statement
+   timeout. If a batch times out, earlier committed batches remain applied and
+   the task can be rerun.
+4. Run the #467 ownership stamp again. Confirm it reports no
+   `pending_push_unsettled` rows.
+5. Run #467's `schools:ownership_validate` task in dry-run mode, then apply with
+   `APPLY=1 CONFIRM=validate-ownership` to validate existing ownership constraints.
+6. Deploy #466 and apply channel ownership migration `20261201110000` while
+   writers remain paused.
+7. Run ownership validation again for the #466 constraint.
+8. Activate the approved school slugs and resume writes and push processing on
+   the reviewed releases.
+
+For schema rollback, check applied versions and work newest-first. For these
+PRs, the descending version order is #467 `20261201130000`, #465
+`20261201120000`, then #466 `20261201110000`. Use the ownership stamp's separate
+rollback procedure for stamped data.
+
 ## Post-Deploy Checklist
 
 After first deployment or major changes:
@@ -1015,6 +1049,36 @@ Older uncertain attempts, including legacy pending rows with no session or saved
 request, need staff reconciliation in Stripe before any replacement attempt.
 Never clear them based only on elapsed time or a network error. This deployment
 does not perform reconciliation or call Stripe.
+
+### Paid checkout needs attention
+
+When school activation is on, a paid checkout with a school or membership
+conflict keeps its paid status and records a reason in
+`course_purchases.terms_snapshot["fulfillment_attention"]`. Look for the
+**Paid checkout needs attention** alert and use the purchase ID in the message.
+The purchase school's admins receive the alert. If ownership cannot be resolved,
+the alert goes to the configured platform owner.
+
+The offering's **Purchases** panel (`/admin/offerings/:cohort_id`) displays
+**Needs attention** from `checkout_state` when the offering record is available.
+The offering record endpoint is still gated under activation in slice 9. Use
+the alert's purchase ID to have an authorized operator inspect the stored
+purchase and reason when the panel is unavailable.
+
+1. Verify the recorded payment, buyer, and intended school and cohort. Resolve
+   ownership or membership conflicts through the school admin process before
+   granting access.
+2. Enroll or restore the buyer in the correct cohort. Apply the access and
+   support terms recorded on the purchase and verify that the buyer can open
+   the course.
+3. Have an authorized operator remove only the `fulfillment_attention` key
+   from that purchase's `terms_snapshot`. Preserve the payment, Stripe IDs,
+   and other purchase terms. Check that the purchase now reports fulfilled
+   for the buyer.
+
+While the marker is present, the buyer cannot start another checkout for the
+same offering under activation. Replaying the Stripe webhook returns success
+without retrying enrollment.
 
 ### Shared Resend webhook provenance
 

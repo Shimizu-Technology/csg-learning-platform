@@ -14,6 +14,8 @@ class RecordDetail
       cohort_id, instructor_id = PrivateMeetingBooking.where(id: @id).pick(:cohort_id, :instructor_id)
       return false unless cohort_id
 
+      return scope.visible?(cohort_id) && (admin? || instructor_id == @viewer.id) if school_scoped?
+
       admin? || (instructor_id == @viewer.id && scope.visible?(cohort_id))
     end
 

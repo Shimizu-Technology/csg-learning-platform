@@ -9,7 +9,8 @@ class NotificationEmailService
   class << self
     # Sends only the lessons this learner can open in this cohort today, by the
     # same rule as the lesson page (LessonReadAccess). Returns nil, and sends
-    # nothing, when none of them is readable; true when sent; false on failure.
+    # nothing, when none are readable; true when sent; false on failure. A
+    # recipient blocked by mail suppression returns :suppressed.
     def send_daily_unlock(user:, cohort:, lessons:)
       return false unless configured?
 
@@ -60,6 +61,8 @@ class NotificationEmailService
       raise ConfigurationError, "Daily unlock email is not configured" unless configured?
 
       school_brand = SchoolContext.enabled? ? SchoolBranding.for_notification(user, cohort.school_id) : (school_brand || brand(user))
+      school_id = delivery_school_id(cohort.school_id)
+      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
       sender = school_brand.email_sender.presence
       raise ConfigurationError, "No safe sender for school_id=#{school_brand.school_id}" unless sender
 
@@ -77,7 +80,7 @@ class NotificationEmailService
         ))
       }
       attempted = true
-      response = Resend::Emails.send(payload)
+      response = send_and_record(school_id, school_brand, payload)
 
       Rails.logger.info(
         "[DailyUnlock] delivered recipient_user_id=#{user.id} lesson_count=#{lessons.size} " \
@@ -107,15 +110,18 @@ class NotificationEmailService
     end
 
     # A learner reminder (W9.3). True when the provider accepted it, false on
-    # any failure; it never raises, because the reminder is already recorded
+    # any failure, and :suppressed for a blocked recipient. It never raises,
+    # because the reminder is already recorded
     # and is attempted at most once.
     def send_learner_nudge(user:, cohort:, title:, body:, path:, essential:)
       return false unless configured?
 
       school_brand = SchoolBranding.for_notification(user, cohort.school_id)
+      school_id = delivery_school_id(cohort.school_id)
+      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
       return false unless (sender = sender_for(school_brand))
 
-      Resend::Emails.send(
+      send_and_record(school_id, school_brand,
         {
           from: sender,
           tags: [ { name: "application", value: "csg_learn" } ],
@@ -134,10 +140,13 @@ class NotificationEmailService
     def send_redo_notification(user:, submission:, feedback:)
       return false unless configured?
 
-      payload = redo_payload(user: user, submission: submission, feedback: feedback, school_brand: SchoolBranding.for_notification(user, submission.try(:school_id)))
+      school_brand = SchoolBranding.for_notification(user, submission.try(:school_id))
+      school_id = delivery_school_id(submission.try(:school_id))
+      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
+      payload = redo_payload(user: user, submission: submission, feedback: feedback, school_brand: school_brand)
       return false unless payload
 
-      Resend::Emails.send(payload)
+      send_and_record(school_id, school_brand, payload)
       Rails.logger.info("[RedoEmail] delivered recipient_user_id=#{user.id} content_block_id=#{submission.content_block_id}")
       true
     rescue StandardError => e
@@ -148,8 +157,11 @@ class NotificationEmailService
     def send_scoped_redo_notification(user:, submission:, school:, idempotency_key:)
       return :not_configured unless configured?
 
+      school_brand = SchoolBranding.for_school(school)
+      school_id = delivery_school_id(school.id)
+      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
       payload = redo_payload(user: user, submission: submission, feedback: submission.feedback,
-        school_brand: SchoolBranding.for_school(school))
+        school_brand: school_brand)
       return :no_sender unless payload
 
       # The pinned Resend SDK does not forward timeout options to HTTParty.
@@ -160,12 +172,15 @@ class NotificationEmailService
           "Content-Type" => "application/json",
           "Idempotency-Key" => idempotency_key
         },
-        body: payload.to_json, timeout: 5, follow_redirects: false
+        body: with_reply_to(payload, school_brand).to_json, timeout: 5, follow_redirects: false
       )
       code = response.code
       return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
       return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
-      return :sent if (200..299).cover?(code) && provider_message_id(response.parsed_response).present?
+      if (200..299).cover?(code) && (id = provider_message_id(response.parsed_response)).present?
+        record_acceptance(school_id, user.email, id)
+        return :sent
+      end
 
       yield parse_retry_after(response.headers["retry-after"]) if block_given?
       :transient
@@ -179,9 +194,11 @@ class NotificationEmailService
       return false if user.email.blank?
 
       school_brand = SchoolBranding.for_notification(user, message.school_id)
+      school_id = delivery_school_id(message.school_id)
+      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
       return false unless (sender = sender_for(school_brand))
 
-      response = Resend::Emails.send(
+      response = send_and_record(school_id, school_brand,
         {
           from: sender,
           **message.provider_application_tags,
@@ -210,10 +227,12 @@ class NotificationEmailService
       raise ConfigurationError, "recipient email is unavailable" if user.email.blank?
 
       school_brand = SchoolBranding.for_notification(user, message.school_id)
+      school_id = delivery_school_id(message.school_id)
+      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
       sender = sender_for(school_brand)
       raise ConfigurationError, "school sender is not configured" unless sender
 
-      response = Resend::Emails.send(
+      response = send_and_record(school_id, school_brand,
         {
           from: sender,
           **notification.provider_application_tags,
@@ -263,6 +282,57 @@ class NotificationEmailService
     end
 
     private
+
+    def delivery_school_id(event_school_id)
+      event_school_id || School::CSG_ID
+    end
+
+    def with_reply_to(payload, school_brand)
+      return payload unless SchoolContext.enabled? && !school_brand.deployment?
+
+      payload.merge(reply_to: school_brand.support_email)
+    end
+
+    def send_and_record(school_id, school_brand, payload, **options)
+      response = Resend::Emails.send(with_reply_to(payload, school_brand), **options)
+      record_acceptance(school_id, payload.fetch(:to), provider_message_id(response))
+      response
+    end
+
+    def record_acceptance(school_id, address, provider_id)
+      return if provider_id.blank?
+
+      attempts = 0
+      begin
+        attempts += 1
+        isolate_tracking_write { SchoolMailDelivery.record_acceptance(school_id, address, provider_id) }
+      rescue ActiveRecord::ActiveRecordError => error
+        # A deployment awaiting CSG bootstrap can still send legacy mail.
+        # The named FK lets us recognize that case without another brand query.
+        cause = error.cause
+        if school_id == School::CSG_ID && cause.is_a?(PG::ForeignKeyViolation) &&
+            cause.result.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == "fk_school_mail_deliveries_school"
+          return
+        end
+
+        retry if attempts < 2
+
+        Rails.logger.warn("[NotificationEmail] acceptance_tracking_deferred school_id=#{school_id} " \
+          "provider_message_id=#{provider_id} error_class=#{error.class.name}")
+        isolate_tracking_write { PendingSchoolMailAcceptance.enqueue!(school_id, address, provider_id) }
+      end
+    rescue ActiveRecord::ActiveRecordError => error
+      Rails.logger.error("[NotificationEmail] acceptance_recovery_enqueue_failed school_id=#{school_id} " \
+        "provider_message_id=#{provider_id} error_class=#{error.class.name}")
+    end
+
+    def isolate_tracking_write(&block)
+      SchoolMailDelivery.with_connection do |connection|
+        return yield unless connection.transaction_open?
+
+        connection.transaction(requires_new: true, &block)
+      end
+    end
 
     def parse_retry_after(value)
       header = value.to_s.strip

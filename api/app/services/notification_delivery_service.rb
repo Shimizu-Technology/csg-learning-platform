@@ -45,10 +45,9 @@ class NotificationDeliveryService
     new.admin_alert(record, push: push)
   end
 
-  # Purchases and reports have no ownership column. The Stripe webhook,
-  # AdminAlertJob and PushNotificationJob run without a request school, so take
-  # it from the parent. A report on a user (no message) has no school until
-  # content_reports gains one (slice 10): it fails closed.
+  # Use stamped ownership first. Legacy purchases fall back to their cohort
+  # and legacy message reports fall back to their message. Person-only reports
+  # without a school fail closed in background jobs until backfill.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
       (record.cohort&.school_id if record.is_a?(CoursePurchase)) ||
@@ -379,8 +378,13 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    school_id = self.class.admin_alert_school_id(record) if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-    admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+    admins = if SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
+      User.where(id: PlatformOwner.user&.id)
+    elsif SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
+      school_id = record.school_id
+      record.fulfillment_alert_recipients
+    elsif SchoolContext.enabled?
+      school_id = self.class.admin_alert_school_id(record)
       SchoolRecipients.admins(school: school_id)
     else
       LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
@@ -446,6 +450,15 @@ class NotificationDeliveryService
       }
     when CoursePurchase
       return unless record.status == "paid"
+
+      if SchoolContext.enabled? && record.fulfillment_needs_attention?
+        return {
+          actor: nil, notification_type: :course_purchase,
+          title: "Paid checkout needs attention",
+          body: "Purchase ##{record.id} was paid but access could not be granted. Review its school and buyer membership.",
+          path: "/admin"
+        }
+      end
 
       sold = record.sold_terms
       price = record.price_cents && ActiveSupport::NumberHelper.number_to_currency(record.price_cents / 100.0)
