@@ -65,6 +65,14 @@ class Notification < ApplicationRecord
   end
   private_class_method :counts_by_school
 
+  # Called under the notification row lock after a writer validates a newer
+  # occurrence and resolves its school and recipient from the source.
+  def reopen_legacy_push!(school_id:)
+    self.class.where(id: id).update_all(school_id: school_id, legacy_push_retirement_reason: nil,
+      legacy_push_retirement_audit: { reason: legacy_push_retirement_reason, reopened_at: Time.current.iso8601(6) })
+    reload
+  end
+
   def push_delivery_allowed?
     PLATFORM_PUSH_NOTIFIABLE_TYPES.include?(notifiable_type) ||
       (school_id.present? && legacy_push_retirement_reason.nil?)

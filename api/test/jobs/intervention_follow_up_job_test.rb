@@ -46,6 +46,63 @@ class InterventionFollowUpJobTest < ActiveJob::TestCase
     assert_equal 4, @calls.size
   end
 
+  test "a settlement timeout rolls back the claim and the retry sends" do
+    with_activated_follow_up do |school|
+      original = LegacyPushSettlement.method(:run)
+      LegacyPushSettlement.define_singleton_method(:run) { |*, **| raise ActiveRecord::QueryCanceled }
+      begin
+        assert_raises(ActiveRecord::QueryCanceled) { InterventionFollowUpJob.perform_now(school_id: school.id) }
+      ensure
+        LegacyPushSettlement.define_singleton_method(:run, original)
+      end
+      assert_nil @intervention.reload.follow_up_notified_at
+      assert_empty @intervention.notifications
+      assert_empty @calls
+
+      InterventionFollowUpJob.perform_now(school_id: school.id)
+      assert @intervention.reload.follow_up_notified_at
+      assert_equal 2, @calls.size
+    end
+  end
+
+  test "a later eligible follow-up reuses the row and keeps the previous retirement for audit" do
+    @intervention.notifications.create!(user: @owner, notification_type: :intervention,
+      title: "Legacy follow-up", path: "/admin/interventions/#{@intervention.id}")
+    with_activated_follow_up do |school|
+      other = School.create!(slug: "actualize", name: "Actualize", time_zone: "UTC")
+      extra_membership = @owner.school_memberships.create!(school: other, role: :instructor, state: :active)
+
+      InterventionFollowUpJob.perform_now(school_id: school.id)
+      notice = @intervention.notifications.sole
+      assert_equal "ambiguous_recipient", notice.legacy_push_retirement_reason
+      assert_empty @calls
+
+      extra_membership.update!(state: :revoked)
+      travel 1.minute do
+        @intervention.reload.update!(next_follow_up_at: 30.minutes.ago)
+        InterventionFollowUpJob.perform_now(school_id: school.id)
+      end
+      assert_equal [ notice.id ], @intervention.notifications.ids
+      assert_equal [ school.id, nil ], notice.reload.values_at(:school_id, :legacy_push_retirement_reason)
+      assert_equal "ambiguous_recipient", notice.legacy_push_retirement_audit.fetch("reason")
+      assert_equal [ [ notice.id ], [ notice.id ] ], @calls.map { |_, notices| notices.map(&:id) }
+    end
+  end
+
+  test "an outer rollback discards a claimed activated follow-up without sending" do
+    with_activated_follow_up do |school|
+      Intervention.transaction(requires_new: true) do
+        InterventionFollowUpJob.perform_now(school_id: school.id)
+        assert @intervention.reload.follow_up_notified_at
+        assert_empty @calls
+        raise ActiveRecord::Rollback
+      end
+      assert_nil @intervention.reload.follow_up_notified_at
+      assert_empty @intervention.notifications
+      assert_empty @calls
+    end
+  end
+
   test "provider failure attempts the other provider but never repeats uncertain pushes" do
     attempts = 0
     WebPushNotificationService.define_singleton_method(:intervention_follow_ups) do |*|
@@ -82,6 +139,23 @@ class InterventionFollowUpJobTest < ActiveJob::TestCase
   end
 
   private
+
+  def with_activated_follow_up
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "UTC")
+    @owner.school_memberships.find_or_initialize_by(school:).update!(role: :instructor, state: :active)
+    @intervention.enrollment.user.school_memberships.find_or_initialize_by(school:).update!(role: :student, state: :active)
+    Curriculum.where(id: @curriculum.id).update_all(school_id: school.id)
+    Cohort.where(id: @cohort.id).update_all(school_id: school.id)
+    CohortInstructorAssignment.where(cohort_id: @cohort.id).update_all(school_id: school.id)
+    Enrollment.where(id: @intervention.enrollment_id).update_all(school_id: school.id, curriculum_id: @curriculum.id)
+    Intervention.where(id: @intervention.id).update_all(school_id: school.id)
+    @intervention.reload
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+    yield school
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+  end
 
   def build_follow_up(name, owner: @owner)
     user = User.create!(clerk_id: "follow_up_#{name}", email: "follow-up-#{name}@example.test", role: :student)

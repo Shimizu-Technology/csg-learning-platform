@@ -11,7 +11,8 @@ class LegacyPushSettlement
     "Submission" => [ :content_block, { enrollment: :cohort } ],
     "HelpRequest" => :cohort,
     "Intervention" => { enrollment: :cohort },
-    "CoursePurchase" => :cohort
+    "CoursePurchase" => :cohort,
+    "ContentReport" => { message: %i[channel direct_conversation] }
   }.freeze
 
   def self.pending
@@ -100,7 +101,7 @@ class LegacyPushSettlement
   def settle(notices, counts)
     return if notices.empty?
 
-    active_memberships = SchoolMembership.active.where(user_id: notices.map(&:user_id)).pluck(:user_id, :school_id, :role).group_by(&:first)
+    active_memberships = SchoolMembership.active.where.not(role: :observer).where(user_id: notices.map(&:user_id)).pluck(:user_id, :school_id).group_by(&:first)
     unarchived_ids = User.not_archived.where(id: notices.map(&:user_id)).pluck(:id).to_set
     notices.group_by(&:notifiable_type).each do |type, group|
       parents = SOURCE_PARENTS[type]
@@ -129,13 +130,17 @@ class LegacyPushSettlement
     return "missing_notifiable" unless record
     return "no_school_push_contract" unless parents
 
-    school_id = record.is_a?(CoursePurchase) ? record.cohort&.school_id : record.school_id
+    school_id = case record
+    when CoursePurchase then record.cohort&.school_id
+    when ContentReport then record.message&.school_id
+    else record.school_id
+    end
     # Other push paths require the source itself to have been ownership stamped.
     # A cohort alone cannot make an unstamped message or enrollment routable.
     return "unscoped_notifiable" unless school_id
     return "inconsistent_source_school" unless source_matches?(record, school_id)
     return "ambiguous_recipient" if memberships.size > 1
-    return "ineligible_recipient" unless unarchived && memberships.any? { |_, sid, role| sid == school_id && role != "observer" }
+    return "ineligible_recipient" unless unarchived && memberships.any? { |_, sid| sid == school_id }
 
     school_id
   end
@@ -144,6 +149,8 @@ class LegacyPushSettlement
     case record
     when Message
       record.destination&.school_id == school_id
+    when ContentReport
+      record.message&.destination&.school_id == school_id
     when Announcement
       record.cohort_id.nil? || record.cohort&.school_id == school_id
     when Enrollment, HelpRequest, CoursePurchase

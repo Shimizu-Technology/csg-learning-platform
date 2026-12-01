@@ -70,6 +70,16 @@ class LegacyPushSettlementTest < ActiveJob::TestCase
     assert_empty capture_deliveries { PushNotificationJob.perform_now("Announcement", @announcement.id, [ dual_notice.id ]) }
   end
 
+  test "an active observer membership does not make a legacy recipient ambiguous" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+    @recipient.school_memberships.create!(school: @actualize, role: :observer, state: :active)
+
+    assert_equal [ [ @notice.id ], [ @notice.id ] ],
+      capture_deliveries { PushNotificationJob.perform_now("Announcement", @announcement.id, [ @notice.id ]) }
+    assert_equal @csg.id, @notice.reload.school_id
+    assert_nil @notice.legacy_push_retirement_reason
+  end
+
   test "delivery retires a missing source and leaves a notice for a different source alone" do
     @announcement.delete
     other = notice(announcement)

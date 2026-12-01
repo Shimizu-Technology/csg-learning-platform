@@ -1,12 +1,15 @@
 class AddLegacyPushRetirementReasonToNotifications < ActiveRecord::Migration[8.1]
   def up
     set_timeouts
-    add_column :notifications, :legacy_push_retirement_reason, :string
+    change_table :notifications, bulk: true do |table|
+      table.string :legacy_push_retirement_reason
+      table.jsonb :legacy_push_retirement_audit
+    end
   end
 
   def down
     set_timeouts
-    remove_column :notifications, :legacy_push_retirement_reason
+    remove_columns :notifications, :legacy_push_retirement_reason, :legacy_push_retirement_audit
   end
 
   private

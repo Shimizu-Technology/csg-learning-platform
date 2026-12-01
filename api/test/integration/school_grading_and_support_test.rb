@@ -519,6 +519,27 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal 0, Notification.where(notifiable: sub2, user: @other_csg_student).count
   end
 
+  test "a later eligible grade reuses the notice and keeps the previous retirement for audit" do
+    first = record_redo("First grade")
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    notice = Notification.find(first.reload.notification_id)
+    Notification.where(id: notice.id).update_all(school_id: nil, legacy_push_retirement_reason: "ineligible_recipient")
+    perform_enqueued_jobs only: PushNotificationJob
+    assert_nil first.reload.web_push_attempted_at
+    assert_nil first.expo_push_attempted_at
+
+    second = nil
+    travel 1.minute do
+      second = record_redo("Second grade")
+      assert_one_redo_push { perform_enqueued_jobs only: SubmissionNotificationJob }
+    end
+
+    assert_equal notice.id, second.reload.notification_id
+    assert second.expo_push_attempted_at
+    assert_equal [ @csg.id, nil ], notice.reload.values_at(:school_id, :legacy_push_retirement_reason)
+    assert_equal "ineligible_recipient", notice.legacy_push_retirement_audit.fetch("reason")
+  end
+
   test "the grade tick recovers an unavailable push enqueue and deduplicates replay by notification" do
     intent = record_redo("Please revise")
     enqueue_failure = PushNotificationJob.method(:perform_later)
