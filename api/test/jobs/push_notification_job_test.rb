@@ -313,21 +313,35 @@ class PushNotificationJobTest < ActiveJob::TestCase
     ExpoPushNotificationService.define_singleton_method(:new, original_expo_new) if original_expo_new
   end
 
-  test "flag-off enrollment system notices reach both providers without memberships" do
+  test "flag-off enrollment pushes preserve legacy recipients and exclude observer-only accounts" do
     previous_slugs = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     curriculum = Curriculum.create!(name: "Enrollment pushes")
     cohort = Cohort.create!(curriculum: curriculum, name: "Enrollment cohort", start_date: Date.current, status: :active)
     student = User.create!(clerk_id: "enrollment_push", email: "enrollment-push@example.com", role: :student)
     enrollment = Enrollment.create!(user: student, cohort: cohort)
     notification = student.notifications.create!(notifiable: enrollment, notification_type: :system, title: "Enrolled", path: "/cohorts/#{cohort.id}")
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "UTC")
+    school = School.create!(slug: "push-observer-school", name: "Observer school", time_zone: "UTC")
+    observer = User.create!(clerk_id: "push_observer", email: "push-observer@example.test")
+    dual_member = User.create!(clerk_id: "push_dual", email: "push-dual@example.test")
+    csg.school_memberships.create!(user: dual_member, role: :student, state: :active)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+    [ observer, dual_member ].each do |user|
+      school.school_memberships.create!(user: user, role: :observer, state: :active)
+    end
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    observer_notification, dual_notification = [ observer, dual_member ].map do |user|
+      user.notifications.create!(notifiable: enrollment, notification_type: :system, title: "Enrolled", path: notification.path)
+    end
     deliveries = []
     web = WebPushNotificationService.method(:system_notice)
     expo = ExpoPushNotificationService.method(:system_notice)
     WebPushNotificationService.define_singleton_method(:system_notice) { |record, rows| deliveries << [ :web, record.id, rows.pluck(:id) ] }
     ExpoPushNotificationService.define_singleton_method(:system_notice) { |record, rows| deliveries << [ :expo, record.id, rows.pluck(:id) ] }
     assert_empty student.school_memberships
-    PushNotificationJob.perform_now("Enrollment", enrollment.id, [ notification.id ])
-    assert_equal [ [ :web, enrollment.id, [ notification.id ] ], [ :expo, enrollment.id, [ notification.id ] ] ], deliveries
+    PushNotificationJob.perform_now("Enrollment", enrollment.id, [ notification.id, observer_notification.id, dual_notification.id ])
+    legacy_ids = [ notification.id, dual_notification.id ]
+    assert_equal [ [ :web, enrollment.id, legacy_ids ], [ :expo, enrollment.id, legacy_ids ] ], deliveries
   ensure
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
     WebPushNotificationService.define_singleton_method(:system_notice, web) if web

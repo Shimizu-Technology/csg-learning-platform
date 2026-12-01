@@ -9,7 +9,7 @@ class PushNotificationJob < ApplicationJob
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
     return unless notifiable
 
-    notifications = Notification.where(id: notification_ids, notifiable: notifiable)
+    notifications = exclude_legacy_observers(Notification.where(id: notification_ids, notifiable: notifiable))
     case notifiable
     when Announcement
       return unless valid_announcement_destination?(notifiable)
@@ -118,6 +118,12 @@ class PushNotificationJob < ApplicationJob
 
   private
 
+  def exclude_legacy_observers(notifications)
+    return notifications if SchoolContext.enabled?
+
+    notifications.where.not(user_id: SchoolRecipients.legacy_observer_ids)
+  end
+
   def eligible_school_notifications(record, notifications)
     return notifications unless SchoolContext.enabled?
 
@@ -191,7 +197,7 @@ class PushNotificationJob < ApplicationJob
     nudge.with_lock do
       next if nudge.push_settled_at
 
-      ids = Notification.where(notifiable_type: "LearnerNudge", notifiable_id: nudge.id).pluck(:id)
+      ids = exclude_legacy_observers(Notification.where(notifiable: nudge)).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(nudge.public_send(attribute)).map(&:to_i)).empty?
       end

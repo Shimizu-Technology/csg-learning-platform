@@ -97,6 +97,11 @@ class SchoolRecipients
       SchoolMembership.active.where(school_id: sid, user_id: ids).pluck(:user_id, :role).to_h
     end
 
+    def legacy_observer_ids
+      legacy_members = SchoolMembership.where(school_id: School::CSG_ID).where.not(role: :observer)
+      SchoolMembership.observer.where.not(user_id: legacy_members.select(:user_id)).select(:user_id)
+    end
+
     private
 
     def scoped_for(audience:, school_id:, cohort:, roles:, user:, users:, include_paused:, all_members:)
@@ -190,11 +195,6 @@ class SchoolRecipients
       end
 
       scoped_members(school_id, roles: roles).where(id: target_id)
-    end
-
-    def legacy_observer_ids
-      legacy_members = SchoolMembership.where(school_id: School::CSG_ID).where.not(role: :observer)
-      SchoolMembership.observer.where.not(user_id: legacy_members.select(:user_id)).select(:user_id)
     end
 
     def legacy_for(audience:, cohort:, roles:, user:, users:, include_paused:)

@@ -16,8 +16,13 @@ const fixture = {
   '/api/v1/cohorts/11/enrollments': { enrollments: [{ id: 32, user: { id: 56, full_name: 'Demo Learner' }, status: 'active' }] },
   '/api/v1/progress/student/56': { overall: { percentage: 40 }, modules: [] },
   '/api/v1/grading_queue': { submissions: [{ id: 49, user_name: 'Demo Learner', content_block_title: 'Build a page', grade: 'A' }] },
-  '/api/v1/submissions/49': { submission: { id: 49, user_name: 'Demo Learner', content_block_title: 'Build a page', grade: 'A', feedback: 'Clear structure.' } },
-  '/api/v1/lessons/71': { lesson: { title: 'First HTML Page', content_blocks: [{ id: 90, body: 'Start with a heading.' }] } },
+  '/api/v1/submissions/49': { submission: { id: 49, user_name: 'Demo Learner', content_block_title: 'Build a page', grade: 'A', text: '<p>My answer.</p>', feedback: '<p>Clear structure.</p>' } },
+  '/api/v1/lessons/71': { lesson: { title: 'First HTML Page', content_blocks: [
+    { id: 90, body: 'Start with a heading.' },
+    { id: 91, knowledge_check: { prompt: 'Which element is a heading?', options: ['h1', 'p'] } },
+    { id: 92, has_s3_video: true },
+  ] } },
+  '/api/v1/content_blocks/92/video_stream': { stream_url: 'http://127.0.0.1:4189/mock-lesson-video' },
   '/api/v1/cohorts/11/files': { class_files: [{ id: 81, title: 'Course handout', kind: 'doc' }] },
   '/api/v1/cohorts/11/files/81/doc': { file: { title: 'Course handout' }, doc_content: 'A class handout.' },
   '/api/v1/cohorts/11/recordings': { recordings: [] },
@@ -35,6 +40,7 @@ for (const width of [1280, 390]) {
       const url = new URL(route.request().url())
       if (url.origin !== 'http://127.0.0.1:4189') return route.abort()
       const path = url.pathname
+      if (path === '/mock-lesson-video') return route.fulfill({ contentType: 'text/html', body: '<h1>Mock lesson video</h1>' })
       if (!path.startsWith('/api/v1/')) return route.continue()
       if (observerSession) calls.push(`${route.request().method()} ${path}`)
       if (path === '/api/v1/sessions') {
@@ -73,12 +79,21 @@ for (const width of [1280, 390]) {
     await page.getByRole('link', { name: 'Grading' }).click()
     await expect(page.getByRole('button', { name: 'Download grades CSV' })).toBeVisible()
     await page.getByRole('link', { name: 'Build a page' }).click()
-    await expect(page.getByText('Clear structure.')).toBeVisible()
+    await expect(page.getByText('<p>My answer.</p>')).toBeVisible()
+    await expect(page.getByText('<p>Clear structure.</p>')).toBeVisible()
     await expect(page.getByRole('textbox')).toHaveCount(0)
     await page.getByRole('link', { name: 'Back to cohort overview' }).click()
     await page.getByRole('link', { name: 'First HTML Page' }).click()
     await expect(page.getByText('Start with a heading.')).toBeVisible()
+    await expect(page.getByText('Which element is a heading?')).toBeVisible()
+    await expect(page.getByRole('listitem').filter({ hasText: /^h1$/ })).toBeVisible()
+    await expect(page.getByRole('listitem').filter({ hasText: /^p$/ })).toBeVisible()
+    await expect(page.getByRole('radio')).toHaveCount(0)
     await expect(page.getByRole('button', { name: /complete|submit/i })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Watch video' }).click()
+    await expect(page).toHaveURL('/mock-lesson-video')
+    await expect(page.getByRole('heading', { name: 'Mock lesson video' })).toBeVisible()
+    await page.goBack()
     await page.getByRole('link', { name: 'Back to cohort overview' }).click()
     await page.getByRole('link', { name: 'Files' }).click()
     await page.getByRole('link', { name: 'Course handout' }).click()
