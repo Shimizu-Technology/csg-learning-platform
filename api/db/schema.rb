@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1412,6 +1412,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.bigint "school_id"
+    t.string "legacy_push_retirement_reason"
+    t.jsonb "legacy_push_retirement_audit"
     t.index ["actor_id"], name: "index_notifications_on_actor_id"
     t.index ["notifiable_type", "notifiable_id", "user_id"], name: "index_notifications_unique_source_per_user", unique: true
     t.index ["notifiable_type", "notifiable_id"], name: "index_notifications_on_notifiable"

@@ -171,6 +171,7 @@ class ExpoPushNotificationService
     ActiveRecord::Associations::Preloader.new(records: notification_list, associations: associations).call
     multi_school_ids = SchoolBranding.multi_school_notification_user_ids(notification_list.map(&:user_id).uniq) if scoped
     entries = notification_list.flat_map do |notification|
+      next [] if scoped && !notification.push_delivery_allowed?
       next [] unless notification.user.mobile_push_notifications_enabled?
 
       tokens = notification.user.mobile_push_tokens.select { |token| token.failed_at.nil? }.sort_by(&:id)
