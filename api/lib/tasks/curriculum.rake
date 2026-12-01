@@ -9,7 +9,9 @@ namespace :curriculum do
   end
 
   def find_or_create_csg_bootcamp_curriculum!(school)
-    scope = SchoolContext.enabled? ? Curriculum.where(school_id: school.id) : Curriculum.where(school_id: nil)
+    # Flag off, CSG's curriculum may be stamped (school 1) or still NULL; both
+    # are CSG's, and a new one stays NULL. The oldest match wins.
+    scope = Curriculum.where(school_id: SchoolOwnership.legacy_ids_for(school&.id || School::CSG_ID)).order(:id)
     scope.find_or_create_by!(name: "CSG Full-Stack Bootcamp 2026") do |c|
       c.school_id = school.id if SchoolContext.enabled?
       c.description = "Code School of Guam Full-Stack Web Development Bootcamp — prework through capstone"
