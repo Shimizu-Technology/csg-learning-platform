@@ -21,7 +21,8 @@ class HomeBaseDigestLegacyParityTest < ActionDispatch::IntegrationTest
 
   test "flag-off home base digest bytes survive memberships, other-school roles and stale selectors" do
     travel_to Time.utc(2026, 11, 29, 10) do
-      csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+      CsgSchoolBootstrap.new(apply: true).run unless School.csg
+      csg = School.csg
       other = School.create!(id: 47501, name: "Other School", slug: "other-home-base", time_zone: "UTC")
 
       admin = User.create!(id: 47001, email: "hb-parity-admin@example.test", clerk_id: "hb-parity-admin", role: :admin, first_name: "Leon", last_name: "Owner")

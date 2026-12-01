@@ -25,7 +25,8 @@ class HomeBaseTokenTest < ModelCoverageTestCase
 
   test "under school activation issuance and authentication require an active admin membership in an activated school" do
     previous = ENV["ACTIVE_SCHOOL_SLUGS"]
-    csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    csg = School.csg
     school_b = School.create!(name: "School B", slug: "token-school-b", time_zone: "UTC")
     dormant = School.create!(name: "Dormant", slug: "token-dormant", time_zone: "UTC")
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,token-school-b"

@@ -479,7 +479,8 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
   end
 
   def ensure_csg_school
-    School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    School.csg
   end
 
   def with_activation(slugs, owner_id: nil)
