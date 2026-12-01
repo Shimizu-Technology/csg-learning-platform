@@ -27,6 +27,10 @@ module LessonEditAuthorization
     LessonEditAccess.authorize!(current_user, curriculum, lock: true, context: current_school_context)
   end
 
+  def lesson_video_grants(lesson)
+    LessonVideoGrants.new(context: current_school_context, actor: current_user, lesson: lesson)
+  end
+
   def require_lesson_media_upload_access!
     return if LessonEditAccess.any_grant?(current_user, context: current_school_context)
 

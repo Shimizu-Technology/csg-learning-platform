@@ -112,7 +112,8 @@ class LessonBlockEditor
         replace_alignments! if @params.key?(:alignments)
       end
     end
-    @released_video_keys.uniq.each { |key| S3ObjectCleanup.delete_if_unreferenced(key) }
+    cleanup_options = @scoped ? { school_id: @context.school_id } : {}
+    @released_video_keys.uniq.each { |key| S3ObjectCleanup.delete_if_unreferenced(key, **cleanup_options) }
     @lesson
   rescue ActiveRecord::RecordInvalid => error
     raise Invalid.new(error.record.errors.full_messages.to_sentence.presence || error.message)
@@ -173,6 +174,10 @@ class LessonBlockEditor
     @context.scope(@lesson.content_blocks).where(curriculum_id: @lesson.curriculum_id)
   end
 
+  def video_grants
+    @video_grants ||= LessonVideoGrants.new(context: @context, actor: @user, lesson: @lesson)
+  end
+
   def verify_new_video_keys!
     existing_blocks = lesson_blocks.select(:id, :s3_video_key, :metadata).index_by(&:id)
     if @scoped
@@ -186,18 +191,15 @@ class LessonBlockEditor
 
       key.to_s
     end
-    new_version_keys = block_payloads.flat_map do |payload|
-      existing_versions = if payload[:id].present?
-        Array(existing_blocks[payload[:id].to_i]&.video_versions).filter_map { |item| item["s3_video_key"].presence }.to_set
-      else
-        Set.new
-      end
-      Array(payload.dig(:metadata, :video_versions)).filter_map do |item|
-        key = item[:s3_video_key].presence if item.is_a?(Hash)
-        key.to_s if key && !existing_versions.include?(key)
+    if @scoped
+      block_payloads.each do |payload|
+        block = existing_blocks[payload[:id].to_i] if payload[:id].present?
+        proposed_keys = Array(payload.dig(:metadata, :video_versions)).filter_map { |item| item[:s3_video_key].presence if item.is_a?(Hash) }
+        proposed_keys << payload[:s3_video_key].presence
+        current_keys = [ block&.s3_video_key, *block&.video_version_keys ]
+        (proposed_keys.compact.uniq - current_keys).each { |key| video_grants.verify!(key, block: block) }
       end
     end
-    S3ObjectCleanup.deny_school_video_attachment!(*keys, *new_version_keys) if @scoped
 
     keys += block_payloads.flat_map do |payload|
       Array(payload.dig(:metadata, :video_versions)).filter_map { |item| item[:s3_video_key].presence if item.is_a?(Hash) }
@@ -300,6 +302,7 @@ class LessonBlockEditor
       else
         @lesson.content_blocks.new(block_type: payload[:block_type])
       end
+      previous_keys = [ block.s3_video_key, *block.video_version_keys ] if @scoped
       assign_block_fields(block, payload, position: index)
       require_watch_reset_confirmation!(block)
       block.confirm_watch_reset = confirmed_watch_resets.include?(block.id)
@@ -309,6 +312,11 @@ class LessonBlockEditor
       key_changed = block.will_save_change_to_s3_video_key?
       # A confirmed replacement resets watch progress in ContentBlock.
       block.save!
+      if @scoped
+        ([ block.s3_video_key, *block.video_version_keys ].compact.uniq - previous_keys).sort.each do |key|
+          video_grants.consume!(key, block: block)
+        end
+      end
       save_knowledge_check!(block, payload)
 
       @released_video_keys << old_key if key_changed && old_key.present?
@@ -331,7 +339,6 @@ class LessonBlockEditor
   end
 
   def assign_block_fields(block, payload, position:)
-    old_version_keys = block.video_version_keys if @scoped && payload[:metadata].is_a?(Hash) && payload[:metadata].key?(:video_versions)
     attributes = payload.slice(*TEXT_FIELDS).transform_values { |value| value.is_a?(String) ? value : value&.to_s }
     block.assign_attributes(attributes)
     block.position = position
@@ -359,7 +366,6 @@ class LessonBlockEditor
       editable = payload[:metadata].slice(:video_versions, :video_versions_duration_seconds, :final_project)
       block.metadata = block.metadata.to_h.merge(editable.stringify_keys) if editable.present?
     end
-    S3ObjectCleanup.deny_school_video_attachment!(*(block.video_version_keys - old_version_keys)) if old_version_keys
     assign_video_key(block, payload) if payload.key?(:s3_video_key)
     if section_input.key?(:video_segments)
       raise Invalid.new("Recording sections need a video or recording block") unless VIDEO_TYPES.include?(block.block_type)
@@ -394,7 +400,6 @@ class LessonBlockEditor
     key = payload[:s3_video_key].presence
     return if key == block.s3_video_key
 
-    S3ObjectCleanup.deny_school_video_attachment!(key)
     block.s3_video_key = key
     if key
       content_type = payload[:s3_video_content_type].to_s.strip

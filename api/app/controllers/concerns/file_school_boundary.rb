@@ -4,12 +4,6 @@
 module FileSchoolBoundary
   extend ActiveSupport::Concern
 
-  included do
-    rescue_from StorageGrant::Denied do |error|
-      render json: { error: error.message, code: error.code }, status: error.status
-    end
-  end
-
   private
 
   def current_school_instructor?

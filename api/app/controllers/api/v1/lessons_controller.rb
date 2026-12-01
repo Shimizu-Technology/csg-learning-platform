@@ -95,9 +95,8 @@ module Api
 
       # POST /api/v1/modules/:module_id/exercises
       def create_exercise
-        if SchoolContext.enabled? && params[:s3_video_key].present? && S3ObjectCleanup.managed_key?(params[:s3_video_key])
-          # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
-          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        if SchoolContext.enabled? && params[:s3_video_key].present?
+          raise StorageGrant::Denied.new("Create the exercise before uploading its video", code: "storage_grant_parent_missing")
         end
 
         # Keep the exercise-creation path aligned with the rest of the S3 video
@@ -253,7 +252,7 @@ module Api
         end
 
         if old_s3_key.present? && old_s3_key != new_s3_key
-          S3ObjectCleanup.delete_if_unreferenced(old_s3_key)
+          S3ObjectCleanup.delete_if_unreferenced(old_s3_key, **(SchoolContext.enabled? ? { school_id: current_school_context.school_id } : {}))
         end
 
         @lesson.reload
@@ -433,7 +432,6 @@ module Api
         old_s3_key = block.s3_video_key
         attributes = payload.slice(:title, :video_url)
         if payload.key?(:s3_video_key) && payload[:s3_video_key] != old_s3_key
-          S3ObjectCleanup.deny_school_video_attachment!(payload[:s3_video_key])
           attributes[:s3_video_key] = payload[:s3_video_key]
           attributes[:s3_video_content_type] = payload[:s3_video_key].present? ? @editor_video_content_type : nil
           attributes[:s3_video_size] = payload[:s3_video_key].present? ? @editor_video_size : nil
@@ -455,6 +453,9 @@ module Api
         block.author_video_sections(payload[:video_segments]) if payload.key?(:video_segments)
         # A confirmed replacement resets watch progress in ContentBlock.
         block.save!
+        if old_s3_key != block.s3_video_key
+          lesson_video_grants(@lesson).consume!(block.s3_video_key, block: block)
+        end
 
         [ old_s3_key, block.s3_video_key, block.previously_new_record? || block.saved_changes.except("updated_at").any? ]
       end
@@ -527,9 +528,9 @@ module Api
         payload = editor_params[:video]
         return nil unless payload.present? && payload[:s3_video_key].present? && editor_video_key_changes?(payload)
 
-        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(payload[:s3_video_key])
-          # TODO(#411): replace with StorageGrant.consume_new_lesson_video! once #411 merges.
-          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+        if SchoolContext.enabled?
+          block = scoped_lesson_blocks(@lesson).find(payload[:id]) if payload[:id].present?
+          lesson_video_grants(@lesson).verify!(payload[:s3_video_key], block: block)
         end
 
         problem = S3ObjectCleanup.verify_attachment(payload[:s3_video_key])
