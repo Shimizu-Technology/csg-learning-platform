@@ -32,7 +32,7 @@ class GithubSubmittedRevisionSync
       current_cohort = enrollment.cohort
       current_cohort.cohort_module_submission_windows.reload
       windows = SubmissionWindowContext.new(enrollment)
-      school = FeatureSwitches.school(read_only: true)
+      school = GithubSchoolScope.features(current_cohort, read_only: true)
       features = FeatureSwitches.for(cohort: current_cohort, school: school)
       raise GithubAppClient::Error, "GitHub App is disabled for this cohort" unless features["github_app"] == true
       raise GithubAppClient::Error, "GitHub sync is disabled for this course" unless features["github_sync"]

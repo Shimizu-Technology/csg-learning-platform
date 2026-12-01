@@ -37,6 +37,8 @@ class GithubCheckRunMerger
       return false
     end
 
+    return false unless GithubSchoolScope.owns_submission?(binding.enrollment, submission)
+
     # Require stored numeric repository provenance so legacy rows and replacement
     # repositories at the same owner/repo path stage safely rather than guessing.
     revision = submission.github_revision.is_a?(Hash) ? submission.github_revision : nil

@@ -1945,75 +1945,89 @@ api/v1/feedback_snippets#use:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#callback:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "POST /api/v1/github_app/setup(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#create:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/github_app_installations(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#index:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "GET /api/v1/cohorts/:cohort_id/github_app_installations(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_app_installations#prepare:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: cohort
-  policy: "set_admin_cohort! + GithubAppSetup.context for create/callback"
+  policy: "StaffCohortScope selected-school admin + set_admin_cohort! + GithubAppSetup.context for create/callback"
   routes:
     - "POST /api/v1/cohorts/:cohort_id/github_app_installations/prepare(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_identities#callback:
   observer: deny
-  scope: cohort_gated
-  school_path: enrollment
-  policy: "GithubIdentityAuthorization.connect"
+  scope: platform_global
+  school_path: user
+  policy: "actor-bound signed enrollment + matching selector when supplied + active school membership + GithubIdentityAuthorization.connect"
   routes:
     - "POST /api/v1/github_identity/callback(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_identities#prepare:
   observer: deny
-  scope: cohort_gated
-  school_path: enrollment
-  policy: "current_user.enrollments + GithubIdentityAuthorization.prepare"
+  scope: platform_global
+  school_path: user
+  policy: "current_user.enrollments + matching selector when supplied + active school membership + GithubIdentityAuthorization.prepare"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/github_identity/prepare(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_repository_bindings#create:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment! + available_installations"
+  policy: "selected-school enrollment + set_enrollment! + available_installations"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/github_repository_bindings(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_repository_bindings#index:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment! + available_installations"
+  policy: "selected-school enrollment + set_enrollment! + available_installations"
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/github_repository_bindings(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/github_repository_bindings#verify:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_enrollment! + available_installations"
+  policy: "selected-school enrollment + set_enrollment! + available_installations"
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/github_repository_bindings/:id/verify(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/grading_queue#index:
   observer: read
@@ -3949,11 +3963,13 @@ api/v1/submission_batches#show:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/submission_github_checks#create:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "authorize_read! + User#can_teach_cohort?"
+  policy: "school-owned submission and enrollment + authorize_read! + User#can_teach_cohort?"
   routes:
     - "POST /api/v1/submissions/:submission_id/github_checks(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3962,15 +3978,19 @@ api/v1/submission_github_checks#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "set_submission: context.scope(Submission).where(enrollment_id: enrollments.select(:id))\n          .includes(enrollment: :cohort).find(params[:submission_id])"
+      guard: "Resolves submissions and their enrollment within the selected school before looking up the request ID."
     - lookup: "set_submission: Submission.find(params[:submission_id])"
-      guard: "authorize_read! + User#can_teach_cohort?"
+      guard: "Flag-off lookup only. authorize_read! + User#can_teach_cohort?"
 api/v1/submission_github_checks#show:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "authorize_read! + require_feature!"
+  policy: "school-owned submission and enrollment + authorize_read! + require_feature!"
   routes:
     - "GET /api/v1/submissions/:submission_id/github_checks(.:format)"
+  tests:
+    - test/integration/school_github_boundary_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -3979,8 +3999,10 @@ api/v1/submission_github_checks#show:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "set_submission: context.scope(Submission).where(enrollment_id: enrollments.select(:id))\n          .includes(enrollment: :cohort).find(params[:submission_id])"
+      guard: "Resolves submissions and their enrollment within the selected school before looking up the request ID."
     - lookup: "set_submission: Submission.find(params[:submission_id])"
-      guard: "authorize_read! + require_feature!"
+      guard: "Flag-off lookup only. authorize_read! + require_feature!"
 api/v1/submissions#create:
   observer: deny
   scope: school_scoped
@@ -4024,7 +4046,7 @@ api/v1/submissions#evaluate_grade_suggestion:
   observer: deny
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + slice 8 integration seam"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + enrollment-scoped GitHub service"
   routes:
     - "POST /api/v1/submissions/:id/evaluate_grade_suggestion(.:format)"
   tests:
@@ -4034,7 +4056,7 @@ api/v1/submissions#github_issue:
   observer: deny
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_submissions + authorize_submission_cohort! + slice 8 integration seam"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + authorize_submission_cohort! + enrollment-scoped GitHub service"
   routes:
     - "GET /api/v1/submissions/:id/github_issue(.:format)"
   tests:
@@ -4076,7 +4098,7 @@ api/v1/submissions#retry_github_issue:
   observer: deny
   scope: school_scoped
   school_path: enrollment
-  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + slice 8 integration seam"
+  policy: "authorize_school_request! (required) + school staff + school_submissions + StaffCohortScope#visible? + enrollment-scoped GitHub service"
   routes:
     - "POST /api/v1/submissions/:id/retry_github_issue(.:format)"
   tests:
@@ -4622,8 +4644,8 @@ api/v1/workspaces#update:
 github_webhook_endpoint#call:
   observer: deny
   scope: webhook
-  school_path: curriculum
-  policy: "GithubWebhookReceiver#valid_signature?"
+  school_path: cohort
+  policy: "HMAC + provider installation and repository provenance + owning school and cohort feature switches"
   routes:
     - "POST /api/v1/webhooks/github(.:format)"
   reviewed_lookups: []

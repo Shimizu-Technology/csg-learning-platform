@@ -1,6 +1,9 @@
 module Api
   module V1
     class GithubIdentitiesController < ApplicationController
+      # The GitHub identity belongs to the account. OAuth eligibility follows the learner’s enrollment.
+      self.school_access = :account
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       rescue_from ActiveRecord::RecordNotFound do
@@ -19,11 +22,11 @@ module Api
 
       def prepare
         enrollment = current_user.enrollments.includes(:cohort).find(params[:enrollment_id])
-        render json: GithubIdentityAuthorization.prepare(user: current_user, enrollment: enrollment)
+        render json: GithubIdentityAuthorization.prepare(user: current_user, enrollment: enrollment, school_slug: school_selector)
       end
 
       def callback
-        render json: GithubIdentityAuthorization.connect(user: current_user, state: params[:state], code: params[:code])
+        render json: GithubIdentityAuthorization.connect(user: current_user, state: params[:state], code: params[:code], school_slug: school_selector)
       end
     end
   end
