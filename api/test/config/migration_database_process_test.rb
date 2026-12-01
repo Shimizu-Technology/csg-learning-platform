@@ -138,6 +138,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_equal [ [ "fk_content_reports_message_school", "messages", "f" ], [ "fk_content_reports_school", "schools", "f" ] ], keys
       assert_equal "idx_content_reports_school_id_status_created_at",
         db.exec("SELECT to_regclass('idx_content_reports_school_id_status_created_at')").getvalue(0, 0)
+    end
+  end
 
   test "invitation migrations fail on a held lock and round trip newest first" do
     assert_migration_succeeds("db:schema:load")
