@@ -56,6 +56,26 @@ class LegacyCsgMixedOwnershipTest < ActiveSupport::TestCase
     assert_not SchoolOwnership.same_school?(partial, nil)
   end
 
+  test "SchoolOwnership raises when an owned record's school can't be determined" do
+    curriculum = Curriculum.create!(name: "Undetermined", status: :active)
+    Cohort.create!(curriculum: curriculum, name: "Undetermined cohort", start_date: Date.current, status: :active)
+
+    without_id = Cohort.select(:name).find_by!(name: "Undetermined cohort")
+    assert without_id.persisted?
+    error = assert_raises(ArgumentError) { SchoolOwnership.legacy_ids_for(without_id) }
+    assert_match "without school_id or id", error.message
+    assert_raises(ArgumentError) { SchoolOwnership.same_school?(nil, without_id) }
+
+    stray = Curriculum.create!(name: "Deleted", status: :draft)
+    deleted = Curriculum.select(:id).find(stray.id)
+    Curriculum.where(id: stray.id).delete_all
+    error = assert_raises(ArgumentError) { SchoolOwnership.legacy_ids_for(deleted) }
+    assert_match "no longer exists", error.message
+
+    error = assert_raises(ArgumentError) { SchoolOwnership.legacy_ids_for(School.new(slug: "pending", name: "Pending")) }
+    assert_match "School has no id", error.message
+  end
+
   # Reproduced path 1: lib/tasks/curriculum.rake
   test "the CSG curriculum import reuses a stamped curriculum instead of creating a duplicate" do
     Rails.application.load_tasks unless Rake::Task.task_defined?("curriculum:import_prework")
