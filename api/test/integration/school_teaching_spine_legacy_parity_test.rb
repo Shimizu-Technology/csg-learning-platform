@@ -3,6 +3,7 @@ require "test_helper"
 class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    @owner_config = %w[OWNER_ADMIN_EMAILS PLATFORM_OWNER_USER_ID].index_with { |key| ENV.delete(key) }
     @old_details = Rails.application.env_config["action_dispatch.show_detailed_exceptions"]
     Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = false
     @verify = ClerkAuth.method(:verify)
@@ -14,6 +15,7 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
+    @owner_config.each { |key, value| ENV[key] = value }
     Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = @old_details
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
@@ -72,6 +74,7 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
         [ foreign_bulk, foreign_single ].each_with_index do |user, index|
           other.school_memberships.create!(id: 900006 + index, user: user, role: :student, state: :active)
         end
+        ENV["PLATFORM_OWNER_USER_ID"] = admin.id.to_s
         assert_difference("SchoolMembership.count", 4) do
           CsgMembershipBackfill.new(apply: true, confirm: CsgMembershipBackfill::CONFIRMATION,
             output: StringIO.new).run

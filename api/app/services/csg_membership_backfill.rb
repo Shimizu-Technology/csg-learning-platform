@@ -5,10 +5,12 @@ class CsgMembershipBackfill
   CONFIRMATION = "backfill-csg-memberships"
   BATCH_SIZE = 100
   ADVISORY_LOCK_KEY = 1_983_147_601
+  RECIPIENT_RECONCILIATION = "Accept or resolve pending staff invites. Clear stale student-role instructor assignments."
 
-  def initialize(apply: false, confirm: nil, output: $stdout)
+  def initialize(apply: false, confirm: nil, accept_recipient_changes: false, output: $stdout)
     @apply = apply
     @confirm = confirm
+    @accept_recipient_changes = accept_recipient_changes
     @output = output
     @counts = Hash.new(0)
   end
@@ -19,7 +21,12 @@ class CsgMembershipBackfill
     raise Refused, "School 1 must have slug csg" unless School.csg&.slug == School::CSG_SLUG
 
     owner_issues = check_owners
-    raise Refused, "Owner pre-check failed" if @apply && owner_issues
+    recipient_risks = preflight_recipients
+    if @apply
+      emit(event: "override", flag: "ACCEPT_RECIPIENT_CHANGES", recipient_risk_accounts: recipient_risks) if @accept_recipient_changes
+      raise Refused, "Owner pre-check failed" if owner_issues
+      refuse_recipient_changes! if recipient_risks.positive? && !@accept_recipient_changes
+    end
 
     started_at = @run_marker = database_time
     emit(event: "start", mode: @apply ? "apply" : "dry_run", watermark: started_at.iso8601(6),
@@ -36,7 +43,7 @@ class CsgMembershipBackfill
         emit(event: "reconcile", user_ids: batch.order(:id).ids)
       end
     emit(event: "summary", counts: @counts, owner_precheck_passed: !owner_issues,
-      window_end: finished_at.iso8601(6))
+      recipient_risk_accounts: recipient_risks, window_end: finished_at.iso8601(6))
   rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
     raise Refused, "Batch transaction interrupted. Keep the committed ledger and rerun."
   end
@@ -45,24 +52,73 @@ class CsgMembershipBackfill
 
   def check_owners
     emails = PlatformOwner.admin_emails
-    owners = User.where("LOWER(TRIM(email)) IN (?)", emails).pluck(:id, :email, :role)
-    missing = emails - owners.map { |_, email, _| email.strip.downcase }
-    emit(event: "owner_issue", reason: "configured email has no account", count: missing.size) if missing.any?
-
     owner_id = ENV["PLATFORM_OWNER_USER_ID"].presence
+    if emails.empty? && owner_id.nil?
+      emit(event: "owner_issue", reason: "configure OWNER_ADMIN_EMAILS or PLATFORM_OWNER_USER_ID")
+      return true
+    end
+
+    owners = User.where("LOWER(TRIM(email)) IN (?)", emails).to_a
+    missing = emails - owners.map { |owner| owner.email.strip.downcase }
+    emit(event: "owner_issue", reason: "configured email has no account", count: missing.size) if missing.any?
+    id_missing = false
     if owner_id
       owner = User.find_by(id: owner_id) if owner_id.match?(/\A[1-9][0-9]{0,18}\z/)
       if owner&.id.to_s == owner_id
-        owners << [ owner.id, nil, owner.role ]
+        owners << owner
       else
         emit(event: "owner_issue", reason: "configured platform owner ID has no account")
-        return true
+        id_missing = true
       end
     end
 
-    invalid_ids = owners.reject { |_, _, role| role == "admin" }.map(&:first).uniq
-    invalid_ids.each { |id| emit(event: "owner_issue", user_id: id, reason: "stored role must be admin") }
-    missing.any? || invalid_ids.any?
+    memberships = SchoolMembership.where(school_id: School::CSG_ID, user_id: owners.map(&:id)).index_by(&:user_id)
+    account_issues = owners.uniq.flat_map do |owner|
+      owner_issues(owner, memberships[owner.id]).map do |reason|
+        emit(event: "owner_issue", user_id: owner.id, reason: reason)
+        reason
+      end
+    end
+    missing.any? || id_missing || account_issues.any?
+  end
+
+  def owner_issues(owner, membership)
+    issues = []
+    issues << "stored role must be admin" unless owner[:role] == "admin"
+    issues << "owner account is archived" if owner.archived?
+    issues << "owner invite is pending" if owner.invite_pending?
+    issues << "CSG membership is not active" if membership && !membership.active?
+    issues << "CSG membership role is not admin" if membership && !membership.admin?
+    issues
+  end
+
+  def preflight_recipients
+    count = 0
+    User.where.not(id: SchoolMembership.select(:user_id)).where(archived_at: nil)
+      .find_in_batches(batch_size: BATCH_SIZE) do |users|
+        count += report_recipient_risks(users)
+      end
+    count
+  end
+
+  def report_recipient_risks(users)
+    assigned_ids = CohortInstructorAssignment.where(user_id: users.map(&:id)).distinct.pluck(:user_id).to_set
+    users.count do |user|
+      next false if user.archived?
+
+      reasons = []
+      reasons << "pending staff invite" if user.invite_pending? && %w[admin instructor].include?(user[:role])
+      if assigned_ids.include?(user.id) && (user[:role] == "student" || user.invite_pending?)
+        reasons << "instructor assignment for a pending or student-role account"
+      end
+      emit(event: "recipient-risk", user_id: user.id, reasons: reasons) if reasons.any?
+      reasons.any?
+    end
+  end
+
+  def refuse_recipient_changes!
+    raise Refused, "Flag-off recipient risks found. #{RECIPIENT_RECONCILIATION} " \
+      "Use ACCEPT_RECIPIENT_CHANGES=1 only after approving the recipient changes."
   end
 
   def apply_batch(batch)
@@ -83,6 +139,10 @@ class CsgMembershipBackfill
   def inspect_batch(batch)
     users = batch.reorder(:id).to_a
     memberships = SchoolMembership.where(user_id: users.map(&:id)).group_by(&:user_id)
+    if @apply && !@accept_recipient_changes
+      candidates = users.reject { |user| memberships.key?(user.id) }
+      refuse_recipient_changes! if report_recipient_risks(candidates).positive?
+    end
     users.map { |user| inspect_user(user, memberships.fetch(user.id, [])) }
   end
 
