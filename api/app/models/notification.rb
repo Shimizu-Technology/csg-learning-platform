@@ -21,6 +21,8 @@ class Notification < ApplicationRecord
     cohort_file: 12
   }
 
+  PLATFORM_PUSH_NOTIFIABLE_TYPES = %w[DataDeletionRequest].freeze
+
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
 
   belongs_to :school, optional: true
@@ -62,6 +64,11 @@ class Notification < ApplicationRecord
     with_connection { |connection| connection.select_rows(sql).to_h }
   end
   private_class_method :counts_by_school
+
+  def push_delivery_allowed?
+    PLATFORM_PUSH_NOTIFIABLE_TYPES.include?(notifiable_type) ||
+      (school_id.present? && legacy_push_retirement_reason.nil?)
+  end
 
   def push_school_fields(payload, native: false, multi_school: nil)
     return payload unless SchoolContext.enabled?

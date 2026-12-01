@@ -242,7 +242,7 @@ class WebPushNotificationService
         ActiveRecord::Associations::Preloader.new(records: batch, associations: :school).call
         @multi_school_notification_ids = SchoolBranding.multi_school_notification_user_ids(batch.map(&:user_id).uniq)
         batch.each do |notification|
-          next unless notification.school_id && notification.legacy_push_retirement_reason.nil?
+          next unless notification.push_delivery_allowed?
 
           with_current_notification(notification) { yield notification }
         end

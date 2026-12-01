@@ -44,6 +44,7 @@ class LegacyPushSettlement
 
   def self.unsettled(scope)
     scope.where(school_id: nil, legacy_push_retirement_reason: nil)
+      .where.not(notifiable_type: Notification::PLATFORM_PUSH_NOTIFIABLE_TYPES)
   end
 
   def self.delivery_scope(scope)
@@ -60,17 +61,41 @@ class LegacyPushSettlement
 
   def run(scope)
     counts = Hash.new(0)
-    self.class.unsettled(scope).in_batches(of: BATCH_SIZE) do |batch|
-      if @apply
-        Notification.transaction { settle(batch.order(:id).lock.to_a, counts) }
-      else
-        settle(batch.to_a, counts)
+    pending = self.class.unsettled(scope).reorder(:id).limit(BATCH_SIZE)
+    cursor = nil
+    loop do
+      cursor = with_batch_timeouts do
+        batch = cursor ? pending.where(id: (cursor + 1)..) : pending
+        batch = batch.lock if @apply
+        notices = batch.to_a
+        settle(notices, counts)
+        notices.last.id if notices.size == BATCH_SIZE
       end
+      break unless cursor
     end
     counts
   end
 
   private
+
+  def with_batch_timeouts
+    Notification.with_connection do |connection|
+      # Inline delivery can already be inside a caller transaction. Roll back
+      # a timed-out batch to its savepoint and restore caller settings on success.
+      nested = connection.transaction_open?
+      connection.transaction(requires_new: true) do
+        previous = connection.select_rows("SELECT current_setting('lock_timeout'), current_setting('statement_timeout')").first if nested
+        connection.execute("SET LOCAL lock_timeout = '5s'")
+        connection.execute("SET LOCAL statement_timeout = '60s'")
+        result = yield
+        if previous
+          connection.execute("SET LOCAL lock_timeout = #{connection.quote(previous.first)}")
+          connection.execute("SET LOCAL statement_timeout = #{connection.quote(previous.last)}")
+        end
+        result
+      end
+    end
+  end
 
   def settle(notices, counts)
     return if notices.empty?

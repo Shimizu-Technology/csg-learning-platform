@@ -94,6 +94,65 @@ class LegacyPushSettlementTest < ActiveJob::TestCase
       capture_deliveries { PushNotificationJob.perform_now("Announcement", source.id, [ pending.id ]) }
   end
 
+  test "platform owner receives an unscoped deletion alert under activation" do
+    ENV.update("ACTIVE_SCHOOL_SLUGS" => "csg,actualize", "PLATFORM_OWNER_USER_ID" => @recipient.id.to_s,
+      "WEB_PUSH_PUBLIC_KEY" => "fixture", "WEB_PUSH_PRIVATE_KEY" => "fixture", "WEB_PUSH_SUBJECT" => "mailto:test@example.test")
+    requester = User.create!(clerk_id: "s16-deletion", email: "deletion@example.test")
+    request = DataDeletionRequest.create!(user: requester)
+    pending = NotificationDeliveryService.admin_alert(request, push: false).sole
+    assert_equal @recipient.id, pending.user_id
+    assert_nil pending.school_id
+    queue(pending)
+    ENV.update("APPLY" => "1", "CONFIRM" => "settle-legacy-pushes")
+    assert_equal 0, report.fetch("total")
+
+    @recipient.mobile_push_tokens.create!(token: "ExpoPushToken[platform-deletion]", platform: "ios", last_seen_at: Time.current)
+    web, expo = capture_platform_alert_payloads do
+      PushNotificationJob.perform_now("DataDeletionRequest", request.id, [ pending.id ])
+    end
+
+    assert_equal @recipient.id, web.first
+    assert_equal pending.title, web.last.fetch("title")
+    refute web.last.key?("school_slug")
+    assert_equal pending.title, expo.fetch(:title)
+    assert_equal @recipient.id, expo.dig(:data, :recipient_user_id)
+    refute expo.fetch(:data).key?(:school_slug)
+    assert_nil pending.reload.school_id
+    assert_nil pending.legacy_push_retirement_reason
+  end
+
+  test "both modes bound the candidate query and restore caller timeouts" do
+    queue(@notice)
+    settings = "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
+    before = Notification.connection.select_rows(settings)
+    pending = LegacyPushSettlement.pending.where(
+      "current_setting('lock_timeout') = '5s' AND current_setting('statement_timeout') = '1min'"
+    )
+    assert_equal({ "stamped_school_1" => 1 }, LegacyPushSettlement.run(pending))
+    assert_nil @notice.reload.school_id
+    assert_equal({ "stamped_school_1" => 1 }, LegacyPushSettlement.run(pending, apply: true))
+    assert_equal before, Notification.connection.select_rows(settings)
+    assert_equal @csg.id, @notice.reload.school_id
+  end
+
+  test "a cancelled batch rolls back and can be rerun" do
+    queue(@notice)
+    connection = Notification.connection
+    slow = LegacyPushSettlement.pending.where("pg_sleep(0.1) IS NOT NULL")
+    shorten_timeout = lambda do |*args|
+      if args.last[:sql] == "SET LOCAL statement_timeout = '60s'"
+        connection.execute("SET LOCAL statement_timeout = '5ms'")
+      end
+    end
+
+    ActiveSupport::Notifications.subscribed(shorten_timeout, "sql.active_record") do
+      assert_raises(ActiveRecord::QueryCanceled) { LegacyPushSettlement.run(slow, apply: true) }
+    end
+    assert_nil @notice.reload.school_id
+    assert_equal({ "stamped_school_1" => 1 }, LegacyPushSettlement.run(apply: true))
+    assert_equal @csg.id, @notice.reload.school_id
+  end
+
   test "flag off keeps NULL-school delivery and leaves settlement fields untouched" do
     Notification.where(id: @notice.id).update_all(legacy_push_retirement_reason: "ambiguous_recipient")
     before = @notice.reload.attributes
@@ -137,6 +196,27 @@ class LegacyPushSettlementTest < ActiveJob::TestCase
   def report
     output, = capture_io { invoke_task }
     JSON.parse(output)
+  end
+
+  def capture_platform_alert_payloads
+    original_web_new = WebPushNotificationService.method(:new)
+    original_expo_new = ExpoPushNotificationService.method(:new)
+    web = original_web_new.call
+    expo = original_expo_new.call
+    web_payloads = []
+    expo_payloads = []
+    web.define_singleton_method(:deliver_to_user) { |user_id, payload| web_payloads << [ user_id, JSON.parse(payload) ] }
+    expo.define_singleton_method(:deliver_batches) do |batches|
+      expo_payloads.concat(batches.flatten(1).map { |_, payload, _| payload })
+      []
+    end
+    WebPushNotificationService.define_singleton_method(:new) { web }
+    ExpoPushNotificationService.define_singleton_method(:new) { expo }
+    yield
+    [ web_payloads.sole, expo_payloads.sole ]
+  ensure
+    WebPushNotificationService.define_singleton_method(:new, original_web_new)
+    ExpoPushNotificationService.define_singleton_method(:new, original_expo_new)
   end
 
   def capture_deliveries

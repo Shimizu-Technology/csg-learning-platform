@@ -7,7 +7,7 @@ class PushNotificationJob < ApplicationJob
 
   def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil, grade_intent_id: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
-    if SchoolContext.enabled?
+    if SchoolContext.enabled? && !Notification::PLATFORM_PUSH_NOTIFIABLE_TYPES.include?(notifiable_type)
       notifications = Notification.where(id: notification_ids, notifiable_type: notifiable_type, notifiable_id: notifiable_id)
       LegacyPushSettlement.run(notifications, apply: true)
       notifications = LegacyPushSettlement.delivery_scope(notifications)
@@ -116,7 +116,7 @@ class PushNotificationJob < ApplicationJob
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
       if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
-        school_id = notifiable.is_a?(CoursePurchase) ? notifiable.cohort.school_id : notifiable.try(:school_id)
+        school_id = notifiable.is_a?(CoursePurchase) ? notifiable.cohort&.school_id : notifiable.try(:school_id)
         return unless school_id
 
         admin_ids = SchoolRecipients.admins(school: school_id).select(:id)
