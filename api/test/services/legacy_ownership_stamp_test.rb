@@ -1,9 +1,11 @@
 require "test_helper"
 require_relative "../support/legacy_ownership_seed"
 require_relative "../support/course_package_fixture"
+require_relative "../support/legacy_ownership_stamp_test_helpers"
 
 class LegacyOwnershipStampTest < ActiveSupport::TestCase
   include CoursePackageFixture
+  include LegacyOwnershipStampTestHelpers
 
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -401,55 +403,6 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal({ "package_key_conflict" => 1 }, tables.fetch("curricula")[:skipped])
   end
 
-  test "with #466's legacy-workspace key, workspaces and channels stamp and unstamp together" do
-    add_legacy_workspace_key!
-    before = snapshot
-
-    dry = stamp.run
-    applied = stamp(apply: true).run
-    reasons = applied[:tables].flat_map { |row| row[:skipped].keys }
-
-    assert_equal dry[:summary][:would_stamp], applied[:summary][:stamped]
-    assert_equal dry[:tables].map { |r| r.slice(:table, :stamped, :skipped) }, applied[:tables].map { |r| r.slice(:table, :stamped, :skipped) }
-    assert_not reasons.any? { |reason| reason.include?("fk_channels_legacy_workspace") }
-    assert_equal School::CSG_ID, @seed[:channel].reload.school_id
-    assert_equal School::CSG_ID, Workspace.find(@seed[:channel].workspace_id).school_id
-    channels = applied[:tables].find { |row| row[:table] == "channels" }
-    assert_operator channels[:coupled_with_parent], :>, 0, "channels stamped in their workspace's transaction"
-    assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
-
-    rollback = unstamp(applied, apply: true).run
-    assert_equal applied[:summary][:stamped], rollback[:summary][:unstamped]
-    assert_equal 0, rollback[:summary][:blocked]
-    assert_equal before, snapshot
-  end
-
-  test "stamp and unstamp refuse a generated-key coupling that is not deferrable" do
-    result = stamp(apply: true).run
-    add_legacy_workspace_key!(deferrable: false)
-
-    error = assert_raises(LegacyOwnershipUnstamp::Refused) { unstamp(result, apply: true).run }
-    assert_match(/fk_channels_legacy_workspace is not DEFERRABLE/, error.message)
-    assert_raises(LegacyOwnershipStamp::Refused) { stamp(apply: true).run }
-    assert_equal School::CSG_ID, @seed[:channel].reload.school_id, "nothing reversed"
-  end
-
-  test "with #466's key, a workspace whose channel cannot stamp stays NULL with it" do
-    add_legacy_workspace_key!
-    workspace = Workspace.find(@seed[:channel].workspace_id)
-    odd = workspace.channels.create!(name: "Outsider room", visibility: :cohort, position: 9)
-    # A channel whose cohort belongs to another school cannot become CSG.
-    Channel.where(id: odd.id).update_all(cohort_id: Cohort.where(school_id: @seed[:other].id).pick(:id))
-
-    dry = stamp.run[:tables].index_by { |row| row[:table] }
-    applied = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
-
-    assert_nil workspace.reload.school_id
-    assert_equal({ "coupled_child_blocked:channels" => 1 }, applied.fetch("workspaces")[:skipped].slice("coupled_child_blocked:channels"))
-    assert_equal dry.fetch("workspaces").slice(:stamped, :skipped), applied.fetch("workspaces").slice(:stamped, :skipped)
-    assert_equal dry.fetch("channels").slice(:stamped, :skipped), applied.fetch("channels").slice(:stamped, :skipped)
-  end
-
   test "notifications about school-less records resolve their owner through the cohort or are reported" do
     s = @seed
     connection = ActiveRecord::Base.connection
@@ -605,52 +558,5 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     SQL
     counts = OwnershipValidatePlan.new.blocker_counts
     assert_equal 1, counts.dig("lessons", "fk_lessons_module_school")
-  end
-
-  private
-
-  # The key #466 (20261201110000) adds, unless that migration has merged.
-  def add_legacy_workspace_key!(deferrable: true)
-    connection = ActiveRecord::Base.connection
-    if connection.select_value("SELECT 1 FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'")
-      return if deferrable
-
-      connection.execute("ALTER TABLE channels ALTER CONSTRAINT fk_channels_legacy_workspace NOT DEFERRABLE")
-      return
-    end
-
-    connection.execute(<<~SQL)
-      ALTER TABLE workspaces ADD COLUMN legacy_school_key boolean GENERATED ALWAYS AS (school_id IS NULL) STORED;
-      ALTER TABLE channels ADD COLUMN legacy_workspace_key boolean GENERATED ALWAYS AS (CASE WHEN school_id IS NULL THEN true END) STORED;
-      CREATE UNIQUE INDEX idx_workspaces_id_legacy_school ON workspaces (id, legacy_school_key);
-      ALTER TABLE channels ADD CONSTRAINT fk_channels_legacy_workspace FOREIGN KEY (workspace_id, legacy_workspace_key)
-        REFERENCES workspaces (id, legacy_school_key) #{deferrable ? 'DEFERRABLE INITIALLY IMMEDIATE' : 'NOT DEFERRABLE'} NOT VALID;
-    SQL
-    [ Workspace, Channel ].each(&:reset_column_information)
-  end
-
-  def stamp(apply: false, batch_size: LegacyOwnershipStamp::BATCH_SIZE)
-    LegacyOwnershipStamp.new(apply: apply, confirm: (LegacyOwnershipStamp::CONFIRMATION if apply), batch_size: batch_size,
-      output: StringIO.new, allow_open_transaction: true)
-  end
-
-  def unstamp(result, apply: false, allow_partial: false)
-    LegacyOwnershipUnstamp.new(run_id: result[:summary][:run_id], apply: apply, allow_partial: allow_partial,
-      confirm: (LegacyOwnershipUnstamp::CONFIRMATION if apply), output: StringIO.new, allow_open_transaction: true)
-  end
-
-  def snapshot
-    LegacyOwnershipStamp.present_specs.to_h do |spec|
-      columns = [ "id", "school_id", *spec.keys.keys ]
-      [ spec.table, ActiveRecord::Base.connection.select_rows(
-        "SELECT #{columns.join(', ')} FROM #{spec.table} ORDER BY id"
-      ) ]
-    end
-  end
-
-  def updated_at_snapshot
-    LegacyOwnershipStamp.present_specs.select { |spec| ActiveRecord::Base.connection.column_exists?(spec.table, :updated_at) }.to_h do |spec|
-      [ spec.table, ActiveRecord::Base.connection.select_rows("SELECT id, updated_at FROM #{spec.table} ORDER BY id") ]
-    end
   end
 end
