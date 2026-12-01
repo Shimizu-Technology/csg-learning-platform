@@ -143,10 +143,18 @@ class MessageBroadcastService
         SchoolRecipients.roles_by_user_id(school: school_id, user_ids: (recipient_ids + author_ids + dm_user_ids).uniq)
       end
 
-      recipient_contexts = if school_id && (message.source_type == "Intervention" || message.message_attachments.any?)
-        SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).where.not(role: :observer).includes(:school)
-          .index_by(&:user_id).transform_values { |membership| SchoolContext.from_membership(membership) }
+      # Each recipient's source card is decided in their own membership of
+      # the message's school, never the sender's (see MessageSource).
+      # Attachment URLs and intervention payloads use the same memberships,
+      # minus observers.
+      memberships = if school_id && (message.source_type || message.message_attachments.any?)
+        SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).includes(:school).index_by(&:user_id)
       end
+      membership_contexts = memberships&.transform_values { |membership| SchoolContext.from_membership(membership) }
+      recipient_contexts = if membership_contexts && (message.source_type == "Intervention" || message.message_attachments.any?)
+        membership_contexts.reject { |user_id, _| memberships[user_id].observer? }
+      end
+      sources = MessageSource.preload_recipients(message, recipients, contexts: membership_contexts) if membership_contexts && message.source_type
 
       if shared[:channel]
         channel = shared[:channel]
@@ -158,6 +166,7 @@ class MessageBroadcastService
           blocked_pairs: blocked_pairs,
           school_roles: school_roles,
           recipient_contexts: recipient_contexts,
+          sources: sources,
           read_states: read_states_scope.index_by(&:user_id),
           muted_user_ids: muted_scope.pluck(:user_id).to_set,
           unread_counts: channel_unread_counts(channel, recipient_ids, school_id: school_id)
@@ -178,7 +187,7 @@ class MessageBroadcastService
         end
         context
       else
-        context = { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts }
+        context = { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts, sources: sources }
         if school_id
           conversation = message.direct_conversation
           members = conversation.direct_conversation_members.where(school_id: school_id, user_id: recipient_ids)
@@ -262,7 +271,8 @@ class MessageBroadcastService
           school_roles: batch[:school_roles],
           school_id: shared[:school_id],
           context: context,
-          preauthorized_attachment_urls: attachment_urls
+          preauthorized_attachment_urls: attachment_urls,
+          sources: batch[:sources]&.[](user.id)
         ),
         channel: shared[:channel] && channel_json(shared[:channel], user, shared:, batch:),
         direct_conversation: message.direct_conversation && direct_conversation_json(message.direct_conversation, user, shared:, batch:)

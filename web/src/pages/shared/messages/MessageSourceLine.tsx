@@ -12,12 +12,17 @@ const chipClass = 'inline-flex min-w-0 max-w-full items-center gap-2 rounded-xl 
  * somewhere to go the whole chip is the link (44px tall on touch screens,
  * compact on desktop); otherwise it's plain text, never a dead link. A lesson
  * the learner can't open yet arrives untitled and unlinked ("About a lesson").
+ * A record the viewer can't open in their school arrives as `unavailable`: the
+ * server's neutral title, no link and no record number.
  */
 export function MessageSourceLine({ source, staff }: { source: MessageSourceSummary; staff: boolean }) {
-  const path = staff
-    ? source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id })
-    : source.learner_path
-  const kind = source.type === 'submission'
+  const unavailable = source.unavailable === true
+  const path = unavailable
+    ? null
+    : staff
+      ? source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id })
+      : source.learner_path
+  const kind = unavailable ? null : source.type === 'submission'
     ? staff ? `Submission #${source.id}` : 'your submission'
     : source.type === 'help_request'
       ? staff ? `Help request #${source.id}` : 'your help request'
@@ -29,7 +34,7 @@ export function MessageSourceLine({ source, staff }: { source: MessageSourceSumm
     <>
       <Link2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        About{' '}
+        {!unavailable && <>About{' '}</>}
         <span className={path ? 'font-semibold text-ink underline decoration-line-strong underline-offset-2 transition-colors group-hover:decoration-current' : 'font-semibold text-ink'}>{title}</span>
         {kind && <> · {kind}</>}
       </span>

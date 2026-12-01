@@ -115,6 +115,14 @@ api/test/integration/lesson_deadlines_test.rb:
   count: 10
   signature: 383fa5d3efeff525d10621c571e097accbdbcb341bfca8114a0c02054e8bb9af
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/message_source_cards_legacy_parity_test.rb:
+  count: 1
+  signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
+  reason: Flag-off parity fixture creates the canonical CSG school with its real time zone when the test database lacks it.
+api/test/integration/message_source_cards_per_viewer_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Creates the canonical CSG school with its real time zone when the test database lacks it.
 api/test/integration/office_hours_test.rb:
   count: 3
   signature: 273800983c59c07be36acf13477fdd9f35e847a9d42266773b0fa1dc4145f3c6
