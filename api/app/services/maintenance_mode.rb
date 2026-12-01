@@ -76,22 +76,30 @@ module MaintenanceMode
   @mutex = Mutex.new
   @cached_state = nil
   @cached_until = 0.0
+  @cache_generation = 0
 
   class << self
     def current(refresh: false)
       now_mono = monotonic_now
       previous_state = nil
+      generation = nil
       @mutex.synchronize do
         previous_state = @cached_state
         return previous_state if !refresh && previous_state && now_mono < @cached_until
+
+        generation = @cache_generation
       end
 
       loaded, ttl = load_state_from_db(previous_state: previous_state)
       @mutex.synchronize do
-        @cached_state = loaded
-        @cached_until = monotonic_now + ttl
+        if @cache_generation == generation
+          @cached_state = loaded
+          @cached_until = monotonic_now + ttl
+          loaded
+        else
+          @cached_state || loaded
+        end
       end
-      loaded
     end
 
     def enabled?
@@ -102,6 +110,7 @@ module MaintenanceMode
       @mutex.synchronize do
         @cached_state = nil
         @cached_until = 0.0
+        @cache_generation += 1
       end
     end
 
@@ -237,6 +246,7 @@ module MaintenanceMode
       @mutex.synchronize do
         @cached_state = state
         @cached_until = monotonic_now + CACHE_TTL_SECONDS
+        @cache_generation += 1
       end
     end
 

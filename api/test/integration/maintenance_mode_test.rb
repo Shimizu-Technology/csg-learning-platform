@@ -160,9 +160,16 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
       get "/api/v1/session", headers: auth_headers
       assert_response :ok
       assert_equal @student.id, response.parsed_body.dig("user", "id")
+      assert_equal false, response.parsed_body.dig("user", "maintenance_exempt")
     end
     assert_equal student_seen_before, @student.reload.last_seen_at
     assert_equal identity_seen_before, @student.clerk_identities.first.reload.last_seen_at
+
+    with_clerk_user(@owner) do
+      get "/api/v1/session", headers: auth_headers
+      assert_response :ok
+      assert_equal true, response.parsed_body.dig("user", "maintenance_exempt")
+    end
 
     # Unknown Clerk user on GET cannot lazily create a user row during maintenance
     assert_no_difference [ "User.count", "ClerkIdentity.count" ] do
@@ -561,6 +568,40 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
 
     assert_includes log_io.string, "[MaintenanceMode] observer_access_audit_skipped"
     assert_includes log_io.string, "kind=grade_progress_csv"
+  end
+
+  test "stale DB read in current does not overwrite a newer cached ON state from enable!" do
+    MaintenanceMode.reset_cache!
+    injected = false
+    original_find_by = PlatformMaintenanceState.method(:find_by)
+
+    PlatformMaintenanceState.stub(:find_by, ->(*args, **kwargs) {
+      if !injected
+        injected = true
+        # Simulate another thread calling enable! while this reader's DB lookup was in flight.
+        MaintenanceMode.send(:cache_state!, MaintenanceMode::State.new(
+          enabled: true,
+          reason: "Concurrent enable",
+          ends_at: nil,
+          retry_after_seconds: 300,
+          updated_by: "leon",
+          enabled_at: Time.current,
+          disabled_at: nil,
+          updated_at: Time.current
+        ).freeze)
+        # Return stale OFF snapshot from before enable! committed.
+        return nil
+      end
+      original_find_by.call(*args, **kwargs)
+    }) do
+      state = MaintenanceMode.current
+      assert state.enabled?, "stale OFF DB load must not overwrite newer cached ON state"
+      assert_equal "Concurrent enable", state.reason
+    end
+
+    # Subsequent cached read must still observe ON, not the stale OFF load.
+    assert MaintenanceMode.enabled?
+    assert_equal "Concurrent enable", MaintenanceMode.current.reason
   end
 
   test "scheduled:tick exits cleanly with a log line without running tasks while maintenance is on" do

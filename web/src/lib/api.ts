@@ -1,8 +1,9 @@
 import type { components } from '../types/api.generated';
 import { SCHOOL_SELECTOR_HEADER } from './schoolContext';
 import {
-  clearMaintenanceState,
+  clearMaintenanceStateIfEpoch,
   DEFAULT_MAINTENANCE_MESSAGE,
+  getMaintenanceEpoch,
   getMaintenanceState,
   isMaintenanceErrorBody,
   maintenanceMessageFromBody,
@@ -344,6 +345,7 @@ async function fetchApi<T>(
         }
       }
       if (options.signal?.aborted) return canceledRequest();
+      const maintenanceEpoch = getMaintenanceEpoch();
       const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
         ...options,
         headers,
@@ -416,7 +418,7 @@ async function fetchApi<T>(
           }
         }
       } else if (getMaintenanceState().active && endpoint !== '/api/v1/maintenance' && endpoint.startsWith('/api/v1/')) {
-        clearMaintenanceState();
+        clearMaintenanceStateIfEpoch(maintenanceEpoch);
       }
 
       if (response.status === 204) {

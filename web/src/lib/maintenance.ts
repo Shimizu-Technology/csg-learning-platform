@@ -19,6 +19,8 @@ const INACTIVE_STATE: MaintenanceState = Object.freeze({
 })
 
 let currentState: MaintenanceState = INACTIVE_STATE
+let maintenanceExempt = false
+let observationEpoch = 0
 const listeners = new Set<() => void>()
 let pendingRefresh: Promise<MaintenanceState> | null = null
 let lastRefreshAt = 0
@@ -40,6 +42,21 @@ export function getMaintenanceState(): MaintenanceState {
   return currentState
 }
 
+export function getMaintenanceEpoch(): number {
+  return observationEpoch
+}
+
+export function setMaintenanceExempt(exempt: boolean) {
+  const normalized = Boolean(exempt)
+  if (maintenanceExempt === normalized) return
+  maintenanceExempt = normalized
+  emit()
+}
+
+export function isMaintenanceWritePaused(exemptOverride?: boolean): boolean {
+  return currentState.active && !(exemptOverride ?? maintenanceExempt)
+}
+
 export function setMaintenanceState(next: Partial<MaintenanceState> & { active: boolean }) {
   const normalized: MaintenanceState = next.active
     ? {
@@ -49,19 +66,33 @@ export function setMaintenanceState(next: Partial<MaintenanceState> & { active: 
         retryAfter: typeof next.retryAfter === 'number' && Number.isFinite(next.retryAfter) && next.retryAfter > 0 ? next.retryAfter : null,
       }
     : INACTIVE_STATE
+  if (normalized.active) {
+    observationEpoch += 1
+  }
   if (sameState(currentState, normalized)) return
+  if (!normalized.active) {
+    observationEpoch += 1
+  }
   currentState = Object.freeze(normalized)
   emit()
 }
 
 export function clearMaintenanceState() {
   if (!currentState.active) return
+  observationEpoch += 1
   currentState = INACTIVE_STATE
   emit()
 }
 
+export function clearMaintenanceStateIfEpoch(expectedEpoch: number) {
+  if (observationEpoch !== expectedEpoch) return
+  clearMaintenanceState()
+}
+
 export function resetMaintenanceStateForTests() {
   currentState = INACTIVE_STATE
+  maintenanceExempt = false
+  observationEpoch = 0
   pendingRefresh = null
   lastRefreshAt = 0
   emit()
@@ -76,6 +107,14 @@ export function subscribeMaintenance(listener: () => void) {
 
 export function useMaintenanceMode(): MaintenanceState {
   return useSyncExternalStore(subscribeMaintenance, getMaintenanceState, () => INACTIVE_STATE)
+}
+
+export function useMaintenanceWritePaused(exemptOverride?: boolean): boolean {
+  return useSyncExternalStore(
+    subscribeMaintenance,
+    () => isMaintenanceWritePaused(exemptOverride),
+    () => false,
+  )
 }
 
 export function isMaintenanceErrorBody(errorBody: unknown, status?: number): errorBody is {
@@ -136,6 +175,7 @@ export function refreshMaintenanceStatus(
   if (!force && now - lastRefreshAt < minIntervalMs) return Promise.resolve(currentState)
 
   lastRefreshAt = now
+  const startedEpoch = observationEpoch
   const request = fetcher()
     .then((response) => {
       if (response.data) {
@@ -147,7 +187,7 @@ export function refreshMaintenanceStatus(
             retryAfter: response.data.retry_after,
           })
         } else {
-          clearMaintenanceState()
+          clearMaintenanceStateIfEpoch(startedEpoch)
         }
       }
       return currentState

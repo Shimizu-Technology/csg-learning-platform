@@ -7,7 +7,7 @@ import { Avatar } from '../../../components/ui/Avatar';
 import { Button } from '../../../components/ui/Button';
 import { RowButton } from '../../../components/ui/RowButton';
 import { useVoiceDraft } from '../../../hooks/useVoiceDraft';
-import { formatMaintenanceMessage, useMaintenanceMode } from '../../../lib/maintenance';
+import { formatMaintenanceMessage, isMaintenanceWritePaused, useMaintenanceMode, useMaintenanceWritePaused } from '../../../lib/maintenance';
 import { MESSAGE_BODY_LIMIT, messageCharacterCount, readComposerDraft, safeLocalStorage, writeComposerDraft } from '../../../lib/messageComposerState';
 import { normalizeMessageMarkdown } from '../../../lib/messageFormat';
 import { matchingPeople, personContext } from '../../../lib/person-context';
@@ -186,7 +186,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     if (draftKeyRef.current) unsavedComposerDrafts.set(draftKeyRef.current, draftRef.current)
     if (unmountingRef.current) return
     const content = updateCounts(body)
-    onTypingRef.current(content)
+    if (!isMaintenanceWritePaused()) onTypingRef.current(content)
     const key = draftKeyRef.current
     if (!key || typeof window === 'undefined') return
     if (draftTimerRef.current !== null) window.clearTimeout(draftTimerRef.current)
@@ -196,9 +196,11 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     }, 250)
   }, [saveDraftNow, updateCounts])
 
+  const maintenance = useMaintenanceMode()
+  const writesPaused = useMaintenanceWritePaused()
   const voice = useVoiceDraft({
     surface: voiceSurface ?? (inThreadPanel ? 'thread' : 'message'),
-    disabled: sending,
+    disabled: sending || writesPaused,
     maxDraftLength: MESSAGE_BODY_LIMIT,
     getDraft: () => editorRef.current?.getMarkdown() ?? bodyRef.current,
     getSelection: () => {
@@ -319,14 +321,13 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     return false
   }, [selectMention])
 
-  const maintenance = useMaintenanceMode()
   const overLimit = characterCount > MESSAGE_BODY_LIMIT
   /**
    * Send looks like a button at all times (U-4.11): it's only unavailable when
    * there's nothing to send, the message is too long, or scheduled maintenance
    * has paused writes, and it says why.
    */
-  const sendBlockedReason = maintenance.active
+  const sendBlockedReason = writesPaused
     ? formatMaintenanceMessage(maintenance)
     : overLimit
       ? `Shorten your message to ${MESSAGE_BODY_LIMIT.toLocaleString()} characters or fewer to send it.`
@@ -334,7 +335,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
   const sendReasonId = useId()
 
   const submit = useCallback(() => {
-    if (maintenance.active) return
+    if (isMaintenanceWritePaused()) return
     const editor = editorRef.current
     if (!editor) return
     const body = normalizeMessageMarkdown(editor.getMarkdown())
@@ -356,7 +357,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     onTypingRef.current(false)
     if (draftKeyRef.current) unsavedComposerDrafts.delete(draftKeyRef.current)
     if (draftKeyRef.current) writeComposerDraft(draftKeyRef.current, null, safeLocalStorage())
-  }, [hasAttachments, maintenance.active, markVoiceSent, mentionableUsers, onSend, updateCounts])
+  }, [hasAttachments, markVoiceSent, mentionableUsers, onSend, updateCounts])
 
   useImperativeHandle(ref, () => ({
     focus: () => editorRef.current?.focus(),
@@ -407,7 +408,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
         onCaretText={handleCaretText}
         onKeyDown={handleKeyDown}
         onSubmit={submit}
-        onFiles={onFiles}
+        onFiles={writesPaused ? undefined : onFiles}
         renderPreview={renderPreview}
         extensions={extensions}
         underlineShortcut
@@ -415,7 +416,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
         maxHeight={inThreadPanel ? 220 : 280}
         className="shadow-raised sm:rounded-2xl"
         toolbarStart={(
-          <ToolbarButton label="Attach files" compact onClick={onAttach}>
+          <ToolbarButton label="Attach files" compact disabled={writesPaused} onClick={onAttach}>
             <Paperclip className="h-4 w-4" aria-hidden="true" />
           </ToolbarButton>
         )}
@@ -434,7 +435,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
             <VoiceDraftButton
               state={voice.state}
               supported={voice.supported}
-              disabled={sending}
+              disabled={sending || writesPaused}
               compact
               onClick={() => void voice.start()}
             />

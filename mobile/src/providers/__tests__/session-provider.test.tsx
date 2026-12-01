@@ -7,6 +7,7 @@ import { AppState, Text, type AppStateStatus } from 'react-native';
 import { ApiError } from '@/lib/api';
 import { activateUserConversationStorage, loadConversationDraft, saveConversationDraft } from '@/lib/conversation-storage';
 import { resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
+import type { ActiveSchool } from '@/lib/school-context';
 import { serializeCachedSession, serializeCachedSessionUser } from '@/lib/session-access';
 import type { SessionEnrollment, SessionUser } from '@/lib/types';
 import { SessionProvider, useSession } from '../session-provider';
@@ -74,11 +75,13 @@ const alumniEnrollment: SessionEnrollment = {
 type ObservedSession = {
   user: SessionUser | null;
   enrollments: SessionEnrollment[];
+  school: ActiveSchool | null;
   loading: boolean;
   error: string | null;
   accessDenied: boolean;
   accessRefreshError: boolean;
   refresh: () => Promise<void>;
+  selectSchool: (slug: string, options?: { id?: number | null; name?: string | null; shortName?: string | null }) => Promise<void>;
   updateTimeZone?: (zone: string | null, source: 'auto' | 'manual') => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -533,6 +536,51 @@ test('503 maintenance response keeps cached session, preserves conversation draf
   expect(observedSession?.error).toBe(maintenanceMessage);
   expect(await AsyncStorage.getItem('csg.session.user.account-a')).not.toBeNull();
   expect(await loadConversationDraft(userA.id, 'channel', 1)).toBe('Unsaved message during maintenance');
+});
+
+test('falls back to GET /api/v1/session (readSession) on 503 maintenance and passes selected school slug when switching schools', async () => {
+  resetMaintenanceStateForTests();
+  const maintenanceMessage = "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.";
+  mockAuthState.current.loaded = true;
+  mockSession.mockRejectedValueOnce(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+  mockReadSession.mockResolvedValueOnce({
+    user: userB,
+    school: { id: 1, slug: 'csg', name: 'Code School of Guam' },
+    schools: [
+      { id: 1, slug: 'csg', name: 'Code School of Guam', role: 'student' },
+      { id: 2, slug: 'actualize', name: 'Actualize', role: 'student' },
+    ],
+    enrollments: [],
+  });
+
+  render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+  await waitFor(() => expect(observedSession?.loading).toBe(false));
+  expect(mockReadSession).toHaveBeenCalledWith(undefined);
+  expect(observedSession?.user?.id).toBe(userB.id);
+  expect(observedSession?.accessDenied).toBe(false);
+  expect(observedSession?.error).toBeNull();
+
+  // School switch during maintenance passes the selected school slug to readSession.
+  mockSession.mockRejectedValueOnce(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+  mockReadSession.mockResolvedValueOnce({
+    user: userB,
+    school: { id: 2, slug: 'actualize', name: 'Actualize' },
+    schools: [
+      { id: 1, slug: 'csg', name: 'Code School of Guam', role: 'student' },
+      { id: 2, slug: 'actualize', name: 'Actualize', role: 'student' },
+    ],
+    enrollments: [],
+  });
+
+  await act(async () => {
+    await observedSession!.selectSchool('actualize', { id: 2, name: 'Actualize' });
+  });
+
+  expect(mockSession).toHaveBeenLastCalledWith('actualize');
+  expect(mockReadSession).toHaveBeenLastCalledWith('actualize');
+  expect(observedSession?.school?.slug).toBe('actualize');
+  resetMaintenanceStateForTests();
 });
 
 test('skips push registration during maintenance and retries on foreground resume once maintenance ends', async () => {

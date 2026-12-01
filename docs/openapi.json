@@ -15887,6 +15887,9 @@
           "is_staff": {
             "type": "boolean"
           },
+          "maintenance_exempt": {
+            "type": "boolean"
+          },
           "clerk_id": {
             "type": "string"
           },

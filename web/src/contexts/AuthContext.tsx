@@ -18,6 +18,7 @@ import { clearViewerLocalDrafts } from '../pages/admin/lessonEditor/localDraft'
 import { clearPlaybackRate } from '../lib/playbackRate'
 import { forgetAllGradingDrafts, setGradingDraftViewer } from '../lib/gradingDrafts'
 import { resetRealtimeConnection } from '../lib/realtime'
+import { setMaintenanceExempt } from '../lib/maintenance'
 import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import { readSchoolSelection, rememberSchoolSelection } from '../lib/schoolContext'
@@ -257,6 +258,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         setSchoolFeatures(res.data.school?.features || {})
         // Before any editor opens: the account's editor mode and Enter-to-send become this browser's.
         applyServerEditorPreferences(res.data.user.id, res.data.user.editor_preferences)
+        setMaintenanceExempt(Boolean(res.data.user.maintenance_exempt))
         setUser(res.data.user)
         setEnrollments(res.data.enrollments)
         setAccessDenied(false)
@@ -294,6 +296,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       }
       // Error and sign-in screens show the build brand after a session failure.
       resetSchoolBrand()
+      setMaintenanceExempt(false)
       setUser(null)
       setEnrollments([])
       setAccessDenied((wasDenied) => !needsSchool && (denied || wasDenied))
@@ -310,6 +313,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (requestedSlug) throw err
       console.error('Session sync failed:', err)
       resetSchoolBrand()
+      setMaintenanceExempt(false)
       setUser(null)
       setEnrollments([])
       // Keep any existing accessDenied state/code intact so a transient network
@@ -354,6 +358,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       clearPlaybackRate(signedOutUserId)
       resetSchoolBrand()
       forgetAllGradingDrafts()
+      setMaintenanceExempt(false)
       setUser(null)
       setEnrollments([])
       setSessionError(null)

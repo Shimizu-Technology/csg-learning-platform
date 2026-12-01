@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '../../lib/api'
-import { formatMaintenanceMessage, useMaintenanceMode } from '../../lib/maintenance'
+import { formatMaintenanceMessage, getMaintenanceState, isMaintenanceWritePaused, useMaintenanceMode, useMaintenanceWritePaused } from '../../lib/maintenance'
 import { trimBlankLines } from '../../lib/messageFormat'
 import { lessonEditorPath, submissionPath } from '../../lib/routes'
 import { listLinkState } from '../../lib/navigationContext'
@@ -171,6 +171,7 @@ export function SubmissionReviewPanel({
   const navigate = useNavigate()
   const location = useLocation()
   const maintenance = useMaintenanceMode()
+  const writesPaused = useMaintenanceWritePaused()
   const review = useSubmissionReview(
     submissionId,
     onSaved,
@@ -188,7 +189,7 @@ export function SubmissionReviewPanel({
   const panelElement = useRef<HTMLElement>(null)
   const gradeControls = useRef<HTMLDivElement>(null)
   const feedbackEditor = useRef<MarkdownEditorHandle>(null)
-  const voiceLocked = grading || conflict || !submission || isPreviousAttempt(submission)
+  const voiceLocked = grading || conflict || !submission || isPreviousAttempt(submission) || writesPaused
   const voice = useVoiceDraft({
     surface: 'grading_feedback',
     disabled: voiceLocked,
@@ -221,6 +222,10 @@ export function SubmissionReviewPanel({
     gradeControls.current?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' })
   }, [error])
   async function gradeWith(value: GradeChoice) {
+    if (isMaintenanceWritePaused()) {
+      review.setError(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     const overriding = gradeDiffersFromSuggestion(submission?.grade_suggestion, value, submission?.grading_scale)
     const result = await review.grade(
       value,
@@ -304,6 +309,10 @@ export function SubmissionReviewPanel({
    */
   async function checkGithubAgain() {
     if (!submission) return
+    if (isMaintenanceWritePaused()) {
+      setCheckError(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     setChecking(true)
     setCheckError(null)
     // A grade saved while GitHub answers carries the decision the instructor just made; keep it.
@@ -368,6 +377,10 @@ export function SubmissionReviewPanel({
     }
   }
   async function retryGithubDelivery() {
+    if (isMaintenanceWritePaused()) {
+      setRetryDeliveryError(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     setRetryingDelivery(true)
     setRetryDeliveryError(null)
     try {
@@ -408,6 +421,10 @@ export function SubmissionReviewPanel({
     }
   }
   async function saveSnippet() {
+    if (isMaintenanceWritePaused()) {
+      review.setError(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     setSavingSnippet(true)
     try {
       const result = await api.createFeedbackSnippet(trimBlankLines(feedback))
@@ -460,8 +477,8 @@ export function SubmissionReviewPanel({
   ].filter((item): item is [string, string] => Boolean(item))
   function saveSelected() {
     if (locked) return
-    if (maintenance.active) {
-      review.setError(formatMaintenanceMessage(maintenance))
+    if (isMaintenanceWritePaused()) {
+      review.setError(formatMaintenanceMessage(getMaintenanceState()))
       return
     }
     if (!selectedGrade) {
@@ -541,7 +558,7 @@ export function SubmissionReviewPanel({
             title={snippet.body}
             onClick={() => {
               review.setFeedback((current) => appendFeedbackSnippet(current, snippet.body))
-              void api.useFeedbackSnippet(snippet.id)
+              if (!isMaintenanceWritePaused()) void api.useFeedbackSnippet(snippet.id)
             }}
           >
             {snippet.title}
@@ -552,7 +569,7 @@ export function SubmissionReviewPanel({
         <VoiceDraftButton
           state={voice.state}
           supported={voice.supported}
-          disabled={locked}
+          disabled={voiceLocked}
           label="Dictate feedback"
           showLabel
           onClick={() => void voice.start()}
@@ -562,9 +579,9 @@ export function SubmissionReviewPanel({
             variant="quiet"
             size="sm"
             className="min-w-11 shrink-0"
-            disabled={!feedback.trim() || savingSnippet}
+            disabled={!feedback.trim() || savingSnippet || writesPaused}
             onClick={() => void saveSnippet()}
-            title="Save draft as reusable snippet"
+            title={writesPaused ? formatMaintenanceMessage(maintenance) : 'Save draft as reusable snippet'}
             aria-label={savingSnippet ? 'Saving snippet' : 'Save snippet'}
           >
             <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
@@ -734,6 +751,7 @@ export function SubmissionReviewPanel({
         <GithubIssueDeliveryStatus
           delivery={submission.github_issue_delivery}
           retrying={retryingDelivery}
+          disabled={writesPaused}
           retryError={retryDeliveryError}
           onRetry={() => void retryGithubDelivery()}
         />
@@ -745,6 +763,7 @@ export function SubmissionReviewPanel({
           savedGrade={submission.grade}
           selectedGrade={selectedGrade}
           disabled={locked}
+          checkGithubDisabled={writesPaused}
           checking={checking}
           checkError={checkError}
           missingPolicyLink={suggestion.reason_code === 'missing_policy' && (
@@ -772,7 +791,7 @@ export function SubmissionReviewPanel({
       {!suggestion && hasGithub && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <CheckGithubButton checking={checking} disabled={!submission.commit_sha} onClick={() => void checkGithubAgain()} />
+            <CheckGithubButton checking={checking} disabled={!submission.commit_sha || writesPaused} onClick={() => void checkGithubAgain()} />
             {!submission.commit_sha && (
               <p className="text-sm text-ink-muted">The student hasn't submitted a commit yet.</p>
             )}
@@ -1142,8 +1161,8 @@ export function SubmissionReviewPanel({
               variant="primary"
               size="md"
               className={unratedCount ? 'flex-1 sm:flex-none' : 'w-full sm:w-auto'}
-              disabled={!selectedGrade || locked || maintenance.active}
-              title={maintenance.active ? formatMaintenanceMessage(maintenance) : undefined}
+              disabled={!selectedGrade || locked || writesPaused}
+              title={writesPaused ? formatMaintenanceMessage(maintenance) : undefined}
               aria-keyshortcuts="Meta+Enter Control+Enter"
               onClick={saveSelected}
             >
@@ -1172,6 +1191,7 @@ function GradeSuggestionCard({
   savedGrade,
   selectedGrade,
   disabled,
+  checkGithubDisabled = false,
   checking,
   checkError,
   missingPolicyLink,
@@ -1184,6 +1204,7 @@ function GradeSuggestionCard({
   savedGrade: Submission['grade']
   selectedGrade: GradeChoice | null
   disabled: boolean
+  checkGithubDisabled?: boolean
   checking: boolean
   checkError: string | null
   missingPolicyLink: React.ReactNode
@@ -1248,7 +1269,7 @@ function GradeSuggestionCard({
               Select {gradeLabel(suggestedGrade)}
             </Button>
           )}
-          <CheckGithubButton checking={checking} onClick={onCheckGithub} />
+          <CheckGithubButton checking={checking} disabled={checkGithubDisabled} onClick={onCheckGithub} />
         </div>
       </div>
 
@@ -1372,11 +1393,13 @@ function CheckGithubButton({ checking, disabled = false, onClick }: { checking: 
 function GithubIssueDeliveryStatus({
   delivery,
   retrying,
+  disabled = false,
   retryError,
   onRetry,
 }: {
   delivery: NonNullable<Submission['github_issue_delivery']>
   retrying: boolean
+  disabled?: boolean
   retryError: string | null
   onRetry: () => void
 }) {
@@ -1458,7 +1481,7 @@ function GithubIssueDeliveryStatus({
               variant="secondary"
               size="md"
               className="w-full sm:w-auto"
-              disabled={retrying}
+              disabled={retrying || disabled}
               onClick={onRetry}
             >
               <RefreshCw className={`h-4 w-4 ${retrying ? 'animate-spin' : ''}`} aria-hidden="true" />

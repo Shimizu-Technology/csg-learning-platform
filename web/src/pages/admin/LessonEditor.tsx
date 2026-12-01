@@ -35,7 +35,7 @@ import {
   duplicateBlock, insertBlock, moveBlock, newBlock, previewBlock, rekeyNewBlocks, removeBlock, type BlockDraft, type BlockType, type LessonDraft,
 } from './lessonEditor/blockDraft'
 import { clearLocalDraft, localDraftGeneration, localDraftKey, localDraftText, readLocalDraft, writeLocalDraft, type LocalDraftBackup } from './lessonEditor/localDraft'
-import { formatMaintenanceMessage, useMaintenanceMode } from '../../lib/maintenance'
+import { formatMaintenanceMessage, getMaintenanceState, isMaintenanceWritePaused, useMaintenanceMode, useMaintenanceWritePaused } from '../../lib/maintenance'
 
 type SaveStatus = 'idle' | 'saving' | 'error' | 'conflict'
 /** How long typing pauses before the local crash backup is written. */
@@ -73,7 +73,16 @@ export function LessonEditor() {
   const { user } = useAuthContext()
   if (!user) return <LoadingSpinner message="Loading lesson…" />
   // Staff open the editor; the API says whether this person may save (access).
-  return <BlockLessonEditor key={lessonId} lessonId={lessonId} back={back} backupKey={localDraftKey(user.id, lessonId)} isAdmin={Boolean(user.is_admin)} />
+  return (
+    <BlockLessonEditor
+      key={lessonId}
+      lessonId={lessonId}
+      back={back}
+      backupKey={localDraftKey(user.id, lessonId)}
+      isAdmin={Boolean(user.is_admin)}
+      maintenanceExempt={user.maintenance_exempt}
+    />
+  )
 }
 
 /*
@@ -81,7 +90,19 @@ export function LessonEditor() {
  * rows are live for every cohort on the curriculum, so half-typed text must
  * never reach students on its own. A local backup covers crashes.
  */
-function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: number; back: BackLink; backupKey: string; isAdmin: boolean }) {
+function BlockLessonEditor({
+  lessonId,
+  back,
+  backupKey,
+  isAdmin,
+  maintenanceExempt,
+}: {
+  lessonId: number
+  back: BackLink
+  backupKey: string
+  isAdmin: boolean
+  maintenanceExempt?: boolean
+}) {
   const backTo = back.to
   const toast = useToast()
   const navigate = useNavigate()
@@ -121,6 +142,9 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
   }, [])
   const [saveError, setSaveError] = useState<string | null>(null)
   const maintenance = useMaintenanceMode()
+  const writesPaused = useMaintenanceWritePaused(maintenanceExempt)
+  const maintenanceExemptRef = useRef(maintenanceExempt)
+  maintenanceExemptRef.current = maintenanceExempt
   /** Saves run one at a time, in the order asked for. */
   const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve())
   const [restorable, setRestorable] = useState<LocalDraftBackup | null>(null)
@@ -289,6 +313,11 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
     const sent = draftRef.current
     if (!sent) return false
     if (statusRef.current === 'conflict') return false
+    if (isMaintenanceWritePaused(maintenanceExemptRef.current)) {
+      setSaveError(formatMaintenanceMessage(getMaintenanceState()))
+      setStatus('error')
+      return false
+    }
     if (!confirmWatchReset?.length && draftSignature(sent) === savedSigRef.current) return true
     const blockingProblem = [...draftProblems(sent, baselineRef.current).values()][0]
     if (blockingProblem) {
@@ -552,6 +581,10 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
 
   const archive = async (restore: boolean) => {
     if (!server) return
+    if (isMaintenanceWritePaused(maintenanceExemptRef.current)) {
+      toast.error(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     if (dirty && !(await save())) return
     const response = restore ? await api.restoreLesson(lessonId, updatedAtRef.current) : await api.archiveLesson(lessonId, updatedAtRef.current)
     setConfirmArchive(false)
@@ -565,6 +598,10 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
 
   const togglePublish = async (nextPublished: boolean) => {
     if (!server || publishing) return
+    if (isMaintenanceWritePaused(maintenanceExemptRef.current)) {
+      toast.error(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     setPublishing(true)
     try {
       if (dirty && !(await save())) return
@@ -589,6 +626,10 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
   }
 
   const duplicateLesson = async () => {
+    if (isMaintenanceWritePaused(maintenanceExemptRef.current)) {
+      toast.error(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     if (dirty && !(await save())) return
     setConfirmDuplicate(false)
     const response = await api.duplicateLesson(lessonId)
@@ -601,6 +642,10 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
   }
 
   const openMove = async () => {
+    if (isMaintenanceWritePaused(maintenanceExemptRef.current)) {
+      toast.error(formatMaintenanceMessage(getMaintenanceState()))
+      return
+    }
     if (dirty && !(await save())) return
     setMoveOpen(true)
   }
@@ -712,8 +757,8 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
             size="sm"
             variant="secondary"
             className="shrink-0"
-            disabled={saving || publishing || status === 'conflict' || problems.size > 0 || maintenance.active}
-            title={maintenance.active ? formatMaintenanceMessage(maintenance) : undefined}
+            disabled={saving || publishing || status === 'conflict' || problems.size > 0 || writesPaused}
+            title={writesPaused ? formatMaintenanceMessage(maintenance) : undefined}
             onClick={() => void togglePublish(true)}
           >
             <Send className="h-4 w-4" aria-hidden="true" />
@@ -724,9 +769,9 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
           size="sm"
           className="min-w-11 shrink-0"
           onClick={() => void save()}
-          disabled={!dirty || saving || status === 'conflict' || problems.size > 0 || maintenance.active}
+          disabled={!dirty || saving || status === 'conflict' || problems.size > 0 || writesPaused}
           aria-keyshortcuts="Meta+S Control+S"
-          title={maintenance.active ? formatMaintenanceMessage(maintenance) : 'Save (⌘S / Ctrl+S)'}
+          title={writesPaused ? formatMaintenanceMessage(maintenance) : 'Save (⌘S / Ctrl+S)'}
         >
           <Save className="h-4 w-4" aria-hidden="true" /><span className="max-sm:sr-only">Save</span>
         </Button>
@@ -744,16 +789,16 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
             ...(isAdmin ? [
               ...(!lesson.archived_at
                 ? isDraft
-                  ? [{ key: 'publish', label: 'Publish lesson', icon: <Send />, onSelect: () => void togglePublish(true) }]
-                  : [{ key: 'unpublish', label: 'Unpublish to draft', icon: <EyeOff />, onSelect: () => setConfirmUnpublish(true) }]
+                  ? [{ key: 'publish', label: 'Publish lesson', icon: <Send />, disabled: saving || publishing || status === 'conflict' || problems.size > 0 || writesPaused, title: writesPaused ? formatMaintenanceMessage(maintenance) : undefined, onSelect: () => void togglePublish(true) }]
+                  : [{ key: 'unpublish', label: 'Unpublish to draft', icon: <EyeOff />, disabled: writesPaused, title: writesPaused ? formatMaintenanceMessage(maintenance) : undefined, onSelect: () => setConfirmUnpublish(true) }]
                 : []),
-              { key: 'duplicate', label: 'Duplicate lesson', icon: <Copy />, onSelect: () => setConfirmDuplicate(true) },
-              ...(lesson.archived_at ? [] : [{ key: 'move', label: 'Move to week or day', icon: <CalendarRange />, onSelect: () => void openMove() }]),
+              { key: 'duplicate', label: 'Duplicate lesson', icon: <Copy />, disabled: writesPaused, title: writesPaused ? formatMaintenanceMessage(maintenance) : undefined, onSelect: () => setConfirmDuplicate(true) },
+              ...(lesson.archived_at ? [] : [{ key: 'move', label: 'Move to week or day', icon: <CalendarRange />, disabled: writesPaused, title: writesPaused ? formatMaintenanceMessage(maintenance) : undefined, onSelect: () => void openMove() }]),
             ] : []),
             { key: 'copy', label: 'Copy link', icon: <Link2 />, onSelect: () => void copyText(`${window.location.origin}${lessonEditorPath(lessonId)}`).then(() => toast.success('Link copied')) },
             ...(!isAdmin ? [] : lesson.archived_at
-              ? [{ key: 'restore', label: 'Restore lesson', icon: <RotateCcw />, onSelect: () => void archive(true) }]
-              : [{ key: 'archive', label: 'Archive lesson', icon: <Archive />, onSelect: () => setConfirmArchive(true), tone: 'danger' as const }]),
+              ? [{ key: 'restore', label: 'Restore lesson', icon: <RotateCcw />, disabled: writesPaused, title: writesPaused ? formatMaintenanceMessage(maintenance) : undefined, onSelect: () => void archive(true) }]
+              : [{ key: 'archive', label: 'Archive lesson', icon: <Archive />, disabled: writesPaused, title: writesPaused ? formatMaintenanceMessage(maintenance) : undefined, onSelect: () => setConfirmArchive(true), tone: 'danger' as const }]),
           ]}
         />
       </header>
@@ -763,7 +808,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
           <p className="min-w-0 flex-1">{saveError}</p>
           {status === 'conflict'
             ? <Button size="sm" variant="secondary" onClick={() => { draftRef.current = null; void load() }}>Reload latest version</Button>
-            : <Button size="sm" variant="secondary" onClick={() => void save()}>Try again</Button>}
+            : <Button size="sm" variant="secondary" disabled={writesPaused} title={writesPaused ? formatMaintenanceMessage(maintenance) : undefined} onClick={() => void save()}>Try again</Button>}
         </div>
       )}
 
@@ -790,7 +835,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
       {lesson.archived_at && (
         <div className="flex flex-col gap-3 border-b border-warning-line bg-warning-soft px-4 py-3 text-sm text-warning-ink sm:flex-row sm:items-center sm:px-6">
           <p className="min-w-0 flex-1"><strong>Archived lesson.</strong> Students can't see it. Its content, progress and submissions are kept.</p>
-          {isAdmin && <Button size="sm" variant="secondary" onClick={() => void archive(true)}><RotateCcw className="h-4 w-4" />Restore lesson</Button>}
+          {isAdmin && <Button size="sm" variant="secondary" disabled={writesPaused} title={writesPaused ? formatMaintenanceMessage(maintenance) : undefined} onClick={() => void archive(true)}><RotateCcw className="h-4 w-4" />Restore lesson</Button>}
         </div>
       )}
 
@@ -805,7 +850,8 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
           {isAdmin && (
             <Button
               size="sm"
-              disabled={saving || publishing || status === 'conflict' || problems.size > 0}
+              disabled={saving || publishing || status === 'conflict' || problems.size > 0 || writesPaused}
+              title={writesPaused ? formatMaintenanceMessage(maintenance) : undefined}
               onClick={() => void togglePublish(true)}
             >
               <Send className="h-4 w-4" aria-hidden="true" />

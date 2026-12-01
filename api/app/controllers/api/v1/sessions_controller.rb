@@ -120,6 +120,7 @@ module Api
           last_seen_at: user.last_seen_at,
           is_admin: current_school_admin?,
           is_staff: current_school_staff?,
+          maintenance_exempt: PlatformOwner.maintenance_exempt?(user),
           community_policy: session_community_policy(user),
           editor_preferences: user.editor_preferences,
           time_zone: user.time_zone,

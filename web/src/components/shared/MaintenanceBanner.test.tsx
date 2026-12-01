@@ -8,7 +8,10 @@ import {
   clearMaintenanceState,
   formatMaintenanceMessage,
   getMaintenanceState,
+  isMaintenanceWritePaused,
+  refreshMaintenanceStatus,
   resetMaintenanceStateForTests,
+  setMaintenanceExempt,
   setMaintenanceState,
 } from '../../lib/maintenance'
 
@@ -123,5 +126,48 @@ describe('MaintenanceBanner and 503 maintenance handling', () => {
     expect(formatMaintenanceMessage({ message: null, endsAt: 'not-a-date' })).toBe(
       "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.",
     )
+  })
+
+  it('ignores a stale inactive /maintenance response after a newer 503 activates maintenance', async () => {
+    let resolvePoll!: (value: { data: { active: boolean; message: string | null; ends_at: string | null; retry_after: number | null } | null }) => void
+    const pollPromise = refreshMaintenanceStatus(
+      () => new Promise((resolve) => { resolvePoll = resolve }),
+      { force: true },
+    )
+
+    // A newer 503 arrives while the earlier /maintenance poll is still in flight.
+    setMaintenanceState({
+      active: true,
+      message: "We're doing scheduled maintenance.",
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+
+    // The stale poll resolves with active: false and must NOT clear the banner.
+    resolvePoll({ data: { active: false, message: null, ends_at: null, retry_after: null } })
+    const result = await pollPromise
+    expect(result.active).toBe(true)
+    expect(getMaintenanceState().active).toBe(true)
+
+    // A fresh poll started after the 503 clears maintenance normally.
+    const cleared = await refreshMaintenanceStatus(
+      async () => ({ data: { active: false, message: null, ends_at: null, retry_after: null } }),
+      { force: true },
+    )
+    expect(cleared.active).toBe(false)
+    expect(getMaintenanceState().active).toBe(false)
+  })
+
+  it('preserves the platform-owner exemption in isMaintenanceWritePaused', () => {
+    setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
+    expect(isMaintenanceWritePaused()).toBe(true)
+
+    setMaintenanceExempt(true)
+    expect(isMaintenanceWritePaused()).toBe(false)
+    expect(isMaintenanceWritePaused(false)).toBe(true)
+
+    setMaintenanceExempt(false)
+    expect(isMaintenanceWritePaused()).toBe(true)
+    expect(isMaintenanceWritePaused(true)).toBe(false)
   })
 })

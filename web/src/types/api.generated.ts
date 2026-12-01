@@ -10584,6 +10584,7 @@ export interface components {
             handle: string | null;
             is_admin: boolean;
             is_staff: boolean;
+            maintenance_exempt?: boolean;
             clerk_id: string;
             first_name: string | null;
             last_name: string | null;
