@@ -24,7 +24,7 @@ class RecordDetail
     def build
       recording = ::Recording.includes(:uploaded_by, :cohort).find(@id)
       cohort = recording.cohort
-      enrollments = Enrollment.with_read_access.joins(:user).merge(User.where(role: :student)).where(cohort_id: cohort.id)
+      enrollments = Enrollment.with_read_access.joins(:user).merge(users_with_school_role(:student)).where(cohort_id: cohort.id)
       watched = WatchProgress.where(recording_id: recording.id, user_id: enrollments.select(:user_id))
       # One past the page shows whether there is a next one.
       page = @after ? watched.where("watch_progresses.id > ?", @after) : watched

@@ -9,6 +9,8 @@
 # - Staff peek at learners and cohorts in cohorts they can access (admins: all),
 #   and at lessons, with counts limited to those cohorts.
 class RecordSummary
+  include RecordSchoolScope
+
   TYPES = %w[student lesson cohort].freeze
 
   def self.for(viewer:, type:, id:, cohort_id: nil, now: Time.current)
@@ -40,12 +42,12 @@ class RecordSummary
   # --- Learners (staff only) -------------------------------------------------
 
   def student_summary
-    return nil unless @viewer.staff?
+    return nil unless viewer_staff?
 
     enrollment = staff_enrollment_for(@id)
     return nil unless enrollment
 
-    row = AttentionProjection.new(now: @now, enrollment_scope: Enrollment.where(id: enrollment.id)).call[:enrollments].first
+    row = AttentionProjection.new(now: @now, enrollment_scope: Enrollment.where(id: enrollment.id), context: school_context).call[:enrollments].first
     return nil unless row
 
     user = enrollment.user
@@ -69,7 +71,7 @@ class RecordSummary
   end
 
   def staff_enrollment_for(user_id)
-    enrollments = Enrollment.joins(:user).merge(User.where(role: :student)).where(user_id: user_id)
+    enrollments = school_rows(Enrollment).joins(:user).merge(users_with_school_role(:student)).where(user_id: user_id)
       .includes(:user, :cohort)
     if @cohort_id
       cohort = Cohort.find_by(id: @cohort_id)
@@ -93,8 +95,8 @@ class RecordSummary
   def lesson_summary
     # An old id from before "Make a copy for this cohort" (MovedContent).
     @id = MovedContent.id_for(@viewer, "Lesson", @id, cohort_id: @cohort_id)
-    if @viewer.staff?
-      lesson = Lesson.eager_load(:curriculum_module).find_by(id: @id)
+    if viewer_staff?
+      lesson = school_rows(Lesson).eager_load(:curriculum_module).find_by(id: @id)
       return nil unless lesson&.curriculum_module
 
       cohorts = staff_lesson_cohorts(lesson)
@@ -224,12 +226,12 @@ class RecordSummary
   # --- Cohorts (staff only) --------------------------------------------------
 
   def cohort_summary
-    return nil unless @viewer.staff?
+    return nil unless viewer_staff?
 
     cohort = Cohort.includes(:curriculum).find_by(id: @id)
     return nil unless cohort && @viewer.can_access_cohort?(cohort)
 
-    projection = AttentionProjection.new(now: @now, enrollment_scope: Enrollment.active.where(cohort_id: cohort.id)).call
+    projection = AttentionProjection.new(now: @now, enrollment_scope: Enrollment.active.where(cohort_id: cohort.id), context: school_context).call
     rows = projection[:enrollments]
     next_event = OfficeHourSerializer.upcoming(OfficeHourSerializer.active_for(cohort), limit: 1).first
 

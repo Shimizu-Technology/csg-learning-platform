@@ -7,7 +7,11 @@ module PlatformOwner
     normalized = email.to_s.strip.downcase
     return false if normalized.blank?
 
-    ENV.fetch("OWNER_ADMIN_EMAILS", "").split(",").map { |entry| entry.to_s.strip.downcase }.include?(normalized)
+    admin_emails.include?(normalized)
+  end
+
+  def admin_emails
+    ENV.fetch("OWNER_ADMIN_EMAILS", "").split(",").map { |entry| entry.strip.downcase }.reject(&:blank?).uniq
   end
 
   def granted_to?(user)

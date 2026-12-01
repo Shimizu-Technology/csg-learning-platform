@@ -20,6 +20,8 @@
 # feedback. The query count does not grow with the number of cohorts, modules,
 # lessons, submissions, rubrics, objectives, copies or activity events.
 class RecordUsage
+  include RecordSchoolScope
+
   TYPES = %w[curriculum module lesson].freeze
   HELP_LIST_LIMIT = 5 # per cohort
   ACTIVITY_LIST_LIMIT = 10
@@ -36,7 +38,7 @@ class RecordUsage
   end
 
   def call
-    return nil if @viewer.nil? || @viewer.archived? || !@viewer.staff? || @id.nil?
+    return nil if @viewer.nil? || @viewer.archived? || !viewer_staff? || @id.nil?
     return nil unless TYPES.include?(@type)
 
     send("#{@type}_usage")
@@ -47,7 +49,7 @@ class RecordUsage
   # --- Curriculum ------------------------------------------------------------
 
   def curriculum_usage
-    curriculum = Curriculum.find_by(id: @id)
+    curriculum = school_rows(Curriculum).find_by(id: @id)
     return nil unless curriculum
 
     cohorts = visible_cohorts(curriculum.id)
@@ -95,7 +97,7 @@ class RecordUsage
   # Where this curriculum came from, when it is one cohort's own copy. An
   # instructor who doesn't teach that cohort sees the source, not the cohort.
   def copy_of(curriculum)
-    record = CurriculumCopy.includes(:source_curriculum, :created_by).find_by(copy_curriculum_id: curriculum.id)
+    record = school_rows(CurriculumCopy).includes(:source_curriculum, :created_by).find_by(copy_curriculum_id: curriculum.id)
     return nil unless record
 
     cohort = cohort_visible?(record.cohort_id) ? Cohort.find_by(id: record.cohort_id) : nil
@@ -109,7 +111,7 @@ class RecordUsage
 
   # Copies made from this curriculum ("Make a copy for this cohort", #276).
   def copies(curriculum)
-    records = CurriculumCopy.includes(:cohort, :copy_curriculum, :created_by)
+    records = school_rows(CurriculumCopy).includes(:cohort, :copy_curriculum, :created_by)
       .where(source_curriculum_id: curriculum.id).order(created_at: :desc, id: :desc).to_a
     shown = records.select { |record| cohort_visible?(record.cohort_id) }
     names.preload(shown.map(&:copy_curriculum_id))
@@ -167,7 +169,7 @@ class RecordUsage
   # --- Module ----------------------------------------------------------------
 
   def module_usage
-    mod = CurriculumModule.includes(:curriculum).find_by(id: @id)
+    mod = school_rows(CurriculumModule).includes(:curriculum).find_by(id: @id)
     return nil unless mod
 
     cohorts = visible_cohorts(mod.curriculum_id)
@@ -216,7 +218,7 @@ class RecordUsage
   # --- Lesson ----------------------------------------------------------------
 
   def lesson_usage
-    lesson = Lesson.eager_load(curriculum_module: :curriculum).find_by(id: @id)
+    lesson = school_rows(Lesson).eager_load(curriculum_module: :curriculum).find_by(id: @id)
     return nil unless lesson&.curriculum_module
 
     mod = lesson.curriculum_module
@@ -275,7 +277,7 @@ class RecordUsage
   def lesson_activity(cohorts, block_ids)
     return { count: 0, recent: [] } if cohorts.empty? || block_ids.empty?
 
-    events = ActivityEvent.where(cohort_id: cohorts.map(&:id)).where(<<~SQL.squish, blocks: block_ids, admin: User.roles[:admin])
+    events = ActivityEvent.where(cohort_id: cohorts.map(&:id)).where(<<~SQL.squish, blocks: block_ids, admins: users_with_school_role(:admin).select(:id))
       ((activity_events.record_type = 'ContentBlock' AND activity_events.record_id IN (:blocks))
         OR (activity_events.record_type = 'Submission' AND EXISTS (
           SELECT 1 FROM submissions JOIN enrollments ON enrollments.id = submissions.enrollment_id
@@ -283,7 +285,7 @@ class RecordUsage
             AND submissions.user_id = activity_events.subject_user_id AND enrollments.cohort_id = activity_events.cohort_id)))
       AND EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = activity_events.subject_user_id AND enrollments.cohort_id = activity_events.cohort_id)
       AND (activity_events.actor_id = activity_events.subject_user_id
-        OR EXISTS (SELECT 1 FROM users WHERE users.id = activity_events.actor_id AND users.role = :admin)
+        OR activity_events.actor_id IN (:admins)
         OR EXISTS (SELECT 1 FROM cohort_instructor_assignments WHERE cohort_instructor_assignments.user_id = activity_events.actor_id AND cohort_instructor_assignments.cohort_id = activity_events.cohort_id)
         OR EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = activity_events.actor_id AND enrollments.cohort_id = activity_events.cohort_id))
     SQL
@@ -319,8 +321,13 @@ class RecordUsage
   # The cohorts on this curriculum the viewer may see, earliest first, with
   # their module schedules for release dates. Sets @other_cohorts_count.
   def visible_cohorts(curriculum_id)
-    all_ids = Cohort.where(curriculum_id: curriculum_id).pluck(:id)
-    @visible_ids = @viewer.admin? ? all_ids : all_ids & @viewer.cohort_instructor_assignments.pluck(:cohort_id)
+    if school_scoped?
+      @visible_ids, hidden = StaffCohortScope.new(@viewer, context: school_context).split(curriculum_id)
+      all_ids = @visible_ids + hidden
+    else
+      all_ids = Cohort.where(curriculum_id: curriculum_id).pluck(:id)
+      @visible_ids = @viewer.admin? ? all_ids : all_ids & @viewer.cohort_instructor_assignments.pluck(:cohort_id)
+    end
     @other_cohorts_count = all_ids.size - @visible_ids.size
     Cohort.where(id: @visible_ids).includes(:cohort_module_schedules).order(:start_date, :id).to_a
   end
@@ -331,6 +338,10 @@ class RecordUsage
   end
 
   def cohort_visible?(cohort_id)
+    if school_scoped?
+      @school_visible_ids ||= StaffCohortScope.new(@viewer, context: school_context).visible_cohorts.pluck(:id).to_set
+      return @school_visible_ids.include?(cohort_id)
+    end
     return true if @viewer.admin?
 
     @assigned_ids ||= @viewer.cohort_instructor_assignments.pluck(:cohort_id)

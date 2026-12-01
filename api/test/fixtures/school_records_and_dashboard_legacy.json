@@ -1,0 +1,513 @@
+[
+  [
+    200,
+    "{\"dashboard\":{\"user\":{\"id\":47001,\"full_name\":\"Parity Admin\",\"email\":\"parity-r-admin@example.test\",\"role\":\"admin\",\"avatar_url\":null,\"is_admin\":true,\"is_staff\":true},\"attention\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"summary\":{\"student_count\":1,\"checked_enrollment_count\":2,\"ungraded_count\":1,\"redo_count\":0,\"reason_counts\":{\"help_response\":1,\"review\":1}}},\"today\":{\"items\":[{\"id\":47901,\"kind\":\"help\",\"urgent\":false,\"since\":\"2026-11-29T10:00:00.000Z\",\"text\":\"Parity help please\",\"user_id\":47003,\"full_name\":\"Parity Learner\",\"student_record\":true,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"action_label\":\"Reply\",\"web_path\":\"/admin/help-requests/47901\",\"native_path\":\"/staff/support/47901\"},{\"id\":47801,\"kind\":\"review\",\"urgent\":false,\"since\":\"2026-11-29T10:00:00.000Z\",\"text\":\"Parity Exercise\",\"user_id\":47003,\"full_name\":\"Parity Learner\",\"student_record\":true,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"action_label\":\"Open grading\",\"web_path\":\"/admin/grading?cohort_id=47601&submission=47801\",\"native_path\":\"/staff/submission/47801\"}],\"counts\":{\"help\":1,\"review\":1},\"attention_remaining\":0,\"upcoming\":[]},\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"enrolled_count\":2,\"active_count\":2,\"students_without_modules_count\":0},\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1},{\"enrollment_id\":47702,\"user_id\":47004,\"cohort_id\":47601,\"full_name\":\"Second Learner\",\"email\":\"parity-r-student2@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"ungraded_count\":1,\"cohorts\":[{\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"enrolled_count\":2,\"active_count\":2,\"students_without_modules_count\":0},\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1},{\"enrollment_id\":47702,\"user_id\":47004,\"cohort_id\":47601,\"full_name\":\"Second Learner\",\"email\":\"parity-r-student2@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"ungraded_count\":1}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "10669",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"602bcdbc4e6a209df6b3c28cd0a2290a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"dashboard\":{\"user\":{\"id\":47002,\"full_name\":\"Parity Teacher\",\"email\":\"parity-r-teacher@example.test\",\"role\":\"instructor\",\"avatar_url\":null,\"is_admin\":false,\"is_staff\":true},\"attention\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"summary\":{\"student_count\":1,\"checked_enrollment_count\":2,\"ungraded_count\":1,\"redo_count\":0,\"reason_counts\":{\"help_response\":1,\"review\":1}}},\"today\":{\"items\":[{\"id\":47901,\"kind\":\"help\",\"urgent\":false,\"since\":\"2026-11-29T10:00:00.000Z\",\"text\":\"Parity help please\",\"user_id\":47003,\"full_name\":\"Parity Learner\",\"student_record\":true,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"action_label\":\"Reply\",\"web_path\":\"/admin/help-requests/47901\",\"native_path\":\"/staff/support/47901\"},{\"id\":47801,\"kind\":\"review\",\"urgent\":false,\"since\":\"2026-11-29T10:00:00.000Z\",\"text\":\"Parity Exercise\",\"user_id\":47003,\"full_name\":\"Parity Learner\",\"student_record\":true,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"action_label\":\"Open grading\",\"web_path\":\"/admin/grading?cohort_id=47601&submission=47801\",\"native_path\":\"/staff/submission/47801\"}],\"counts\":{\"help\":1,\"review\":1},\"attention_remaining\":0,\"upcoming\":[]},\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"enrolled_count\":2,\"active_count\":2,\"students_without_modules_count\":0},\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1},{\"enrollment_id\":47702,\"user_id\":47004,\"cohort_id\":47601,\"full_name\":\"Second Learner\",\"email\":\"parity-r-student2@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"ungraded_count\":1,\"cohorts\":[{\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"enrolled_count\":2,\"active_count\":2,\"students_without_modules_count\":0},\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1},{\"enrollment_id\":47702,\"user_id\":47004,\"cohort_id\":47601,\"full_name\":\"Second Learner\",\"email\":\"parity-r-student2@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"ungraded_count\":1}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "10679",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"aa98a98c08b8fbe83a339bdf6ef25a49\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"dashboard\":{\"user\":{\"id\":47002,\"full_name\":\"Parity Teacher\",\"email\":\"parity-r-teacher@example.test\",\"role\":\"instructor\",\"avatar_url\":null,\"is_admin\":false,\"is_staff\":true},\"attention\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"summary\":{\"student_count\":1,\"checked_enrollment_count\":2,\"ungraded_count\":1,\"redo_count\":0,\"reason_counts\":{\"help_response\":1,\"review\":1}}},\"today\":{\"items\":[{\"id\":47901,\"kind\":\"help\",\"urgent\":false,\"since\":\"2026-11-29T10:00:00.000Z\",\"text\":\"Parity help please\",\"user_id\":47003,\"full_name\":\"Parity Learner\",\"student_record\":true,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"action_label\":\"Reply\",\"web_path\":\"/admin/help-requests/47901\",\"native_path\":\"/staff/support/47901\"},{\"id\":47801,\"kind\":\"review\",\"urgent\":false,\"since\":\"2026-11-29T10:00:00.000Z\",\"text\":\"Parity Exercise\",\"user_id\":47003,\"full_name\":\"Parity Learner\",\"student_record\":true,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"action_label\":\"Open grading\",\"web_path\":\"/admin/grading?cohort_id=47601&submission=47801\",\"native_path\":\"/staff/submission/47801\"}],\"counts\":{\"help\":1,\"review\":1},\"attention_remaining\":0,\"upcoming\":[]},\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"enrolled_count\":2,\"active_count\":2,\"students_without_modules_count\":0},\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1},{\"enrollment_id\":47702,\"user_id\":47004,\"cohort_id\":47601,\"full_name\":\"Second Learner\",\"email\":\"parity-r-student2@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"ungraded_count\":1,\"cohorts\":[{\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"enrolled_count\":2,\"active_count\":2,\"students_without_modules_count\":0},\"students\":[{\"enrollment_id\":47701,\"user_id\":47003,\"cohort_id\":47601,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":true,\"reasons\":[{\"code\":\"help_response\",\"label\":\"1 help request awaiting a staff response\",\"source_type\":\"HelpRequest\",\"source_ids\":[47901],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}},{\"code\":\"review\",\"label\":\"1 latest attempt awaiting review\",\"source_type\":\"Submission\",\"source_ids\":[47801],\"since\":\"2026-11-29T10:00:00.000Z\",\"action\":{\"label\":\"Review work\",\"web_path\":\"/admin/submissions/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/submission/47801?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701}}],\"next_action\":{\"label\":\"Respond to help\",\"web_path\":\"/admin/help-requests/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"native_path\":\"/staff/support/47901?cohort_id=47601&student_id=47003&enrollment_id=47701\",\"web_handoff\":false,\"enrollment_id\":47701},\"status_label\":\"Needs help\",\"priority\":0,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":1,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":1,\"inactive\":false,\"next_review_submission_id\":47801,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1},{\"enrollment_id\":47702,\"user_id\":47004,\"cohort_id\":47601,\"full_name\":\"Second Learner\",\"email\":\"parity-r-student2@example.test\",\"cohort_name\":\"Parity Cohort\",\"needs_attention\":false,\"reasons\":[],\"next_action\":null,\"status_label\":\"On track\",\"priority\":99,\"progress_percentage\":100.0,\"completed_blocks\":1,\"total_blocks\":1,\"completed_lessons\":1,\"total_lessons\":1,\"released_blocks\":1,\"released_unfinished_blocks\":0,\"last_activity_at\":\"2026-11-29T10:00:00.000Z\",\"invited_at\":\"2026-11-29T10:00:00.000Z\",\"joined_at\":null,\"invite_state\":\"accepted\",\"invite_delivery_status\":\"not_sent\",\"help_request_count\":0,\"urgent_help_count\":0,\"redo_count\":0,\"ungraded_count\":0,\"inactive\":false,\"next_review_submission_id\":null,\"active_intervention_count\":0,\"active_intervention_id\":null,\"intervention_status\":null,\"follow_up_due\":false,\"recovery_plan_id\":null,\"recovery_check_in_due\":false,\"status\":\"active\",\"enrollment_status\":\"active\",\"assigned_module_count\":1,\"last_sign_in_at\":null,\"last_seen_at\":null,\"github_username\":null,\"blocks_this_week\":0,\"submissions_this_week\":1}],\"ungraded_count\":1}]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "10679",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"aa98a98c08b8fbe83a339bdf6ef25a49\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"dashboard\":{\"enrolled\":true,\"start_here\":false,\"review_response_time\":\"usually reviewed within 2 days\",\"enrollment_status\":\"active\",\"support_instructor_id\":47002,\"paused_since\":null,\"capabilities\":{\"live_support\":true,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"guided_help\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":null},\"user\":{\"id\":47003,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"role\":\"student\",\"avatar_url\":null,\"is_admin\":false,\"is_staff\":false},\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"cohort_type\":\"bootcamp\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"requires_github\":false,\"announcements\":[],\"unread_notifications_count\":0},\"course_access\":{\"course_delivery\":\"program\",\"access_expires_at\":null,\"support_weeks\":6,\"support_expires_at\":null},\"personal_plan\":null,\"overall_progress\":{\"completed\":1,\"total\":1,\"percentage\":100.0,\"completed_lessons\":1,\"total_lessons\":1},\"modules\":[{\"id\":47201,\"name\":\"Parity Week\",\"module_type\":\"prework\",\"position\":0,\"total_blocks\":1,\"completed_blocks\":1,\"progress_percentage\":100.0,\"completed_lessons\":1,\"total_lessons\":1,\"assigned\":true,\"unlocked\":true,\"available\":true,\"unlock_date\":\"2026-11-02\",\"lessons\":[{\"id\":47301,\"title\":\"Parity Loops\",\"lesson_type\":\"exercise\",\"kind\":\"exercise\",\"added_at\":\"2026-11-29T10:00:00.000Z\",\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-02\",\"total_blocks\":1,\"completed_blocks\":1,\"completed\":true,\"learner_status\":\"awaiting_review\",\"review_status\":\"awaiting_review\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":null,\"submissions_closed\":false,\"status\":\"open\"}}]}],\"continue_lesson\":null,\"action_items\":[],\"recently_graded\":[],\"resources\":[],\"private_meetings_enabled\":false,\"office_hours\":[],\"student_today\":{\"mode\":\"program\",\"first_run\":false,\"continue_watching\":null,\"read_only\":false,\"paused\":false,\"course_week\":null,\"counts\":{\"completed_lessons\":1,\"total_lessons\":1},\"next_lesson\":null,\"this_week\":{\"total\":0,\"completed\":0,\"ends_on\":\"2026-11-29\"},\"pace\":{\"behind\":false,\"weeks_behind\":0,\"overdue_count\":0},\"catch_up_plan\":null,\"needs_you\":{\"count\":0,\"items\":[]},\"waiting\":{\"count\":1,\"items\":[{\"submission_id\":47801,\"status\":\"waiting\",\"cohort_id\":47601,\"lesson_id\":47301,\"content_block_id\":47501,\"lesson_title\":\"Parity Loops\",\"block_title\":\"Parity Exercise\",\"module_name\":\"Parity Week\",\"week\":1,\"attempt\":1,\"grade\":null,\"feedback\":null,\"submitted_at\":\"2026-11-29T10:00:00.000Z\",\"graded_at\":null,\"grader\":null,\"ask_to\":null,\"submission_type\":\"text_submission\",\"submissions_closed\":false,\"can_resubmit\":false}]},\"recently_graded\":[],\"reviews_count\":0,\"questions\":{\"count\":1,\"items\":[{\"id\":47901,\"status\":\"open\",\"context_label\":\"Parity Loops\",\"message\":\"Parity help please\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"path\":\"/lessons/47301?cohort_id=47601&help_request=47901\"}]},\"next_session\":null,\"reviewer\":{\"id\":47002,\"full_name\":\"Parity Teacher\"},\"contact\":{\"id\":47002,\"full_name\":\"Parity Teacher\"},\"can_ask_for_plan\":true,\"review_response_time\":\"usually reviewed within 2 days\",\"support\":{\"mode\":\"guided_help\",\"live_support\":true,\"ends_on\":null,\"ended\":false},\"recently_added\":[]}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "3829",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1f03d78832e3c95174400b9d5974f63a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"dashboard\":{\"enrolled\":true,\"start_here\":false,\"review_response_time\":\"usually reviewed within 2 days\",\"enrollment_status\":\"active\",\"support_instructor_id\":47002,\"paused_since\":null,\"capabilities\":{\"live_support\":true,\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"can_submit\":true,\"read_only\":false,\"support_mode\":\"guided_help\",\"support_expires_at\":null,\"access_expires_at\":null,\"support_instructor_id\":null},\"user\":{\"id\":47003,\"full_name\":\"Parity Learner\",\"email\":\"parity-r-student@example.test\",\"role\":\"student\",\"avatar_url\":null,\"is_admin\":false,\"is_staff\":false},\"cohort\":{\"features\":{\"private_meetings\":true,\"office_hours\":true,\"recordings\":true,\"class_channels\":true,\"self_paced_peer_space\":false,\"knowledge_checks\":true,\"help_requests\":true,\"github_sync\":true,\"github_app\":false,\"announcements\":true,\"interventions\":true,\"learning_plans\":true,\"student_experience_v2\":true,\"learner_nudges\":false},\"id\":47601,\"name\":\"Parity Cohort\",\"cohort_type\":\"bootcamp\",\"start_date\":\"2026-11-02\",\"status\":\"active\",\"requires_github\":false,\"announcements\":[],\"unread_notifications_count\":0},\"course_access\":{\"course_delivery\":\"program\",\"access_expires_at\":null,\"support_weeks\":6,\"support_expires_at\":null},\"personal_plan\":null,\"overall_progress\":{\"completed\":1,\"total\":1,\"percentage\":100.0,\"completed_lessons\":1,\"total_lessons\":1},\"modules\":[{\"id\":47201,\"name\":\"Parity Week\",\"module_type\":\"prework\",\"position\":0,\"total_blocks\":1,\"completed_blocks\":1,\"progress_percentage\":100.0,\"completed_lessons\":1,\"total_lessons\":1,\"assigned\":true,\"unlocked\":true,\"available\":true,\"unlock_date\":\"2026-11-02\",\"lessons\":[{\"id\":47301,\"title\":\"Parity Loops\",\"lesson_type\":\"exercise\",\"kind\":\"exercise\",\"added_at\":\"2026-11-29T10:00:00.000Z\",\"release_day\":0,\"required\":true,\"available\":true,\"unlock_date\":\"2026-11-02\",\"total_blocks\":1,\"completed_blocks\":1,\"completed\":true,\"learner_status\":\"awaiting_review\",\"review_status\":\"awaiting_review\",\"submission_window\":{\"week_number\":1,\"submissions_close_at\":null,\"submissions_closed\":false,\"status\":\"open\"}}]}],\"continue_lesson\":null,\"action_items\":[],\"recently_graded\":[],\"resources\":[],\"private_meetings_enabled\":false,\"office_hours\":[],\"student_today\":{\"mode\":\"program\",\"first_run\":false,\"continue_watching\":null,\"read_only\":false,\"paused\":false,\"course_week\":null,\"counts\":{\"completed_lessons\":1,\"total_lessons\":1},\"next_lesson\":null,\"this_week\":{\"total\":0,\"completed\":0,\"ends_on\":\"2026-11-29\"},\"pace\":{\"behind\":false,\"weeks_behind\":0,\"overdue_count\":0},\"catch_up_plan\":null,\"needs_you\":{\"count\":0,\"items\":[]},\"waiting\":{\"count\":1,\"items\":[{\"submission_id\":47801,\"status\":\"waiting\",\"cohort_id\":47601,\"lesson_id\":47301,\"content_block_id\":47501,\"lesson_title\":\"Parity Loops\",\"block_title\":\"Parity Exercise\",\"module_name\":\"Parity Week\",\"week\":1,\"attempt\":1,\"grade\":null,\"feedback\":null,\"submitted_at\":\"2026-11-29T10:00:00.000Z\",\"graded_at\":null,\"grader\":null,\"ask_to\":null,\"submission_type\":\"text_submission\",\"submissions_closed\":false,\"can_resubmit\":false}]},\"recently_graded\":[],\"reviews_count\":0,\"questions\":{\"count\":1,\"items\":[{\"id\":47901,\"status\":\"open\",\"context_label\":\"Parity Loops\",\"message\":\"Parity help please\",\"created_at\":\"2026-11-29T10:00:00.000Z\",\"path\":\"/lessons/47301?cohort_id=47601&help_request=47901\"}]},\"next_session\":null,\"reviewer\":{\"id\":47002,\"full_name\":\"Parity Teacher\"},\"contact\":{\"id\":47002,\"full_name\":\"Parity Teacher\"},\"can_ask_for_plan\":true,\"review_response_time\":\"usually reviewed within 2 days\",\"support\":{\"mode\":\"guided_help\",\"live_support\":true,\"ends_on\":null,\"ended\":false},\"recently_added\":[]}}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "3829",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"1f03d78832e3c95174400b9d5974f63a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"groups\":[{\"type\":\"student\",\"results\":[{\"id\":\"47003\",\"title\":\"Parity Learner\",\"snippet\":\"Parity Learner\",\"destination\":{\"kind\":\"student\",\"id\":47003,\"context\":{},\"anchor\":{}}}]},{\"type\":\"staff\",\"results\":[{\"id\":\"47001\",\"title\":\"Parity Admin\",\"snippet\":\"Parity Admin\",\"destination\":{\"kind\":\"staff\",\"id\":47001,\"context\":{},\"anchor\":{}}},{\"id\":\"47002\",\"title\":\"Parity Teacher\",\"snippet\":\"Parity Teacher\",\"destination\":{\"kind\":\"staff\",\"id\":47002,\"context\":{},\"anchor\":{}}}]},{\"type\":\"cohort\",\"results\":[{\"id\":\"47601\",\"title\":\"Parity Cohort\",\"snippet\":\"Parity Cohort\",\"destination\":{\"kind\":\"cohort\",\"id\":47601,\"context\":{\"staff\":true},\"anchor\":{}}}]},{\"type\":\"curriculum\",\"results\":[{\"id\":\"47101\",\"title\":\"Parity Records Curriculum\",\"snippet\":\"Parity Records Curriculum\",\"destination\":{\"kind\":\"curriculum\",\"id\":47101,\"context\":{\"cohort_id\":47601,\"staff\":true},\"anchor\":{}}}]},{\"type\":\"lesson\",\"results\":[{\"id\":\"47301\",\"title\":\"Parity Loops\",\"snippet\":\"Parity Loops\",\"destination\":{\"kind\":\"lesson\",\"id\":47301,\"context\":{},\"anchor\":{}}}]},{\"type\":\"module\",\"results\":[{\"id\":\"47201\",\"title\":\"Parity Week\",\"snippet\":\"Parity Week\",\"destination\":{\"kind\":\"module\",\"id\":47201,\"context\":{},\"anchor\":{}}}]},{\"type\":\"submission\",\"results\":[{\"id\":\"47801\",\"title\":\"Submission #47801\",\"snippet\":\"parity loop answer\",\"destination\":{\"kind\":\"submission\",\"id\":47801,\"context\":{},\"anchor\":{}}},{\"id\":\"47802\",\"title\":\"Submission #47802\",\"snippet\":\"second parity answer\",\"destination\":{\"kind\":\"submission\",\"id\":47802,\"context\":{},\"anchor\":{}}}]},{\"type\":\"help_request\",\"results\":[{\"id\":\"47901\",\"title\":\"Parity Loops\",\"snippet\":\"Parity help please\",\"destination\":{\"kind\":\"help_request\",\"id\":47901,\"context\":{},\"anchor\":{}}}]}]}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "1699",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"9f128f41cc2484b8af32e88174887aa5\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"groups\":[{\"type\":\"student\",\"results\":[{\"id\":\"47003\",\"title\":\"Parity Learner\",\"snippet\":\"Parity Learner\",\"destination\":{\"kind\":\"student\",\"id\":47003,\"context\":{},\"anchor\":{}}},{\"id\":\"47004\",\"title\":\"Second Learner\",\"snippet\":\"Second Learner\",\"destination\":{\"kind\":\"student\",\"id\":47004,\"context\":{},\"anchor\":{}}}]}]}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "315",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"13eca5f10ff76d05b9fcb31dd2d9d2a1\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"groups\":[{\"type\":\"cohort\",\"results\":[{\"id\":\"47601\",\"title\":\"Parity Cohort\",\"snippet\":\"Parity Cohort\",\"destination\":{\"kind\":\"cohort\",\"id\":47601,\"context\":{},\"anchor\":{}}}]},{\"type\":\"curriculum\",\"results\":[{\"id\":\"47101\",\"title\":\"Parity Records Curriculum\",\"snippet\":\"Parity Records Curriculum\",\"destination\":{\"kind\":\"curriculum\",\"id\":47101,\"context\":{\"cohort_id\":47601},\"anchor\":{}}}]},{\"type\":\"lesson\",\"results\":[{\"id\":\"47301\",\"title\":\"Parity Loops\",\"snippet\":\"Parity Loops\",\"destination\":{\"kind\":\"lesson\",\"id\":47301,\"context\":{\"cohort_id\":47601},\"anchor\":{}}}]},{\"type\":\"module\",\"results\":[{\"id\":\"47201\",\"title\":\"Parity Week\",\"snippet\":\"Parity Week\",\"destination\":{\"kind\":\"module\",\"id\":47201,\"context\":{\"cohort_id\":47601},\"anchor\":{}}}]},{\"type\":\"submission\",\"results\":[{\"id\":\"47801\",\"title\":\"Submission #47801\",\"snippet\":\"parity loop answer\",\"destination\":{\"kind\":\"lesson\",\"id\":47301,\"context\":{\"cohort_id\":47601},\"anchor\":{\"block_id\":47501}}}]},{\"type\":\"help_request\",\"results\":[{\"id\":\"47901\",\"title\":\"Parity Loops\",\"snippet\":\"Parity help please\",\"destination\":{\"kind\":\"lesson\",\"id\":\"47301\",\"context\":{\"cohort_id\":47601},\"anchor\":{}}}]}]}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "1142",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"c5a1e7c33102bb72676ba7d892664bb1\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"summary\":{\"type\":\"student\",\"id\":47003,\"title\":\"Parity Learner\",\"handle\":null,\"avatar_url\":null,\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"subtitle\":\"Parity Cohort\",\"last_active_at\":\"2026-11-29T10:00:00.000Z\",\"facts\":[{\"key\":\"progress\",\"label\":\"lessons done\",\"value\":\"1 / 1\",\"kind\":\"text\",\"attention\":false},{\"key\":\"waiting_review\",\"label\":\"waiting for review\",\"value\":1,\"kind\":\"count\",\"attention\":true},{\"key\":\"open_help\",\"label\":\"open help\",\"value\":1,\"kind\":\"count\",\"attention\":true},{\"key\":\"status\",\"label\":\"status\",\"value\":\"Needs help\",\"kind\":\"text\",\"attention\":true}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "581",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"90f3a352b8770f554dbd7abfaf9339d4\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"summary\":{\"type\":\"lesson\",\"id\":47301,\"title\":\"Parity Loops\",\"subtitle\":\"Parity Week · Parity Records Curriculum\",\"module_id\":47201,\"module_name\":\"Parity Week\",\"cohort_id\":null,\"cohort_name\":null,\"archived\":false,\"facts\":[{\"key\":\"waiting_review\",\"label\":\"waiting for review\",\"value\":1,\"kind\":\"count\",\"attention\":true},{\"key\":\"redo_open\",\"label\":\"redo open\",\"value\":0,\"kind\":\"count\",\"attention\":false},{\"key\":\"open_help\",\"label\":\"open help\",\"value\":1,\"kind\":\"count\",\"attention\":true},{\"key\":\"finished\",\"label\":\"learners finished\",\"value\":\"2 / 2\",\"kind\":\"text\",\"attention\":false}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "582",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"9437d1429767301968a10c7cc0a3f4e6\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"summary\":{\"type\":\"lesson\",\"id\":47301,\"title\":\"Parity Loops\",\"subtitle\":\"Parity Week · Parity Records Curriculum\",\"module_id\":47201,\"module_name\":\"Parity Week\",\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"archived\":false,\"facts\":[{\"key\":\"lesson_type\",\"label\":\"type\",\"value\":\"Exercise\",\"kind\":\"text\",\"attention\":false},{\"key\":\"progress\",\"label\":\"steps done\",\"value\":\"1 / 1\",\"kind\":\"text\",\"attention\":false},{\"key\":\"review\",\"label\":\"your work\",\"value\":\"Awaiting review\",\"kind\":\"text\",\"attention\":false},{\"key\":\"required\",\"label\":\"in your plan\",\"value\":\"Required\",\"kind\":\"text\",\"attention\":false}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "602",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"4c736137738143d7164ff817d633d542\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"summary\":{\"type\":\"cohort\",\"id\":47601,\"title\":\"Parity Cohort\",\"subtitle\":\"Parity Records Curriculum · Active · Week 4\",\"status\":\"active\",\"facts\":[{\"key\":\"students\",\"label\":\"active students\",\"value\":2,\"kind\":\"count\",\"attention\":false},{\"key\":\"needs_attention\",\"label\":\"need attention\",\"value\":1,\"kind\":\"count\",\"attention\":true},{\"key\":\"waiting_review\",\"label\":\"to grade\",\"value\":1,\"kind\":\"count\",\"attention\":false},{\"key\":\"next_event\",\"label\":\"next session\",\"value\":\"None scheduled\",\"kind\":\"text\",\"attention\":false}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "520",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"f17fe1eef2860bb1ffdad37e3f0c7ace\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"related\":{\"type\":\"submission\",\"id\":47801,\"context\":{\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"},\"student\":{\"id\":47003,\"name\":\"Parity Learner\"},\"lesson\":{\"id\":47301,\"title\":\"Parity Loops\"},\"module\":{\"id\":47201,\"name\":\"Parity Week\"}},\"items\":[{\"key\":\"lesson\",\"count\":null,\"value\":\"Parity Loops\",\"lesson_id\":47301,\"can_edit\":false},{\"key\":\"module_grid\",\"count\":null,\"value\":\"Parity Week\",\"cohort_id\":47601,\"module_id\":47201},{\"key\":\"rubric\",\"count\":1,\"value\":\"Parity Rubric\",\"rubric_id\":47401},{\"key\":\"lesson_submissions\",\"count\":2,\"value\":null,\"cohort_id\":47601,\"lesson_id\":47301},{\"key\":\"other_attempts\",\"count\":0,\"value\":null},{\"key\":\"help\",\"count\":1,\"value\":null,\"open_count\":1,\"help_request_id\":47901,\"cohort_id\":47601},{\"key\":\"conversation\",\"count\":null,\"value\":null,\"direct_conversation_id\":null,\"cohort_id\":47601,\"user_id\":47003,\"last_message_at\":null}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "863",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"a0e0e1fba8f560179bdbc690e428975e\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"related\":{\"type\":\"help_request\",\"id\":47901,\"context\":{\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"},\"student\":{\"id\":47003,\"name\":\"Parity Learner\"},\"lesson\":{\"id\":47301,\"title\":\"Parity Loops\"},\"module\":{\"id\":47201,\"name\":\"Parity Week\"}},\"items\":[{\"key\":\"lesson\",\"count\":null,\"value\":\"Parity Loops\",\"lesson_id\":47301},{\"key\":\"follow_up\",\"count\":0,\"value\":null,\"intervention_id\":null},{\"key\":\"conversation\",\"count\":null,\"value\":null,\"direct_conversation_id\":null,\"cohort_id\":47601,\"user_id\":47003,\"last_message_at\":null},{\"key\":\"other_requests\",\"count\":0,\"value\":null,\"cohort_id\":47601,\"user_id\":47003}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "603",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"f2ca5ba854939421c5cf9b0a380b33f1\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"related\":{\"type\":\"student\",\"id\":47003,\"context\":{\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"},\"student\":{\"id\":47003,\"name\":\"Parity Learner\"}},\"items\":[{\"key\":\"cohort\",\"count\":null,\"value\":\"Parity Cohort\",\"cohort_id\":47601},{\"key\":\"help_requests\",\"count\":1,\"value\":null,\"open_count\":1,\"help_request_id\":47901,\"cohort_id\":47601},{\"key\":\"follow_ups\",\"count\":0,\"value\":null,\"cohort_id\":47601,\"user_id\":47003},{\"key\":\"conversation\",\"count\":null,\"value\":null,\"direct_conversation_id\":null,\"cohort_id\":47601,\"user_id\":47003,\"last_message_at\":null},{\"key\":\"meetings\",\"count\":0,\"value\":null,\"starts_at\":null,\"cohort_id\":47601},{\"key\":\"other_enrollments\",\"count\":0,\"value\":null,\"cohort_id\":null,\"user_id\":47003},{\"key\":\"safety\",\"count\":0,\"value\":null,\"user_id\":47003,\"reports_about\":0,\"open_reports_about\":0,\"reports_by\":0,\"blocks_made\":0,\"blocked_by\":0}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "849",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"4821bedbdd74cd836615971042138821\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"related\":{\"type\":\"cohort\",\"id\":47601,\"context\":{\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"}},\"items\":[{\"key\":\"students\",\"count\":2,\"value\":null,\"cohort_id\":47601},{\"key\":\"waiting_review\",\"count\":1,\"value\":null,\"cohort_id\":47601},{\"key\":\"open_help\",\"count\":1,\"value\":null,\"cohort_id\":47601},{\"key\":\"follow_ups\",\"count\":0,\"value\":null,\"cohort_id\":47601},{\"key\":\"recordings\",\"count\":0,\"value\":null,\"cohort_id\":47601},{\"key\":\"updates\",\"count\":0,\"value\":null,\"cohort_id\":47601}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "477",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"754e60476f2a646c39ba155993e7f628\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"related\":{\"type\":\"lesson\",\"id\":47301,\"view\":\"staff\",\"context\":{\"lesson\":{\"id\":47301,\"title\":\"Parity Loops\"},\"module\":{\"id\":47201,\"name\":\"Parity Week\"}},\"items\":[{\"key\":\"waiting_review\",\"count\":1,\"value\":null,\"cohort_id\":null},{\"key\":\"open_help\",\"count\":1,\"value\":null,\"cohort_id\":null},{\"key\":\"used_in\",\"count\":1,\"value\":null}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "331",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"68be3ffef667771d00f408f9baca515d\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"related\":{\"type\":\"lesson\",\"id\":47301,\"view\":\"learner\",\"context\":{\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"},\"lesson\":{\"id\":47301,\"title\":\"Parity Loops\"},\"module\":{\"id\":47201,\"name\":\"Parity Week\"}},\"items\":[{\"key\":\"your_work\",\"count\":1,\"value\":\"awaiting_review\",\"content_block_id\":47501,\"work_count\":1},{\"key\":\"help\",\"count\":1,\"value\":null,\"open_count\":1,\"help_request_id\":47901,\"cohort_id\":47601},{\"key\":\"recordings\",\"count\":0,\"value\":null,\"cohort_id\":47601}]}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "465",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"4568fde7a19b80647b2be5ece616433d\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"usage\":{\"type\":\"curriculum\",\"id\":47101,\"name\":\"Parity Records Curriculum\",\"description\":\"Parity course\",\"status\":\"active\",\"total_weeks\":null,\"imported\":false,\"package_revision\":null,\"package_key\":null,\"can_edit\":true,\"modules\":[{\"id\":47201,\"name\":\"Parity Week\",\"module_type\":\"prework\",\"position\":0,\"scheduled_day_names\":[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\"],\"lessons_count\":1}],\"cohorts\":[{\"id\":47601,\"name\":\"Parity Cohort\",\"status\":\"active\",\"course_delivery\":\"program\",\"start_date\":\"2026-11-02\",\"end_date\":null,\"on_sale\":false,\"students\":2,\"waiting\":1,\"open_help\":1}],\"other_cohorts_count\":0,\"copy_of\":null,\"copies\":[],\"other_copies_count\":0,\"rubrics\":[{\"id\":47401,\"title\":\"Parity Rubric\",\"active\":true,\"criteria_count\":1,\"lessons\":[{\"id\":47301,\"title\":\"Parity Loops\",\"module_id\":47201,\"archived\":false}]}],\"objectives\":[],\"totals\":{\"waiting\":1,\"open_help\":1,\"resources\":0}}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "913",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"96bb595ca2ea45898fb36dbf8b3f370a\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"usage\":{\"type\":\"module\",\"id\":47201,\"name\":\"Parity Week\",\"description\":\"First week\",\"module_type\":\"prework\",\"scheduled_day_names\":[\"Monday\",\"Tuesday\",\"Wednesday\",\"Thursday\",\"Friday\",\"Saturday\",\"Sunday\"],\"week_count\":1,\"curriculum\":{\"id\":47101,\"name\":\"Parity Records Curriculum\"},\"can_edit\":false,\"lessons\":[{\"id\":47301,\"title\":\"Parity Loops\",\"lesson_type\":\"exercise\",\"release_day\":0,\"week\":1,\"day_name\":\"Monday\",\"required\":true,\"archived\":false,\"has_work\":true}],\"cohorts\":[{\"id\":47601,\"name\":\"Parity Cohort\",\"status\":\"active\",\"course_delivery\":\"program\",\"start_date\":\"2026-11-02\",\"end_date\":null,\"on_sale\":false,\"assigned\":true,\"starts_on\":\"2026-11-02\",\"ends_on\":\"2026-11-02\",\"submissions\":2,\"waiting\":1,\"open_help\":1}],\"other_cohorts_count\":0,\"totals\":{\"submissions\":2,\"waiting\":1,\"open_help\":1}}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "800",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"49173b5f43673203b5848d110c4793bb\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"usage\":{\"type\":\"lesson\",\"id\":47301,\"title\":\"Parity Loops\",\"lesson_type\":\"exercise\",\"required\":true,\"archived\":false,\"release_day\":0,\"week\":1,\"day_name\":\"Monday\",\"curriculum\":{\"id\":47101,\"name\":\"Parity Records Curriculum\"},\"module\":{\"id\":47201,\"name\":\"Parity Week\"},\"can_edit\":true,\"blocks\":[{\"id\":47501,\"block_type\":\"exercise\",\"title\":\"Parity Exercise\",\"has_work\":true},{\"id\":47502,\"block_type\":\"text\",\"title\":\"Parity Reading\",\"has_work\":false}],\"objectives\":[],\"cohorts\":[{\"id\":47601,\"name\":\"Parity Cohort\",\"status\":\"active\",\"course_delivery\":\"program\",\"start_date\":\"2026-11-02\",\"end_date\":null,\"on_sale\":false,\"assigned\":true,\"release_date\":\"2026-11-02\",\"submissions\":2,\"waiting\":1,\"open_help\":1}],\"other_cohorts_count\":0,\"help_requests\":[{\"id\":47901,\"status\":\"open\",\"urgency\":\"normal\",\"category\":\"concept\",\"cohort_id\":47601,\"created_at\":\"2026-11-29T10:00:00Z\",\"student\":{\"id\":47003,\"name\":\"Parity Learner\"}}],\"activity\":{\"count\":2,\"recent\":[{\"id\":47953,\"event_type\":\"submission_graded\",\"created_at\":\"2026-11-29T10:00:00Z\",\"cohort_id\":47601,\"actor\":{\"id\":47002,\"name\":\"Parity Teacher\"},\"subject\":{\"id\":47004,\"name\":\"Second Learner\"}},{\"id\":47951,\"event_type\":\"submission_created\",\"created_at\":\"2026-11-29T10:00:00Z\",\"cohort_id\":47601,\"actor\":{\"id\":47003,\"name\":\"Parity Learner\"},\"subject\":{\"id\":47003,\"name\":\"Parity Learner\"}}]},\"totals\":{\"submissions\":2,\"waiting\":1,\"open_help\":1}}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "1387",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"496eaf1f1ae2b24e44c781567c66ffc0\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"detail\":{\"type\":\"rubric\",\"id\":47401,\"title\":\"Parity Rubric\",\"description\":null,\"active\":true,\"curriculum\":{\"id\":47101,\"name\":\"Parity Records Curriculum\"},\"can_edit\":false,\"criteria\":[{\"id\":47402,\"title\":\"Clarity\",\"description\":\"Clear code\",\"objective\":null}],\"uses\":[{\"lesson\":{\"id\":47301,\"title\":\"Parity Loops\",\"archived\":false},\"module\":{\"id\":47201,\"name\":\"Parity Week\"},\"block\":{\"id\":47501,\"title\":\"Parity Exercise\",\"block_type\":\"exercise\"},\"graded\":1}],\"cohorts\":[{\"id\":47601,\"name\":\"Parity Cohort\",\"course_delivery\":\"program\",\"status\":\"active\"}],\"other_cohorts_count\":0}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "578",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6e9b3f528577d538fbef4705da22b334\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"detail\":{\"type\":\"activity_event\",\"id\":47953,\"event_type\":\"submission_graded\",\"category\":\"work\",\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00Z\",\"actor\":{\"id\":47002,\"name\":\"Parity Teacher\",\"role\":\"instructor\"},\"subject\":{\"id\":47004,\"name\":\"Second Learner\",\"role\":\"student\"},\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\",\"course_delivery\":\"program\",\"status\":\"active\"},\"record_type\":\"Submission\",\"record_label\":\"Parity Exercise\",\"record\":{\"kind\":\"submission\",\"id\":47802,\"cohort_id\":47601,\"student_id\":47004,\"lesson_id\":47301,\"content_block_id\":47501}}}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "563",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"870095549b980c04fd3d451db960bfbd\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    404,
+    "{\"error\":\"Not found\"}",
+    {
+      "cache-control": "private, no-store",
+      "content-length": "21",
+      "content-type": "application/json; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"activity_events\":[{\"id\":47953,\"event_type\":\"submission_graded\",\"actor\":{\"id\":47002,\"name\":\"Parity Teacher\",\"role\":\"instructor\"},\"subject_user_id\":47004,\"subject_user\":{\"id\":47004,\"name\":\"Second Learner\",\"role\":\"student\"},\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"record_type\":\"Submission\",\"record_id\":47802,\"record_label\":\"Parity Exercise\",\"destination\":{\"cohort_id\":47601,\"student_id\":47004,\"kind\":\"submission\",\"id\":47802,\"context\":{\"cohort_id\":47601,\"student_id\":47004},\"anchor\":{},\"submission_id\":47802},\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":47952,\"event_type\":\"account_signed_in\",\"actor\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"subject_user_id\":47003,\"subject_user\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"cohort_id\":null,\"cohort_name\":null,\"record_type\":null,\"record_id\":null,\"record_label\":null,\"destination\":null,\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":47951,\"event_type\":\"submission_created\",\"actor\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"subject_user_id\":47003,\"subject_user\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"record_type\":\"Submission\",\"record_id\":47801,\"record_label\":\"Parity Exercise\",\"destination\":{\"cohort_id\":47601,\"student_id\":47003,\"kind\":\"submission\",\"id\":47801,\"context\":{\"cohort_id\":47601,\"student_id\":47003},\"anchor\":{},\"submission_id\":47801},\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}],\"next_before_id\":null,\"recorded_since\":\"2026-11-29T10:00:00.000000Z\"}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1595",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"e46a89e4eeb034f10928ee5232a187d0\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"activity_events\":[{\"id\":47953,\"event_type\":\"submission_graded\",\"actor\":{\"id\":47002,\"name\":\"Parity Teacher\",\"role\":\"instructor\"},\"subject_user_id\":47004,\"subject_user\":{\"id\":47004,\"name\":\"Second Learner\",\"role\":\"student\"},\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"record_type\":\"Submission\",\"record_id\":47802,\"record_label\":\"Parity Exercise\",\"destination\":{\"cohort_id\":47601,\"student_id\":47004,\"kind\":\"submission\",\"id\":47802,\"context\":{\"cohort_id\":47601,\"student_id\":47004},\"anchor\":{},\"submission_id\":47802},\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":47951,\"event_type\":\"submission_created\",\"actor\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"subject_user_id\":47003,\"subject_user\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"record_type\":\"Submission\",\"record_id\":47801,\"record_label\":\"Parity Exercise\",\"destination\":{\"cohort_id\":47601,\"student_id\":47003,\"kind\":\"submission\",\"id\":47801,\"context\":{\"cohort_id\":47601,\"student_id\":47003},\"anchor\":{},\"submission_id\":47801},\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}],\"next_before_id\":null,\"recorded_since\":\"2026-11-29T10:00:00.000000Z\"}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1216",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"22859388847726c1cc8997fcface6007\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"activity_events\":[{\"id\":47951,\"event_type\":\"submission_created\",\"actor\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"subject_user_id\":47003,\"subject_user\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"record_type\":\"Submission\",\"record_id\":47801,\"record_label\":\"Parity Exercise\",\"destination\":{\"cohort_id\":47601,\"student_id\":47003,\"kind\":\"submission\",\"id\":47801,\"context\":{\"cohort_id\":47601,\"student_id\":47003},\"anchor\":{},\"submission_id\":47801},\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}],\"next_before_id\":null,\"recorded_since\":\"2026-11-29T10:00:00.000000Z\"}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "652",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"d1bef2791cc697af34a135bfd25f885e\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"activity_events\":[{\"id\":47952,\"event_type\":\"account_signed_in\",\"actor\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"subject_user_id\":47003,\"subject_user\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"cohort_id\":null,\"cohort_name\":null,\"record_type\":null,\"record_id\":null,\"record_label\":null,\"destination\":null,\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"},{\"id\":47951,\"event_type\":\"submission_created\",\"actor\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"subject_user_id\":47003,\"subject_user\":{\"id\":47003,\"name\":\"Parity Learner\",\"role\":\"student\"},\"cohort_id\":47601,\"cohort_name\":\"Parity Cohort\",\"record_type\":\"Submission\",\"record_id\":47801,\"record_label\":\"Parity Exercise\",\"destination\":{\"cohort_id\":47601,\"student_id\":47003,\"kind\":\"lesson\",\"id\":47301,\"context\":{\"cohort_id\":47601},\"anchor\":{\"block_id\":47501},\"lesson_id\":47301,\"content_block_id\":47501,\"destination_path\":\"/lessons/47301?cohort_id=47601#block-47501\"},\"evidence\":\"server_record\",\"created_at\":\"2026-11-29T10:00:00.000Z\"}],\"next_before_id\":null,\"recorded_since\":\"2026-11-29T10:00:00.000000Z\"}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1109",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"6dce9f11c1fa1bf45329810770c87809\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"learning_insights\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"evidence_scope\":{\"kind\":\"enrollment\",\"curriculum_id\":47101,\"curriculum_name\":\"Parity Records Curriculum\",\"completion_and_watch_time_excluded\":true},\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"},\"summary\":{\"objective_count\":0,\"learner_count\":2,\"demonstrated_count\":0,\"developing_count\":0,\"needs_revision_count\":0,\"not_evidenced_count\":0,\"open_redo_count\":0,\"revision_pattern_count\":0},\"rule\":{\"version\":\"staff-evidence-v1\",\"demonstrated\":\"Latest instructor-rated criterion meets or exceeds expectations, or latest aligned submission has a passing grade.\",\"needs_revision\":\"Current aligned work has a redo grade or revision-level criterion.\",\"developing\":\"Evidence exists, but it is retrieval-only, developing-level, or not yet instructor-confirmed.\",\"not_evidenced\":\"No rubric, submission, or retrieval evidence is recorded for this objective.\",\"automation_boundary\":\"Evidence status never changes grades, access, or progress automatically.\"},\"objectives\":[],\"revision_patterns\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1046",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"5bf8051621cd4dfe309068d18eb74cba\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"learning_insights\":{\"generated_at\":\"2026-11-29T10:00:00.000Z\",\"evidence_scope\":{\"kind\":\"enrollment\",\"curriculum_id\":47101,\"curriculum_name\":\"Parity Records Curriculum\",\"completion_and_watch_time_excluded\":true},\"cohort\":{\"id\":47601,\"name\":\"Parity Cohort\"},\"summary\":{\"objective_count\":0,\"learner_count\":1,\"demonstrated_count\":0,\"developing_count\":0,\"needs_revision_count\":0,\"not_evidenced_count\":0,\"open_redo_count\":0,\"revision_pattern_count\":0},\"rule\":{\"version\":\"staff-evidence-v1\",\"demonstrated\":\"Latest instructor-rated criterion meets or exceeds expectations, or latest aligned submission has a passing grade.\",\"needs_revision\":\"Current aligned work has a redo grade or revision-level criterion.\",\"developing\":\"Evidence exists, but it is retrieval-only, developing-level, or not yet instructor-confirmed.\",\"not_evidenced\":\"No rubric, submission, or retrieval evidence is recorded for this objective.\",\"automation_boundary\":\"Evidence status never changes grades, access, or progress automatically.\"},\"objectives\":[],\"revision_patterns\":[]}}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "1046",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"59efc2a5f98747aab6d6768195028b93\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "﻿Learner,Email,Enrollment status,Module,Lesson,Item,Status,Grade,Grading scale,Feedback,Attempt,Lesson progress,Lesson steps handed in,Lesson steps total,Course steps handed in,Course steps total,Course progress (%),Lessons done,Lessons total,Behind,Weeks behind,Counts toward course progress,Due,Submitted at,Graded,School time zone,Due (UTC),Submitted at (UTC),Graded (UTC),Cohort,Exported at (UTC),Learner ID,Enrollment ID,Module ID,Lesson ID,Item ID\r\nParity Learner,parity-r-student@example.test,Active,Parity Week,Parity Loops,Parity Exercise,Waiting for review,,A / B / C / Redo,,1,Awaiting review,1,1,1,1,100.0,1,1,No,0,Yes,,2026-11-29 20:00,,Pacific/Guam,,2026-11-29T10:00:00Z,,Parity Cohort,2026-11-29T10:00:00Z,47003,47701,47201,47301,47501\r\nSecond Learner,parity-r-student2@example.test,Active,Parity Week,Parity Loops,Parity Exercise,Graded,A,A / B / C / Redo,Nice,1,Done,1,1,1,1,100.0,1,1,No,0,Yes,,2026-11-29 20:00,2026-11-20 10:00,Pacific/Guam,,2026-11-29T10:00:00Z,2026-11-20T00:00:00Z,Parity Cohort,2026-11-29T10:00:00Z,47004,47702,47201,47301,47501\r\nTotal rows: 2\r\n",
+    {
+      "cache-control": "private, no-store",
+      "content-disposition": "attachment; filename=\"parity-cohort-grades-2026-11-29.csv\"",
+      "content-length": "1085",
+      "content-type": "text/csv; charset=utf-8",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ],
+  [
+    200,
+    "{\"dismissed\":true}",
+    {
+      "cache-control": "max-age=0, private, must-revalidate",
+      "content-length": "18",
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"adc5d568ef59cf2f4a3790c2b1cba3ef\"",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "vary": "Accept, X-Requested-With, Origin",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "x-permitted-cross-domain-policies": "none",
+      "x-xss-protection": "0"
+    }
+  ]
+]

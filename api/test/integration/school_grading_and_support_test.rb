@@ -216,7 +216,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  test "submission grading enforces rubric pairing, retry idempotency, dual-role denial, and GitHub seam" do
+  test "submission grading enforces rubric pairing, retry idempotency, dual-role denial, and GitHub authorization" do
     # Dual-role user (global admin, CSG student) cannot grade CSG submission
     patch "/api/v1/submissions/#{@submission.id}/grade",
       params: { grade: "A", feedback: "Nice" },
@@ -290,7 +290,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal 1, @submission.reload.submission_criterion_results.count
     assert_equal 1, Notification.where(notifiable: @submission, user: @student, school_id: @csg.id).count
 
-    # GitHub actions seam: authorizes school + cohort FIRST, then returns 403 school_integration_unavailable
+    # GitHub actions retain school and cohort authorization before integration checks.
     get "/api/v1/submissions/#{@foreign_submission.id}/github_issue", headers: auth(@admin, "csg")
     assert_response :not_found
     get "/api/v1/submissions/#{@submission.id}/github_issue", headers: auth(@dual_role, "csg")
@@ -298,14 +298,14 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     get "/api/v1/submissions/#{@submission.id}/github_issue", headers: auth(@unassigned_instructor, "csg")
     assert_response :forbidden
     get "/api/v1/submissions/#{@submission.id}/github_issue", headers: auth(@instructor, "csg")
-    assert_response :forbidden
-    assert_equal "school_integration_unavailable", response.parsed_body["code"]
+    assert_response :not_found
+    assert_equal "No GitHub issue linked to this submission", response.parsed_body["error"]
 
     post "/api/v1/submissions/#{@foreign_submission.id}/retry_github_issue", headers: auth(@admin, "csg")
     assert_response :not_found
     post "/api/v1/submissions/#{@submission.id}/retry_github_issue", headers: auth(@instructor, "csg")
-    assert_response :forbidden
-    assert_equal "school_integration_unavailable", response.parsed_body["code"]
+    assert_response :not_found
+    assert_equal "No GitHub issue delivery found for this submission", response.parsed_body["error"]
 
     post "/api/v1/submissions/#{@foreign_submission.id}/evaluate_grade_suggestion", headers: auth(@admin, "csg")
     assert_response :not_found
@@ -313,7 +313,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     post "/api/v1/submissions/#{@submission.id}/evaluate_grade_suggestion", headers: auth(@instructor, "csg")
     assert_response :forbidden
-    assert_equal "school_integration_unavailable", response.parsed_body["code"]
+    assert_equal "feature_disabled", response.parsed_body["code"]
   end
 
   test "a scoped grade without ratings saves the rubric snapshot used by subsequent grading" do
@@ -756,7 +756,7 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "activation gates legacy GitHub v2 delivery planner and Redo warning even with a verified binding" do
+  test "activation respects the school opt-in for GitHub issue delivery even with a verified binding" do
     installation = GithubAppInstallation.create!(
       cohort: @cohort,
       app_id: 12_345,
