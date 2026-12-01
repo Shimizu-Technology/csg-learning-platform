@@ -1118,6 +1118,8 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ emoji }),
     }),
+  updateTimeZone: (preferences: { time_zone: string | null; time_zone_source: 'auto' | 'manual'; explicit?: boolean }, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['TimeZonePreference']>('/api/v1/time_zone_preferences', { method: 'PATCH', body: JSON.stringify(preferences), signal }),
   updateEditorPreferences: (preferences: EditorPreferencesInput) =>
     fetchApi<EditorPreferencesResponse>('/api/v1/editor_preferences', { method: 'PATCH', body: JSON.stringify(preferences) }),
   updateMessagePreference: (targetType: 'Channel' | 'DirectConversation', targetId: number, muted: boolean) =>

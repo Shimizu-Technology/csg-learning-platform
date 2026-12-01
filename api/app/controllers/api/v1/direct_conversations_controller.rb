@@ -289,7 +289,12 @@ module Api
 
       def user_json(user, school_roles: nil)
         role = SchoolContext.enabled? ? (school_roles&.[](user.id) || "student") : user.role
+        if role == "student" && current_school_staff?
+          class_zone = LearningCalendar.time_zone(school_id: current_school_context&.school_id)
+          zone = SchoolTime.staff_learner_zone(user, staff: current_user, school_zone: class_zone)
+        end
         {
+          **(zone ? { time_zone: zone } : {}),
           id: user.id,
           full_name: user.full_name,
           role: role,

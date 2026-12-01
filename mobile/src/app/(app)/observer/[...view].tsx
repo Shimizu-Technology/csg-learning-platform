@@ -1,3 +1,4 @@
+import { TimeZoneSettings } from '@/components/time-zone-settings';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -28,6 +29,7 @@ type Submission = { id: number; user_name: string; content_block_title: string; 
 const nativePath = (path: string) => `/observer/${path}` as Href;
 
 export default function ObserverScreen() {
+  const router = useRouter();
   const params = useLocalSearchParams<{ view: string[]; cohort_id?: string }>();
   const { user, schoolScope, requestSchoolSelection, availableSchools, signOut } = useSession();
   const brand = useSchoolBrand();
@@ -40,14 +42,16 @@ export default function ObserverScreen() {
   if (user?.role !== 'observer') return null;
   return (
     <SafeAreaView style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
         <Text style={styles.heading}>{brand.schoolName}</Text>
         <Text style={styles.body}>View only</Text>
         {availableSchools.length > 1 && <Button label="Switch school" variant="secondary" onPress={requestSchoolSelection} />}
+        <Button label="Profile" variant="quiet" onPress={() => router.push(nativePath('profile'))} />
         <Button label="Sign out" variant="quiet" onPress={() => void signOut()} />
       </View>
-      <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />
+      {path === 'profile' && <TimeZoneSettings />}
+      {path !== 'profile' && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
     </SafeAreaView>
   );

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2125,6 +2125,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
     t.string "github_authorization_nonce_digest"
     t.string "github_authorization_generation"
     t.boolean "learner_nudges_enabled", default: true, null: false
+    t.string "time_zone"
+    t.string "time_zone_source"
     t.index "lower((github_user_id)::text)", name: "index_users_on_verified_github_user_id", unique: true, where: "(github_user_id IS NOT NULL)"
     t.index "to_tsvector('simple'::regconfig, (((((COALESCE(first_name, ''::character varying))::text || ' '::text) || (COALESCE(last_name, ''::character varying))::text) || ' '::text) || (COALESCE(handle, ''::character varying))::text))", name: "index_users_search_document", using: :gin
     t.index ["archived_at"], name: "index_users_on_archived_at"

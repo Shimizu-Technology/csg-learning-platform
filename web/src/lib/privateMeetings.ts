@@ -1,7 +1,7 @@
 import { formatViewerDateTime } from './format'
 import type { PrivateMeetingBooking, PrivateMeetingSlot } from '../types/api'
 
-import { resolveTimeZone, schoolTimeLabel, schoolWeekEndsAt } from './schoolTime'
+import { formatForViewer, isValidTimeZone, preservesLegacyViewerTime, resolveTimeZone, resolveViewerZone, schoolTimeLabel, schoolWeekEndsAt } from './schoolTime'
 export { schoolTimeZone as MEETING_TIME_ZONE } from './schoolTime'
 
 function calendarDayInZone(value: string, zone?: string | null): number | null {
@@ -51,7 +51,13 @@ export function formatMeetingTime(value: string, zone?: string | null) {
   return `${formatted} ${schoolTimeLabel(date, resolved)}`
 }
 
-export function formatViewerMeetingTime(value: string, zone?: string | null) {
+export function formatViewerMeetingTime(value: string, zone?: string | null, host?: Pick<PrivateMeetingSlot, 'instructor_time_zone' | 'instructor_name'>) {
+  if (isValidTimeZone(host?.instructor_time_zone)) {
+    const viewerZone = resolveViewerZone()
+    if (preservesLegacyViewerTime(host.instructor_time_zone, viewerZone)) return formatMeetingTime(value, viewerZone)
+    return formatForViewer(new Date(value), { classZone: host.instructor_time_zone, viewerZone, secondaryName: host.instructor_name.split(' ')[0] }) || 'Time unavailable'
+  }
+
   return formatViewerDateTime(value, 'Time unavailable', zone, (classZone) => formatMeetingTime(value, classZone))
 }
 

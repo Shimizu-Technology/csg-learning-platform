@@ -45,7 +45,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     assert_inventory_matches "school boundary entries", route_signatures.keys, manifest.keys
     manifest.each do |key, entry|
       assert_kind_of Hash, entry, "Invalid school boundary entry for #{key}"
-      assert_includes %w[read deny], entry["observer"], "Missing observer policy for #{key}"
+      assert_includes %w[read deny own_account], entry["observer"], "Missing observer policy for #{key}"
       assert_includes SCOPES, entry["scope"], "Unknown scope for #{key}"
       assert_includes SCHOOL_PATHS, entry["school_path"], "Unknown school path for #{key}"
       assert_present_string entry["policy"], "Missing policy for #{key}"

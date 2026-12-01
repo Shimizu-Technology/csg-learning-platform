@@ -1,3 +1,4 @@
+import { TimeZoneSettings } from '../../components/shared/TimeZoneSettings'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Eye } from 'lucide-react'
@@ -91,6 +92,7 @@ export function ObserverWorkspace() {
                 {schools.map((school) => <option value={school.slug} key={school.slug}>{school.name}</option>)}
               </select>
             )}
+            <Link to="/profile" className={linkStyle}>Profile</Link>
             <button type="button" className={linkStyle} onClick={() => void signOut?.()}>Sign out</button>
           </div>
         </div>
@@ -100,7 +102,8 @@ export function ObserverWorkspace() {
           <p>Couldn’t switch schools.</p>
           <button type="button" className={linkStyle} onClick={() => void switchSchool(failedSchoolSlug)}>Try again</button>
         </div>}
-        <ObserverPage key={`${schoolSlug}:${view}:${cohortId ?? ''}`} path={view} back={back} cohortId={cohortId} />
+        {view === '/profile' && <TimeZoneSettings />}
+        {view !== '/profile' && <ObserverPage key={`${schoolSlug}:${view}:${cohortId ?? ''}`} path={view} back={back} cohortId={cohortId} />}
       </main>
     </div>
   )

@@ -1,3 +1,4 @@
+import { LearnerLocalTime } from '@/components/learner-local-time';
 import { BackButton } from '@/components/back-button';
 import { brand } from '../../../../lib/brand'
 import { refreshUnreadCaches } from '@/lib/updates-cache';
@@ -912,6 +913,7 @@ export default function ConversationScreen() {
                 {status === 'connected' && kind === 'channel' && channelSummary?.visibility === 'staff_only' ? ' · Staff only' : ''}
               </Text>
             </View>
+            {user?.is_staff && dmPeer?.role === 'student' && <LearnerLocalTime name={dmPeer.full_name} zone={dmPeer.time_zone} />}
           </Pressable>
           {pinnedMessages.length > 0 && (
             <Pressable

@@ -60,6 +60,15 @@ class LearnerNudgesTest < ActiveSupport::TestCase
     assert_equal 2, LearnerNudge.where(kind: "due_soon").count
   end
 
+  test "a CSG learner outside the class zone gets the same viewer-first deadline in email and push" do
+    @enrollment.user.update!(time_zone: "America/Chicago", time_zone_source: "auto")
+    at(2026, 12, 20, 8) { tick! }
+    deadline = "Mon 7:59 AM your time · Mon 11:59 PM class time (ChST)"
+    assert_includes LearnerNudge.sole.body, deadline
+    assert_includes Notification.sole.body, deadline
+    assert_includes @emails.sole[:html], deadline
+  end
+
   test "Chicago reminders use the local morning and the deadline's CST or CDT" do
     config = Rails.application.config.x.school
     previous_zone = config.time_zone

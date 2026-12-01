@@ -1,3 +1,4 @@
+import { LearnerLocalTime } from '@/components/learner-local-time';
 import { GithubReviewCards } from '@/components/github-review-cards';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { gradingQueueKey, gradingQueuePosition, type GradingQueue, type GradingQueueTarget } from '@/lib/grading-queue';
@@ -413,7 +414,7 @@ export default function StaffSubmissionScreen() {
   const links = submissionLinks(submission);
   const githubMessage = githubNotice ? githubSaveMessages[githubNotice] : null;
   return <SafeAreaView edges={['top']} style={styles.safe}>
-    <View style={styles.header}><BackButton style={styles.back} /><View style={styles.headerCopy}><Text style={styles.kicker}>QUICK REVIEW</Text><Text numberOfLines={1} style={styles.headerTitle}>{submission.user_name}</Text></View>{submission.grade && submission.grade !== 'R' ? <View style={styles.gradePill}><Text style={styles.gradePillText}>{submission.grade === 'P' ? 'PASSED' : `GRADE ${gradeLabel(submission.grade)}`}</Text></View> : <View style={styles.headerStatus}><StatusBadge status={submission.grade === 'R' ? 'redo' : 'awaiting_review'} short /></View>}</View>
+    <View style={styles.header}><BackButton style={styles.back} /><View style={styles.headerCopy}><Text style={styles.kicker}>QUICK REVIEW</Text><Text numberOfLines={1} style={styles.headerTitle}>{submission.user_name}</Text><LearnerLocalTime name={submission.user_name} zone={submission.user_time_zone} /></View>{submission.grade && submission.grade !== 'R' ? <View style={styles.gradePill}><Text style={styles.gradePillText}>{submission.grade === 'P' ? 'PASSED' : `GRADE ${gradeLabel(submission.grade)}`}</Text></View> : <View style={styles.headerStatus}><StatusBadge status={submission.grade === 'R' ? 'redo' : 'awaiting_review'} short /></View>}</View>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flexRoot}>
       <ScrollView ref={scrollRef} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         {queueNavigation}

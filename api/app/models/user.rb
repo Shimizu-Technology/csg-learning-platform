@@ -17,6 +17,7 @@ class User < ApplicationRecord
   # editor_enter_sends means the person hasn't chosen yet: clients use their
   # default, or upload a choice they remembered locally.
   EDITOR_MODES = %w[rich markdown].freeze
+  TIME_ZONE_SOURCES = %w[auto manual].freeze
 
   enum :role, { student: 0, instructor: 1, admin: 2 }
 
@@ -94,6 +95,10 @@ class User < ApplicationRecord
   validates :email, presence: true, uniqueness: { case_sensitive: false }
   validates :role, presence: true
   validates :invite_delivery_status, inclusion: { in: INVITE_DELIVERY_STATUSES }
+  validates :time_zone_source, inclusion: { in: TIME_ZONE_SOURCES }, allow_nil: true
+  validates :time_zone, presence: true, if: -> { time_zone_source == "manual" }
+  validate :validate_iana_time_zone
+
   validates :editor_mode, inclusion: { in: EDITOR_MODES }, allow_nil: true
   normalizes :handle, with: ->(value) { value.to_s.strip.delete_prefix("@").downcase.presence }
   validates :handle, allow_nil: true, uniqueness: true,
@@ -372,6 +377,13 @@ class User < ApplicationRecord
   end
 
   private
+
+  def validate_iana_time_zone
+    TZInfo::Timezone.get(time_zone) if time_zone
+  rescue TZInfo::InvalidTimezoneIdentifier
+    errors.add(:time_zone, "must be an IANA time zone")
+  end
+
 
   def create_legacy_csg_membership
     LegacyCsgMembership.create_after_backfill!(self)

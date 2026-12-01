@@ -1,7 +1,8 @@
 import { clearPlaybackRate } from '@/lib/playback-rate';
 import { clearIncomingLink } from '@/lib/incoming-link';
 import { clearHeldNotifications } from '@/lib/held-notification';
-import { configureSchoolTime } from '../lib/school-time';
+import { useViewerTimeZone } from '@/lib/use-viewer-time-zone';
+import { configureSchoolTime, configureViewerTime } from '../lib/school-time';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -48,6 +49,8 @@ import type { SessionEnrollment, SessionUser } from '@/lib/types';
 import { useCsgAuth } from './auth-provider';
 
 interface SessionValue {
+  deviceZone?: string;
+  updateTimeZone?: (zone: string | null, source: 'auto' | 'manual') => Promise<void>;
   api: CsgApi;
   user: SessionUser | null;
   enrollments: SessionEnrollment[];
@@ -633,8 +636,16 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, [api, auth, schoolScope, sessionSubject, user]);
 
   const visibleUser = auth.demo || (auth.subject !== null && sessionSubject === auth.subject) ? user : null;
+  const saveTimeZone = useCallback(async (zone: string | null, source: 'auto' | 'manual', explicit: boolean, signal: AbortSignal) => {
+    const preference = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal);
+    if (!signal.aborted) setUser((current) => current && { ...current, ...preference });
+  }, [api]);
+  const { deviceZone, updateTimeZone } = useViewerTimeZone(visibleUser, auth.demo ? null : auth.subject, saveTimeZone);
+  configureViewerTime(visibleUser);
   const value = useMemo(() => ({
     api,
+    deviceZone,
+    updateTimeZone,
     user: visibleUser,
     enrollments: visibleUser ? enrollments : [],
     school,
@@ -652,6 +663,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
     signOut,
   }), [
     api,
+    deviceZone,
+    updateTimeZone,
     visibleUser,
     enrollments,
     school,

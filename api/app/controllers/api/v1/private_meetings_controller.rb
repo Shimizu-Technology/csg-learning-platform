@@ -59,8 +59,8 @@ module Api
             reschedule_cutoff_hours: config.reschedule_cutoff_hours,
             max_student_changes: config.max_student_changes,
             bookable_week_numbers: bookable_week_numbers,
-            bookings: visible_bookings.map { |booking| PrivateMeetingSerializer.booking(booking) },
-            slots: slots.map { |slot| PrivateMeetingSerializer.slot(slot, booked_ids: booked_ids | unavailable_ids) }
+            bookings: visible_bookings.map { |booking| PrivateMeetingSerializer.booking(booking, class_zone: config.timezone, viewer: current_user) },
+            slots: slots.map { |slot| PrivateMeetingSerializer.slot(slot, booked_ids: booked_ids | unavailable_ids, class_zone: config.timezone, viewer: current_user) }
           }
         end
         render json: { cohorts: cohorts }
