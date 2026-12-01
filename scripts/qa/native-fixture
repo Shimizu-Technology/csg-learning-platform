@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Native signed-in QA fixture: a local API with development Clerk personas.
+
+  scripts/qa/native-fixture up [--clerk-env-file FILE]... [--offline-clerk] [--schools off|on] [--port N] [--tag TAG]
+  scripts/qa/native-fixture restart --schools off|on
+  scripts/qa/native-fixture verify [--clerk-env-file FILE]...
+  scripts/qa/native-fixture status
+  scripts/qa/native-fixture down [--delete-clerk-users [--clerk-env-file FILE]...]
+
+See docs/qa/native-signed-in-fixture.md. State and logs stay in ignored
+.qa-local/native/. Development Clerk only; secret keys are never printed.
+"""
+import argparse
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+sys.dont_write_bytecode = True  # loading scripts/qa/run must not leave __pycache__ behind
+HERE = Path(__file__).resolve().parent
+_loader = importlib.machinery.SourceFileLoader('qa_run', str(HERE / 'run'))
+_spec = importlib.util.spec_from_loader('qa_run', _loader)
+qa_run = importlib.util.module_from_spec(_spec)
+_loader.exec_module(qa_run)
+
+ROOT = qa_run.ROOT
+STATE = ROOT / '.qa-local' / 'native'
+FILE = STATE / 'state.json'
+CLERK_STATE = STATE / 'clerk.json'
+DB_PATTERN = r'csg_qa_native_[a-z0-9_]+'
+CLERK_HELPER = HERE / 'native-fixture-clerk.mjs'
+
+
+def assert_database(env, database):
+    """Checked before every database command: both URLs, exact owned name."""
+    if database == 'api_development' or not re.fullmatch(DB_PATTERN, database):
+        raise RuntimeError(f'Refusing database {database!r}; native QA only uses csg_qa_native_<tag>')
+    return qa_run.database_env(env, database)
+
+
+def save(state):
+    FILE.write_text(json.dumps(state, indent=2))
+
+
+def load():
+    if not FILE.exists():
+        raise SystemExit('No native fixture state; run scripts/qa/native-fixture up')
+    state = json.loads(FILE.read_text())
+    if not re.fullmatch(DB_PATTERN, state['database']):
+        raise RuntimeError('Invalid database in native fixture state')
+    return state
+
+
+def rails_env(state, schools):
+    # Never hand Rails any provider key, URL or flag from the caller's shell.
+    blocked = ('CLERK_', 'NATIVE_QA_CLERK_', 'STRIPE_', 'AWS_', 'RESEND_', 'GITHUB_', 'VITE_', 'EXPO_', 'DATABASE_',
+               'PRIMARY_DATABASE_', 'RAILS_', 'ACTIVE_SCHOOL_SLUGS', 'QA_', 'DEMO_SCHOOL_')
+    env = {key: value for key, value in os.environ.items() if not key.startswith(blocked)}
+    url = f'postgresql://localhost/{state["database"]}'
+    env.update(RAILS_ENV='test', DATABASE_URL=url, PRIMARY_DATABASE_URL=url, PARALLEL_WORKERS='1',
+               CLERK_PRIMARY_ENVIRONMENT='development', CLERK_DEVELOPMENT_ISSUER=state['issuer'],
+               NATIVE_QA_STATE=str(CLERK_STATE), QA_API_PORT=str(state['api_port']))
+    if schools == 'on':
+        env['ACTIVE_SCHOOL_SLUGS'] = 'csg,actualize-demo'
+    return env
+
+
+def node(args, **kwargs):
+    # The repository's Node 20 has the WebSocket client behind a flag (global from Node 22).
+    major = int(subprocess.check_output(['node', '-p', 'process.versions.node.split(".")[0]'], cwd=ROOT, text=True))
+    flags = ['--experimental-websocket'] if major < 22 else []
+    return subprocess.run(['node', *flags, str(CLERK_HELPER), *args], check=True, cwd=ROOT, **kwargs)
+
+
+def env_file_args(files):
+    return [arg for path in files or [] for arg in ('--clerk-env-file', str(Path(path).expanduser().resolve()))]
+
+
+def stop_processes(state):
+    for process in state['processes']:
+        pid = process['pid']
+        try:
+            current = qa_run.identity(pid, ready=process.get('ready', True), use_proc=process['identity'].startswith('proc:'))
+        except subprocess.CalledProcessError:
+            continue
+        if current != process['identity']:
+            raise RuntimeError(f'PID {pid} identity changed; refusing cleanup')
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(100):
+            try:
+                qa_run.identity(pid)
+            except subprocess.CalledProcessError:
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError(f'PID {pid} did not stop')
+    state['processes'] = []
+    save(state)
+
+
+def start_api(state, schools):
+    env = rails_env(state, schools)
+    assert_database(env, state['database'])
+    with (STATE / 'api.log').open('a') as log:
+        process = subprocess.Popen(['bundle', 'exec', 'ruby', '../scripts/qa/native-server.rb'], cwd=ROOT / 'api', env=env,
+                                   stdout=log, stderr=log, start_new_session=True)
+    owned = {'pid': process.pid, 'identity': qa_run.identity(process.pid, ready=False), 'ready': False}
+    state['processes'] = [owned]
+    state['schools'] = schools
+    save(state)
+    for _ in range(120):
+        if process.poll() is not None:
+            raise RuntimeError('API exited during startup; inspect .qa-local/native/api.log')
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{state["api_port"]}/up', timeout=1):
+                pass
+            owned.update(identity=qa_run.identity(process.pid), ready=True)
+            save(state)
+            return
+        except OSError:
+            time.sleep(.5)
+    raise RuntimeError('API not ready; inspect .qa-local/native/api.log')
+
+
+def print_summary(state):
+    api = f'http://127.0.0.1:{state["api_port"]}'
+    clerk = json.loads(CLERK_STATE.read_text())
+    print(f'\nNative fixture up: database {state["database"]}, API {api} (pid {state["processes"][0]["pid"]}), '
+          f'schools {state["schools"]}, Clerk {clerk["mode"]} {clerk["issuer"]}')
+    for key, user in clerk['users'].items():
+        print(f'  {key:<10} Rails user {user["railsId"]:<2} {user["email"]}')
+    if clerk['mode'] == 'clerk':
+        print('Sign in with the email above and code 424242 (Clerk test mode).')
+        print(f'Metro (from mobile/): {" ".join(metro_env(state))} npx expo start --dev-client --localhost --clear')
+    else:
+        print('Offline issuer: headless checks only. The app cannot sign in against it.')
+    print('Logs: .qa-local/native/api.log')
+
+
+def metro_env(state):
+    clerk = json.loads(CLERK_STATE.read_text())
+    # EXPO_NO_DOTENV keeps a local mobile/.env (production values, analytics) out of the bundle.
+    values = ['EXPO_NO_DOTENV=1', f'EXPO_PUBLIC_API_URL=http://127.0.0.1:{state["api_port"]}']
+    if clerk.get('publishableKey'):
+        values.append(f'EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY={clerk["publishableKey"]}')
+    return values + ['EXPO_PUBLIC_DEMO_MODE=false']
+
+
+def up(args):
+    if FILE.exists():
+        raise RuntimeError('Existing native fixture state: run scripts/qa/native-fixture down first')
+    tag = args.tag or f'{os.getpid()}_{int(time.time())}'
+    if not re.fullmatch(r'[a-z0-9_]{1,24}', tag):
+        raise RuntimeError('--tag must be 1-24 lowercase letters, digits or underscores')
+    database = f'csg_qa_native_{tag}'
+    api_port = args.port or qa_run.port()
+    if args.port and args.port in (5432, 3000, 5173):
+        raise RuntimeError('Choose a port other than a shared default (5432, 3000, 5173)')
+    (STATE / 'api.log').write_text('')
+    state = {'created': False, 'database': database, 'api_port': api_port, 'processes': [], 'schools': args.schools}
+    # Development Clerk users (or an offline synthetic issuer) first, so the
+    # seed can link Rails users to the Clerk subjects.
+    if args.offline_clerk:
+        node(['offline', '--out', str(CLERK_STATE)])
+    else:
+        node(['clerk', '--out', str(CLERK_STATE), *env_file_args(args.clerk_env_file)])
+    state['issuer'] = json.loads(CLERK_STATE.read_text())['issuer']
+    save(state)
+    try:
+        env = rails_env(state, 'off')
+        command = lambda argv, log: qa_run.command(argv, cwd=ROOT / 'api', env=assert_database(env, database),
+                                                   stdout=log, stderr=log)
+        qa_run.command(['createdb', '-h', 'localhost', database], env=assert_database(env, database))
+        state['created'] = True
+        save(state)
+        with (STATE / 'schema.log').open('w') as log:
+            command(['bundle', 'exec', 'rails', 'db:schema:load'], log)
+        with (STATE / 'seed.log').open('w') as log:
+            command(['bundle', 'exec', 'ruby', '../scripts/qa/seed.rb'], log)
+            command(['bundle', 'exec', 'ruby', '../scripts/qa/native-fixture-seed.rb'], log)
+        start_api(state, args.schools)
+        print_summary(state)
+    except BaseException:
+        try:
+            down(argparse.Namespace(delete_clerk_users=False, clerk_env_file=None))
+        except BaseException as cleanup_error:
+            print(f'Native fixture cleanup also failed: {cleanup_error}; inspect {FILE}', file=sys.stderr)
+        raise
+
+
+def restart(args):
+    state = load()
+    stop_processes(state)
+    start_api(state, args.schools)
+    print_summary(state)
+
+
+def verify(args):
+    state = load()
+    if not state['processes']:
+        raise SystemExit('API is not running; run scripts/qa/native-fixture restart --schools off|on')
+    node(['verify', '--state', str(CLERK_STATE), '--api', f'http://127.0.0.1:{state["api_port"]}', '--schools', state['schools'],
+          '--out', str(STATE / f'verify-{state["schools"]}.json'), *env_file_args(args.clerk_env_file)])
+
+
+def status(_args):
+    state = load()
+    print(json.dumps(state, indent=2))
+    if state['processes']:
+        print_summary(state)
+    else:
+        print('API stopped')
+    print(' '.join(metro_env(state)))
+
+
+def down(args):
+    if not FILE.exists():
+        print('No native fixture state')
+        return
+    state = json.loads(FILE.read_text())
+    stop_processes(state)
+    if state.get('created'):
+        url = f'postgresql://localhost/{state["database"]}'
+        env = dict(os.environ, DATABASE_URL=url, PRIMARY_DATABASE_URL=url)
+        qa_run.command(['dropdb', '--if-exists', '-h', 'localhost', state['database']], env=assert_database(env, state['database']))
+    mode = json.loads(CLERK_STATE.read_text())['mode'] if CLERK_STATE.exists() else None
+    if args.delete_clerk_users and mode == 'clerk':
+        node(['delete-users', '--state', str(CLERK_STATE), *env_file_args(args.clerk_env_file)])
+    CLERK_STATE.unlink(missing_ok=True)
+    FILE.unlink()
+    print(f'Native fixture down: API stopped, database {state["database"]} dropped'
+          + ('; development Clerk users kept for the next run' if mode == 'clerk' and not args.delete_clerk_users else ''))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='action', required=True)
+    p = sub.add_parser('up')
+    p.add_argument('--clerk-env-file', action='append', help='local env file with the development Clerk keys (repeatable)')
+    p.add_argument('--offline-clerk', action='store_true', help='synthetic local issuer for headless checks; no Clerk calls')
+    p.add_argument('--schools', choices=['off', 'on'], default='off', help='off = production CSG parity; on = csg,actualize-demo')
+    p.add_argument('--port', type=int)
+    p.add_argument('--tag')
+    p = sub.add_parser('restart')
+    p.add_argument('--schools', choices=['off', 'on'], required=True)
+    p = sub.add_parser('verify')
+    p.add_argument('--clerk-env-file', action='append')
+    sub.add_parser('status')
+    p = sub.add_parser('down')
+    p.add_argument('--delete-clerk-users', action='store_true')
+    p.add_argument('--clerk-env-file', action='append')
+    args = parser.parse_args()
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = (STATE / 'lifecycle.lock').open('w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit('Another native fixture command is running')
+    try:
+        {'up': up, 'restart': restart, 'verify': verify, 'status': status, 'down': down}[args.action](args)
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f'native-fixture {args.action} failed: {error.cmd[0]} exited {error.returncode} (see output above)')
+
+
+if __name__ == '__main__':
+    main()

@@ -71,6 +71,9 @@ jobs:
       - name: Test production health monitor
         run: node --test scripts/production-health-check.test.mjs
 
+      - name: Test native QA fixture key guards
+        run: node --test scripts/qa/native-fixture-clerk.test.mjs
+
   scan_ruby:
     timeout-minutes: 5
     needs: changes
