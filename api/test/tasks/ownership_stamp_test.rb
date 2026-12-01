@@ -6,7 +6,8 @@ require_relative "../support/legacy_ownership_seed"
 class OwnershipStampTaskTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
-  FLAGS = %w[APPLY DRY_RUN CONFIRM RUN_ID BATCH_SIZE COUNTS TAKEOVER_RUN ACTIVE_SCHOOL_SLUGS].freeze
+  FLAGS = %w[APPLY DRY_RUN CONFIRM RUN_ID BATCH_SIZE COUNTS TAKEOVER_RUN ALLOW_PARTIAL FROM LOCK_TIMEOUT STATEMENT_TIMEOUT
+    ACTIVE_SCHOOL_SLUGS].freeze
 
   setup do
     Rails.application.load_tasks unless Rake::Task.task_defined?("schools:stamp_legacy_ownership")
@@ -45,6 +46,21 @@ class OwnershipStampTaskTest < ActiveSupport::TestCase
     ENV.update("CONFIRM" => LegacyOwnershipUnstamp::CONFIRMATION, "RUN_ID" => run_id)
     assert_includes run_task("schools:unstamp_legacy_ownership"), '"unstamped"'
     assert_nil @seed[:curriculum].reload.school_id
+  end
+
+  # Dry run and refusals only: this class commits, and an APPLY would leave
+  # the shared test database's constraints validated for later tests.
+  test "the validate task is a dry run by default and APPLY needs the confirmation" do
+    before = ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_constraint WHERE NOT convalidated").to_i
+    output = run_task("schools:ownership_validate")
+    assert_includes output, '"event":"plan"'
+    assert_includes output, '"mode":"dry_run"'
+
+    ENV["APPLY"] = "1"
+    assert_raises(SystemExit) { run_task("schools:ownership_validate") }
+    ENV.update("CONFIRM" => OwnershipValidateRunner::CONFIRMATION, "FROM" => "no_such_constraint")
+    assert_raises(SystemExit) { run_task("schools:ownership_validate") }
+    assert_equal before, ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_constraint WHERE NOT convalidated").to_i
   end
 
   test "the validate plan task prints every NOT VALID constraint" do

@@ -293,7 +293,7 @@ class LegacyOwnershipStamp
     OwnershipStampLedger.start!(connection, run_id: @run_id, kind: "stamp", takeover: @takeover) if @apply
     @started = true
     emit(event: "start", mode: mode, run_id: @run_id, batch_size: @batch_size, tables: specs.size,
-      tables_without_school_id: missing)
+      tables_without_school_id: missing, pending_push_check: LegacyOwnershipStamp.push_settlement_ready? ? "on" : "unavailable_until_465")
 
     results = specs.map do |spec|
       result = stamp_table(spec)
@@ -337,6 +337,13 @@ class LegacyOwnershipStamp
   LEGACY_SCOPE_HELPER = "SchoolOwnership".freeze
   LEGACY_SCOPE_METHODS = %i[legacy_ids_for same_school?].freeze
 
+  # #465's push settlement. Pending pushes with no school must reach its
+  # settlement step (which checks the recipient's membership and can retire
+  # the push) before any general notification stamp, so the notifications
+  # pass leaves them for it (pending_push_unsettled).
+  PUSH_SETTLEMENT = "LegacyPushSettlement".freeze
+  PUSH_SETTLEMENT_METHODS = %i[pending unsettled].freeze
+
   class << self
     # Test-only: lets this PR's own tests apply before #472 is merged.
     attr_accessor :skip_legacy_scope_gate_in_tests
@@ -350,12 +357,43 @@ class LegacyOwnershipStamp
       helper = legacy_scope_helper_name.safe_constantize
       !helper.nil? && LEGACY_SCOPE_METHODS.all? { |method| helper.respond_to?(method) }
     end
+
+    # Test-only: lets this PR's own tests apply before #465 is merged.
+    attr_accessor :skip_push_settlement_gate_in_tests
+
+    # Test-only: the settlement test points the lookup at a probe.
+    attr_writer :push_settlement_name
+
+    def push_settlement_name = @push_settlement_name || PUSH_SETTLEMENT
+
+    def push_settlement
+      settlement = push_settlement_name.safe_constantize
+      settlement if settlement && PUSH_SETTLEMENT_METHODS.all? { |method| settlement.respond_to?(method) }
+    end
+
+    def push_settlement_ready? = !push_settlement.nil?
+
+    # IDs among `ids` that #465's settlement still has to decide: pending
+    # pushes with no school and no retirement reason. Without #465 loaded,
+    # nothing can be identified (the APPLY gate refuses; the dry run says so).
+    def unsettled_pending_push_ids(ids)
+      settlement = push_settlement
+      return [] if settlement.nil? || ids.empty?
+
+      settlement.unsettled(settlement.pending).where(id: ids).pluck(:id)
+    end
   end
 
   def legacy_scope_ready?
     return true if Rails.env.test? && LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests
 
     LegacyOwnershipStamp.legacy_scope_ready?
+  end
+
+  def push_settlement_ready?
+    return true if Rails.env.test? && LegacyOwnershipStamp.skip_push_settlement_gate_in_tests
+
+    LegacyOwnershipStamp.push_settlement_ready?
   end
 
   def connection = ActiveRecord::Base.connection
@@ -381,6 +419,10 @@ class LegacyOwnershipStamp
     if @apply && !legacy_scope_ready?
       raise Refused, "APPLY needs PR #472 (SchoolOwnership: NULL and CSG as one legacy scope with the flag off). " \
         "Without it the flag-off app breaks on stamped and NULL rows side by side; merge and deploy #472 first"
+    end
+    if @apply && !push_settlement_ready?
+      raise Refused, "APPLY needs PR #465 (LegacyPushSettlement). The stamp leaves unsettled pending pushes for its " \
+        "settlement and cannot find them without it; merge and deploy #465 first"
     end
     fixed = all_couplings.values.flatten.reject(&:deferrable)
     raise Refused, "Cannot stamp parent and child together: #{fixed.map(&:name).join(', ')} is not DEFERRABLE" if fixed.any?
@@ -498,6 +540,12 @@ class LegacyOwnershipStamp
     storage_conflicts(spec, stampable).each do |id, reason|
       stampable.delete(id)
       skipped[id] = [ reason ]
+    end
+    if spec.table == "notifications"
+      LegacyOwnershipStamp.unsettled_pending_push_ids(stampable).each do |id|
+        stampable.delete(id)
+        skipped[id] = [ "pending_push_unsettled" ]
+      end
     end
 
     last_id = rows.last.first.to_i

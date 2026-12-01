@@ -3,6 +3,8 @@
 # the sample dry run in the PR: bin/rails runner 'require "./test/support/legacy_ownership_seed"; LegacyOwnershipSeed.build'
 # This PR's tests apply the stamp before #472 (SchoolOwnership) is merged.
 LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests = true
+# ...and before #465 (LegacyPushSettlement).
+LegacyOwnershipStamp.skip_push_settlement_gate_in_tests = true
 
 module LegacyOwnershipSeed
   module_function

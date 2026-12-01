@@ -31,6 +31,18 @@ namespace :schools do
     abort JSON.generate(event: "refused", reason: error.message)
   end
 
+  desc "VALIDATE the NOT VALID ownership constraints one by one (dry run unless APPLY=1 CONFIRM=validate-ownership; " \
+    "FROM=<constraint> resumes; LOCK_TIMEOUT=5s STATEMENT_TIMEOUT=10min)"
+  task ownership_validate: :environment do
+    apply = ownership_flags.call("APPLY", "DRY_RUN")
+    ActiveRecord::Base.logger.silence do
+      OwnershipValidateRunner.new(apply: apply, confirm: ENV["CONFIRM"], from: ENV["FROM"],
+        lock_timeout: ENV["LOCK_TIMEOUT"], statement_timeout: ENV["STATEMENT_TIMEOUT"]).run
+    end
+  rescue OwnershipValidateRunner::Refused => error
+    abort JSON.generate(event: "refused", reason: error.message)
+  end
+
   desc "Print the ordered VALIDATE CONSTRAINT plan with pre-check queries (read-only; COUNTS=1 runs the pre-checks)"
   task ownership_validate_plan: :environment do
     plan = OwnershipValidatePlan.new

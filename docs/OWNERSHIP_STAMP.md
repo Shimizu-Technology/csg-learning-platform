@@ -45,13 +45,63 @@ which is why the equivalence PR is still required.
 
 1. `schools:backfill_csg_memberships` (#453). Rows whose person has no CSG
    membership are reported as `missing_csg_membership:*` and left NULL.
-2. `schools:stamp_legacy_ownership` (this task): dry run, read the report, then apply.
-3. Settle NULL-school pending pushes (#465).
-4. `schools:ownership_validate_plan COUNTS=1`. Run a VALIDATE statement only
-   when its constraint reports 0 violations. Investigate any positive count,
-   fix or stamp the rows, and rerun the pre-checks first.
-5. Apply #466's migration (`20261201110000`, `fk_channels_legacy_workspace`).
-6. Activation.
+2. `schools:stamp_legacy_ownership` (this task): dry run, read the report,
+   then apply. This stamps every source (announcements, messages, nudges,
+   submissions, enrollments, …) and every settled notification, but leaves
+   **unsettled pending pushes** (`pending_push_unsettled`) for step 3.
+3. `schools:settle_legacy_pushes` (#465): dry run, compare with the pending
+   backlog, then apply. It stamps a pending push only when its source is
+   stamped and the recipient has exactly one active non-observer membership
+   in that school; anything else gets a `legacy_push_retirement_reason` and
+   never sends. A rerun of the dry run should report zero candidates.
+4. `schools:stamp_legacy_ownership` again. It stamps what was written since
+   and finds no unsettled pending pushes left. A retired push may now be
+   stamped as CSG; its retirement reason still blocks delivery.
+5. `schools:ownership_validate` (dry run, then `APPLY=1
+   CONFIRM=validate-ownership`): validates every NOT VALID constraint one by
+   one (see below).
+6. Apply #466's migration (`20261201110000`, `fk_channels_legacy_workspace`),
+   then `schools:ownership_validate` again for the constraints it adds.
+7. Activation.
+
+Why pending pushes wait for #465: settlement only considers pending pushes
+whose `school_id` is still NULL, and it applies stricter recipient rules than
+the stamp (one active non-observer membership, unarchived, source parents in
+agreement). If the stamp went first, it would give those notifications a
+school, settlement would skip them, and they could be delivered after
+activation without its checks. So the notifications pass asks #465's own
+`LegacyPushSettlement.unsettled(LegacyPushSettlement.pending)` which rows are
+still pending, and leaves them NULL. APPLY refuses until #465's
+`LegacyPushSettlement` is loaded (the dry run reports
+`pending_push_check: unavailable_until_465`), just as it refuses until #472's
+`SchoolOwnership` is loaded.
+
+## VALIDATE
+
+```sh
+# Dry run (default): the ordered plan and each constraint's would-block count, read-only.
+bin/rails schools:ownership_validate
+# Apply: one transaction per constraint with SET LOCAL lock_timeout (5s) and
+# statement_timeout (10min); override with LOCK_TIMEOUT= / STATEMENT_TIMEOUT=.
+bin/rails schools:ownership_validate APPLY=1 CONFIRM=validate-ownership | tee validate-output.jsonl
+# Resume after a stop, from the constraint it names:
+bin/rails schools:ownership_validate APPLY=1 CONFIRM=validate-ownership FROM=<constraint>
+```
+
+Do not run the `ALTER TABLE … VALIDATE CONSTRAINT` statements by hand with
+a session-level `SET lock_timeout`: behind transaction-mode PgBouncer the
+setting can land on another server connection and not apply. The runner
+sets both timeouts with `SET LOCAL` inside each constraint's transaction.
+
+The runner reads the plan from `pg_constraint` (`convalidated = false`), so
+it includes every NOT VALID constraint present, including those from #466,
+#470, #459 and #456, and skips any constraint already validated. Before each
+VALIDATE it counts the violating rows. A non-zero count, a lock timeout or a
+failed VALIDATE stops the run with the constraint, its table, the violating
+count, the pre-check query and the `FROM=` command to resume. Earlier
+constraints stay validated. Each validated constraint is logged with its
+duration in milliseconds. VALIDATE takes SHARE UPDATE EXCLUSIVE on the table
+(reads and writes continue) and ROW SHARE on the referenced table.
 
 The stamp works before and after #466's migration. Its key requires an
 unowned channel to sit in an unowned workspace, so with it applied the stamp
@@ -81,7 +131,7 @@ bin/rails schools:unstamp_legacy_ownership APPLY=1 CONFIRM=unstamp-legacy-owners
 # ...after reading the out_of_ledger_blocker lines, to accept a partial rollback:
 bin/rails schools:unstamp_legacy_ownership APPLY=1 CONFIRM=unstamp-legacy-ownership RUN_ID=<run_id> ALLOW_PARTIAL=1
 
-# VALIDATE plan with pre-check counts (read-only).
+# VALIDATE plan with pre-check counts (read-only). To run it, use schools:ownership_validate (see VALIDATE).
 bin/rails schools:ownership_validate_plan COUNTS=1
 ```
 
@@ -116,7 +166,8 @@ run row `running`, the next apply refuses and names it; rerun with
   `missing_csg_membership:<column>`, `key_mismatch:<constraint>`,
   `check:<constraint>`, `partially_keyed`, `ambiguous_rubric`,
   `storage_owner_conflict`, `storage_owner_unresolved`, `polymorphic_owner_unknown:<type>`,
-  `coupled_child_blocked:<table>`, `package_key_conflict`, or `update_rejected:<constraint>`. Data-deletion
+  `coupled_child_blocked:<table>`, `package_key_conflict`, `pending_push_unsettled` (left for #465's
+  settlement), or `update_rejected:<constraint>`. Data-deletion
   alerts (`check:notifications_scope_shape`) stay global by design.
 - Tables whose rows reference the same table (message threads, cohort file
   sources) run passes until nothing changes, so the dry run and the apply agree.

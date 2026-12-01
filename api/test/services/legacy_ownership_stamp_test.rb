@@ -615,6 +615,52 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal %w[7s 45s], [ connection.select_value("SHOW lock_timeout"), connection.select_value("SHOW statement_timeout") ]
   end
 
+  test "the notifications pass leaves unsettled pending pushes for #465's settlement" do
+    pending = @seed[:announcement].reload
+    notice = Notification.where(notifiable: pending, user: @seed[:student]).sole
+    Object.const_set(:PushSettlementProbe, Module.new do
+      define_singleton_method(:pending) { Notification.where(id: notice.id) }
+      define_singleton_method(:unsettled) { |scope| scope.where(school_id: nil) }
+    end)
+    LegacyOwnershipStamp.push_settlement_name = "PushSettlementProbe"
+
+    dry = stamp.run[:tables].find { |row| row[:table] == "notifications" }
+    applied = stamp(apply: true).run[:tables].find { |row| row[:table] == "notifications" }
+
+    assert_equal({ "pending_push_unsettled" => 1 }, applied[:skipped].slice("pending_push_unsettled"))
+    assert_equal dry.slice(:stamped, :skipped), applied.slice(:stamped, :skipped)
+    assert_nil notice.reload.school_id, "left NULL for the settlement step"
+    assert_equal School::CSG_ID, @seed[:announcement].reload.school_id, "its source is stamped first"
+
+    # After settlement stamps it, a rerun has nothing left to skip.
+    Notification.where(id: notice.id).update_all(school_id: School::CSG_ID)
+    rerun = stamp(apply: true).run[:tables].find { |row| row[:table] == "notifications" }
+    assert_nil rerun[:skipped]["pending_push_unsettled"]
+  ensure
+    LegacyOwnershipStamp.push_settlement_name = nil
+    Object.send(:remove_const, :PushSettlementProbe) if Object.const_defined?(:PushSettlementProbe, false)
+  end
+
+  test "APPLY refuses until #465's settlement is loaded; the dry run says the check is unavailable" do
+    flag = LegacyOwnershipStamp.skip_push_settlement_gate_in_tests
+    LegacyOwnershipStamp.skip_push_settlement_gate_in_tests = false
+    LegacyOwnershipStamp.push_settlement_name = "PushSettlementProbeMissing"
+
+    error = assert_raises(LegacyOwnershipStamp::Refused) { stamp(apply: true).run }
+    assert_match(/#465/, error.message)
+    output = StringIO.new
+    LegacyOwnershipStamp.new(output: output).run
+    assert_includes output.string, '"pending_push_check":"unavailable_until_465"'
+    assert_nil @seed[:curriculum].reload.school_id
+
+    LegacyOwnershipStamp.push_settlement_name = nil
+    assert_equal %w[pending unsettled], LegacyOwnershipStamp::PUSH_SETTLEMENT_METHODS.map(&:to_s)
+    assert_equal !"LegacyPushSettlement".safe_constantize.nil?, LegacyOwnershipStamp.push_settlement_ready?
+  ensure
+    LegacyOwnershipStamp.skip_push_settlement_gate_in_tests = flag
+    LegacyOwnershipStamp.push_settlement_name = nil
+  end
+
   test "the validate plan lists every NOT VALID constraint with a pre-check that finds violations" do
     plan = OwnershipValidatePlan.new.plan
     assert_equal ActiveRecord::Base.connection.select_value(
