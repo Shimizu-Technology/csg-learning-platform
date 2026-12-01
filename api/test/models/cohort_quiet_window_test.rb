@@ -1,10 +1,10 @@
 require "test_helper"
 
 class CohortQuietWindowTest < ActiveSupport::TestCase
-  test "Friday at noon through Saturday 23:59 uses class time and excludes the end" do
+  test "Friday at noon through Saturday 23:59 uses class time and includes the full end minute" do
     window = quiet
     start_at = Time.utc(2027, 3, 12, 18)
-    finish = Time.utc(2027, 3, 14, 5, 59)
+    finish = Time.utc(2027, 3, 14, 6)
     assert_nil window.covering(start_at - 1.second)
     assert_equal(start_at...finish, window.covering(start_at))
     assert window.covering(finish - 1.second)
@@ -23,17 +23,24 @@ class CohortQuietWindowTest < ActiveSupport::TestCase
   test "fall fold covers both 1:30 occurrences and ends at the later boundary" do
     window = quiet("days" => [ 0 ], "start_time" => "01:15", "end_time" => "01:45", "ends_next_day" => false)
     start_at = Time.utc(2027, 11, 7, 6, 15)
-    finish = Time.utc(2027, 11, 7, 7, 45)
+    finish = Time.utc(2027, 11, 7, 7, 46)
     assert_nil window.covering(start_at - 1.second)
     assert_equal(start_at...finish, window.covering(Time.utc(2027, 11, 7, 6, 30)))
     assert_equal(start_at...finish, window.covering(Time.utc(2027, 11, 7, 7, 30)))
     assert_nil window.covering(finish)
   end
 
+  test "a window ending before the fall fold does not include the first repeated hour" do
+    window = quiet("days" => [ 0 ], "start_time" => "00:00", "end_time" => "00:59", "ends_next_day" => false)
+    finish = Time.utc(2027, 11, 7, 6)
+    assert window.quiet?(finish - 1.second)
+    assert_not window.quiet?(finish)
+  end
+
   test "overlapping starts extend through the final end" do
     window = quiet("days" => [ 5, 6 ])
     time = Time.utc(2027, 11, 7, 18)
-    assert_equal Time.utc(2027, 11, 8, 5, 59), window.covering(time).end
+    assert_equal Time.utc(2027, 11, 8, 6), window.covering(time).end
   end
 
   test "validates settings and prevents a permanently closed week" do

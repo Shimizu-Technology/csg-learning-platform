@@ -279,12 +279,12 @@ remain atomic. Keep durable claims as history, not routine cleanup targets.
 
 #### Cohort quiet windows
 
-With school activation enabled, a school admin or an assigned instructor can set a quiet window in cohort Settings. It is off by default. Turning it on starts with Friday at noon through Saturday at 11:59 PM in class time. The start is inclusive and the end is exclusive. Selected days are start days. Overlapping windows form one interval. During a spring clock change, a skipped boundary moves to the first valid instant. During a fall clock change, the start uses the earlier occurrence and the end uses the later one.
+With school activation enabled, a school admin or an assigned instructor can set a quiet window in cohort Settings. It is off by default. Turning it on starts with Friday at noon through Saturday at 11:59 PM in class time. The window includes the full end minute. Selected days are start days. Overlapping windows form one interval. During a spring clock change, a skipped boundary moves to the first valid instant. During a fall clock change, the start uses the earlier occurrence and the end uses the later one.
 
 | Send | When a cohort has a quiet window |
 | --- | --- |
 | Daily lesson release digest | The daily run holds the cohort before reserving any claims. The first hourly tick after the window ends sends one digest for eligible, unclaimed releases, retaining the original catch-up range. The normal school-local run keeps its own daily checkpoint. A held digest and the regular digest on the release day share the recipient/day claim. |
-| Learner nudges | The next eligible tick after the window rechecks activity, progress and access. The existing 9 PM to 8 AM school hours still apply. If a deadline or expiry threshold falls in the cohort window and the next eligible tick would arrive too late, the threshold advances to the last eligible hourly tick before the window. Existing priorities, daily caps and event claims still apply. |
+| Learner nudges | The next eligible tick after the window rechecks activity, progress and access. The existing 9 PM to 8 AM school hours still apply. If a cohort window blocks the first eligible tick for a deadline or expiry reminder and the next one would arrive too late, the reminder moves to the last eligible tick before the blocked span. Adjacent overnight hours count as part of that span. Existing priorities, daily caps and event claims still apply. |
 | Scheduled cohort announcements | A due draft stays scheduled with its original time. The first hourly tick after the window ends can publish it under the existing row lock. School-wide and staff announcements follow the existing schedule. |
 
 Staff see a warning when a deadline or learner extension falls inside the window, or when a meeting slot overlaps it. They can still save the time. The quiet window covers the sends listed above. Staff can still post an immediate update.

@@ -12,7 +12,8 @@ module Api
       def show
         authorize_cohort!
         response.headers["Cache-Control"] = "private, no-store"
-        render json: window_json.merge(warning: quiet_warning?)
+        window = @cohort.quiet_window
+        render json: window_json(window).merge(warning: quiet_warning?(window))
       rescue ArgumentError
         render json: { error: "Choose a valid time." }, status: :unprocessable_entity
       end
@@ -26,7 +27,7 @@ module Api
           settings = @cohort.settings.to_h.except("quiet_window")
           settings["quiet_window"] = value if value
           @cohort.update!(settings: settings)
-          render json: window_json
+          render json: window_json(@cohort.quiet_window)
         end
       rescue ArgumentError, ActionController::ParameterMissing, ActiveRecord::RecordInvalid => error
         render json: { error: error.message }, status: :unprocessable_entity
@@ -44,12 +45,11 @@ module Api
         raise SchoolContext::Denied unless current_user.can_teach_cohort?(@cohort, context: current_school_context)
       end
 
-      def window_json
-        { quiet_window: @cohort.settings.to_h["quiet_window"], time_zone: LearningCalendar.time_zone(school_id: @cohort.school_id) }
+      def window_json(window)
+        { quiet_window: window&.settings, time_zone: LearningCalendar.time_zone(school_id: @cohort.school_id) }
       end
 
-      def quiet_warning?
-        window = @cohort.quiet_window
+      def quiet_warning?(window)
         return false unless window && params[:at].present?
 
         at = parse_instant(params[:at])
@@ -64,7 +64,7 @@ module Api
           return weeks.times.any? { |week| window.overlaps?(at + week.weeks, finish + week.weeks) }
         end
 
-        params[:ends_at].present? ? window.overlaps?(at, parse_instant(params[:ends_at])) : window.covering(at).present?
+        params[:ends_at].present? ? window.overlaps?(at, parse_instant(params[:ends_at])) : window.quiet?(at)
       end
 
       def parse_instant(raw)

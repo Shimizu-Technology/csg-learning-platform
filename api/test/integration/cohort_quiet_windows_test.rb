@@ -55,8 +55,9 @@ class CohortQuietWindowsTest < ActionDispatch::IntegrationTest
     @cohort.update!(settings: @cohort.settings.merge("quiet_window" => CohortQuietWindow::DEFAULT))
     [
       [ { at: "2027-03-12T18:00:00Z" }, true ],
-      [ { at: "2027-03-13T23:59:59-06:00" }, false ],
-      [ { at: "2027-03-13T23:59:00-06:00" }, false ],
+      [ { at: "2027-03-13T23:59:59-06:00" }, true ],
+      [ { at: "2027-03-13T23:59:00-06:00" }, true ],
+      [ { at: "2027-03-14T00:00:00-06:00" }, false ],
       [ { at: "2027-03-13T23:58:59-06:00" }, true ],
       [ { at: "2027-03-12T17:30:00Z", ends_at: "2027-03-12T18:30:00Z" }, true ],
       [ { at: "2027-03-12T17:30:00Z", ends_at: "2027-03-12T18:00:00Z" }, false ]
@@ -77,6 +78,17 @@ class CohortQuietWindowsTest < ActionDispatch::IntegrationTest
     get path, params: { at: "2027-11-05T16:30:00Z", meeting_slot: "true", repeat_weeks: 3 }, headers: auth(@instructor)
     assert_response :ok
     assert_equal true, response.parsed_body.fetch("warning")
+  end
+
+  test "GET treats malformed stored configuration as off and staff can replace it" do
+    @cohort.update_columns(settings: @cohort.settings.merge("quiet_window" => { "days" => "Friday" }))
+    get path, params: { at: "2027-03-13T23:59:59-06:00" }, headers: auth(@instructor)
+    assert_response :ok
+    assert_equal({ "quiet_window" => nil, "time_zone" => "America/Chicago", "warning" => false }, response.parsed_body)
+
+    patch path, params: { quiet_window: CohortQuietWindow::DEFAULT }, headers: auth(@instructor), as: :json
+    assert_response :ok
+    assert_equal CohortQuietWindow::DEFAULT, response.parsed_body.fetch("quiet_window")
   end
 
   test "quiet window is unavailable with the school boundary disabled" do

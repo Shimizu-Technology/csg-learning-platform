@@ -1,4 +1,4 @@
-# Weekly intervals in class time. Start is inclusive and end is exclusive.
+# Weekly intervals in class time, including the entire end minute.
 class CohortQuietWindow
   DEFAULT = { "days" => [ 5 ], "start_time" => "12:00", "end_time" => "23:59", "ends_next_day" => true }.freeze
   DAY = 24 * 60
@@ -24,7 +24,7 @@ class CohortQuietWindow
 
     days = days.uniq.sort
     gaps = days.each_cons(2).map { |a, b| b - a } + [ days.first + 7 - days.last ]
-    raise ArgumentError, "Leave some time outside the quiet window each week." if gaps.max * DAY <= duration
+    raise ArgumentError, "Leave some time outside the quiet window each week." if gaps.max * DAY <= duration + 1
 
     input.merge("days" => days)
   end
@@ -33,6 +33,8 @@ class CohortQuietWindow
     hours, minutes = clock.split(":").map(&:to_i)
     hours * 60 + minutes
   end
+
+  attr_reader :settings
 
   def initialize(settings, zone)
     @settings = settings
@@ -72,7 +74,7 @@ class CohortQuietWindow
 
       start_at = boundary(day, @settings.fetch("start_time"), :first)
       end_day = day + (@settings.fetch("ends_next_day") ? 1 : 0)
-      end_at = boundary(end_day, @settings.fetch("end_time"), :last)
+      end_at = boundary(end_day, @settings.fetch("end_time"), :last, include_minute: true)
       next unless start_at < end_at
 
       previous = merged.last
@@ -84,7 +86,7 @@ class CohortQuietWindow
     end
   end
 
-  def boundary(day, clock, occurrence)
+  def boundary(day, clock, occurrence, include_minute: false)
     hour, minute = clock.split(":").map(&:to_i)
     wall = Time.utc(day.year, day.month, day.day, hour, minute)
     periods = @zone.periods_for_local(wall)
@@ -98,6 +100,7 @@ class CohortQuietWindow
       end.at.to_time
     end
 
-    periods.map { |period| wall - period.observed_utc_offset }.sort.public_send(occurrence)
+    instant = periods.map { |period| wall - period.observed_utc_offset }.sort.public_send(occurrence)
+    include_minute ? instant + 1.minute : instant
   end
 end

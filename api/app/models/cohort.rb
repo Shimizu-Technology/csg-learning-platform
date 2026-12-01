@@ -516,9 +516,16 @@ class Cohort < ApplicationRecord
   end
 
   def quiet_window
-    return unless SchoolContext.enabled? && settings.to_h["quiet_window"]
+    return unless SchoolContext.enabled? && settings
+    raise TypeError, "Cohort settings must be an object" unless settings.is_a?(Hash)
 
-    CohortQuietWindow.new(settings.fetch("quiet_window"), LearningCalendar.time_zone(school_id: school_id))
+    window_settings = CohortQuietWindow.normalize(settings["quiet_window"])
+    return unless window_settings
+
+    CohortQuietWindow.new(window_settings, LearningCalendar.time_zone(school_id: school_id))
+  rescue ArgumentError, TZInfo::InvalidTimezoneIdentifier, KeyError, TypeError => error
+    Rails.logger.warn("[CohortQuietWindow] cohort_id=#{id} invalid_window=#{error.class.name}")
+    nil
   end
 
   private

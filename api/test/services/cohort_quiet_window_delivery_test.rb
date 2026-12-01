@@ -119,9 +119,59 @@ class CohortQuietWindowDeliveryTest < ActiveSupport::TestCase
 
   test "a deadline threshold that would arrive inside quiet time advances to the preceding eligible tick" do
     deadline = Time.utc(2027, 3, 14, 4)
-    service = LearnerNudges.new(school_id: @chicago.id)
+    service = LearnerNudges.new
     assert_nil service.send(:before, "milestone", deadline, Time.utc(2027, 3, 12, 16), @quiet)
     assert_equal "24h", service.send(:before, "milestone", deadline, Time.utc(2027, 3, 12, 17), @quiet)
+  end
+
+  test "a nightly block and an adjacent cohort window advance the deadline together" do
+    window = { "days" => [ 6 ], "start_time" => "08:00", "end_time" => "23:59", "ends_next_day" => false }
+    @quiet.update!(settings: { "quiet_window" => window })
+    # Saturday 23:30 deadline, Friday 23:30 threshold and Friday 20:00 last eligible tick.
+    deadline = Time.utc(2027, 3, 14, 5, 30)
+    last_tick = Time.utc(2027, 3, 13, 2)
+    service = LearnerNudges.new(school_id: @chicago.id)
+    assert_nil service.send(:before, "milestone", deadline, last_tick - 1.hour, @quiet)
+    assert_equal "24h", service.send(:before, "milestone", deadline, last_tick, @quiet)
+
+    @quiet.update!(settings: { "quiet_window" => window.merge("days" => [ 0 ]) })
+    assert_nil service.send(:before, "milestone", deadline, last_tick, @quiet), "nightly hours alone do not advance the threshold"
+  end
+
+  test "malformed settings leave Chicago unlocks, nudges and scheduled update preview available" do
+    healthy, _, _, other_learner = course(@chicago, "Other cohort")
+    features = { "features" => { "learner_nudges" => true } }
+    @quiet.update_columns(settings: features.merge("quiet_window" => { "days" => [ "Friday" ] }))
+    healthy.update!(settings: features)
+    SchoolSetting.create!(school_id: @chicago.id, review_response_time: "One class day", features: features.fetch("features"))
+    [ @learner, other_learner ].each { |enrollment| enrollment.update_columns(access_expires_at: Time.utc(2027, 3, 21, 13)) }
+    scheduled = Time.utc(2027, 3, 13, 15)
+    author = member(@chicago, :admin)
+    travel_to(scheduled - 1.hour) do
+      [ @quiet, healthy ].each do |cohort|
+        Announcement.create!(author: author, title: "Scheduled update", body: "Cohort news", cohort: cohort,
+          audience: :cohort, status: :draft, school_id: @chicago.id, scheduled_for: scheduled, scheduled_by: author)
+      end
+    end
+
+    travel_to(scheduled) do
+      assert tick("daily_unlocks")
+      assert_equal [ @learner.user.email, other_learner.user.email ].sort, @mail.map { |mail| mail.fetch(:to) }.sort
+      assert_equal 2, ScheduledAnnouncementPublisher.preview(scheduled).fetch(:would_publish)
+      assert tick("learner_nudges")
+      assert_equal "access_ending", @learner.learner_nudges.sole.kind
+      assert_equal "access_ending", other_learner.learner_nudges.sole.kind
+    end
+  end
+
+  test "an invalid persisted school zone logs the cohort and fails open for the window" do
+    @chicago.update_columns(time_zone: "Unknown/ClassZone")
+    original_logger = Rails.logger
+    Rails.logger = @logger
+    assert_nil @quiet.quiet_window
+    assert_includes @log.string, "cohort_id=#{@quiet.id} invalid_window=TZInfo::InvalidTimezoneIdentifier"
+  ensure
+    Rails.logger = original_logger
   end
 
   private

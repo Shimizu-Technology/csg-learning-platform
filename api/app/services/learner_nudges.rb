@@ -436,30 +436,36 @@ class LearnerNudges
 
     window = cohort.quiet_window
     BEFORE.fetch(type).find do |_, span|
-      remaining <= span || advance_threshold?(at, now, span, window)
+      remaining <= span || advance_threshold?(at, now, span, window, cohort.school_id)
     end&.first
   end
 
-  def advance_threshold?(at, now, span, window)
-    held = window&.covering(at - span)
-    return false unless held
+  def advance_threshold?(at, now, span, window, school_id)
+    return false unless window
 
-    after_window = send_hour(held.end, window, direction: 1)
-    return false if after_window && after_window < at
+    threshold = at - span
+    zone = LearningCalendar.time_zone(school_id: school_id)
+    blocked_by_cohort = window.quiet?(threshold)
+    next_send = send_hour(threshold, window, zone: zone, direction: 1) do |cohort_quiet|
+      blocked_by_cohort ||= cohort_quiet
+    end
+    return false unless blocked_by_cohort
+    return false if next_send && next_send < at
 
-    before_window = send_hour(held.begin, window, direction: -1)
-    before_window && now >= before_window
+    previous_send = send_hour(threshold, window, zone: zone, direction: -1)
+    previous_send && now >= previous_send
   end
 
-  def send_hour(boundary, window, direction:)
+  def send_hour(boundary, window, zone:, direction:)
     # The cron ticks on UTC hour boundaries, subject to nightly school hours.
     slot = (boundary.to_r / 3600).ceil
     slot -= 1 if direction.negative?
-    zone = LearningCalendar.time_zone(school_id: @school_id)
     168.times do
       hour = Time.at(slot * 3600).utc
-      return hour unless self.class.quiet_hours?(hour, zone: zone) || window.quiet?(hour)
+      cohort_quiet = window.quiet?(hour)
+      return hour unless cohort_quiet || self.class.quiet_hours?(hour, zone: zone)
 
+      yield cohort_quiet if block_given?
       slot += direction
     end
     nil
@@ -530,7 +536,7 @@ class LearnerNudges
         enrollment = candidate.enrollment
         # Bulk inserts bypass LearnerWorkOwnership. Held deliveries need the
         # school key for the school's outbox sweep and push clock.
-        school_id = (enrollment.school_id if scoped && enrollment.cohort.settings.to_h["quiet_window"])
+        school_id = (enrollment.school_id if scoped && enrollment.cohort.quiet_window)
         { **(scoped ? { school_id: school_id } : {}), enrollment_id: enrollment.id, kind: candidate.kind, threshold: candidate.threshold, key: candidate.key,
           essential: candidate.essential, event_at: candidate.event_at, school_date: today, title: candidate.title,
           body: candidate.body, path: candidate.path, email_status: "pending", push_requested_at: now, created_at: now, updated_at: now }
