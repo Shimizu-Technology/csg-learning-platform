@@ -1,3 +1,6 @@
+import { BLOCK_LABELS } from './blockLabels'
+export { BLOCK_LABELS } from './blockLabels'
+import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import type { ContentBlockSummary, LessonBlockEditorInput, LessonBlockInput, LessonDetail } from '../../../types/api'
 import { parseSectionTimestamp, readVideoSectionDrafts, sectionDuration, sectionPayload, videoSectionErrors, type VideoSectionDraft } from '../../../lib/videoSectionDraft'
 
@@ -20,14 +23,6 @@ export const ADDABLE_BLOCK_TYPES: { type: BlockType; label: string }[] = [
   { type: 'checkpoint', label: 'Checkpoint' },
 ]
 
-export const BLOCK_LABELS: Record<BlockType, string> = {
-  text: 'Text',
-  video: 'Video',
-  recording: 'Recording',
-  exercise: 'Exercise',
-  code_challenge: 'Code challenge',
-  checkpoint: 'Checkpoint',
-}
 
 export interface CheckDraft {
   prompt: string
@@ -70,6 +65,7 @@ export interface AlignmentDraft {
 }
 
 export interface LessonDraft {
+  video_layout?: LessonDetail["video_layout"]
   title: string
   required: boolean
   release_day: number
@@ -132,6 +128,7 @@ export function draftFromLesson(lesson: LessonDetail, keys: Map<number, string> 
   const blocks = [...lesson.content_blocks].sort((a, b) => a.position - b.position)
   return {
     title: lesson.title,
+    video_layout: lesson.video_layout,
     required: lesson.required !== false,
     release_day: lesson.release_day,
     blocks: blocks.map((block) => blockFromServer(block, keys.get(block.id))),
@@ -247,6 +244,10 @@ export function draftProblems(draft: LessonDraft, baseline: Map<number, BlockDra
       problems.set(block.key, 'Fix the highlighted fields in Recording sections before saving.')
     }
   })
+  if (draft.required && draft.blocks.length > 0 && draft.blocks.every((block) =>
+    (block.block_type === 'video' || block.block_type === 'recording') && block.metadata.optional_extra === true)) {
+    problems.set(draft.blocks[0].key, 'Mark at least one block as required, or make the lesson optional.')
+  }
   return problems
 }
 
@@ -267,6 +268,7 @@ export function draftPayload(
       ...(block.id ? { id: block.id } : { client_id: block.key, metadata: block.metadata }),
       ...(JSON.stringify(block.metadata.video_versions) !== JSON.stringify(saved?.metadata.video_versions) ||
         block.metadata.video_versions_duration_seconds !== saved?.metadata.video_versions_duration_seconds ||
+        block.metadata.optional_extra !== saved?.metadata.optional_extra ||
         block.metadata.final_project !== saved?.metadata.final_project
         ? { metadata: { ...block.metadata } } : {}),
       block_type: block.block_type,
@@ -300,6 +302,7 @@ export function draftPayload(
   return {
     base_updated_at: options.baseUpdatedAt,
     title: draft.title.trim() || 'Untitled lesson',
+    ...(draft.video_layout ? { video_layout: draft.video_layout } : {}),
     required: draft.required,
     release_day: draft.release_day,
     blocks,
@@ -322,6 +325,13 @@ export function draftPayload(
  * server, so its id is queued for removal; otherwise the next save wouldn't
  * account for it.
  */
+function rewriteDraftMarkers(body: string, ids: Map<string, string | number>) {
+  return rewriteDraftVideoMarkers(body, (key) => {
+    const id = ids.get(key)
+    return typeof id === 'string' ? `draft-${id}` : id
+  })
+}
+
 export function applySavedIds(draft: LessonDraft, sent: LessonDraft, saved: LessonDetail): LessonDraft {
   const savedBlocks = [...saved.content_blocks].sort((a, b) => a.position - b.position)
   const idsByKey = new Map<string, number>()
@@ -334,7 +344,11 @@ export function applySavedIds(draft: LessonDraft, sent: LessonDraft, saved: Less
   const createdThenDeleted = [...idsByKey].filter(([key]) => !current.has(key)).map(([, id]) => id)
   return {
     ...draft,
-    blocks: draft.blocks.map((block) => block.id === null && idsByKey.has(block.key) ? { ...block, id: idsByKey.get(block.key)! } : block),
+    blocks: draft.blocks.map((block) => ({
+      ...block,
+      id: block.id ?? idsByKey.get(block.key) ?? null,
+      body: rewriteDraftMarkers(block.body, idsByKey),
+    })),
     removed_block_ids: [...draft.removed_block_ids.filter((id) => !removed.has(id)), ...createdThenDeleted.filter((id) => !draft.removed_block_ids.includes(id))],
   }
 }
@@ -350,7 +364,7 @@ export function rekeyNewBlocks(draft: LessonDraft): LessonDraft {
   })
   return {
     ...draft,
-    blocks,
+    blocks: blocks.map((block) => ({ ...block, body: rewriteDraftMarkers(block.body, keys) })),
     alignments: draft.alignments.map((alignment) => alignment.block_key && keys.has(alignment.block_key) ? { ...alignment, block_key: keys.get(alignment.block_key)! } : alignment),
   }
 }
@@ -373,13 +387,13 @@ export function draftSignature(draft: LessonDraft) {
 }
 
 /** A block as the lesson page renders it, for Preview. */
-export function previewBlock(block: BlockDraft, index: number, objectiveCode: (id: number | null) => string | null) {
+export function previewBlock(block: BlockDraft, index: number, objectiveCode: (id: number | null) => string | null, placementIds?: Map<string, number>) {
   return {
-    id: block.id ?? -(index + 1),
+    id: block.id ?? placementIds?.get(block.key) ?? -(index + 1),
     block_type: block.block_type,
     position: index,
     title: block.title.trim() || null,
-    body: block.body.trim() || null,
+    body: (placementIds ? rewriteDraftMarkers(block.body, placementIds) : block.body).trim() || null,
     video_url: block.video_url.trim() || null,
     filename: block.filename.trim() || null,
     submission_type: block.submission_type,
@@ -388,6 +402,7 @@ export function previewBlock(block: BlockDraft, index: number, objectiveCode: (i
     solution: null,
     metadata: { ...block.metadata, video_segments: sectionPayload(block.video_segments.filter((section) => !Object.values(videoSectionErrors(section, null)).some(Boolean))) },
     s3_video_key: block.s3_video_key,
+    s3_video_duration_seconds: block.s3_video_duration_seconds,
     knowledge_check: block.block_type === 'checkpoint' && block.check?.prompt.trim() ? {
       id: block.id ?? -(index + 1),
       prompt: block.check.prompt.trim(),

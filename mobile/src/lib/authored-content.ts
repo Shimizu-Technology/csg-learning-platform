@@ -17,7 +17,10 @@ export interface AuthoredContentSource {
  * "<div>…</div>" typed there shows as typed.
  */
 /** Legacy rich-text (Trix) bodies are stored as HTML rather than Markdown. */
-export function isHtmlSource(body: string) { return HTML_DOCUMENT_START.test(body); }
+export function isHtmlSource(body: string) {
+  const content = body.replace(/^\s*(?:<div data-lesson-video="\d+"><\/div>\s*)+/, '');
+  return HTML_DOCUMENT_START.test(content);
+}
 
 export function authoredContentSource(body: string, { written = false }: { written?: boolean } = {}): AuthoredContentSource {
   if (!written && isHtmlSource(body)) return { format: 'html', html: body };

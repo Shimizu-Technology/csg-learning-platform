@@ -10,7 +10,7 @@ vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { 
 let root: Root; let container: HTMLDivElement
 beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container) })
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.resetAllMocks() })
-async function open(role?: string) { await act(async () => root.render(<MemoryRouter><SafetyPersonLink person={{ id: 20, full_name: 'Person', role }} returnTo="/admin/moderation#report-9" /></MemoryRouter>)); await act(async () => container.querySelector('button')?.click()) }
+async function open(role?: string | null) { await act(async () => root.render(<MemoryRouter><SafetyPersonLink person={{ id: 20, full_name: 'Person', role }} returnTo="/admin/moderation#report-9" /></MemoryRouter>)); await act(async () => container.querySelector('button')?.click()) }
 it('offers real enrollment choices with the same safety queue item as return context', async () => {
   vi.mocked(api.getUser).mockResolvedValue({ data: { user: { id: 20, role: 'student' }, enrollments: [{ id: 1, cohort_id: 4, cohort_name: 'Cohort A', status: 'active' }, { id: 2, cohort_id: 8, cohort_name: 'Cohort B', status: 'completed' }] } } as never)
   await open('student')
@@ -32,3 +32,10 @@ it.each(['instructor', 'admin'])('links a known %s to their team member page wit
   expect(container.querySelector('a')?.getAttribute('href')).toMatch(/^\/admin\/team\/20\?return_to=/)
 })
 it('leaves other non-learner accounts as text', async () => { await open('guest'); expect(container.querySelector('a')).toBeNull(); expect(container.textContent).toBe('Person') })
+it('looks up a person whose school role is null like one with no role', async () => {
+  vi.mocked(api.getUser).mockResolvedValue({ data: { user: { id: 20, role: 'student' }, enrollments: [] } } as never)
+  await open(null)
+  expect(api.getUser).toHaveBeenCalledWith(20)
+  expect(container.querySelector('a')).toBeNull()
+  expect(document.body.textContent).toContain('This learner isn’t in any cohort, so there’s no student page.')
+})

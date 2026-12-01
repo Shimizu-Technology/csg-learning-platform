@@ -2,9 +2,11 @@ import { resolveTimeZone, schoolWeekEndsAt } from './school-time';
 import { safeExternalUrl } from './learning';
 
 export interface PrivateMeetingSlot {
+  instructor_time_zone?: string | null;
   id: number; starts_at: string; ends_at: string; instructor_id: number; instructor_name: string; available: boolean;
 }
 export interface PrivateMeetingBooking {
+  instructor_time_zone?: string | null;
   id: number; cohort_id: number; instructor_name: string; starts_at: string; ends_at: string;
   zoom_url: string | null; status: string; week_number: number; reschedule_count: number;
 }

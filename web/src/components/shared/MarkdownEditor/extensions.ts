@@ -5,6 +5,7 @@ import Placeholder from '@tiptap/extension-placeholder'
 import TiptapLink from '@tiptap/extension-link'
 import UnderlineExtension from '@tiptap/extension-underline'
 import type { EditorState } from '@tiptap/pm/state'
+import { lessonVideoMarkerId } from '../../../lib/lessonVideoMarkers'
 import { RAW_MARKDOWN_NODE } from './markdownToEditorJson'
 
 /**
@@ -45,6 +46,39 @@ export const RawMarkdown = Node.create({
   },
   renderText({ node }) {
     return String(node.attrs.markdown || '')
+  },
+})
+
+const LessonVideoPlacement = RawMarkdown.extend<{ label: (id: string) => string }>({
+  name: 'lessonVideoPlacement',
+  draggable: true,
+  parseHTML() {
+    return [{ tag: 'div[data-video-placement]' }]
+  },
+  renderHTML({ node }) {
+    const id = lessonVideoMarkerId(String(node.attrs.markdown))
+    return ['div', {
+      'data-video-placement': '',
+      'data-markdown': node.attrs.markdown,
+      class: 'my-2 w-fit cursor-grab rounded-lg border border-line bg-surface-sunken px-3 py-2 text-sm font-semibold',
+      contenteditable: 'false',
+    }, id ? this.options.label(id) : 'Video removed']
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement('div')
+      dom.contentEditable = 'false'
+      dom.dataset.videoPlacement = lessonVideoMarkerId(String(node.attrs.markdown)) || ''
+      dom.className = 'my-2 w-fit cursor-grab rounded-lg border border-line bg-surface-sunken px-3 py-2 text-sm font-semibold'
+      const id = lessonVideoMarkerId(String(node.attrs.markdown))
+      const label = () => { dom.textContent = id ? this.options.label(id) : 'Video removed' }
+      label()
+      return { dom, update: (next) => {
+        if (!next.eq(node)) return false
+        label()
+        return true
+      } }
+    }
   },
 })
 
@@ -181,6 +215,7 @@ export const MarkdownEditorKeymap = Extension.create<{ onLink: () => void }>({
 })
 
 export type RichExtensionOptions = {
+  lessonVideoLabel?: (id: string) => string
   placeholder?: string | (() => string)
   /** The message composer keeps the legacy ⌘U underline; written text has no underline syntax. */
   underlineShortcut?: boolean
@@ -189,7 +224,7 @@ export type RichExtensionOptions = {
   lessonHeadings?: boolean
 }
 
-export function createRichExtensions({ placeholder = '', underlineShortcut = false, onLink, extra = [], lessonHeadings = false }: RichExtensionOptions): AnyExtension[] {
+export function createRichExtensions({ placeholder = '', underlineShortcut = false, onLink, extra = [], lessonHeadings = false, lessonVideoLabel }: RichExtensionOptions): AnyExtension[] {
   return [
     StarterKit.configure({
       link: false,
@@ -210,6 +245,7 @@ export function createRichExtensions({ placeholder = '', underlineShortcut = fal
     MarkdownLink.configure({ openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: 'https' }),
     Placeholder.configure({ placeholder: typeof placeholder === 'function' ? () => placeholder() : placeholder }),
     RawMarkdown,
+    ...(lessonHeadings ? [LessonVideoPlacement.configure({ label: lessonVideoLabel || ((id) => `Lesson video ${id}`) })] : []),
     MarkdownEditorKeymap.configure({ onLink }),
     ...extra,
   ]

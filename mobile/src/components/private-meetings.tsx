@@ -32,7 +32,10 @@ export function MeetingCohort({ schoolSlug, cohort, targetBookingId, targetWeek,
   const canMessage = meetingMessageContactId(cohort) !== null;
   const classZone = resolveClassTimeZone(cohort.timezone);
   const viewerZone = resolveViewerZone() ?? classZone;
-  const zoneDescription = preservesLegacyViewerTime(classZone, viewerZone) ? 'All times are' : 'Class time is';
+  const hasOtherClock = [...cohort.slots, ...cohort.bookings].some((meeting) =>
+    meeting.instructor_time_zone && !preservesLegacyViewerTime(meeting.instructor_time_zone, viewerZone),
+  );
+  const zoneDescription = !hasOtherClock && preservesLegacyViewerTime(classZone, viewerZone) ? 'All times are' : 'Class time is';
   const helpGuidance = `Contact ${brand.schoolShortName} at ${brand.supportEmail}`;
   return <View style={styles.stack}>
     {targetBookingId && !targetBooking && <Text accessibilityRole="alert" style={styles.warning}>This booking is no longer available in this cohort. Any meetings shown below are your current bookings.</Text>}
@@ -59,10 +62,10 @@ export function MeetingCohort({ schoolSlug, cohort, targetBookingId, targetWeek,
     const status = booking ? canceled ? 'Canceled' : completed ? 'Completed' : 'Booked' : closed ? 'Booking closed' : 'To schedule';
     const join = booking && !completed ? meetingJoinUrl(booking, now) : null;
     return <View key={week} ref={focusWeek === week ? targetRef : undefined} onLayout={() => { if (focusWeek === week && targetRef.current) onTargetLayout?.(targetRef.current); }} style={[styles.card, focusWeek === week && { borderWidth: 2, borderColor: c.action.primary }]} testID={`meeting-week-${cohort.id}-${week}`}>
-      <Text accessibilityRole="header" style={styles.weekTitle}>Week {week}</Text>{focusWeek === week && <Text style={styles.info}>Meeting from your update</Text>}{targetBooking?.status === 'canceled' && <Text style={styles.info}>Canceled · {formatViewerTimeRange(targetBooking.starts_at, targetBooking.ends_at, 'TBD', cohort.timezone)}</Text>}
+      <Text accessibilityRole="header" style={styles.weekTitle}>Week {week}</Text>{focusWeek === week && <Text style={styles.info}>Meeting from your update</Text>}{targetBooking?.status === 'canceled' && <Text style={styles.info}>Canceled · {formatViewerTimeRange(targetBooking.starts_at, targetBooking.ends_at, 'TBD', cohort.timezone, targetBooking)}</Text>}
       <View style={[styles.badge, booking && !completed ? styles.success : styles.pending]}><Text style={[styles.badgeText, booking && !completed ? styles.successText : styles.pendingText]}>{status}</Text></View>
       {booking && <View style={styles.stack}>
-        <View style={styles.timeRow}><CalendarCheck size={20} color={c.text.body} /><Text style={styles.time}>{formatViewerTimeRange(booking.starts_at, booking.ends_at, 'TBD', cohort.timezone)}</Text></View>
+        <View style={styles.timeRow}><CalendarCheck size={20} color={c.text.body} /><Text style={styles.time}>{formatViewerTimeRange(booking.starts_at, booking.ends_at, 'TBD', cohort.timezone, booking)}</Text></View>
         <Text style={styles.copy}>{meetingDurationMinutes(booking)} minutes with {booking.instructor_name}</Text>
         {!completed && <AddToCalendar schoolSlug={schoolSlug} event={{
           kind: 'meeting', id: booking.id, title: `1:1 meeting with ${booking.instructor_name}`,
@@ -77,7 +80,7 @@ export function MeetingCohort({ schoolSlug, cohort, targetBookingId, targetWeek,
       {(!booking || isChanging) && bookingEnabled && <View style={styles.stack}>
         {closed ? <Text style={styles.copy}>{canMessage ? `Booking for Week ${week} has closed — message your instructor.` : `Booking for Week ${week} has closed. ${helpGuidance} if you still need a meeting.`}</Text> : !booking && !canBook ? <Text style={styles.warning}>{canMessage ? `You have used your schedule change for Week ${week}. Message your instructor to arrange another time.` : `You have used your schedule change for Week ${week}. ${helpGuidance} to arrange another time.`}</Text> : <>
           <Text style={styles.subheading}>{isChanging ? 'Choose a new time' : 'Available openings'}</Text>
-          {slots.length === 0 ? <Text style={styles.copy}>{canMessage ? `No openings are available for Week ${week} yet. Message your instructor if you need help.` : `No openings are available for Week ${week} yet. ${helpGuidance} if you need help.`}</Text> : slots.map((slot, index) => <MeetingButton key={slot.id} disabled={disabled} label={`Choose Week ${week}, ${formatViewerTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone)}`} testID={`meeting-slot-${week}-${index}`} onPress={() => onSelect({ kind: isChanging ? 'reschedule' : 'book', cohort, week, slot, booking })}>{formatViewerTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone)}</MeetingButton>)}
+          {slots.length === 0 ? <Text style={styles.copy}>{canMessage ? `No openings are available for Week ${week} yet. Message your instructor if you need help.` : `No openings are available for Week ${week} yet. ${helpGuidance} if you need help.`}</Text> : slots.map((slot, index) => <MeetingButton key={slot.id} disabled={disabled} label={`Choose Week ${week}, ${formatViewerTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone, slot)}`} testID={`meeting-slot-${week}-${index}`} onPress={() => onSelect({ kind: isChanging ? 'reschedule' : 'book', cohort, week, slot, booking })}>{formatViewerTimeRange(slot.starts_at, slot.ends_at, 'TBD', cohort.timezone, slot)}</MeetingButton>)}
         </>}
       </View>}
       {canMessage && ((bookingEnabled && !booking && (closed || !canBook || slots.length === 0)) || (booking && !completed && !canReschedule(cohort, booking, now))) && <MeetingButton disabled={disabled} onPress={onMessage} label={`Message your instructor about Week ${week}`}>Message your instructor</MeetingButton>}
@@ -101,7 +104,7 @@ export function MeetingConfirmation({ action, busy, disabled, blockedReason, onD
     <View style={styles.overlay}><View style={styles.sheet} accessibilityViewIsModal>
       <ScrollView contentContainerStyle={styles.stack}>
         <Text accessibilityRole="header" style={styles.cohortTitle}>{title}</Text>
-        <Text style={styles.time}>Week {action.week} · {formatViewerTimeRange(meeting.starts_at, meeting.ends_at, 'TBD', action.cohort.timezone)}</Text>
+        <Text style={styles.time}>Week {action.week} · {formatViewerTimeRange(meeting.starts_at, meeting.ends_at, 'TBD', action.cohort.timezone, meeting)}</Text>
         <Text style={styles.copy}>{meetingDurationMinutes(meeting)} minutes with {meeting.instructor_name}</Text>
         <Text style={cancelling ? styles.warning : styles.copy}>{cancelling ? cancelNote : action.kind === 'reschedule' ? `This uses ${action.cohort.max_student_changes - action.booking!.reschedule_count === 1 ? 'your only remaining schedule change' : 'one schedule change'} for Week ${action.week}. Your current time stays booked until the new time is confirmed.` : meetingRebookWarning(action.cohort, action.week) || `This reserves ${meetingDurationMinutes(meeting)} minutes for you.`}</Text>
         {cancelling && <Text style={styles.copy}>Your time will be released for someone else.</Text>}

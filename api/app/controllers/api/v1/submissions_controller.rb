@@ -569,7 +569,12 @@ module Api
         submission_type = submission.effective_submission_type
         enrollment = submission.enrollment || learning_enrollment_for(submission.user, submission.content_block)
         resolved_latest_id = latest_attempt_ids ? latest_attempt_ids[submission.attempt_key] : submission.latest_attempt&.id
+        if staff_view
+          class_zone = LearningCalendar.time_zone(school_id: current_school_context&.school_id)
+          zone = SchoolTime.staff_learner_zone(submission.user, staff: current_user, school_zone: class_zone)
+        end
         json = {
+          **(zone ? { user_time_zone: zone } : {}),
           id: submission.id,
           enrollment_id: submission.enrollment_id,
           latest_submission_id: resolved_latest_id,
