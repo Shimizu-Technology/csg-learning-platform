@@ -317,14 +317,19 @@ class User < ApplicationRecord
   def instructor? = role == "instructor"
   def student? = role == "student"
 
+  # Flag-off, the legacy path reaches only CSG and unowned cohorts, never a
+  # cohort another school provisioned.
   def accessible_cohorts(context: SchoolContext.current)
-    return context ? context.accessible_cohorts(self) : Cohort.none if SchoolContext.enabled?
+    if SchoolContext.enabled?
+      context = SchoolContext.required(context, "User#accessible_cohorts")
+      return context ? context.accessible_cohorts(self) : Cohort.none
+    end
 
     return Cohort.none if archived?
-    return Cohort.all if admin?
-    return assigned_cohorts if instructor?
+    return Cohort.legacy_csg if admin?
+    return assigned_cohorts.legacy_csg if instructor?
 
-    Cohort.where(id: enrollments.with_read_access.select(:cohort_id))
+    Cohort.legacy_csg.where(id: enrollments.with_read_access.select(:cohort_id))
   end
 
   # Lists that check many records' owners (Support's follow-up and return
@@ -340,9 +345,9 @@ class User < ApplicationRecord
   end
 
   def can_access_cohort?(cohort, context: SchoolContext.current)
-    return context&.can_access_cohort?(self, cohort) == true if SchoolContext.enabled?
+    return SchoolContext.required(context, "User#can_access_cohort?")&.can_access_cohort?(self, cohort) == true if SchoolContext.enabled?
 
-    return false if cohort.nil? || archived?
+    return false if cohort.nil? || archived? || !cohort.legacy_csg?
     return true if admin?
     if instructor?
       return @preloaded_assigned_cohort_ids.include?(cohort.id) if @preloaded_assigned_cohort_ids
@@ -354,7 +359,10 @@ class User < ApplicationRecord
   end
 
   def can_teach_cohort?(cohort, context: SchoolContext.current)
-    return context&.staff? == true && can_access_cohort?(cohort, context: context) if SchoolContext.enabled?
+    if SchoolContext.enabled?
+      context = SchoolContext.required(context, "User#can_teach_cohort?")
+      return context&.staff? == true && can_access_cohort?(cohort, context: context)
+    end
 
     staff? && can_access_cohort?(cohort)
   end
