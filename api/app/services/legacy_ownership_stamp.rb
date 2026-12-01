@@ -28,7 +28,6 @@ class LegacyOwnershipStamp
   STATEMENT_TIMEOUT = "30s".freeze
   ADVISORY_LOCK_KEY = 1_983_147_611
   SAMPLE_IDS = 20
-  MAX_PASSES = 20
   CSG_ID = School::CSG_ID
 
   Spec = Data.define(:table, :keys, :owners, :polymorphic, :conditions, :storage_key)
@@ -180,6 +179,15 @@ class LegacyOwnershipStamp
 
   def self.specs_by_table = TABLES.index_by(&:table)
 
+  # [type name, table] for every school-owned model a polymorphic column can name.
+  def self.polymorphic_tables(connection = ActiveRecord::Base.connection)
+    Rails.application.eager_load!
+    tables = present_specs(connection).map(&:table).to_set
+    ApplicationRecord.descendants.reject(&:abstract_class?).filter_map do |model|
+      [ model.base_class.name, model.table_name ] if model == model.base_class && tables.include?(model.table_name)
+    end.uniq.sort
+  end
+
   def self.present_specs(connection = ActiveRecord::Base.connection)
     TABLES.select { |spec| connection.table_exists?(spec.table) && connection.column_exists?(spec.table, :school_id) }
   end
@@ -277,7 +285,9 @@ class LegacyOwnershipStamp
     stamped = 0
     previous = []
     pass = nil
-    MAX_PASSES.times do
+    # Terminates: an apply pass continues only after stamping a row, and a dry
+    # run only while its skipped set grows.
+    loop do
       @pass_skipped = previous
       @skipped[spec.table] = []
       pass = stamp_pass(spec)
@@ -349,6 +359,7 @@ class LegacyOwnershipStamp
   end
 
   def process_batch(spec, after_id, limit)
+    OwnershipStampLedger.assert_running!(@run_id) if @apply
     rows = connection.select_rows(classify_sql(spec, after_id, limit))
     return nil if rows.empty?
 
@@ -359,9 +370,9 @@ class LegacyOwnershipStamp
       reasons = decode_array(reasons).uniq
       reasons.empty? ? stampable << id : skipped[id] = reasons
     end
-    storage_conflicts(spec, stampable).each do |id|
+    storage_conflicts(spec, stampable).each do |id, reason|
       stampable.delete(id)
-      skipped[id] = [ "storage_owner_conflict" ]
+      skipped[id] = [ reason ]
     end
 
     last_id = rows.last.first.to_i
@@ -470,14 +481,41 @@ class LegacyOwnershipStamp
     end
   end
 
-  # Storage keys encode their owning school; only keys StorageGrant would let
-  # CSG delete are stamped.
-  def storage_conflicts(spec, ids)
-    return [] unless spec.storage_key && ids.any?
+  # Storage keys encode their owner. A key is stamped only if StorageGrant
+  # would let CSG delete it and its encoded parent, when it still exists, is
+  # CSG after this run (a parent left NULL may belong to another school).
+  STORAGE_PARENTS = [
+    [ %r{\A(?:recordings|cohort_files|cohort_file_uploads)/cohort_(\d+)/}, "Cohort" ],
+    [ %r{\A(?:curriculum_files|curriculum_file_uploads|course_resources|course_resource_uploads)/curriculum_(\d+)/}, "Curriculum" ],
+    [ %r{\Acontent_videos/block_(\d+)/}, "ContentBlock" ]
+  ].freeze
 
-    connection.select_rows(
-      "SELECT id, #{quote_column(spec.storage_key)} FROM #{quote_table(spec.table)} WHERE id = ANY(#{int_array(ids)})"
-    ).reject { |_, key| StorageGrant.deletion_allowed_for_school?(key, school_id: CSG_ID) }.map { |id, _| id.to_i }
+  def storage_conflicts(spec, ids)
+    return {} unless spec.storage_key && ids.any?
+
+    model = spec.table.classify.safe_constantize || PendingS3Deletion
+    model.where(id: ids).pluck(:id, spec.storage_key).each_with_object({}) do |(id, key), conflicts|
+      if !StorageGrant.deletion_allowed_for_school?(key, school_id: CSG_ID)
+        conflicts[id] = "storage_owner_conflict"
+      elsif !storage_parent_csg?(key)
+        conflicts[id] = "storage_owner_unresolved"
+      end
+    end
+  end
+
+  def storage_parent_csg?(key)
+    pattern, class_name = STORAGE_PARENTS.find { |regex, _| regex.match?(key) }
+    return true unless pattern
+
+    model = class_name.constantize
+    parent_id = pattern.match(key)[1].to_i
+    row = model.where(id: parent_id).pick(:id, :school_id)
+    return true if row.nil? # The owner was deleted; StorageGrant already checked grants and references.
+
+    school = row.last
+    return school == CSG_ID unless school.nil?
+
+    !@apply && !@skipped[model.table_name].include?(parent_id)
   end
 
   # Why a referenced parent blocks the stamp: NULL means it does not.
@@ -523,13 +561,7 @@ class LegacyOwnershipStamp
   end
 
   def polymorphic_tables
-    @polymorphic_tables ||= begin
-      Rails.application.eager_load!
-      tables = self.class.present_specs(connection).map(&:table).to_set
-      ApplicationRecord.descendants.reject(&:abstract_class?).filter_map do |model|
-        [ model.base_class.name, model.table_name ] if model == model.base_class && tables.include?(model.table_name)
-      end.uniq.sort
-    end
+    @polymorphic_tables ||= self.class.polymorphic_tables(connection)
   end
 
   def school_owned?(table)

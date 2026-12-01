@@ -18,8 +18,8 @@ class OwnershipStampTaskTest < ActiveSupport::TestCase
 
   teardown do
     FLAGS.each { |key| ENV.delete(key) }
-    @env.each { |key, value| ENV[key] = value }
     LegacyOwnershipSeed.restore!(@baseline) if @baseline
+    @env.each { |key, value| ENV[key] = value }
   end
 
   test "the stamp task is a dry run by default; DRY_RUN=1 wins; APPLY needs the confirmation" do

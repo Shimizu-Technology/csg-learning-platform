@@ -49,6 +49,11 @@ class CreateOwnershipStampLedger < ActiveRecord::Migration[8.1]
 
   def down
     set_timeouts
+    # Hold off any in-flight batch so the checks below see its final state.
+    execute "LOCK TABLE ownership_stamp_runs, ownership_stamp_entries IN ACCESS EXCLUSIVE MODE"
+    if select_value("SELECT 1 FROM ownership_stamp_runs WHERE status = 'running' LIMIT 1")
+      raise ActiveRecord::IrreversibleMigration, "A stamp or unstamp run is still running"
+    end
     if select_value("SELECT 1 FROM ownership_stamp_entries WHERE unstamped_at IS NULL LIMIT 1")
       raise ActiveRecord::IrreversibleMigration,
         "Stamped rows are still recorded; unstamp them or keep the ledger before rolling back"

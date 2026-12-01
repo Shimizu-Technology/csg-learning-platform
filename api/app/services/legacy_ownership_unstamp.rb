@@ -14,7 +14,6 @@ class LegacyOwnershipUnstamp
   CONFIRMATION = "unstamp-legacy-ownership".freeze
   BATCH_SIZE = LegacyOwnershipStamp::BATCH_SIZE
   CSG_ID = School::CSG_ID
-  MAX_PASSES = LegacyOwnershipStamp::MAX_PASSES
 
   def initialize(run_id:, apply: false, confirm: nil, takeover: nil, output: $stdout, allow_open_transaction: false)
     @target = run_id.to_s
@@ -38,7 +37,8 @@ class LegacyOwnershipUnstamp
 
     emit(event: "start", mode: mode, run_id: @run_id, target_run_id: @target, tables: tables)
     results = tables.to_h { |table| [ table, { table: table, unstamped: 0, not_csg: 0, missing: 0, blocked: {} } ] }
-    MAX_PASSES.times do
+    # Terminates: another pass runs only after one reversed at least one row.
+    loop do
       results.each_value { |result| result[:not_csg] = 0 }
       progress = tables.sum { |table| unstamp_table(table, results[table]) }
       break if !@apply || progress.zero?
@@ -118,6 +118,7 @@ class LegacyOwnershipUnstamp
     entries = scope.order(row_id: :desc).limit(limit).pluck(:row_id, :key_columns)
     return nil if entries.empty?
 
+    OwnershipStampLedger.assert_running!(@run_id) if @apply
     ids = entries.map { |row_id, _| row_id.to_i }
     keys = entries.flat_map { |_, columns| decode_array(columns) }.uniq.select { |column| connection.column_exists?(table, column) }
     lock = @apply ? " FOR UPDATE" : ""
@@ -127,6 +128,9 @@ class LegacyOwnershipUnstamp
     csg_ids = ids.select { |id| rows[id] == CSG_ID }
     missing = ids.count { |id| !rows.key?(id) }
     not_csg = ids.size - csg_ids.size - missing
+    referenced = owner_references(table, csg_ids)
+    csg_ids -= referenced.keys
+    result[:blocked].merge!(referenced)
     last_id = ids.last
 
     if @apply
@@ -147,6 +151,41 @@ class LegacyOwnershipUnstamp
     result[:missing] += missing
     { last_id: last_id, done: @apply ? csg_ids.size : 0 }
   end
+
+  # Owner edges without a composite key (read cursors, booking slots,
+  # polymorphic parents) would not stop the UPDATE, so check them here: a row
+  # that a stamped child still points at stays stamped. In a dry run, children
+  # this run will reverse first do not count.
+  def owner_references(table, ids)
+    return {} if ids.empty?
+
+    incoming_edges(table).each_with_object({}) do |(child, column, type_column, type), blocked|
+      scope = "SELECT DISTINCT #{quote_column(column)} FROM #{quote_table(child)} WHERE #{quote_column(column)} = ANY(#{int_array(ids)}) " \
+        "AND school_id IS NOT NULL"
+      scope += " AND #{quote_column(type_column)} = #{connection.quote(type)}" if type_column
+      unless @apply
+        scope += " AND NOT EXISTS (SELECT 1 FROM ownership_stamp_entries stamp_e WHERE stamp_e.run_id = #{connection.quote(@target)} " \
+          "AND stamp_e.table_name = #{connection.quote(child)} AND stamp_e.row_id = #{quote_table(child)}.id AND stamp_e.unstamped_at IS NULL)"
+      end
+      connection.select_values(scope).each { |id| blocked[id.to_i] ||= "referenced_by:#{child}.#{column}" }
+    end
+  end
+
+  def incoming_edges(table)
+    @incoming_edges ||= {}
+    @incoming_edges[table] ||= begin
+      specs = LegacyOwnershipStamp.present_specs(connection)
+      types = LegacyOwnershipStamp.polymorphic_tables(connection).select { |_, owner| owner == table }.map(&:first)
+      specs.flat_map do |spec|
+        direct = spec.owners.select { |column, parent| parent == table && connection.column_exists?(spec.table, column) }
+          .map { |column, _| [ spec.table, column, nil, nil ] }
+        polymorphic = spec.polymorphic.flat_map { |id_column, type_column| types.map { |type| [ spec.table, id_column, type_column, type ] } }
+        direct + polymorphic
+      end
+    end
+  end
+
+  def quote_column(column) = connection.quote_column_name(column)
 
   def with_batch_transaction(&block)
     ActiveRecord::Base.transaction(requires_new: true) do

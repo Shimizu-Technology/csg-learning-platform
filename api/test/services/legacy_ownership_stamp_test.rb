@@ -1,7 +1,10 @@
 require "test_helper"
 require_relative "../support/legacy_ownership_seed"
+require_relative "../support/course_package_fixture"
 
 class LegacyOwnershipStampTest < ActiveSupport::TestCase
+  include CoursePackageFixture
+
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     @seed = LegacyOwnershipSeed.build
@@ -259,18 +262,26 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
       INSERT INTO course_purchases (cohort_id, user_id, stripe_price_id, created_at, updated_at)
       VALUES (#{s[:cohort].id}, #{s[:student].id}, 'price_x', now(), now()) RETURNING id
     SQL
-    assert_equal 0, stamp.run[:tables].count { |row| %w[content_reports course_purchases].include?(row[:table]) },
-      "before #459 and #456 the tables are skipped"
+    present = %i[content_reports course_purchases].select { |table| connection.column_exists?(table, :school_id) }
+    absent = %w[content_reports course_purchases] - present.map(&:to_s)
+    planned = stamp.run[:tables].map { |row| row[:table] }
+    assert_empty absent & planned, "a table without school_id yet is skipped"
 
-    # The columns and keys #459 and #456 add.
-    connection.execute(<<~SQL)
-      ALTER TABLE content_reports ADD COLUMN school_id bigint;
-      ALTER TABLE content_reports ADD CONSTRAINT fk_content_reports_school FOREIGN KEY (school_id) REFERENCES schools (id) NOT VALID;
-      ALTER TABLE content_reports ADD CONSTRAINT fk_content_reports_message_school FOREIGN KEY (school_id, message_id)
-        REFERENCES messages (school_id, id) NOT VALID;
-      ALTER TABLE course_purchases ADD COLUMN school_id bigint;
-      ALTER TABLE course_purchases ADD CONSTRAINT fk_course_purchases_school FOREIGN KEY (school_id) REFERENCES schools (id) NOT VALID;
-    SQL
+    # The columns and keys #459 and #456 add, unless they have merged.
+    unless present.include?(:content_reports)
+      connection.execute(<<~SQL)
+        ALTER TABLE content_reports ADD COLUMN school_id bigint;
+        ALTER TABLE content_reports ADD CONSTRAINT fk_content_reports_school FOREIGN KEY (school_id) REFERENCES schools (id) NOT VALID;
+        ALTER TABLE content_reports ADD CONSTRAINT fk_content_reports_message_school FOREIGN KEY (school_id, message_id)
+          REFERENCES messages (school_id, id) NOT VALID;
+      SQL
+    end
+    unless present.include?(:course_purchases)
+      connection.execute(<<~SQL)
+        ALTER TABLE course_purchases ADD COLUMN school_id bigint;
+        ALTER TABLE course_purchases ADD CONSTRAINT fk_course_purchases_school FOREIGN KEY (school_id) REFERENCES schools (id) NOT VALID;
+      SQL
+    end
     result = stamp(apply: true).run
     tables = result[:tables].index_by { |row| row[:table] }
 
@@ -278,6 +289,87 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal({ "foreign_parent:messages" => 1 }, tables.fetch("content_reports")[:skipped])
     assert_equal 1, connection.select_value("SELECT school_id FROM course_purchases WHERE id = #{purchase}")
     assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
+  end
+
+  test "a long same-table chain settles completely and matches the dry run" do
+    connection = ActiveRecord::Base.connection
+    # 25 files, each copied from the next-higher id: one more level per pass.
+    rows = (0...25).map do |n|
+      source = n == 24 ? "NULL" : (910_001 + n + 1).to_s
+      "(#{910_001 + n}, #{@seed[:cohort].id}, 'chain #{n}', #{source}, now(), now())"
+    end
+    connection.execute("INSERT INTO cohort_files (id, cohort_id, title, source_cohort_file_id, created_at, updated_at) VALUES #{rows.reverse.join(', ')}")
+
+    dry = stamp(batch_size: 1).run[:tables].index_by { |row| row[:table] }.fetch("cohort_files")
+    applied = stamp(apply: true, batch_size: 1).run[:tables].index_by { |row| row[:table] }.fetch("cohort_files")
+
+    assert_equal 25, dry[:stamped]
+    assert_equal 25, applied[:stamped]
+    assert_equal 0, CohortFile.where(id: 910_001..910_025, school_id: nil).count
+  end
+
+  test "a taken-over run cannot write again" do
+    old = stamp(apply: true)
+    OwnershipStampLedger.start!(ActiveRecord::Base.connection, run_id: old.run_id, kind: "stamp")
+    replacement = LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, takeover: old.run_id,
+      output: StringIO.new, allow_open_transaction: true)
+    replacement.run
+
+    assert_equal "abandoned", OwnershipStampRun.find_by!(run_id: old.run_id).status
+    error = assert_raises(OwnershipStampLedger::Refused) { OwnershipStampLedger.assert_running!(old.run_id) }
+    assert_match(/no longer running/, error.message)
+    assert_equal 0, OwnershipStampEntry.where(run_id: old.run_id).count
+  end
+
+  test "rollback keeps a parent stamped while a later run's child points at it" do
+    s = @seed
+    first = stamp(apply: true).run
+    cursor = ChannelReadState.create!(channel: s[:channel], user: s[:student], last_read_message_id: s[:message].id)
+    second = stamp(apply: true).run
+    assert_equal School::CSG_ID, cursor.reload.school_id
+    assert_equal 1, second[:summary][:stamped]
+
+    dry = unstamp(first).run
+    applied = unstamp(first, apply: true).run
+
+    assert_equal 1, dry[:summary][:blocked], "the dry run predicts the owner-edge blocker"
+    assert_equal({ s[:message].id => "referenced_by:channel_read_states.last_read_message_id" },
+      applied[:tables].find { |row| row[:table] == "messages" }[:blocked])
+    # The kept message also keeps its channel, workspace, cohort and curriculum.
+    assert_operator applied[:summary][:blocked], :>, 1
+    assert_equal School::CSG_ID, s[:message].reload.school_id
+    assert_equal School::CSG_ID, s[:curriculum].reload.school_id
+    assert_nil s[:enrollment].reload.school_id
+
+    unstamp(second, apply: true).run
+    assert_equal applied[:summary][:blocked], unstamp(first, apply: true).run[:summary][:unstamped]
+    assert_nil s[:message].reload.school_id
+    assert_nil s[:curriculum].reload.school_id
+  end
+
+  test "a pending deletion whose encoded parent stays NULL is not stamped" do
+    foreign_block = @seed[:foreign_module].lessons.create!(title: "Other lesson", lesson_type: :exercise, position: 0, release_day: 0)
+      .content_blocks.create!(block_type: :text, title: "Other", body: "b", position: 0)
+    key = PendingS3Deletion.create!(key: "content_videos/block_#{foreign_block.id}/abc/video.mp4", reason: "test", next_attempt_at: Time.current)
+
+    dry = stamp.run[:tables].index_by { |row| row[:table] }.fetch("pending_s3_deletions")
+    applied = stamp(apply: true).run[:tables].index_by { |row| row[:table] }.fetch("pending_s3_deletions")
+
+    assert_nil foreign_block.reload.school_id
+    assert_nil key.reload.school_id
+    assert_equal({ "storage_owner_unresolved" => 1 }, dry[:skipped])
+    assert_equal dry[:skipped], applied[:skipped]
+  end
+
+  test "a flag-off package re-import after stamping updates the stamped curriculum" do
+    importer = CoursePackageImporter.new(package)
+    curriculum_id = importer.call[:curriculum_id]
+    stamp(apply: true).run
+    assert_equal School::CSG_ID, Curriculum.find(curriculum_id).school_id
+
+    assert_no_difference "Curriculum.count" do
+      assert_equal curriculum_id, CoursePackageImporter.new(package).call[:curriculum_id]
+    end
   end
 
   test "a rerun is idempotent and resumes only rows still NULL" do

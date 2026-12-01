@@ -11,6 +11,10 @@
     {
       "fingerprint": "3cdd45798018c27a6277c32b5ff3a584a9f4d4752c4bd27de3ae1128d86ecc85",
       "note": "Operator rake task only: table names come from the stamp ledger and must be in LegacyOwnershipStamp::TABLES; they are quoted with quote_table_name and ids pass through Integer()"
+    },
+    {
+      "fingerprint": "7e96ceccac6f41be0d7d1593368568d5bab1b07505f99142866dcee149532255",
+      "note": "Operator rake task only: child tables and columns come from LegacyOwnershipStamp::TABLES owner and polymorphic edges and are quoted; values are quoted or pass through Integer()"
     }
   ],
   "updated": "2026-12-01",

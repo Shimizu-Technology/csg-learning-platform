@@ -105,8 +105,10 @@ class CoursePackageImporter
     raise InvalidPackage, "An explicit school context is required to import a course package"
   end
 
+  # Flag off, a package curriculum is legacy CSG whether or not the OK B
+  # stamp has set its school_id yet (LegacyCsgOwned::LEGACY_SCHOOL_IDS).
   def curriculum_scope
-    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.where(school_id: nil)
+    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.where(school_id: LegacyCsgOwned::LEGACY_SCHOOL_IDS)
   end
 
   def existing_cohorts(curriculum)

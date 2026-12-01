@@ -78,8 +78,11 @@ module LegacyOwnershipSeed
   end
 
   # For non-transactional tests sharing a database with others: record each
-  # table's highest id, then undo this test's stamp runs and delete only rows
-  # created after the baseline.
+  # table's IDs (the full set for small tables, so an explicit ID such as
+  # CSG's 1 is caught), then reverse this test's stamp runs and delete only
+  # rows that were not there before. Fails loudly if it cannot restore.
+  SMALL_TABLE = 5_000
+
   def baseline!
     connection = ActiveRecord::Base.connection
     tables = connection.select_values(<<~SQL)
@@ -87,32 +90,41 @@ module LegacyOwnershipSeed
       WHERE c.table_schema = 'public' AND c.column_name = 'id'
         AND c.table_name NOT IN ('schema_migrations', 'ar_internal_metadata')
     SQL
-    {
-      ids: tables.to_h { |table| [ table, connection.select_value("SELECT max(id) FROM #{connection.quote_table_name(table)}").to_i ] },
-      runs: OwnershipStampRun.pluck(:run_id)
-    }
+    ids = tables.to_h do |table|
+      quoted = connection.quote_table_name(table)
+      count = connection.select_value("SELECT count(*) FROM #{quoted}").to_i
+      [ table, count <= SMALL_TABLE ? connection.select_values("SELECT id FROM #{quoted}").map(&:to_i) : connection.select_value("SELECT max(id) FROM #{quoted}").to_i ]
+    end
+    { ids: ids, runs: OwnershipStampRun.pluck(:run_id) }
   end
 
   def restore!(baseline)
     connection = ActiveRecord::Base.connection
+    activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     OwnershipStampRun.where(status: "running").where.not(run_id: baseline[:runs]).update_all(status: "abandoned")
     OwnershipStampRun.where(kind: "stamp").where.not(run_id: baseline[:runs]).order(id: :desc).pluck(:run_id).each do |run_id|
-      LegacyOwnershipUnstamp.new(run_id: run_id, apply: true, confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: StringIO.new).run
+      result = LegacyOwnershipUnstamp.new(run_id: run_id, apply: true, confirm: LegacyOwnershipUnstamp::CONFIRMATION,
+        output: StringIO.new).run
+      raise "Cleanup could not unstamp run #{run_id}: #{result[:summary].inspect}" if result[:summary][:blocked].positive?
     end
-    pending = baseline[:ids].select do |table, max_id|
-      connection.select_value("SELECT 1 FROM #{connection.quote_table_name(table)} WHERE id > #{Integer(max_id)} LIMIT 1")
+    pending = baseline[:ids].to_h do |table, known|
+      filter = known.is_a?(Array) ? (known.empty? ? "TRUE" : "id <> ALL(ARRAY[#{known.join(',')}]::bigint[])") : "id > #{Integer(known)}"
+      [ table, filter ]
     end
+    pending.select! { |table, filter| connection.select_value("SELECT 1 FROM #{connection.quote_table_name(table)} WHERE #{filter} LIMIT 1") }
     10.times do
       break if pending.empty?
 
-      pending.reject! do |table, max_id|
-        connection.execute("DELETE FROM #{connection.quote_table_name(table)} WHERE id > #{Integer(max_id)}")
+      pending.reject! do |table, filter|
+        connection.execute("DELETE FROM #{connection.quote_table_name(table)} WHERE #{filter}")
         true
       rescue ActiveRecord::InvalidForeignKey
         false
       end
     end
     raise "Could not clean up rows in #{pending.keys.join(', ')}" if pending.any?
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = activation if activation
   end
 
   def user(name, role)

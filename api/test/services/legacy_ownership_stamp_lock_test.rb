@@ -13,8 +13,8 @@ class LegacyOwnershipStampLockTest < ActiveSupport::TestCase
 
   teardown do
     @locker&.close
-    ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
     LegacyOwnershipSeed.restore!(@baseline) if @baseline
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
   end
 
   test "a lock timeout rolls back only the current batch and a rerun resumes" do
