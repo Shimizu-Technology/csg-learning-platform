@@ -1,3 +1,4 @@
+import { LearnerLocalTimeText, useLearnerLocalTime } from '@/components/learner-local-time';
 import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { BackButton } from '@/components/back-button';
 import { brand } from '../../../lib/brand'
@@ -95,7 +96,7 @@ export default function CohortHomeScreen() {
       {staff && home.counts ? <>
         <View style={styles.metrics}><Metric value={home.counts.active_students} label="active students" /><Metric value={home.counts.ungraded} label="to grade" urgent={home.counts.ungraded > 0} /><Metric value={home.counts.open_help} label="need help" urgent={home.counts.open_help > 0} /></View>
         <View style={styles.section}><Text style={styles.sectionLabel}>PEOPLE & ACCESS</Text><Text style={styles.sectionTitle}>Know who is here</Text><View style={styles.peopleSplit}><View><Text style={styles.largeNumber}>{home.counts.joined}</Text><Text style={styles.smallCaption}>joined cohort</Text></View><View><Text style={styles.largeNumber}>{home.counts.invited}</Text><Text style={styles.smallCaption}>added, not yet opened</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Manage cohort people" onPress={openPeople} style={styles.inlineAction}><ChevronRight color={c.text.body} size={23} /></Pressable></View>
-          {students.slice(0, 4).map((student) => <Pressable key={student.enrollment_id} accessibilityRole="button" accessibilityLabel={`Open ${student.full_name}`} onPress={() => router.push({ pathname: '/staff/student/[id]', params: { id: String(student.user_id), cohort_id: String(cohortId) } })} style={styles.person}><View style={styles.avatar}><Text style={styles.avatarText}>{initials(student.full_name)}</Text></View><View style={styles.flex}><Text style={styles.personName}>{student.full_name}</Text><Text style={styles.personMeta}>{student.joined_at ? 'Joined cohort' : 'Added, not yet opened'} · {Math.round(student.progress_percentage)}% complete</Text>{student.invite_delivery_status !== 'accepted' && <Text style={styles.personMeta}>Account {inviteLabel(student.invite_delivery_status)}</Text>}</View><ChevronRight color={c.text.muted} size={18} /></Pressable>)}
+          {students.slice(0, 4).map((student) => <RosterRow key={student.enrollment_id} student={student} onPress={() => router.push({ pathname: '/staff/student/[id]', params: { id: String(student.user_id), cohort_id: String(cohortId) } })} />)}
           <Action label="See full roster and invites" icon={Users} onPress={openPeople} />
           <Action label="Class and student files" icon={FolderOpen} onPress={openFiles} />
         </View>
@@ -112,6 +113,22 @@ export default function CohortHomeScreen() {
       {user?.role === 'admin' && home.permissions.can_manage_learning_schedule && <Action label="Learning schedule and releases" icon={BookOpen} onPress={() => router.dismissTo('/learn' as Href)} />}
     </ScrollView>
   </SafeAreaView>;
+}
+
+function RosterRow({ student, onPress }: { student: NonNullable<CohortHome['students']>[number]; onPress: () => void }) {
+  const styles = useStyles();
+  const { colors: c } = useTheme();
+  const clock = useLearnerLocalTime(student.full_name, student.time_zone);
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Open ${student.full_name}`} {...(clock ? { accessibilityValue: { text: clock } } : {})} onPress={onPress} style={styles.person}>
+    <View style={styles.avatar}><Text style={styles.avatarText}>{initials(student.full_name)}</Text></View>
+    <View style={styles.flex}>
+      <Text style={styles.personName}>{student.full_name}</Text>
+      <LearnerLocalTimeText text={clock} />
+      <Text style={styles.personMeta}>{student.joined_at ? 'Joined cohort' : 'Added, not yet opened'} · {Math.round(student.progress_percentage)}% complete</Text>
+      {student.invite_delivery_status !== 'accepted' && <Text style={styles.personMeta}>Account {inviteLabel(student.invite_delivery_status)}</Text>}
+    </View>
+    <ChevronRight color={c.text.muted} size={18} />
+  </Pressable>;
 }
 
 function Action({ label, icon: Icon, onPress }: { label: string; icon: LucideIcon; onPress: () => void }) {

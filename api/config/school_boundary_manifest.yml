@@ -1642,6 +1642,15 @@ api/v1/direct_conversations#show:
     - test/integration/school_communications_boundary_test.rb
     - test/integration/school_communications_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/time_zone_preferences#update:
+  observer: own_account
+  scope: platform_global
+  school_path: user
+  policy: "Verified Clerk actor; updates only the current user's time zone and source"
+  tests: ["test/integration/time_zone_preferences_test.rb"]
+  routes:
+    - "PATCH /api/v1/time_zone_preferences(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/editor_preferences#update:
   observer: deny
   scope: platform_global

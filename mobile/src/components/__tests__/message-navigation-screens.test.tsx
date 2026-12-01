@@ -29,7 +29,7 @@ jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: mockUser }) }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => mockCohort }));
 jest.mock('@/providers/workspace-provider', () => { const actual = jest.requireActual('@/providers/workspace-provider'); return { ...actual, useWorkspace: () => mockUseRealWorkspace ? actual.useWorkspace() : ({ workspaces: mockWorkspaces, selectWorkspace: mockSelectWorkspace }) }; });
-jest.mock('@/lib/cable', () => ({ subscribeToMessages: (_api: unknown, _kind: unknown, _id: unknown, receive: typeof mockReceive) => { mockReceive = receive; return Object.assign(jest.fn(), { perform: jest.fn() }); } }));
+jest.mock('@/lib/cable', () => ({ subscribeToStaffPresence: () => jest.fn(), subscribeToMessages: (_api: unknown, _kind: unknown, _id: unknown, receive: typeof mockReceive) => { mockReceive = receive; return Object.assign(jest.fn(), { perform: jest.fn() }); } }));
 jest.mock('@/hooks/use-voice-draft', () => ({ useVoiceDraft: () => ({ state: 'idle', cancel: async () => {}, markSent: jest.fn() }) }));
 jest.mock('@/lib/attachments', () => ({ pendingAttachment: jest.fn(), uploadAttachment: jest.fn() }));
 jest.mock('expo-clipboard', () => ({}));
@@ -85,6 +85,20 @@ it('resolves a reply outside the feed window, preserves its anchor and synchroni
   expect(mockApi.markRead).not.toHaveBeenCalled();
   expect(mockApi.messageThread).not.toHaveBeenCalled();
 });
+it('includes the learner clock in the accessible direct-message header', async () => {
+  mockParams = { id: '4', kind: 'dm' };
+  mockUser.is_staff = true;
+  mockApi.directConversation.mockResolvedValue({
+    direct_conversation: {
+      id: 4, workspace_id: 12, title: 'Learner', unread_count: 0,
+      users: [{ id: mockUser.id }, { id: 2, full_name: 'Learner', role: 'student', time_zone: 'America/Chicago' }],
+    },
+    messages: [], pinned_messages: [], meta: { has_older: false, has_newer: false },
+  });
+  const screen = render(<ConversationScreen />, { wrapper: Wrapper });
+  await waitFor(() => expect(screen.getByLabelText('Open pinned messages').props.accessibilityValue?.text).toMatch(/It's .* for Learner/));
+});
+
 it('opens at latest with an unread backlog, and does not yank history on a new arrival', async () => {
   render(<ConversationScreen />, { wrapper: Wrapper });
   await waitFor(() => expect(mockList?.data).toHaveLength(2));

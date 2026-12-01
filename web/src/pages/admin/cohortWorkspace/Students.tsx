@@ -1,3 +1,4 @@
+import { LearnerLocalTime } from '../../../components/shared/LearnerLocalTime'
 import { AlertTriangle, MessageSquareText, RefreshCw, Users } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -308,6 +309,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
                     {student.email}
                     {student.github_username ? ` · @${student.github_username}` : ''}
                   </p>
+                  <LearnerLocalTime name={student.full_name || student.email} zone={student.time_zone} />
                   <div className="mt-2 flex flex-wrap gap-2">
                     <Badge tone={student.joined_at ? 'success' : 'warning'}>
                       {student.joined_at ? 'Joined cohort' : 'Added, not yet opened'}
