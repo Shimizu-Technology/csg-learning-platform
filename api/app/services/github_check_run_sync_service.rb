@@ -3,7 +3,7 @@ class GithubCheckRunSyncService
 
   def initialize(submission:, token:, now: Time.current, app_client: nil)
     @submission = submission
-    @token = token
+    @token = token if GithubSchoolScope.legacy_token_allowed?(submission.enrollment&.cohort)
     @now = now
     @app_client = app_client
   end
@@ -11,11 +11,19 @@ class GithubCheckRunSyncService
   def call
     @repository_access = nil
     cohort = submission.enrollment&.cohort
-    features = FeatureSwitches.for(cohort: cohort)
+    if SchoolContext.enabled?
+      unless GithubSchoolScope.active_cohort?(cohort) && GithubSchoolScope.owns_enrollment?(cohort, submission.enrollment) &&
+          GithubSchoolScope.owns_submission?(submission.enrollment, submission)
+        return failure("GitHub checks are disabled for this course")
+      end
+    end
+    features = FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort))
     return failure("GitHub checks are disabled for this course") unless features["github_sync"]
 
     owner, repository = repository_coordinates
     return failure("A GitHub repository URL is required before checks can be refreshed") unless owner && repository
+    return failure("GitHub token not configured") if SchoolContext.enabled? && features["github_app"] != true && @token.blank?
+
     target_sha = submission.commit_sha
     return failure("A commit SHA is required before checks can be refreshed") if target_sha.blank?
 

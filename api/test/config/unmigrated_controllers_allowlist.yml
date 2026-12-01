@@ -7,18 +7,6 @@
 # controller's school_access. UnmigratedControllersRatchetTest fails if a new
 # authenticated controller is :unmigrated or if a migrated controller stays here.
 unmigrated:
-  # Wave 2 slice 7: search, records, dashboard, analytics
-  - api/v1/activity_events
-  - api/v1/cohort_grading
-  - api/v1/cohort_learning_insights
-  - api/v1/dashboard
-  - api/v1/record_summaries
-  - api/v1/search
-  # Wave 2 slice 8: GitHub
-  - api/v1/github_app_installations
-  - api/v1/github_identities
-  - api/v1/github_repository_bindings
-  - api/v1/submission_github_checks
   # Wave 2 slice 10: safety and deletion
   - api/v1/content_reports
   - api/v1/data_deletion_requests
