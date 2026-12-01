@@ -108,7 +108,11 @@ class SchoolDirectory
 
   def change(user_id)
     with_admin do
-      membership = @context.memberships.find_by!(user_id: user_id)
+      # Lock order: school (FOR NO KEY UPDATE, above), then membership. A
+      # concurrent redemption locks the membership and then only takes KEY
+      # SHARE on the school, so the two never deadlock, and this write sees the
+      # state that redemption committed rather than a stale read.
+      membership = @context.memberships.lock.find_by!(user_id: user_id)
       yield membership
       membership
     end

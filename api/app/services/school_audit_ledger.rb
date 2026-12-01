@@ -135,6 +135,22 @@ module SchoolAuditLedger
       details: { "user_id" => user_id })
   end
 
+  # A legacy CSG account that predates the membership backfill has no
+  # membership row to change, so its verified first sign-in is recorded here,
+  # mirroring invite.sent for the same account.
+  def legacy_invite_redeemed(user)
+    return if SchoolContext.enabled? || !ledger_available?
+    return if user.school_memberships.exists?(school_id: School::CSG_ID)
+
+    school_id = existing_csg_id
+    return unless school_id
+
+    Current.set(actor: user) do
+      record!(school_id: school_id, action: "invite.redeemed", subject_type: "User", subject_id: user.id,
+        details: { "user_id" => user.id })
+    end
+  end
+
   def school_saved(school)
     if school.saved_change_to_id?
       return record!(school_id: school.id, action: "school.created", subject_type: "School", subject_id: school.id,
@@ -160,36 +176,37 @@ module SchoolAuditLedger
   # only updates are recorded. The reserved row 1 belongs to CSG even before
   # the stamp sets its school_id; it is filed under CSG once school 1 exists.
   def setting_updated(setting)
-    # [] tolerates the pre-ownership schema, where the column is absent.
-    school_id = setting[:school_id]
-    school_id ||= existing_csg_id if setting.id == 1
-    return unless school_id && ledger_available?
-
     rows = []
     features = feature_changes(setting.saved_change_to_features)
-    rows << build_row(school_id, "feature_switches.updated", "SchoolSetting", setting.id, features, {}) if features.any?
+    rows << [ "feature_switches.updated", features ] if features.any?
     changeset = changed_fields(setting, SETTING_FIELDS)
-    rows << build_row(school_id, "school.settings_updated", "SchoolSetting", setting.id, changeset, {}) if changeset.any?
-    write(rows)
+    rows << [ "school.settings_updated", changeset ] if changeset.any?
+    return if rows.empty? || !ledger_available?
+
+    school_id = setting[:school_id] || (existing_csg_id if setting.id == 1)
+    return unless school_id
+
+    write(rows.map { |action, changes| build_row(school_id, action, "SchoolSetting", setting.id, changes, {}) })
   end
 
-  # A legacy cohort without school_id belongs to CSG while the flag is off.
+  # Runs after create and update, so overrides set when a cohort is created
+  # are recorded too. A legacy cohort without school_id belongs to CSG while
+  # the flag is off.
   def cohort_updated(cohort)
-    features = {}
+    rows = []
     if cohort.saved_change_to_settings?
       before, after = cohort.saved_change_to_settings
       features = feature_changes([ (before || {})["features"], (after || {})["features"] ])
+      rows << [ "feature_switches.cohort_updated", features ] if features.any?
     end
     changeset = changed_fields(cohort, COHORT_SETTING_FIELDS)
-    return if features.empty? && changeset.empty?
+    rows << [ "cohort.settings_updated", changeset ] if changeset.any?
+    return if rows.empty? || !ledger_available?
 
     school_id = cohort[:school_id] || (existing_csg_id unless SchoolContext.enabled?)
-    return unless school_id && ledger_available?
+    return unless school_id
 
-    rows = []
-    rows << build_row(school_id, "feature_switches.cohort_updated", "Cohort", cohort.id, features, {}) if features.any?
-    rows << build_row(school_id, "cohort.settings_updated", "Cohort", cohort.id, changeset, {}) if changeset.any?
-    write(rows)
+    write(rows.map { |action, changes| build_row(school_id, action, "Cohort", cohort.id, changes, {}) })
   end
 
   # CSG's id once school 1 exists (legacy rows that predate their stamp).

@@ -214,7 +214,9 @@ module ClerkAuthenticatable
         # A verified first sign-in accepts the legacy invitation; the ledger
         # records invite.redeemed only inside this context.
         if accepting_invite
+          was_pending = user.invite_pending?
           SchoolAuditLedger.redeeming(user) { user.update!(attributes) }
+          SchoolAuditLedger.legacy_invite_redeemed(user) if was_pending
         else
           user.update!(attributes)
         end

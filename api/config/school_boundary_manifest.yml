@@ -3741,7 +3741,16 @@ api/v1/school_audit_events#index:
   tests: ["test/integration/school_audit_events_test.rb"]
   routes:
     - "GET /api/v1/school_audit_events(.:format)"
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "visible_actor_names: User.not_archived.where(id: ids)"
+      guard: "IDs come from ledger rows already limited to the selected school (all schools only for the platform owner). Names are read only for accounts that are not archived and, outside the owner view, hold an active membership in that school (the legacy CSG roster with the flag off); others show a neutral label. Only first and last name are read, never email."
 api/v1/school_identities#show:
   observer: deny
   scope: school_scoped

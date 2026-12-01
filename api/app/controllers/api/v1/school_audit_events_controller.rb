@@ -7,6 +7,9 @@ module Api
       PER_PAGE = 50
       MAX_PER_PAGE = 100
       MAX_PAGE = 10_000
+      FORMER_MEMBER = "Former member".freeze
+      PLATFORM_OWNER = "Platform owner".freeze
+      UNNAMED_MEMBER = "Unnamed member".freeze
 
       self.school_access = :required
 
@@ -25,7 +28,7 @@ module Api
         scope = scope.where(actor_kind: scalar(:actor_kind)) if scalar(:actor_kind)
         total_count = scope.count
         rows = scope.order(created_at: :desc, id: :desc).offset((page - 1) * per_page).limit(per_page).to_a
-        actors = User.where(id: rows.filter_map(&:actor_id).uniq).index_by(&:id)
+        actors = visible_actor_names(rows.filter_map(&:actor_id).uniq)
 
         render json: {
           events: rows.map { |row| event_json(row, actors[row.actor_id]) },
@@ -48,6 +51,30 @@ module Api
 
       def ledger_school_id = current_school_context&.school_id || School::CSG_ID
 
+      # Names come from first and last name only (never the email fallback in
+      # User#full_name). A school ledger names only current members: accounts
+      # that are archived or no longer active in the school show FORMER_MEMBER.
+      # With the flag off that is the legacy CSG roster; the platform owner's
+      # all-schools view names any account that is not archived.
+      def visible_actor_names(ids)
+        return {} if ids.empty?
+
+        people = User.not_archived.where(id: ids)
+        unless all_schools?
+          people = if current_school_context
+            people.where(id: SchoolMembership.active.where(school_id: ledger_school_id).select(:user_id))
+          else
+            LegacyCsgMembership.roster(people)
+          end
+        end
+        people.pluck(:id, :first_name, :last_name).to_h do |id, first_name, last_name|
+          [ id, [ first_name, last_name ].compact_blank.join(" ").presence || UNNAMED_MEMBER ]
+        end
+      end
+
+      # The platform owner can act in a school without belonging to it.
+      def fallback_actor_name(row) = row.actor_kind == "platform_owner" ? PLATFORM_OWNER : FORMER_MEMBER
+
       # Query values are scalars; arrays and hashes are ignored.
       def scalar(key)
         value = params[key]
@@ -66,7 +93,8 @@ module Api
           id: row.id,
           school_id: row.school_id,
           action: row.action,
-          actor: { id: row.actor_id, kind: row.actor_kind, label: row.actor_label, full_name: actor&.full_name },
+          actor: { id: row.actor_id, kind: row.actor_kind, label: row.actor_label,
+            full_name: row.actor_id && (actor || fallback_actor_name(row)) },
           subject: { type: row.subject_type, id: row.subject_id },
           changes: row.changeset,
           details: row.details,

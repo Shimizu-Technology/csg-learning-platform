@@ -143,6 +143,24 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
       SchoolAuditEvent.find_by!(action: "membership.state_changed", subject_id: seeded_membership.id).changeset)
   end
 
+  test "a legacy account that predates the membership backfill records its verified redemption" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    learner = account("ledger-prebackfill-accept", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
+    SchoolMembership.where(user: learner).delete_all
+    original_fetch = ClerkUserProfileService.instance_method(:fetch)
+    ClerkUserProfileService.define_method(:fetch) do |issuer:, clerk_user_id:|
+      { email: learner.email, email_verified: true, first_name: "Accepting", external_id: nil }
+    end
+    begin
+      post "/api/v1/sessions", headers: auth(User.new(clerk_id: "ledger-prebackfill-real"))
+    ensure
+      ClerkUserProfileService.define_method(:fetch, original_fetch)
+    end
+    assert_response :success
+    redeemed = SchoolAuditEvent.where(action: "invite.redeemed").to_a
+    assert_equal [ [ @csg.id, learner.id, "User", learner.id ] ], redeemed.map { |row| [ row.school_id, row.actor_id, row.subject_type, row.subject_id ] }
+  end
+
   test "platform owner observer invitation, brand, policy and settings changes are recorded" do
     post "/api/v1/schools/#{@actualize.id}/observer_invitations", params: { email: "watcher@example.test" },
       headers: auth(@owner, "csg"), as: :json
@@ -294,12 +312,61 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_empty SchoolAuditEvent.where(action: "membership.role_changed")
   end
 
-  test "school directory writes lock the school without blocking foreign-key inserts" do
+  test "school directory writes lock the school without blocking foreign-key inserts, then the membership" do
     context = SchoolContext.resolve(user: @admin, selector: "csg")
     statements = capture_sql { SchoolDirectory.new(context).update(@instructor.id, role: "student") }
     school_locks = statements.grep(/FROM "schools".*FOR/)
     assert_equal 1, school_locks.size, statements.join("\n")
     assert_match(/FOR NO KEY UPDATE/, school_locks.first)
+    membership_lock = statements.index { |sql| sql.match?(/FROM "school_memberships".*FOR UPDATE/) }
+    assert membership_lock, statements.join("\n")
+    assert_operator statements.index(school_locks.first), :<, membership_lock
+  end
+
+  test "cohort overrides set at creation are recorded, and unchanged settings cost no queries" do
+    cohort = SchoolAuditLedger::Current.set(actor: @foreign_admin) do
+      Cohort.create!(name: "Created with overrides", school_id: @actualize.id, review_response_time: "within a day",
+        settings: { "features" => { "recordings" => false } },
+        curriculum: Curriculum.create!(name: "Override curriculum", school_id: @actualize.id), start_date: Date.new(2026, 12, 1))
+    end
+    assert_equal [ [ "cohort.settings_updated", { "review_response_time" => [ nil, "within a day" ] } ],
+      [ "feature_switches.cohort_updated", { "features.recordings" => [ nil, false ] } ] ],
+      SchoolAuditEvent.where(subject_type: "Cohort", subject_id: cohort.id).order(:action).pluck(:action, :changeset)
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    setting = SchoolSetting.where(id: 1).first || SchoolSetting.create!(id: 1, school_id: nil)
+    statements = capture_sql { setting.update!(updated_at: 1.minute.from_now) }
+    assert_empty statements.grep(/"schools"/), statements.join("\n")
+  end
+
+  test "actor names come from first and last names, only for current members" do
+    blank = account("blank-name-person", role: :student)
+    blank.update_columns(first_name: nil, last_name: "")
+    former = account("ledger-former", role: :student)
+    archived = account("ledger-archived", role: :student)
+    [ blank, former, archived ].each { |user| @csg.school_memberships.create!(user: user, role: :student, state: :active) }
+    @csg.school_memberships.find_by!(user: former).update_columns(state: "revoked")
+    archived.update_columns(archived_at: Time.current)
+    [ blank, former, archived ].each { |user| record(@csg, "membership.added", user) }
+    record(@actualize, "membership.added", @owner)
+
+    get "/api/v1/school_audit_events", headers: auth(@admin, "csg")
+    assert_response :success
+    names = body.fetch("events").to_h { |event| [ event.dig("actor", "id"), event.dig("actor", "full_name") ] }
+    assert_equal "Unnamed member", names.fetch(blank.id)
+    assert_equal "Former member", names.fetch(former.id)
+    assert_equal "Former member", names.fetch(archived.id)
+    refute_includes response.body, "blank-name-person"
+    refute_includes response.body, "Ledger Former"
+
+    get "/api/v1/school_audit_events", headers: auth(@foreign_admin, "actualize")
+    owner_event = body.fetch("events").find { |event| event.dig("actor", "id") == @owner.id }
+    assert_equal "Platform owner", owner_event.dig("actor", "full_name")
+
+    get "/api/v1/school_audit_events", params: { all_schools: true }, headers: auth(@owner, "csg")
+    names = body.fetch("events").to_h { |event| [ event.dig("actor", "id"), event.dig("actor", "full_name") ] }
+    assert_equal "Ledger Owner Ledger", names.fetch(@owner.id)
+    assert_equal "Former member", names.fetch(archived.id)
   end
 
   test "flag-off legacy cohorts without a school are filed under CSG" do
