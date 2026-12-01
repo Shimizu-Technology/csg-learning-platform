@@ -396,10 +396,10 @@ class Enrollment < ApplicationRecord
     end
   end
 
-  def assign_cohort_content_defaults!
+  def assign_cohort_content_defaults!(context: SchoolContext.current)
     cohort.with_lock do
-      cohort.initialize_content_defaults!
-      cohort.teaching_modules(context: SchoolContext.current).each do |mod|
+      cohort.initialize_content_defaults!(context: context)
+      cohort.teaching_modules(context: context).each do |mod|
         defaults = cohort.content_defaults[mod.id.to_s]
         next unless defaults && defaults["assigned"]
 

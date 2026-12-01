@@ -1161,23 +1161,22 @@ api/v1/course_checkout_webhooks#create:
   scope: webhook
   school_path: cohort
   policy: "Stripe::Webhook.construct_event"
-  reason: "Legacy-unscoped provider callback. The deployment's signed Stripe events must settle existing purchases and refunds without a user session. School-aware provider routing is deferred."
+  reason: "The signed Stripe callback settles the stored purchase without a user session. Paid fulfillment derives school ownership from the purchase and its cohort."
   routes:
     - "POST /api/v1/course_checkout_webhooks(.:format)"
   reviewed_lookups: []
 api/v1/course_checkouts#create:
   observer: deny
-  scope: legacy_unscoped
-  reason: "shared public catalog; any student can target any purchase-ready cohort; fulfilment alerts every admin"
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + require_community_terms! + CourseCheckout"
+  policy: "required school context + student and community terms + school-owned offering"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/course_checkouts(.:format)"
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "create: Cohort.find(params.require(:cohort_id))"
-      guard: "require_student! and require_community_terms! gate the buyer. CourseCheckout.start! checks purchase readiness in the shared catalog."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -1185,25 +1184,31 @@ api/v1/course_checkouts#create:
     - *clerk_legacy_subject
 api/v1/course_checkouts#index:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + current_user.course_purchases"
+  policy: "required school context + buyer and school-owned cohort boundary"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/course_checkouts#receipt:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + current_user.course_purchases"
+  policy: "required school context + buyer and school-owned cohort boundary"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts/:id/receipt(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/course_checkouts#status:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: cohort
-  policy: "require_student! + current_user.course_purchases"
+  policy: "required school context + buyer and school-owned cohort boundary"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/course_checkouts/:id/status(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
@@ -1681,9 +1686,11 @@ api/v1/editor_preferences#update:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollment_certificates#reissue:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_staff_enrollment"
+  policy: "required school context + school-owned enrollment + staff cohort teaching access"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/certificate/reissue(.:format)"
   reviewed_lookups:
@@ -1694,13 +1701,13 @@ api/v1/enrollment_certificates#reissue:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_staff_enrollment: Enrollment.find(params[:enrollment_id])"
-      guard: "require_staff! and require_cohort_access!(cohort, teacher: true) gate the loaded enrollment."
 api/v1/enrollment_certificates#revoke:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "require_staff! + set_staff_enrollment"
+  policy: "required school context + school-owned enrollment + staff cohort teaching access"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "POST /api/v1/enrollments/:enrollment_id/certificate/revoke(.:format)"
   reviewed_lookups:
@@ -1711,21 +1718,23 @@ api/v1/enrollment_certificates#revoke:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "set_staff_enrollment: Enrollment.find(params[:enrollment_id])"
-      guard: "require_staff! and require_cohort_access!(cohort, teacher: true) gate the loaded enrollment."
 api/v1/enrollment_certificates#show:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_owned_enrollment"
+  policy: "required school context + school-owned enrollment + learner ownership"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "GET /api/v1/enrollments/:enrollment_id/certificate(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/enrollment_certificates#update:
   observer: deny
-  scope: cohort_gated
+  scope: school_scoped
   school_path: enrollment
-  policy: "set_owned_enrollment"
+  policy: "required school context + school-owned enrollment + learner ownership"
+  tests:
+    - test/integration/slice9_school_boundary_test.rb
   routes:
     - "PATCH /api/v1/enrollments/:enrollment_id/certificate(.:format)"
     - "PUT /api/v1/enrollments/:enrollment_id/certificate(.:format)"

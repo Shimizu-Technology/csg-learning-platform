@@ -67,7 +67,7 @@ class SchoolJobContextTest < ActiveJob::TestCase
     @worlds.each do |key, w|
       purchase = CoursePurchase.create!(user: w[:student], cohort: w[:cohort], stripe_price_id: "price_push_#{key}",
         price_cents: 14_900, stripe_session_id: "cs_push_#{key}")
-      purchase.update_columns(status: "paid")
+      purchase.update_columns(status: "paid", school_id: (w[:school].id unless key == :actualize))
       conversation = DirectConversation.find_or_create_for!(workspace: w[:workspace], users: [ w[:instructor], w[:student] ])
       message = conversation.messages.create!(author: w[:instructor], body: "Reported", school_id: w[:school].id)
       report = ContentReport.create!(reporter: w[:student], reported_user: w[:instructor], message: message, reason: :other)
@@ -80,6 +80,28 @@ class SchoolJobContextTest < ActiveJob::TestCase
     # Each provider pushes each alert once.
     assert_equal (expected * 2).sort, pushed.sort
   ensure
+    originals&.each { |service, original| service.define_singleton_method(:admin_alert, original) }
+  end
+
+  test "a deletion request alerts only the platform owner with no school" do
+    w = @worlds.fetch(:actualize)
+    owner = @worlds.fetch(:csg).fetch(:student)
+    original_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    ENV["PLATFORM_OWNER_USER_ID"] = owner.id.to_s
+    request = DataDeletionRequest.create!(user: w[:student])
+    pushed = []
+    capture = ->(_record, notifications) { pushed.concat(notifications.pluck(:user_id, :school_id)) }
+    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:admin_alert) ] }
+    originals.each_key { |service| service.define_singleton_method(:admin_alert, &capture) }
+
+    perform_enqueued_jobs(only: PushNotificationJob) do
+      NotificationDeliveryService.admin_alert(request)
+    end
+
+    assert_equal [ [ owner.id, nil ] ], Notification.where(notifiable: request).pluck(:user_id, :school_id)
+    assert_equal [ [ owner.id, nil ], [ owner.id, nil ] ], pushed
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = original_owner
     originals&.each { |service, original| service.define_singleton_method(:admin_alert, original) }
   end
 
