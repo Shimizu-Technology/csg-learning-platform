@@ -7,7 +7,10 @@ class CurriculumModule < ApplicationRecord
     return unless will_save_change_to_day_offset? || will_save_change_to_schedule_days?
 
     enrollments = Enrollment.joins(:cohort).where(cohorts: { curriculum_id: curriculum_id })
-    enrollments = enrollments.where(school_id: school_id, cohorts: { school_id: school_id }) if school_id
+    if school_id
+      owners = SchoolOwnership.legacy_ids_for(school_id)
+      enrollments = enrollments.where(school_id: owners, cohorts: { school_id: owners })
+    end
     Enrollment.capture_missing_paused_libraries!(enrollments)
   end
 
@@ -175,7 +178,10 @@ class CurriculumModule < ApplicationRecord
     enrollments = Enrollment.active
       .joins(:cohort)
       .where(cohorts: { curriculum_id: curriculum_id, cohort_type: Cohort.cohort_types.fetch("alumni") })
-    enrollments = enrollments.where(school_id: school_id, cohorts: { school_id: school_id }) if school_id
+    if school_id
+      owners = SchoolOwnership.legacy_ids_for(school_id)
+      enrollments = enrollments.where(school_id: owners, cohorts: { school_id: owners })
+    end
     enrollments.find_each do |enrollment|
       enrollment.module_assignments.create!(curriculum_module: self, unlocked: true)
     end
