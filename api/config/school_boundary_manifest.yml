@@ -3764,7 +3764,7 @@ api/v1/schools#observer_invitations:
   observer: deny
   scope: platform_global
   school_path: membership
-  policy: "require_platform_owner! + active school slug + SchoolDirectory#invite (observer pending role only)"
+  policy: "require_platform_owner! + active school slug + SchoolDirectory#invite and school-bound delivery (observer pending role only)"
   routes:
     - "POST /api/v1/schools/:id/observer_invitations(.:format)"
   reviewed_lookups:
@@ -3829,7 +3829,7 @@ api/v1/sessions#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext resolves verified identity, optional bound invite, school and role before selected-school enrollment query"
+  policy: "SchoolContext resolves verified identity, accepts eligible legacy CSG invitations or redeems an account- and school-bound grant atomically with identity attachment, then resolves the selected-school role and enrollments"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
@@ -4352,7 +4352,7 @@ api/v1/users#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin creates a pending selected-school membership with the same acknowledgment and local profile visibility regardless of platform account state"
+  policy: "SchoolContext admin creates and dispatches a pending selected-school invitation with a uniform acknowledgment and school-local profile visibility"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/users(.:format)"
@@ -4361,7 +4361,7 @@ api/v1/users#destroy:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; revokes selected-school membership without archiving the platform account"
+  policy: "SchoolContext admin; revokes selected-school membership and cancels its invitations without archiving the platform account"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "DELETE /api/v1/users/:id(.:format)"
@@ -4381,19 +4381,17 @@ api/v1/users#index:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext staff; roster begins at selected-school memberships with existing instructor cohort/peer gates"
+  policy: "SchoolContext staff; roster and invite delivery status come from selected-school memberships with existing instructor cohort/peer gates"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/users(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/users#resend_invite:
   observer: deny
-  scope: legacy_unscoped
+  scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; selected-school membership lookup and deny until school-bound delivery is ready"
+  policy: "SchoolContext admin can retry delivery only for a pending selected-school membership. Recent delivery is deduplicated. A fresh send supersedes the old grant."
   tests: ["test/integration/school_membership_authorization_test.rb"]
-  activation_denied: true
-  reason: "Wave 2 slice 6 owns school-bound invite dispatch. Legacy CSG delivery runs only with activation off."
   routes:
     - "POST /api/v1/users/:id/resend_invite(.:format)"
   reviewed_lookups:
@@ -4412,7 +4410,7 @@ api/v1/users#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext staff; selected-school membership lookup with instructor cohort/peer gates"
+  policy: "SchoolContext staff; selected-school membership and invite delivery status with instructor cohort/peer gates"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/users/:id(.:format)"
@@ -4432,7 +4430,7 @@ api/v1/users#unarchive:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; restores selected-school membership to pending for verified redemption"
+  policy: "SchoolContext admin; restores selected-school membership to pending and requires a fresh grant"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "PATCH /api/v1/users/:id/unarchive(.:format)"

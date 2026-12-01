@@ -31,7 +31,8 @@ module Api
         email = params[:email].to_s.strip.downcase
         return render json: { errors: [ "Email is required" ] }, status: :unprocessable_entity if email.blank?
 
-        SchoolDirectory.new(nil, school: school, platform_owner: current_user).invite(email: email, role: :observer)
+        membership = SchoolDirectory.new(nil, school: school, platform_owner: current_user).invite(email: email, role: :observer)
+        SchoolInvitationDispatch.new(membership: membership, invited_by: current_user).call if membership.pending?
         render json: { message: "School invitation request received" }, status: :accepted
       rescue SchoolDirectory::RoleConflict => error
         render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict

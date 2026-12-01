@@ -20,6 +20,7 @@ import { resetRealtimeConnection } from '../lib/realtime'
 import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import { readSchoolSelection, rememberSchoolSelection } from '../lib/schoolContext'
+import { clearSchoolInvitation, readSchoolInvitation, type SchoolInvitation } from '../lib/schoolInvitation'
 import type { SelectableSchool, SessionEnrollment, User } from '../types/api'
 
 type UserData = User
@@ -44,6 +45,7 @@ interface AuthContextType {
   selectSchool?: (slug: string) => Promise<boolean>
   enrollments: SessionEnrollment[]
   sessionError: string | null
+  schoolInviteNotice?: number
   sessionErrorCode?: string | null
   accessDenied: boolean
   syncSession: () => Promise<boolean>
@@ -78,12 +80,20 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true)
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [sessionErrorCode, setSessionErrorCode] = useState<string | null>(null)
+  const [schoolInviteNotice, setSchoolInviteNotice] = useState(0)
   const [accessDenied, setAccessDenied] = useState(false)
   const clerkUserId = isSignedIn ? userId ?? clerkUser?.id : null
   const clerkScopeRef = useRef<string | null>(null)
   const cacheScopeRef = useRef<string | null>(null)
   const applicationUserIdRef = useRef<number | null>(null)
   const sessionRequestRef = useRef<AbortController | null>(null)
+  const inviteRequestRef = useRef<{
+    account: string
+    session: string | null | undefined
+    invitation: SchoolInvitation
+    result: ReturnType<typeof api.createSession>
+  } | null>(null)
+
   const resolvedSchoolRef = useRef<string | null>(null)
   const selectorRef = useRef<string | null>(null)
   const switchingRef = useRef<symbol | null>(null)
@@ -127,10 +137,40 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     }
   }, [clerkUserId, isSignedIn, sessionId])
 
-  const runSessionSync = useCallback(async (clerkUserId: string, forceTokenRefresh: boolean, signal: AbortSignal, requestedSlug?: string) => {
+  const runSessionSync = useCallback(async (clerkUserId: string, forceTokenRefresh: boolean, signal: AbortSignal, requestedSlug?: string, clerkSession?: string | null) => {
     try {
-      const schoolSlug = requestedSlug ?? selectorRef.current
-      let res = await api.createSession({ forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}) })
+      const invitation = requestedSlug ? null : readSchoolInvitation()
+      let schoolSlug = requestedSlug ?? invitation?.slug ?? selectorRef.current
+      let res
+      if (invitation) {
+        let request = inviteRequestRef.current
+        if (request?.account !== clerkUserId || request.session !== clerkSession ||
+            request.invitation.slug !== invitation.slug || request.invitation.token !== invitation.token) {
+          request = {
+            account: clerkUserId, session: clerkSession, invitation,
+            result: api.createSession({ forceTokenRefresh, schoolSlug: invitation.slug, schoolInvite: invitation.token }),
+          }
+          inviteRequestRef.current = request
+        }
+        try {
+          res = await request.result
+        } catch (error) {
+          if (inviteRequestRef.current === request) inviteRequestRef.current = null
+          throw error
+        }
+        if (signal.aborted) return false
+        if (inviteRequestRef.current === request) inviteRequestRef.current = null
+        if (res.data?.user || res.errorCode === 'school_invite_invalid' || isAccessDeniedResponse(res)) {
+          clearSchoolInvitation(invitation)
+        }
+        if (res.errorCode === 'school_invite_invalid') {
+          setSchoolInviteNotice((notice) => notice + 1)
+          schoolSlug = selectorRef.current
+          res = await api.createSession({ forceTokenRefresh, signal, schoolSlug })
+        }
+      } else {
+        res = await api.createSession({ forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}) })
+      }
       if (signal.aborted) return false
       if (!requestedSlug && schoolSlug && res.status === 403 && res.errorCode === 'school_access_required') {
         // A remembered membership may have been disabled or revoked.
@@ -272,10 +312,10 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     sessionRequestRef.current?.abort()
     const controller = new AbortController()
     sessionRequestRef.current = controller
-    return runSessionSync(clerkUserId, forceTokenRefresh, controller.signal, requestedSlug).finally(() => {
+    return runSessionSync(clerkUserId, forceTokenRefresh, controller.signal, requestedSlug, sessionId).finally(() => {
       if (sessionRequestRef.current === controller) sessionRequestRef.current = null
     })
-  }, [clerkUserId, isSignedIn, runSessionSync])
+  }, [clerkUserId, isSignedIn, runSessionSync, sessionId])
 
   const selectSchool = useCallback(async (slug: string) => {
     if (switchingRef.current || slug === schoolSlug || !schools.some((school) => school.slug === slug)) return false
@@ -341,6 +381,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!clerkSignOut) return
+    sessionRequestRef.current?.abort()
+    inviteRequestRef.current = null
     if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
     await signOutViewer(clerkSignOut)
     resetRealtimeConnection()
@@ -360,6 +402,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         selectSchool,
         sessionError,
         sessionErrorCode,
+        schoolInviteNotice,
         accessDenied,
         syncSession,
         signOut,

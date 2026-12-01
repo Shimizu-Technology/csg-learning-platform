@@ -53,6 +53,26 @@ class SendUserInviteEmailJobTest < ActiveJob::TestCase
     assert_nil user.invite_sent_at
   end
 
+  test "a superseded legacy job cannot restore its delivery status during activation" do
+    previous = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    user = User.create!(clerk_id: "pending_superseded", email: "superseded@example.test", invite_delivery_status: "queued")
+
+    with_invite_service(send_invite: -> {
+      user.with_lock { LegacyCsgMembership.supersede_invite!(user, school_id: School::CSG_ID) }
+      true
+    }) do |call_count|
+      SendUserInviteEmailJob.perform_now(user.id)
+      SendUserInviteEmailJob.perform_now(user.id)
+      assert_equal 1, call_count.call
+    end
+
+    assert_equal "not_sent", user.reload.invite_delivery_status
+    assert_nil user.invite_sent_at
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous
+  end
+
   test "does not deliver an invitation after the user is archived" do
     user = User.create!(
       clerk_id: "pending_#{SecureRandom.uuid}",
@@ -98,7 +118,7 @@ class SendUserInviteEmailJobTest < ActiveJob::TestCase
     call_count = 0
     UserInviteEmailService.define_singleton_method(:send_invite) do |**|
       call_count += 1
-      send_invite
+      send_invite.respond_to?(:call) ? send_invite.call : send_invite
     end
     UserInviteEmailService.define_singleton_method(:configured?) { configured } unless configured.nil?
     yield -> { call_count }
