@@ -4,6 +4,10 @@ class CoursePurchase < ApplicationRecord
 
   belongs_to :user
   belongs_to :cohort
+  belongs_to :school, optional: true
+
+  before_validation(on: :create) { self.school_id ||= cohort&.school_id }
+  validate :school_matches_cohort
   # Admin alerts about this record (NotificationDeliveryService.admin_alert).
   has_many :notifications, as: :notifiable, dependent: :destroy
 
@@ -134,6 +138,10 @@ class CoursePurchase < ApplicationRecord
     if: -> { OPEN_ATTEMPT_STATUSES.include?(status) }
 
   private
+
+  def school_matches_cohort
+    errors.add(:school, "must match the cohort's school") if school_id && school_id != cohort&.school_id
+  end
 
   def parse_snapshot_date(value)
     return nil if value.blank?

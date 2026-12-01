@@ -85,3 +85,4 @@ gem "stripe", "~> 19.6"
 
 gem "json_schemer", "~> 2.5", group: :test
 gem "minitest-mock", group: :test, require: false
+gem "webmock", group: :test, require: false

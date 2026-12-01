@@ -41,6 +41,9 @@ class CoursePurchaseFulfillment
       return if %w[paid refunded disputed].include?(purchase.status)
 
       cohort = purchase.cohort
+      # Stripe authenticates the event, not a browser session. Resolve content
+      # ownership from the sale even if the buyer has since changed schools.
+      context = fulfillment_context(purchase) if SchoolContext.enabled?
       over_capacity = false
       fixed_window_elapsed = false
       fulfilled_at = Time.current
@@ -60,6 +63,10 @@ class CoursePurchaseFulfillment
 
           sold = purchase.sold_terms
           enrollment = Enrollment.find_or_initialize_by(user: purchase.user, cohort: cohort)
+          if context
+            enrollment.school_id = context.school_id
+            enrollment.curriculum_id = cohort.curriculum_id
+          end
           enrollment.status = :active
           if sold[:course_delivery] == "guided"
             # Guided terms (fixed dates or relative months/weeks) apply from the
@@ -81,12 +88,13 @@ class CoursePurchaseFulfillment
             enrollment.support_expires_at = nil
           end
           enrollment.save!
-          enrollment.assign_cohort_content_defaults!
+          enrollment.assign_cohort_content_defaults!(context: context)
         end
       end
 
       snapshot = (purchase.terms_snapshot || {}).dup
       snapshot["fulfilled_after_access_end"] = true if fixed_window_elapsed
+      purchase.school_id ||= context.school_id if context
       purchase.update!(
         status: "paid",
         stripe_payment_intent_id: session.payment_intent,
@@ -120,6 +128,20 @@ class CoursePurchaseFulfillment
       end
     end
   end
+
+  def self.fulfillment_context(purchase)
+    cohort = purchase.cohort
+    school_id = purchase.school_id || cohort.school_id
+    unless school_id && cohort.school_id == school_id && cohort.curriculum.school_id == school_id
+      raise "Checkout purchase has inconsistent school ownership"
+    end
+
+    # The row is needed for the enrollment FK. Its current role/state is not
+    # used to authorize an already paid sale.
+    membership = SchoolMembership.find_by!(school_id: school_id, user_id: purchase.user_id)
+    SchoolContext.from_membership(membership)
+  end
+  private_class_method :fulfillment_context
 
   def self.payment_failed!(session)
     purchase = CoursePurchase.find_by(stripe_session_id: session.id)

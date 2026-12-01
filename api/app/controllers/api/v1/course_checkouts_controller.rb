@@ -1,6 +1,9 @@
 module Api
   module V1
     class CourseCheckoutsController < ApplicationController
+      include CohortSchoolBoundary
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_student!
@@ -8,14 +11,14 @@ module Api
       before_action -> { response.headers["Cache-Control"] = "no-store" }
 
       def index
-        render json: { purchases: current_user.course_purchases.where(status: %w[pending expired]).map { |purchase|
+        render json: { purchases: owned_purchases.where(status: %w[pending expired]).map { |purchase|
           { id: purchase.id, cohort_id: purchase.cohort_id }
         } }
       end
 
       # Local records only: never query Stripe from the confirmation loop.
       def status
-        purchases = current_user.course_purchases.includes(:cohort)
+        purchases = owned_purchases.includes(:cohort)
         purchase = if params[:id].match?(/\A[1-9]\d*\z/)
           purchases.find_by(id: params[:id])
         else
@@ -23,7 +26,9 @@ module Api
         end
         return render json: { error: "Purchase not found" }, status: :not_found unless purchase
 
-        enrollment = current_user.enrollments.with_read_access.find_by(cohort_id: purchase.cohort_id)
+        enrollments = current_user.enrollments.with_read_access
+        enrollments = enrollments.merge(Enrollment.for_school(context: current_school_context)) if current_school_context
+        enrollment = enrollments.find_by(cohort_id: purchase.cohort_id)
         state = case purchase.checkout_state
         when "paid" then enrollment ? "fulfilled" : "failed"
         when "refunded" then "refunded"
@@ -40,7 +45,7 @@ module Api
 
       # Only an explicit click asks Stripe; profile loading remains local and batched.
       def receipt
-        purchase = current_user.course_purchases.find(params[:id])
+        purchase = owned_purchases.find(params[:id])
         return render json: { error: receipt_unavailable_error }, status: :not_found unless purchase.status == "paid" && purchase.stripe_payment_intent_id.present?
 
         intent = CourseCheckout.client.v1.payment_intents.retrieve(purchase.stripe_payment_intent_id, { expand: [ "latest_charge" ] })
@@ -55,7 +60,7 @@ module Api
       end
 
       def create
-        cohort = Cohort.find(params.require(:cohort_id))
+        cohort = cohort_scope.find(params.require(:cohort_id))
         render json: { url: CourseCheckout.start!(user: current_user, cohort: cohort) }
       rescue ActiveRecord::RecordNotFound
         render json: { error: "Course not found" }, status: :not_found
@@ -72,8 +77,18 @@ module Api
 
       private
 
+      def owned_purchases
+        purchases = current_user.course_purchases
+        return purchases unless current_school_context
+
+        school_id = current_school_context.school_id
+        # Older purchases inherit their boundary from the cohort until backfill.
+        purchases.where(cohort_id: current_school_context.cohorts.select(:id), school_id: [ nil, school_id ])
+      end
+
       def receipt_contact
-        "#{SchoolBrand.current.name} at #{SchoolBrand.current.support_email}"
+        brand = current_school_context ? current_school_brand : SchoolBrand.current
+        "#{brand.name} at #{brand.support_email}"
       end
 
       def receipt_unavailable_error
