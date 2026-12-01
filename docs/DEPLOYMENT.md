@@ -279,7 +279,7 @@ remain atomic. Keep durable claims as history, not routine cleanup targets.
 
 #### Cohort quiet windows
 
-With school activation enabled, a school admin or an assigned instructor can set a quiet window in cohort Settings. It is off by default. Turning it on starts with Friday at noon through Saturday at 11:59 PM in class time. The window includes the full end minute. Selected days are start days. Overlapping windows form one interval. During a spring clock change, a skipped boundary moves to the first valid instant. During a fall clock change, the start uses the earlier occurrence and the end uses the later one.
+With school activation enabled, a school admin or an assigned instructor can set a quiet window in cohort Settings. It is off by default. Turning it on starts with Friday at noon through Saturday at 11:59 PM in class time. The window includes the full end minute and must leave at least one hour open each week for the hourly tick. Selected days are start days. Overlapping windows form one interval. During a spring clock change, a skipped boundary moves to the first valid instant. During a fall clock change, the start uses the earlier occurrence and the end uses the later one.
 
 | Send | When a cohort has a quiet window |
 | --- | --- |

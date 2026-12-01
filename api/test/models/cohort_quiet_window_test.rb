@@ -51,6 +51,19 @@ class CohortQuietWindowTest < ActiveSupport::TestCase
     end
   end
 
+  test "requires an hour outside the window so an hourly digest can be released" do
+    daily = CohortQuietWindow::DEFAULT.merge("days" => (0..6).to_a, "start_time" => "00:00", "ends_next_day" => false)
+    assert_raises(ArgumentError) { CohortQuietWindow.normalize(daily.merge("end_time" => "23:58")) }
+    assert_equal "22:59", CohortQuietWindow.normalize(daily.merge("end_time" => "22:59")).fetch("end_time")
+  end
+
+  test "long overlap checks find the next occurrence after a spring gap" do
+    window = quiet("days" => [ 0 ], "start_time" => "02:30", "end_time" => "02:45", "ends_next_day" => false)
+    start_at = Time.utc(2027, 3, 7, 18)
+    assert_not window.overlaps?(start_at, Time.utc(2027, 3, 21, 7, 30))
+    assert window.overlaps?(start_at, Time.utc(2027, 3, 22, 18))
+  end
+
   private
 
   def quiet(overrides = {})

@@ -47,6 +47,27 @@ class CohortQuietWindowDeliveryTest < ActiveSupport::TestCase
     assert_equal 2, @mail.size
   end
 
+  test "a failed last quiet tick preserves newly held digests for release before the next daily run" do
+    original_key = ENV.delete("RESEND_API_KEY")
+    travel_to(Time.utc(2027, 3, 14, 5)) do
+      assert_not tick("daily_unlocks")
+      result = task_run("daily_unlocks", @chicago).last_result
+      assert_equal "error", result.fetch("status")
+      assert_equal({ @quiet.id.to_s => "2027-03-11" }, result.fetch("deferred_cohorts"))
+    end
+
+    ENV["RESEND_API_KEY"] = original_key
+    travel_to(Time.utc(2027, 3, 14, 6)) do
+      assert tick("daily_unlocks")
+      assert_equal 1, @mail.count { |mail| mail.fetch(:to) == @learner.user.email }
+      state = task_run("daily_unlocks", @chicago)
+      assert_nil state.last_school_date
+      assert_nil state.last_result["deferred_cohorts"]
+    end
+  ensure
+    ENV["RESEND_API_KEY"] = original_key
+  end
+
   test "scheduled cohort announcement keeps its time while held and publishes once on release" do
     scheduled = Time.utc(2027, 11, 6, 16)
     release = Time.utc(2027, 11, 7, 5)

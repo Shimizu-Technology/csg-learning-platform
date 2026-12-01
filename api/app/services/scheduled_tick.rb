@@ -165,7 +165,8 @@ class ScheduledTick
     record_result(name, state, result, school_date: daily_due ? school_now.to_date : state&.last_school_date, succeeded: due) unless @dry_run || !due
     result
   rescue StandardError, NotImplementedError => error
-    metrics[:deferred_cohorts] = previous if previous.present?
+    deferred = (held || {}).merge(previous || {})
+    metrics[:deferred_cohorts] = deferred if deferred.any?
     result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
     begin
       record_result(name, state, result, school_date: school_now&.to_date, succeeded: false) unless @dry_run

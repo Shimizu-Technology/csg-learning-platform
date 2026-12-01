@@ -24,7 +24,9 @@ class CohortQuietWindow
 
     days = days.uniq.sort
     gaps = days.each_cons(2).map { |a, b| b - a } + [ days.first + 7 - days.last ]
-    raise ArgumentError, "Leave some time outside the quiet window each week." if gaps.max * DAY <= duration + 1
+    # At least one hour between windows gives the hourly tick a chance to
+    # release a digest regardless of the school's offset from UTC.
+    raise ArgumentError, "Leave at least one hour outside the quiet window each week." if gaps.max * DAY - duration - 1 < 60
 
     input.merge("days" => days)
   end
@@ -52,7 +54,8 @@ class CohortQuietWindow
   def overlaps?(start_at, end_at)
     return false unless end_at > start_at
 
-    intervals(start_at, days_back: 2, days_ahead: 7).any? do |interval|
+    days = (@zone.to_local(end_at).to_date - @zone.to_local(start_at).to_date).to_i
+    intervals(start_at, days_back: 2, days_ahead: days).any? do |interval|
       interval.begin < end_at && start_at < interval.end
     end
   end
