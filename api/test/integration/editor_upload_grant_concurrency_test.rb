@@ -14,7 +14,11 @@ class EditorUploadGrantConcurrencyTest < ActionDispatch::IntegrationTest
     release = Queue.new
     checks = Queue.new
     token = "editor-upload-race-#{SecureRandom.hex(8)}"
-    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    school = School.csg
+    unless school
+      created_school = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+      school = created_school
+    end
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     actor = User.create!(clerk_id: token, email: "#{token}@example.test", role: :admin)
     membership = school.school_memberships.create!(user: actor, role: :admin, state: :active)
@@ -61,6 +65,7 @@ class EditorUploadGrantConcurrencyTest < ActionDispatch::IntegrationTest
   ensure
     release&.push(true)
     finish_test_threads(first, second)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = activation
     ClerkAuth.define_singleton_method(:verify, verify) if verify
     S3Service.define_singleton_method(:object_metadata, metadata) if metadata
     S3ObjectCleanup.define_singleton_method(:with_key_lock, key_lock) if key_lock
@@ -68,6 +73,6 @@ class EditorUploadGrantConcurrencyTest < ActionDispatch::IntegrationTest
     curriculum&.destroy!
     SchoolMembership.where(id: membership&.id).delete_all
     delete_test_users(actor)
-    ENV["ACTIVE_SCHOOL_SLUGS"] = activation
+    School.where(id: created_school.id).delete_all if created_school
   end
 end

@@ -199,7 +199,7 @@ class MessageBroadcastServiceTest < ActiveSupport::TestCase
 
   test "school attachment broadcasts stay flat as recipients grow and hide blocked attachments" do
     activation = ENV["ACTIVE_SCHOOL_SLUGS"]
-    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "UTC")
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     curriculum = Curriculum.create!(name: "Broadcast curriculum", school_id: school.id)
     cohort = Cohort.create!(curriculum: curriculum, name: "Broadcast cohort", start_date: Date.current, status: :active, school_id: school.id)
