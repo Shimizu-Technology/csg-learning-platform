@@ -301,6 +301,10 @@ class ContentBlock < ApplicationRecord
     value.is_a?(Array) ? value : []
   end
 
+  def optional_extra?
+    (video? || recording?) && metadata.to_h["optional_extra"] == true
+  end
+
   def video_version_keys(value = metadata)
     Array(value.to_h["video_versions"]).filter_map { |item| item["s3_video_key"] if item.is_a?(Hash) }.uniq
   end

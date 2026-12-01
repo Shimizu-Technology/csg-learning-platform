@@ -16,6 +16,25 @@ class LearnerProgressTest < ActiveSupport::TestCase
     @enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: true)
   end
 
+  test "optional recordings never gate progress and cannot be the only teaching content of a required lesson" do
+    lesson = build_lesson("Recording library", release_day: 0, required: false, blocks: [])
+    extra = lesson.content_blocks.create!(block_type: :recording, title: "Extra", metadata: { optional_extra: true })
+
+    assert_equal 0, LearnerProgress.new(@enrollment).lesson_progress(lesson).total_blocks
+    assert_not lesson.update(required: true)
+    assert_includes lesson.errors.full_messages, Lesson::REQUIRED_TEACHING_CONTENT_MESSAGE
+    assert_not lesson.reload.required?
+
+    reading = lesson.content_blocks.create!(block_type: :text, body: "Read the notes.")
+    lesson.update!(required: true)
+    Progress.create!(user: @student, enrollment: @enrollment, content_block: reading, status: :completed)
+
+    result = LearnerProgress.new(@enrollment.reload).lesson_progress(lesson.reload)
+    assert_equal "done", result.status
+    assert_equal 1, result.total_blocks
+    assert_not Progress.exists?(enrollment: @enrollment, content_block: extra)
+  end
+
   test "status precedence matches the shared learner-status fixtures" do
     FIXTURES.fetch("statuses").each do |row|
       input = row.fetch("input")

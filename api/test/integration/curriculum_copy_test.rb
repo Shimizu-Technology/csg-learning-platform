@@ -80,6 +80,31 @@ class CurriculumCopyTest < ActionDispatch::IntegrationTest
     assert_equal [ true, copy_id ], response.parsed_body["curriculum_copy_preview"].values_at("already_copied", "copy_curriculum_id")
   end
 
+  test "copy for cohort keeps an optional first video and validates the completed lesson" do
+    lesson = @f.curriculum.modules.first.all_lessons.create!(title: "Optional first", release_day: 0)
+    lesson.content_blocks.create!(block_type: :video, position: 0, title: "Extra", metadata: { optional_extra: true })
+    lesson.content_blocks.create!(block_type: :text, position: 1, body: "Required reading.")
+
+    copied_id = copy_as_admin!.fetch(lesson.id.to_s)
+    copy = Lesson.find(copied_id)
+    extra, reading = copy.content_blocks.to_a
+    assert extra.optional_extra?
+    assert_equal [ reading.id ], copy.completion_block_ids
+  end
+
+  test "copy for cohort rolls back if a required source lesson contains only extras" do
+    lesson = @f.curriculum.modules.first.all_lessons.create!(title: "Invalid legacy lesson", release_day: 0, required: false)
+    lesson.content_blocks.create!(block_type: :video, position: 0, title: "Extra", metadata: { optional_extra: true })
+    lesson.update_column(:required, true)
+
+    assert_no_difference [ "Curriculum.count", "Lesson.count", "ContentBlock.count" ] do
+      copy_request!(@f.admin)
+    end
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body.to_json, Lesson::REQUIRED_TEACHING_CONTENT_MESSAGE
+    assert_equal @f.curriculum.id, @f.cohort.reload.curriculum_id
+  end
+
   test "a cohort's copy keeps its source's grading scale" do
     @f.curriculum.update!(grading_scale: "pass_redo")
     copy_request!(@f.instructor)

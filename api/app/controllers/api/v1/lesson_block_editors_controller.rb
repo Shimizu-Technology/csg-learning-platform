@@ -63,7 +63,7 @@ module Api
           raw[:blocks].grep(ActionController::Parameters).each { |block| VideoSegmentSet.validate_authoring_shape!(block) }
         end
         raw.permit(
-          :base_updated_at, :title, :required, :release_day, :confirm_reopen_completed_count,
+          :base_updated_at, :title, :required, :release_day, :video_layout, :confirm_reopen_completed_count,
           removed_block_ids: [],
           confirm_watch_reset_block_ids: [],
           blocks: [
