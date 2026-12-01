@@ -6,6 +6,7 @@ module Api
     class SchoolAuditEventsController < ApplicationController
       PER_PAGE = 50
       MAX_PER_PAGE = 100
+      MAX_PAGE = 10_000
 
       self.school_access = :required
 
@@ -16,9 +17,9 @@ module Api
       # GET /api/v1/school_audit_events
       def index
         scope = all_schools? ? SchoolAuditEvent.all : SchoolAuditEvent.where(school_id: ledger_school_id)
-        scope = scope.where(action: params[:event_action].to_s) if params[:event_action].present?
-        scope = scope.where(actor_id: params[:actor_id].to_i) if params[:actor_id].present?
-        scope = scope.where(actor_kind: params[:actor_kind].to_s) if params[:actor_kind].present?
+        scope = scope.where(action: scalar(:event_action)) if scalar(:event_action)
+        scope = scope.where(actor_id: scalar(:actor_id).to_i) if scalar(:actor_id)
+        scope = scope.where(actor_kind: scalar(:actor_kind)) if scalar(:actor_kind)
         total_count = scope.count
         rows = scope.order(created_at: :desc, id: :desc).offset((page - 1) * per_page).limit(per_page).to_a
         actors = User.where(id: rows.filter_map(&:actor_id).uniq).index_by(&:id)
@@ -40,14 +41,20 @@ module Api
         require_admin!
       end
 
-      def all_schools? = ActiveModel::Type::Boolean.new.cast(params[:all_schools]) == true
+      def all_schools? = ActiveModel::Type::Boolean.new.cast(scalar(:all_schools)) == true
 
       def ledger_school_id = current_school_context&.school_id || School::CSG_ID
 
-      def page = [ params[:page].to_i, 1 ].max
+      # Query values are scalars; arrays and hashes are ignored.
+      def scalar(key)
+        value = params[key]
+        value.to_s.presence if value.is_a?(String) || value.is_a?(Numeric)
+      end
+
+      def page = scalar(:page).to_i.clamp(1, MAX_PAGE)
 
       def per_page
-        requested = params[:per_page].to_i
+        requested = scalar(:per_page).to_i
         requested.positive? ? [ requested, MAX_PER_PAGE ].min : PER_PAGE
       end
 

@@ -11,7 +11,7 @@ class SendUserInviteEmailJob < ApplicationJob
     success = UserInviteEmailService.send_invite(user: user, invited_by: invited_by, invitation_url: invitation_url)
 
     if success
-      update_delivery_if_pending(user, invite_delivery_status: "sent", invite_sent_at: Time.current, invite_last_error: nil)
+      mark_sent(user, invited_by)
       return
     end
 
@@ -38,6 +38,23 @@ class SendUserInviteEmailJob < ApplicationJob
         invite_last_error: "Invite was not delivered because the user is archived"
       )
       false
+    end
+  end
+
+  # The ledger records invite.sent (or invite.resent after an earlier
+  # successful send) in the same transaction that marks delivery, so queued,
+  # failed and retried attempts never appear as sent. Legacy CSG invitations
+  # are filed under the account's CSG membership.
+  def mark_sent(user, invited_by)
+    user.with_lock do
+      user.reload
+      next unless user.invite_pending?
+
+      resend = user.invite_sent_at.present?
+      user.update!(invite_delivery_status: "sent", invite_sent_at: Time.current, invite_last_error: nil)
+      SchoolAuditLedger::Current.set(actor: invited_by) do
+        SchoolAuditLedger.invite_dispatched(school_id: user.csg_membership&.school_id, user_id: user.id, resend: resend)
+      end
     end
   end
 

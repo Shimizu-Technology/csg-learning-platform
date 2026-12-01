@@ -59,7 +59,11 @@ class SchoolBrandEditorAuthzTest < ActionDispatch::IntegrationTest
     membership_role = user.admin? ? "admin" : user.role
     @demo.school_memberships.create!(user: user, role: membership_role, state: "active") unless state == :no_membership
     @other.school_memberships.create!(user: user, role: membership_role, state: "active") if state == :multiple_memberships
-    School.where(id: School::CSG_ID).delete_all if state == :missing_csg
+    return unless state == :missing_csg
+
+    # A missing CSG row predates bootstrap, so it has no ledger history yet.
+    SchoolAuditEvent.where(school_id: School::CSG_ID).delete_all
+    School.where(id: School::CSG_ID).delete_all
   end
 
   def auth_headers

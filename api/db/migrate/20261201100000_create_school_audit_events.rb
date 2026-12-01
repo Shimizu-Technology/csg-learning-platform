@@ -32,6 +32,9 @@ class CreateSchoolAuditEvents < ActiveRecord::Migration[8.1]
 
   def down
     set_timeouts
+    # Block in-flight ledger writers before checking, so no row can commit
+    # between the check and the drop.
+    execute "LOCK TABLE school_audit_events IN ACCESS EXCLUSIVE MODE"
     if select_value("SELECT EXISTS (SELECT 1 FROM school_audit_events)")
       raise ActiveRecord::IrreversibleMigration, "Preserve school audit history before rolling back the ledger"
     end

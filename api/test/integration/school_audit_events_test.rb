@@ -83,19 +83,42 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_equal({ "state" => %w[pending active] }, redeemed.changeset)
   end
 
-  test "invite delivery records sent then resent under the account's CSG membership" do
+  test "invite delivery records sent only after the email goes out, then resent" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     learner = account("ledger-learner", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
     assert @csg.school_memberships.find_by!(user: learner).pending?
-    SchoolAuditLedger::Current.set(actor: @admin) do
-      UserInvitationDispatchService.new(user: learner, invited_by: @admin).call
-      learner.update_columns(invite_delivery_status: "sent", invite_sent_at: 1.hour.ago)
-      UserInvitationDispatchService.new(user: learner, invited_by: @admin).call
-    end
+    UserInvitationDispatchService.new(user: learner, invited_by: @admin).call
+    assert_equal "queued", learner.reload.invite_delivery_status
+    assert_empty SchoolAuditEvent.where(action: %w[invite.sent invite.resent])
 
+    with_invite_delivery(false) { SendUserInviteEmailJob.perform_now(learner.id, @admin.id) }
+    assert_equal "failed", learner.reload.invite_delivery_status
+    assert_empty SchoolAuditEvent.where(action: %w[invite.sent invite.resent])
+
+    with_invite_delivery(true) do
+      SendUserInviteEmailJob.perform_now(learner.id, @admin.id)
+      SendUserInviteEmailJob.perform_now(learner.id, @admin.id)
+    end
     events = SchoolAuditEvent.where(action: %w[invite.sent invite.resent]).order(:id)
     assert_equal %w[invite.sent invite.resent], events.pluck(:action)
-    assert_equal [ [ @csg.id, @admin.id, "User", learner.id ] ] * 2, events.pluck(:school_id, :actor_id, :subject_type, :subject_id)
+    assert_equal [ [ @csg.id, @admin.id, "user", "User", learner.id ] ] * 2,
+      events.pluck(:school_id, :actor_id, :actor_kind, :subject_type, :subject_id)
+  end
+
+  test "only verified acceptance counts as redemption, with the invitee as actor" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    learner = account("ledger-accepting", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
+    membership = @csg.school_memberships.find_by!(user: learner)
+    learner.update!(clerk_id: "ledger-accepting-real")
+    redeemed = latest("invite.redeemed")
+    assert_equal [ @csg.id, learner.id, membership.id ], [ redeemed.school_id, redeemed.actor_id, redeemed.subject_id ]
+
+    seeded = account("ledger-seeded", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
+    seeded_membership = @csg.school_memberships.find_by!(user: seeded)
+    SchoolAuditLedger.as_system("seed:test") { seeded_membership.update!(state: :active) }
+    assert_nil SchoolAuditEvent.find_by(action: "invite.redeemed", subject_id: seeded_membership.id)
+    assert_equal({ "state" => %w[pending active] },
+      SchoolAuditEvent.find_by!(action: "membership.state_changed", subject_id: seeded_membership.id).changeset)
   end
 
   test "platform owner observer invitation, brand, policy and settings changes are recorded" do
@@ -105,12 +128,18 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     invited = latest("membership.added")
     assert_equal [ @actualize.id, @owner.id, "platform_owner" ], [ invited.school_id, invited.actor_id, invited.actor_kind ]
 
-    patch "/api/v1/schools/#{@actualize.id}", params: { school: { short_name: "Actu", support_email: "help@actualize.example.test" } },
+    signed_logo = "https://cdn.example.test/logo.png?X-Amz-Signature=secret-signature"
+    patch "/api/v1/schools/#{@actualize.id}", params: { school: { short_name: "Actu", support_email: "help@actualize.example.test", logo_url: signed_logo } },
       headers: auth(@owner, "csg"), as: :json
     assert_response :success
     brand = latest("school.brand_updated")
-    assert_equal({ "short_name" => [ nil, "Actu" ], "support_email" => [ nil, SchoolAuditLedger::REDACTED ] }, brand.changeset)
-    refute_includes brand.attributes.to_json, "help@actualize.example.test"
+    assert_equal({ "short_name" => [ nil, "Actu" ], "support_email" => [ nil, SchoolAuditLedger::REDACTED ],
+      "logo_url" => [ nil, SchoolAuditLedger::REDACTED ] }, brand.changeset)
+    patch "/api/v1/schools/#{@actualize.id}", params: { school: { logo_url: "https://cdn.example.test/new.png" } }, headers: auth(@owner, "csg"), as: :json
+    assert_response :success
+    assert_equal({ "logo_url" => [ SchoolAuditLedger::REDACTED, SchoolAuditLedger::REDACTED ] }, latest("school.brand_updated").changeset)
+    refute_includes SchoolAuditEvent.all.to_a.to_json, "help@actualize.example.test"
+    refute_includes SchoolAuditEvent.all.to_a.to_json, "secret-signature"
 
     SchoolAuditLedger.as_system("task:test") do
       SchoolCommunityPolicy.find_by!(school: @actualize).update!(version: "2026-12-02")
@@ -118,6 +147,9 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     policy = latest("school.policy_updated")
     assert_equal [ nil, "system", "task:test" ], [ policy.actor_id, policy.actor_kind, policy.actor_label ]
     assert_equal({ "version" => %w[2026-12-01 2026-12-02] }, policy.changeset)
+    SchoolCommunityPolicy.find_by!(school: @actualize).update!(terms_url: "https://actualize.example.test/terms?token=secret-token")
+    assert_equal({ "terms_url" => [ SchoolAuditLedger::REDACTED, SchoolAuditLedger::REDACTED ] }, latest("school.policy_updated").changeset)
+    refute_includes SchoolAuditEvent.all.to_a.to_json, "secret-token"
 
     patch "/api/v1/feature_settings", params: { features: { recordings: false }, public_catalog_mode: "hidden" },
       headers: auth(@foreign_admin, "actualize"), as: :json
@@ -130,17 +162,41 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_equal features.request_id, settings.request_id
   end
 
+  test "feature maps keep only known switches with boolean or integer values" do
+    setting = SchoolSetting.create!(school_id: @actualize.id, features: { "recordings" => true, "legacy_note" => "contact me@example.test" })
+    setting.update!(features: { "recordings" => "on", "office_hours" => false, "learner_work_export_window_days" => 7 })
+    changes = latest("feature_switches.updated").changeset
+    assert_equal({ "features.learner_work_export_window_days" => [ nil, 7 ], "features.office_hours" => [ nil, false ],
+      "features.other" => [ SchoolAuditLedger::REDACTED ] * 2, "features.recordings" => [ true, SchoolAuditLedger::REDACTED ] }, changes)
+    refute_includes changes.to_json, "me@example.test"
+  end
+
+  test "flag-off settings changes on the unowned CSG row are filed under CSG" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    SchoolSetting.where(id: 1).delete_all
+    setting = SchoolSetting.create!(id: 1, school_id: nil)
+    patch "/api/v1/feature_settings", params: { features: { recordings: false }, public_catalog_mode: "hidden" }, headers: auth(@admin), as: :json
+    assert_response :success
+    assert_nil setting.reload.school_id
+    assert_equal [ [ @csg.id, @admin.id ] ] * 2,
+      SchoolAuditEvent.where(action: %w[feature_switches.updated school.settings_updated]).pluck(:school_id, :actor_id)
+    setting.update!(review_sla_holidays: [ Date.new(2026, 12, 25) ])
+    assert_equal({ "review_sla_holidays" => [ [], [ "2026-12-25" ] ] }, latest("school.settings_updated").changeset)
+  end
+
   test "cohort feature overrides are recorded against the cohort's school" do
     cohort = Cohort.create!(name: "Ledger cohort", school_id: @actualize.id,
       curriculum: Curriculum.create!(name: "Ledger curriculum", school_id: @actualize.id), start_date: Date.new(2026, 12, 1))
     SchoolAuditLedger::Current.set(actor: @foreign_admin) do
-      cohort.update!(settings: { "features" => { "learner_work_exports" => false } })
+      cohort.update!(settings: { "features" => { "recordings" => false } })
       cohort.update!(name: "Renamed cohort")
+      cohort.update!(review_response_time: "within a day")
     end
+    assert_equal({ "review_response_time" => [ nil, "within a day" ] }, latest("cohort.settings_updated").changeset)
     events = SchoolAuditEvent.where(action: "feature_switches.cohort_updated")
     assert_equal 1, events.count
     assert_equal [ @actualize.id, "Cohort", cohort.id ], events.first.values_at(:school_id, :subject_type, :subject_id)
-    assert_equal({ "features.learner_work_exports" => [ nil, false ] }, events.first.changeset)
+    assert_equal({ "features.recordings" => [ nil, false ] }, events.first.changeset)
   end
 
   test "a failed ledger write rolls back the change" do
@@ -177,6 +233,22 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
       SchoolAuditLedger::Current.set(actor: @foreign_admin) { memberships.first.update!(state: :active) }
     end
     assert_equal 1, single.grep(/school_audit_events/).size
+  end
+
+  test "rows from a rolled-back savepoint inside a batch are not written" do
+    kept = @csg.school_memberships.find_by!(user: @instructor)
+    dropped = @csg.school_memberships.find_by!(user: @owner)
+    SchoolAuditLedger::Current.set(actor: @admin) do
+      SchoolAuditLedger.batch do
+        kept.update!(role: :student)
+        ApplicationRecord.transaction(requires_new: true) do
+          dropped.update!(role: :instructor)
+          raise ActiveRecord::Rollback
+        end
+      end
+    end
+    assert_equal [ kept.id ], SchoolAuditEvent.where(action: "membership.role_changed").pluck(:subject_id)
+    assert_equal "admin", dropped.reload.role
   end
 
   test "legacy bulk enrollment adds exactly one ledger insert per new membership and no other queries" do
@@ -242,6 +314,36 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "actor and request id never carry over between requests" do
+    patch "/api/v1/users/#{@instructor.id}", params: { role: "student" }, headers: auth(@admin, "csg"), as: :json
+    assert_response :success
+    patch "/api/v1/users/#{@foreign_admin.id}", params: { role: "instructor" }, headers: auth(@owner, "actualize"), as: :json
+    assert_response :forbidden
+    patch "/api/v1/users/#{@instructor.id}", params: { role: "instructor" }, headers: auth(@owner, "csg"), as: :json
+    assert_response :success
+    @csg.school_memberships.find_by!(user: @instructor).update!(role: :student)
+
+    rows = SchoolAuditEvent.where(action: "membership.role_changed").order(:id).pluck(:actor_id, :actor_kind, :request_id)
+    assert_equal [ @admin.id, "user" ], rows[0].first(2)
+    assert_equal [ @owner.id, "platform_owner" ], rows[1].first(2)
+    assert_equal [ nil, "system", nil ], rows[2]
+    refute_equal rows[0].last, rows[1].last
+  end
+
+  test "malformed paging and filter values are ignored rather than raising" do
+    get "/api/v1/school_audit_events", params: { page: [ "1" ], per_page: { "x" => "1" }, actor_id: [ "2" ], page_size: "9" }, headers: auth(@admin, "csg")
+    assert_response :success
+    get "/api/v1/school_audit_events", params: { page: "999999999999" }, headers: auth(@admin, "csg")
+    assert_response :success
+    assert_equal Api::V1::SchoolAuditEventsController::MAX_PAGE, body.dig("meta", "page")
+  end
+
+  test "the platform owner without a membership in the selected school is refused by the school boundary" do
+    @csg.school_memberships.find_by!(user: @owner).update!(state: :revoked)
+    get "/api/v1/school_audit_events", params: { all_schools: true }, headers: auth(@owner, "csg")
+    assert_response :forbidden
+  end
+
   test "the platform owner can read every school's ledger" do
     record(@csg, "membership.added", @admin)
     record(@actualize, "membership.added", @foreign_admin)
@@ -302,6 +404,18 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     capture_sql(&block).size
   ensure
     SchoolAuditEvent.define_singleton_method(:insert_all!, original)
+  end
+
+  def with_invite_delivery(success)
+    singleton = UserInviteEmailService.singleton_class
+    original = UserInviteEmailService.method(:send_invite)
+    configured = UserInviteEmailService.method(:configured?)
+    singleton.define_method(:send_invite) { |**| success }
+    singleton.define_method(:configured?) { false }
+    yield
+  ensure
+    singleton.define_method(:send_invite, original)
+    singleton.define_method(:configured?, configured)
   end
 
   def auth(user, school = nil)

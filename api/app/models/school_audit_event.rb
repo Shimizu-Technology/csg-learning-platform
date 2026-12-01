@@ -8,7 +8,7 @@ class SchoolAuditEvent < ApplicationRecord
     membership.added membership.removed membership.restored membership.state_changed membership.role_changed
     invite.sent invite.resent invite.revoked invite.redeemed
     school.created school.brand_updated school.policy_updated school.settings_updated
-    feature_switches.updated feature_switches.cohort_updated
+    feature_switches.updated feature_switches.cohort_updated cohort.settings_updated
   ].freeze
 
   def readonly? = persisted?

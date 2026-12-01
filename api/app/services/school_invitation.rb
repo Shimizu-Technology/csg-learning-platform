@@ -32,7 +32,7 @@ module SchoolInvitation
         raise SchoolContext::Denied
       end
 
-      membership.active!
+      SchoolAuditLedger.redeeming(user) { membership.active! }
     end
   end
 
