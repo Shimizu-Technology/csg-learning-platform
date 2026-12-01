@@ -703,10 +703,10 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     global_admin.update!(community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
     assert_empty global_admin.reload.school_memberships
 
-    # 1. Create channel in school-owned workspace -> succeeds, untagged
+    # 1. Create channel in school-owned workspace -> succeeds and inherits ownership
     post "/api/v1/channels", params: { workspace_id: @csg_ws.id, name: "Rollback Channel" }, headers: auth(global_admin), as: :json
     assert_response :created
-    assert_nil Channel.find(json.dig("channel", "id")).school_id
+    assert_equal @csg.id, Channel.find(json.dig("channel", "id")).school_id
 
     # 2. Add member to school-owned community workspace -> succeeds, untagged
     post "/api/v1/workspaces/#{@csg_community.id}/memberships", params: { user_ids: [ global_admin.id ] }, headers: auth(global_admin), as: :json

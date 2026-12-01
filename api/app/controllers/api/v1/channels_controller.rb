@@ -73,7 +73,6 @@ module Api
         return unless workspace
 
         channel = workspace.channels.new(channel_params.except(:cohort_id, :workspace_id))
-        channel.school_id = current_school_context.school_id if SchoolContext.enabled?
         channel.cohort_id = workspace.cohort_id
 
         if channel.save

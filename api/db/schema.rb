@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -176,6 +176,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
     t.integer "visibility", default: 0, null: false
     t.bigint "workspace_id", null: false
     t.bigint "school_id"
+    t.virtual "legacy_workspace_key", type: :boolean, as: "\nCASE\n    WHEN (school_id IS NULL) THEN true\n    ELSE NULL::boolean\nEND", stored: true
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(name, ''::character varying))::text || ' '::text) || COALESCE(description, ''::text)))", name: "index_channels_search_document", using: :gin
     t.index ["cohort_id"], name: "index_channels_on_cohort_id"
     t.index ["school_id", "id"], name: "idx_channels_school_id_id", unique: true
@@ -2179,8 +2180,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
     t.datetime "updated_at", null: false
     t.integer "workspace_type", default: 0, null: false
     t.bigint "school_id"
+    t.virtual "legacy_school_key", type: :boolean, as: "(school_id IS NULL)", stored: true
     t.index ["cohort_id"], name: "index_workspaces_on_cohort_id"
     t.index ["cohort_id"], name: "index_workspaces_on_cohort_id_unique", unique: true, where: "(cohort_id IS NOT NULL)"
+    t.index ["id", "legacy_school_key"], name: "idx_workspaces_id_legacy_school", unique: true
     t.index ["school_id", "cohort_id", "id"], name: "idx_workspaces_school_id_cohort_id_id", unique: true
     t.index ["school_id", "id"], name: "idx_workspaces_school_id_id", unique: true
     t.index ["school_id", "slug"], name: "idx_workspaces_school_id_slug", unique: true, where: "(school_id IS NOT NULL)"
@@ -2221,6 +2224,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
   add_foreign_key "channels", "workspaces"
   add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
+  add_foreign_key "channels", "workspaces", column: ["workspace_id", "legacy_workspace_key"], primary_key: ["id", "legacy_school_key"], name: "fk_channels_legacy_workspace", deferrable: :immediate, validate: false
   add_foreign_key "clerk_identities", "users"
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade

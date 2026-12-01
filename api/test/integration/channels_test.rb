@@ -71,6 +71,35 @@ class ChannelsTest < ActionDispatch::IntegrationTest
     assert_includes JSON.parse(response.body).fetch("channels").pluck("id"), community_channel.id
   end
 
+  test "flag-off channel JSON is byte-identical after stamping CSG ownership" do
+    school = School.create!(id: School::CSG_ID, name: "Code School of Guam", slug: "csg", time_zone: "UTC")
+    workspace = Workspace.create!(name: "Parity community", slug: "parity-community", workspace_type: :community)
+
+    as_user(@admin) do
+      post "/api/v1/channels", params: { workspace_id: workspace.id, name: "Parity channel" },
+        headers: auth_headers, as: :json
+      assert_response :created
+      channel_id = response.parsed_body.dig("channel", "id")
+      assert_nil Channel.find(channel_id).school_id
+
+      get "/api/v1/channels/#{channel_id}", headers: auth_headers
+      assert_response :ok
+      legacy_body = response.body
+
+      Workspace.transaction(requires_new: true) do
+        connection = ActiveRecord::Base.connection
+        connection.execute("SET CONSTRAINTS fk_channels_legacy_workspace DEFERRED")
+        Workspace.where(id: workspace.id).update_all(school_id: school.id)
+        Channel.where(id: channel_id).update_all(school_id: school.id)
+        connection.execute("SET CONSTRAINTS fk_channels_legacy_workspace IMMEDIATE")
+      end
+
+      get "/api/v1/channels/#{channel_id}", headers: auth_headers
+      assert_response :ok
+      assert_equal legacy_body, response.body
+    end
+  end
+
   test "unenrolled student cannot read channel" do
     as_user(@other_student) do
       get "/api/v1/channels/#{@channel.id}", headers: auth_headers

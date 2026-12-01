@@ -1,6 +1,4 @@
 class Channel < ApplicationRecord
-  attr_readonly :school_id
-
   enum :visibility, { cohort: 0, staff_only: 1 }
   enum :status, { active: 0, archived: 1 }
 
@@ -11,6 +9,8 @@ class Channel < ApplicationRecord
   has_many :message_preferences, as: :target, dependent: :destroy
 
   before_validation :sync_workspace_links
+
+  validate :preserve_school_ownership
 
   validates :name, presence: true, uniqueness: { scope: :workspace_id }
   validates :visibility, presence: true
@@ -214,5 +214,16 @@ class Channel < ApplicationRecord
   def sync_workspace_links
     self[:cohort_id] ||= workspace&.cohort_id
     self.workspace ||= cohort&.workspace
+
+    if (new_record? || will_save_change_to_workspace_id?) && has_attribute?(:school_id)
+      self.school_id ||= workspace&.try(:school_id)
+    end
+  end
+
+  def preserve_school_ownership
+    return unless persisted? && will_save_change_to_attribute?(:school_id)
+    return if school_id_in_database.nil? && will_save_change_to_workspace_id? && school_id == workspace&.school_id
+
+    errors.add(:school_id, "cannot be changed")
   end
 end
