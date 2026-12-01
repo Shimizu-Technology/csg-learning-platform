@@ -38,7 +38,7 @@ module Api
         saved = ApplicationRecord.transaction do
           block.verified_s3_video_key = verify_new_video_key!(block.s3_video_key, current: nil)
           recheck_lesson_edit_access!(@lesson.curriculum_module.curriculum)
-          @lesson.with_authoring_lock do
+          @lesson.with_authoring_lock(check_teaching_content: true) do
             block.save || raise(ActiveRecord::Rollback)
             lesson_video_grants(@lesson).consume!(block.s3_video_key, block: block)
             true
@@ -70,7 +70,7 @@ module Api
           key = block_params[:s3_video_key]
           verified_key = verify_new_video_key!(key, current: @content_block.s3_video_key, block: @content_block)
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
-          @content_block.lesson.with_authoring_lock do
+          @content_block.lesson.with_authoring_lock(check_teaching_content: true) do
             @content_block.reload(lock: SchoolContext.enabled? && key.present? && "FOR NO KEY UPDATE")
             old_s3_key = @content_block.s3_video_key
             @content_block.assign_attributes(block_params)
@@ -117,7 +117,7 @@ module Api
       def destroy
         ApplicationRecord.transaction do
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
-          @content_block.lesson.with_authoring_lock { @content_block.destroy! }
+          @content_block.lesson.with_authoring_lock(check_teaching_content: true) { @content_block.destroy! }
         end
         head :no_content
       rescue ActiveRecord::RecordNotDestroyed, ActiveRecord::RecordInvalid => error

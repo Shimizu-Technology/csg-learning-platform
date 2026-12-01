@@ -246,7 +246,7 @@ export function draftProblems(draft: LessonDraft, baseline: Map<number, BlockDra
   })
   if (draft.required && draft.blocks.length > 0 && draft.blocks.every((block) =>
     (block.block_type === 'video' || block.block_type === 'recording') && block.metadata.optional_extra === true)) {
-    problems.set(draft.blocks[0].key, 'Mark at least one part as required, or make the lesson optional.')
+    problems.set(draft.blocks[0].key, 'Mark at least one block as required, or make the lesson optional.')
   }
   return problems
 }

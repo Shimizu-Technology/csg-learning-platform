@@ -137,6 +137,7 @@ class LessonDuplicate
           position: alignment.position
         )
       end
+      copy.ensure_required_teaching_content!
       copy
     end
   end

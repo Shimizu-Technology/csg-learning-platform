@@ -44,11 +44,6 @@ class ContentBlock < ApplicationRecord
   validate :media_replacement_respects_watch_progress, on: :update, if: :playable_media_replaced?
   after_update :reset_watch_progress_for_replaced_media, if: :reset_watch_progress_on_save?
   after_update :deactivate_check_policies_if_non_exercise, if: :saved_change_to_block_type?
-  after_save :ensure_lesson_has_required_content!, if: :optional_extra?
-  after_destroy :ensure_lesson_has_required_content!, unless: :destroyed_by_association
-
-  # Bulk authoring validates the finished lesson, after every block change.
-  attr_accessor :defer_required_teaching_content_check
 
   WATCH_RESET_REQUIRED_MESSAGE = "Students have watched this video. Replace it from the web lesson editor, which asks before resetting their watch time.".freeze
 
@@ -305,14 +300,6 @@ class ContentBlock < ApplicationRecord
     value = metadata.to_h["video_versions"]
     value.is_a?(Array) ? value : []
   end
-
-  def ensure_lesson_has_required_content!
-    return if defer_required_teaching_content_check
-
-    lesson.content_blocks.reload
-    lesson.ensure_required_teaching_content!
-  end
-  private :ensure_lesson_has_required_content!
 
   def optional_extra?
     (video? || recording?) && metadata.to_h["optional_extra"] == true

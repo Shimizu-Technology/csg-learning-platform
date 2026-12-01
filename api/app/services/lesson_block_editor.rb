@@ -110,10 +110,7 @@ class LessonBlockEditor
         save_blocks!
         lesson_blocks.where("body LIKE ?", '%data-lesson-video="draft-%').each do |block|
           body = LessonVideoMarkers.resolve_drafts(block.body, @client_ids)
-          next if body == block.body
-
-          block.defer_required_teaching_content_check = true
-          block.update!(body: body)
+          block.update!(body: body) if body != block.body
         end
         save_lesson!
         replace_alignments! if @params.key?(:alignments)
@@ -298,7 +295,6 @@ class LessonBlockEditor
         )
       end
       @released_video_keys << block.s3_video_key if block.s3_video_key.present?
-      block.defer_required_teaching_content_check = true
       block.destroy!
     end
   end
@@ -319,7 +315,6 @@ class LessonBlockEditor
       old_key = block.s3_video_key_in_database
       key_changed = block.will_save_change_to_s3_video_key?
       # A confirmed replacement resets watch progress in ContentBlock.
-      block.defer_required_teaching_content_check = true
       block.save!
       if @scoped
         ([ block.s3_video_key, *block.video_version_keys ].compact.uniq - previous_keys).sort.each do |key|

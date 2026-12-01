@@ -38,6 +38,18 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert_empty @lesson.completion_block_ids
   end
 
+  test "deleting the last required reading through the block API rolls back" do
+    lesson = @module.all_lessons.create!(title: "Extra and reading", release_day: 0)
+    lesson.content_blocks.create!(block_type: :video, position: 0, metadata: { optional_extra: true })
+    reading = lesson.content_blocks.create!(block_type: :text, position: 1, body: "Required reading.")
+
+    as_user(@admin) { delete "/api/v1/content_blocks/#{reading.id}", headers: auth_headers, as: :json }
+
+    assert_response :unprocessable_entity
+    assert_equal Lesson::REQUIRED_TEACHING_CONTENT_MESSAGE, response.parsed_body.fetch("error")
+    assert ContentBlock.exists?(reading.id)
+  end
+
   test "saves the layout, resolves a new video marker, and round-trips an optional extra" do
     blocks = payload[:blocks]
     blocks.find { |block| block[:id] == @text.id }[:body] = %(<div data-lesson-video="draft-new-video"></div>)
