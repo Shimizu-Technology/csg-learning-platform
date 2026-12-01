@@ -592,3 +592,11 @@ persistence. The disabled run checks the legacy CSG account menu.
 The matrix uses Chromium and WebKit at 1280×800 and 390×844. Use the ASUS runner
 for the full matrix from the headless Mac mini. `QA_CHROMIUM_ONLY=1` limits a
 local pass to Chromium. Screenshots are saved in `.qa-local/screens/`.
+
+### Native signed-in fixture (iOS simulator gate, Part D)
+
+`scripts/qa/native-fixture up` starts a local API on its own `csg_qa_native_<tag>` database with
+learner, instructor, admin, dual-school and observer personas linked to development Clerk test
+users (email and password; one password per run, kept in the ignored 0600 state file). The Expo app points at it through `EXPO_PUBLIC_*` values only. `down` stops the API
+and drops the database. Use `--offline-clerk` for headless checks without Clerk keys. See
+[docs/qa/native-signed-in-fixture.md](../../docs/qa/native-signed-in-fixture.md).
