@@ -45,11 +45,11 @@ class RecordDetail
     # Each person is enrolled in the cohort, teaches it, or is an admin. One query.
     def cohort_members?(cohort_id, user_ids)
       ids = user_ids.uniq
-      members = User.where(id: ids).where(
-        "#{admin_user_sql("users.id")} OR EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = users.id AND enrollments.cohort_id = :cohort) " \
-        "OR EXISTS (SELECT 1 FROM cohort_instructor_assignments WHERE cohort_instructor_assignments.user_id = users.id AND cohort_instructor_assignments.cohort_id = :cohort)",
-        cohort: cohort_id
-      ).count
+      people = User.where(id: ids)
+      members = people.where(id: users_with_school_role(:admin).select(:id))
+        .or(people.where(id: Enrollment.where(cohort_id: cohort_id).select(:user_id)))
+        .or(people.where(id: CohortInstructorAssignment.where(cohort_id: cohort_id).select(:user_id)))
+        .count
       members == ids.size
     end
 

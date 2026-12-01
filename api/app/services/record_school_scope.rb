@@ -45,18 +45,4 @@ module RecordSchoolScope
 
     User.where(id: school_context.memberships.where(role: roles.map(&:to_s)).select(:user_id))
   end
-
-  # SQL for "this users column is an admin": the stored role flag off, an
-  # admin membership in the school under activation.
-  def admin_user_sql(column)
-    unless school_scoped?
-      return ApplicationRecord.sanitize_sql_array([ "EXISTS (SELECT 1 FROM users admin_users WHERE admin_users.id = #{column} AND admin_users.role = ?)", User.roles[:admin] ])
-    end
-    return "FALSE" unless school_context
-
-    ApplicationRecord.sanitize_sql_array([
-      "EXISTS (SELECT 1 FROM school_memberships WHERE school_memberships.user_id = #{column} AND school_memberships.school_id = ? AND school_memberships.role = 'admin')",
-      school_context.school_id
-    ])
-  end
 end

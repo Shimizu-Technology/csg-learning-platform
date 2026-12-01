@@ -277,7 +277,7 @@ class RecordUsage
   def lesson_activity(cohorts, block_ids)
     return { count: 0, recent: [] } if cohorts.empty? || block_ids.empty?
 
-    events = ActivityEvent.where(cohort_id: cohorts.map(&:id)).where(<<~SQL.squish, blocks: block_ids)
+    events = ActivityEvent.where(cohort_id: cohorts.map(&:id)).where(<<~SQL.squish, blocks: block_ids, admins: users_with_school_role(:admin).select(:id))
       ((activity_events.record_type = 'ContentBlock' AND activity_events.record_id IN (:blocks))
         OR (activity_events.record_type = 'Submission' AND EXISTS (
           SELECT 1 FROM submissions JOIN enrollments ON enrollments.id = submissions.enrollment_id
@@ -285,7 +285,7 @@ class RecordUsage
             AND submissions.user_id = activity_events.subject_user_id AND enrollments.cohort_id = activity_events.cohort_id)))
       AND EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = activity_events.subject_user_id AND enrollments.cohort_id = activity_events.cohort_id)
       AND (activity_events.actor_id = activity_events.subject_user_id
-        OR #{admin_user_sql("activity_events.actor_id")}
+        OR activity_events.actor_id IN (:admins)
         OR EXISTS (SELECT 1 FROM cohort_instructor_assignments WHERE cohort_instructor_assignments.user_id = activity_events.actor_id AND cohort_instructor_assignments.cohort_id = activity_events.cohort_id)
         OR EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = activity_events.actor_id AND enrollments.cohort_id = activity_events.cohort_id))
     SQL
