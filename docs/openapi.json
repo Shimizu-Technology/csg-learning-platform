@@ -2473,7 +2473,7 @@
     },
     "/api/v1/school_sending/release": {
       "post": {
-        "summary": "Release the selected school's active send hold (school admin)",
+        "summary": "Release the selected school's active send hold, named by hold_id (school admin)",
         "responses": {
           "200": {
             "description": "SchoolSendingResponse",
@@ -2481,6 +2481,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SchoolSendingResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The named hold is no longer the school's active hold; the body carries the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingConflict"
                 }
               }
             }
@@ -16695,6 +16705,22 @@
           "failures",
           "recent_holds",
           "recent_alerts"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSendingConflict": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "school_sending": {
+            "$ref": "#/components/schemas/SchoolSending"
+          }
+        },
+        "required": [
+          "error",
+          "school_sending"
         ],
         "additionalProperties": false
       },

@@ -61,8 +61,14 @@ class ScheduledTick
     # counters older than DeliveryCounter::RETENTION (W5-SIGNALS, W5-SEND-BUDGET).
     Task.new(name: "delivery_counter_retention", daily_hour: nil, hold_lock: false,
       call: ->(now, _last_date, metrics) { DeliveryCounter.prune!(now: now, metrics: metrics) }),
+    # Hourly: record deferred mail acceptances, then evaluate bounces and
+    # complaints whose acceptance was missing (or whose check failed) when
+    # their webhook arrived (W5-SEND-BUDGET).
     Task.new(name: "school_mail_acceptance_recovery", daily_hour: nil,
-      call: ->(_now, _last_date, metrics) { PendingSchoolMailAcceptance.drain!(metrics: metrics) }),
+      call: ->(now, _last_date, metrics) {
+        PendingSchoolMailAcceptance.drain!(metrics: metrics)
+        SendBudget.reconcile_reputation_events!(now: now, metrics: metrics)
+      }),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
     # Runs outside the global advisory-lock transaction with its own durable row/scope leases
     # and wall-clock budget so GitHub HTTP never pins a PgBouncer transaction.

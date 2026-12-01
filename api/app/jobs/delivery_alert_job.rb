@@ -35,7 +35,7 @@ class DeliveryAlertJob < ApplicationJob
       "School: #{school ? "#{school.name} (#{school.slug}, id #{school.id})" : 'platform (not per school)'}",
       "Alert: #{alert.kind} (id #{alert.id})",
       "Count: #{alert.count} (threshold #{alert.threshold}) in the window starting #{alert.window_start.utc.iso8601}",
-      "Next alert for this school and kind: not before #{(alert.created_at + SchoolDeliveryAlert::COOLDOWN).utc.iso8601}",
+      (alert.hold? ? "Each new pause alerts once." : "Next alert for this school and kind: not before #{(DeliveryAlerts.cooldown_start(alert.created_at) + SchoolDeliveryAlert::COOLDOWN).utc.iso8601} (UTC 6-hour windows)"),
       "",
       "Runbook: docs/DEPLOYMENT.md, \"Delivery signals and send holds\"."
     ].join("\n")

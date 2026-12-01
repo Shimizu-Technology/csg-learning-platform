@@ -138,12 +138,15 @@ class NotificationEmailService
       false
     end
 
+    # Redo and grade feedback emails are academic actions addressed to one
+    # learner, so a school's send hold and email budget do not apply to them
+    # (SendBudget, "exempt mail"). Recipient suppression still does.
     def send_redo_notification(user:, submission:, feedback:)
       return false unless configured?
 
       school_brand = SchoolBranding.for_notification(user, submission.try(:school_id))
       school_id = delivery_school_id(submission.try(:school_id))
-      return false if mail_blocked?(school_id, user.email)
+      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
       payload = redo_payload(user: user, submission: submission, feedback: feedback, school_brand: school_brand)
       return false unless payload
 
@@ -160,7 +163,7 @@ class NotificationEmailService
 
       school_brand = SchoolBranding.for_school(school)
       school_id = delivery_school_id(school.id)
-      return :suppressed if mail_blocked?(school_id, user.email)
+      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
       payload = redo_payload(user: user, submission: submission, feedback: submission.feedback,
         school_brand: school_brand)
       return :no_sender unless payload
@@ -310,10 +313,12 @@ class NotificationEmailService
       response
     end
 
-    # Suppressed recipients come first, so they never use the school's
-    # budget. A school whose sending is paused (or that has just used up its
-    # daily email budget) is blocked like a suppressed recipient: the send is
-    # skipped and not retried.
+    # For discretionary mail (daily unlocks, reminders, DM and mention
+    # emails). Suppressed recipients come first, so they never use the
+    # school's budget. A school whose sending is paused (or that has just
+    # used up its daily email budget) is blocked like a suppressed recipient:
+    # the send is skipped and not retried. Exempt mail (invites, redo and
+    # grade feedback) checks suppression only.
     def mail_blocked?(school_id, address)
       SchoolMailDelivery.suppressed?(school_id, address) || !SendBudget.consume(school_id, :email).allowed?
     end

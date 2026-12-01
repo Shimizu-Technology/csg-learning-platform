@@ -14,20 +14,23 @@ module NewDirectConversationLimit
   LIMITS = { learner: 20, staff: 120 }.freeze
 
   # Returns nil when allowed, or the seconds until the sender may try again.
+  # Its queries share one savepoint and fail open (DeliveryCounter.isolated).
   def self.check(school_id:, user:, staff:, now: Time.current)
     school_id ||= School::CSG_ID
     limit = LIMITS.fetch(staff ? :staff : :learner)
-    count = DeliveryCounter.increment!("dm_new:s#{school_id}:u#{user.id}", window: WINDOW, now: now)
-    return nil if count <= limit
+    DeliveryCounter.isolated do
+      count = DeliveryCounter.increment!("dm_new:s#{school_id}:u#{user.id}", window: WINDOW, now: now)
+      next nil if count <= limit
 
-    unless SendBudget.enforced_school_id?(school_id)
-      Rails.logger.warn("[NewDirectConversationLimit] would_refuse school_id=#{school_id} user_id=#{user.id} count=#{count} limit=#{limit}") if count == limit + 1
-      return nil
+      unless SendBudget.enforced_school_id?(school_id)
+        Rails.logger.warn("[NewDirectConversationLimit] would_refuse school_id=#{school_id} user_id=#{user.id} count=#{count} limit=#{limit}") if count == limit + 1
+        next nil
+      end
+
+      Rails.logger.warn("[NewDirectConversationLimit] refused school_id=#{school_id} user_id=#{user.id} count=#{count} limit=#{limit}")
+      window_end = DeliveryCounter.window_start(now, WINDOW) + WINDOW
+      [ (window_end - now).ceil, 1 ].max
     end
-
-    Rails.logger.warn("[NewDirectConversationLimit] refused school_id=#{school_id} user_id=#{user.id} count=#{count} limit=#{limit}")
-    window_end = DeliveryCounter.window_start(now, WINDOW) + WINDOW
-    [ (window_end - now).ceil, 1 ].max
   rescue ActiveRecord::ActiveRecordError => error
     Rails.logger.error("[NewDirectConversationLimit] check_failed school_id=#{school_id} error_class=#{error.class.name}")
     nil

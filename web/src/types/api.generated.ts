@@ -3433,7 +3433,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Release the selected school's active send hold (school admin) */
+        /** Release the selected school's active send hold, named by hold_id (school admin) */
         post: {
             parameters: {
                 query?: never;
@@ -3450,6 +3450,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["SchoolSendingResponse"];
+                    };
+                };
+                /** @description The named hold is no longer the school's active hold; the body carries the current state */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingConflict"];
                     };
                 };
             };
@@ -10805,6 +10814,10 @@ export interface components {
                 threshold: number;
                 created_at: string;
             }[];
+        };
+        SchoolSendingConflict: {
+            error: string;
+            school_sending: components["schemas"]["SchoolSending"];
         };
         SchoolSendingResponse: {
             school_sending: components["schemas"]["SchoolSending"];

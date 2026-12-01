@@ -42,7 +42,7 @@ class ResendMailWebhookEndpoint
       webhook_id: id, provider_id: provider_id, recipient_digest: SchoolMailDelivery.recipient_digest(recipients.first),
       kind: kind, suppress: suppress
     } ], unique_by: :webhook_id, returning: %w[id])
-    evaluate_reputation(provider_id) if inserted.rows.any?
+    evaluate_reputation(inserted.rows.first.first, provider_id) if inserted.rows.any?
     response(204)
   rescue JSON::ParserError
     response(400)
@@ -54,11 +54,16 @@ class ResendMailWebhookEndpoint
   private
 
   # A new bounce or complaint can trip the sending school's spam hold
-  # (SendBudget). The event is already stored, so a failure here is logged
-  # and the webhook is still acknowledged.
-  def evaluate_reputation(provider_id)
+  # (SendBudget). The event is already stored. When its accepted send is not
+  # recorded yet, or the check fails, it stays unchecked and the hourly tick
+  # evaluates it (SendBudget.reconcile_reputation_events!); the webhook is
+  # acknowledged either way.
+  def evaluate_reputation(event_id, provider_id)
     school_id = SchoolMailDelivery.where(provider_id: provider_id).pick(:school_id)
-    SendBudget.evaluate_mail_reputation(school_id) if school_id
+    return unless school_id
+
+    SendBudget.evaluate_mail_reputation(school_id)
+    ResendMailEvent.where(id: event_id).update_all(reputation_checked_at: Time.current)
   rescue ActiveRecord::ActiveRecordError => error
     Rails.logger.error("[ResendWebhooks] reputation_check_failed class=#{error.class.name}")
   end

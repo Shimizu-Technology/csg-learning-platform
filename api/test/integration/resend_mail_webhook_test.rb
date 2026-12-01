@@ -53,14 +53,50 @@ class ResendMailWebhookTest < ActionDispatch::IntegrationTest
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
   end
 
-  test "a failed reputation check still acknowledges the stored event" do
-    SchoolMailDelivery.record_acceptance(@school.id, "student@example.test", "email_test")
-    body = payload(kind: "email.complained")
-    SendBudget.stub(:evaluate_mail_reputation, ->(*) { raise ActiveRecord::ConnectionNotEstablished }) do
-      post PATH, params: body, headers: signed(body)
+  test "a failed reputation check still acknowledges the stored event, and the tick retries it" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,test-mail-ops"
+    60.times { |index| SchoolMailDelivery.record_acceptance(@school.id, "student@example.test", "retry_#{index}") }
+    3.times do |index|
+      body = payload(kind: "email.complained", provider_id: "retry_#{index}")
+      SendBudget.stub(:evaluate_mail_reputation, ->(*, **) { raise ActiveRecord::ConnectionNotEstablished }) do
+        post PATH, params: body, headers: signed(body, id: "msg_retry_#{index}")
+      end
+      assert_response :no_content
     end
-    assert_response :no_content
-    assert_equal 1, ResendMailEvent.count
+    assert_equal 3, ResendMailEvent.where(reputation_checked_at: nil).count
+    assert_nil SchoolSendHold.active_for(@school.id)
+
+    run_mail_recovery
+    assert_equal "complaint_rate", SchoolSendHold.active_for(@school.id).reason
+    assert_equal 0, ResendMailEvent.where(reputation_checked_at: nil).count
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+  end
+
+  test "complaints that arrive before their accepted send are evaluated after acceptance recovery" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,test-mail-ops"
+    57.times { |index| SchoolMailDelivery.record_acceptance(@school.id, "student@example.test", "early_ok_#{index}") }
+    3.times do |index|
+      body = payload(kind: "email.complained", provider_id: "early_#{index}")
+      post PATH, params: body, headers: signed(body, id: "msg_early_#{index}")
+      assert_response :no_content
+      PendingSchoolMailAcceptance.enqueue!(@school.id, "student@example.test", "early_#{index}")
+    end
+    foreign = payload(kind: "email.complained", provider_id: "other_app_send")
+    post PATH, params: foreign, headers: signed(foreign, id: "msg_other_app")
+    assert_equal 4, ResendMailEvent.where(reputation_checked_at: nil).count
+    assert_nil SchoolSendHold.active_for(@school.id)
+
+    run_mail_recovery
+    assert_equal "complaint_rate", SchoolSendHold.active_for(@school.id).reason
+    assert_equal [ "other_app_send" ], ResendMailEvent.where(reputation_checked_at: nil).pluck(:provider_id),
+      "an event with no send of ours waits until it can no longer count"
+    run_mail_recovery(now: 8.days.from_now)
+    assert_equal 0, ResendMailEvent.where(reputation_checked_at: nil).count
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
   end
 
   test "unsigned, tampered and stale requests are rejected" do
@@ -146,6 +182,11 @@ class ResendMailWebhookTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def run_mail_recovery(now: Time.current)
+    task = ScheduledTick::TASKS.find { |entry| entry.name == "school_mail_acceptance_recovery" }
+    assert ScheduledTick.new(now: now, tasks: [ task ], dry_run: false).call
+  end
 
   def payload(kind:, bounce: nil, provider_id: "email_test")
     { type: kind, data: { email_id: provider_id, to: [ "student@example.test" ],

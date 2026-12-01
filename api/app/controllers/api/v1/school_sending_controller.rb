@@ -20,17 +20,26 @@ module Api
         render json: { school_sending: sending_json }
       end
 
-      # POST /api/v1/school_sending/release
+      # POST /api/v1/school_sending/release { hold_id, note }
+      #
+      # Releases only the hold the admin was looking at: if it was already
+      # released, or another hold has replaced it, the response is 409 with
+      # the current state so a stale tab never resumes a newer pause.
       def release
         note = params[:note].to_s
         if note.length > 500
           render json: { errors: [ "Keep the release note to 500 characters or fewer" ] }, status: :unprocessable_entity
           return
         end
+        unless params[:hold_id].to_s.match?(/\A[1-9]\d{0,18}\z/)
+          render json: { errors: [ "Choose the pause to release" ] }, status: :unprocessable_entity
+          return
+        end
 
         hold = SchoolSendHold.active_for(school_id)
-        unless hold&.release!(user: current_user, note: note)
-          render json: { errors: [ "Sending is not paused for this school" ] }, status: :unprocessable_entity
+        unless hold&.id == params[:hold_id].to_i && hold.release!(user: current_user, note: note)
+          render json: { error: "This pause has changed since you opened it. Review the current status before resuming.",
+            school_sending: sending_json }, status: :conflict
           return
         end
 

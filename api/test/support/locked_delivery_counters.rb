@@ -1,0 +1,21 @@
+require "pg"
+
+# Makes delivery counter writes fail with a real PostgreSQL error: a second
+# connection holds an ACCESS EXCLUSIVE lock on delivery_counters while the
+# test's own transaction waits at most `timeout` for it (LockNotAvailable).
+# The test transaction is aborted by that error unless the write ran in its
+# own savepoint, which is what callers must prove.
+module LockedDeliveryCounters
+  def with_locked_delivery_counters(timeout: "150ms")
+    params = ActiveRecord::Base.connection.raw_connection.conninfo_hash.compact.reject { |_, value| value.to_s.empty? }
+    locker = PG.connect(**params.slice(:host, :port, :dbname, :user, :password))
+    locker.exec("BEGIN")
+    locker.exec("LOCK TABLE delivery_counters IN ACCESS EXCLUSIVE MODE")
+    ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = '#{timeout}'")
+    yield
+  ensure
+    ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = 0") if locker
+    locker&.exec("ROLLBACK")
+    locker&.close
+  end
+end

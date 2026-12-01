@@ -1,15 +1,18 @@
 # Per-school delivery and job failure counts (W5-SIGNALS #37).
 #
 # Each failure adds to a shared hourly DeliveryCounter for its school and
-# channel. The increment that first reaches the channel's threshold raises a
-# SchoolDeliveryAlert, which notifies that school's admins and the platform
-# ops list (DeliveryAlertJob). A school's counts never include another
+# channel. Every failure at or over the channel's threshold asks for a
+# SchoolDeliveryAlert, which is deduplicated atomically per school, channel
+# and 6-hour bucket (DeliveryAlerts). An outage still failing after the
+# bucket turns over therefore alerts again. The alert notifies that school's
+# admins and the platform ops list (DeliveryAlertJob). A school's counts never include another
 # school's failures. Work that is not per school (most tick tasks) counts as
 # the platform, which alerts only the ops list.
 #
-# Recording never raises and never slows a send for long: it is one upsert,
-# run after the caller's transaction commits or rolls back, so a failure that
-# rolls back its own work is still counted.
+# Recording never raises and never slows a send for long: it is one upsert
+# in its own savepoint, run after the caller's transaction commits or rolls
+# back, so a failure that rolls back its own work is still counted and a
+# failed write never aborts the caller's transaction.
 module DeliverySignals
   WINDOW = 1.hour
 
@@ -32,13 +35,15 @@ module DeliverySignals
       channel = channel.to_s
       threshold = THRESHOLDS.fetch(channel)
       after_transaction do
-        key = key_for(school_id, channel)
-        count = DeliveryCounter.increment!(key, window: WINDOW, now: now, by: by)
-        Rails.logger.warn("[DeliverySignal] failure school_id=#{school_id || 'platform'} channel=#{channel} " \
-          "count=#{count} threshold=#{threshold}#{" detail=#{detail}" if detail}")
-        if count >= threshold && count - by < threshold
-          DeliveryAlerts.raise!(school_id: school_id, kind: "failure:#{channel}", count: count, threshold: threshold,
-            window_start: DeliveryCounter.window_start(now, WINDOW))
+        DeliveryCounter.isolated do
+          key = key_for(school_id, channel)
+          count = DeliveryCounter.increment!(key, window: WINDOW, now: now, by: by)
+          Rails.logger.warn("[DeliverySignal] failure school_id=#{school_id || 'platform'} channel=#{channel} " \
+            "count=#{count} threshold=#{threshold}#{" detail=#{detail}" if detail}")
+          if count >= threshold
+            DeliveryAlerts.raise!(school_id: school_id, kind: "failure:#{channel}", count: count, threshold: threshold,
+              window_start: DeliveryCounter.window_start(now, WINDOW), now: now)
+          end
         end
       end
     rescue StandardError => error

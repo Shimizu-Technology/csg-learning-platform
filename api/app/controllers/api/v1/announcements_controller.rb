@@ -88,7 +88,11 @@ module Api
         announcement.push_requested_at = Time.current if announcement.published? && send_push?
         paused = nil
         saved = Announcement.transaction do
-          next false if announcement.published? && (paused = paused_send(announcement))
+          # Only a valid post is charged to the school's daily budget.
+          if announcement.published?
+            next false unless announcement.valid?
+            next false if (paused = paused_send(announcement))
+          end
           next false unless announcement.save
 
           announce(announcement) if announcement.published?
@@ -148,10 +152,13 @@ module Api
             schedule(@announcement)
           end
 
-          next :paused if never_posted && @announcement.published? && (paused = paused_send(@announcement))
-
           @announcement.record_edit(current_user)
           copy_changed = !@announcement.draft? && (@announcement.will_save_change_to_title? || @announcement.will_save_change_to_body?)
+          # Only a valid post is charged to the school's daily budget.
+          if never_posted && @announcement.published?
+            next :invalid unless @announcement.valid?
+            next :paused if (paused = paused_send(@announcement))
+          end
           next :invalid unless @announcement.save
 
           if never_posted && @announcement.published?
@@ -304,7 +311,9 @@ module Api
       end
 
       # The school's daily announcement budget and spam hold (W5-SEND-BUDGET).
-      # Returns the refusal, or nil when the update may be posted.
+      # Returns the refusal, or nil when the update may be posted. The charge
+      # runs in its own savepoint and fails open, so a counter failure never
+      # aborts this request's publish transaction.
       def paused_send(announcement)
         school_id = announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?)
         decision = SendBudget.consume(school_id, :announcements)

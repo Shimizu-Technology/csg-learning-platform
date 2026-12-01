@@ -1,9 +1,11 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/locked_delivery_counters"
 
 # W5-SIGNALS (#37): per-school failure counts, alerts and the read-only canary.
 class DeliverySignalsTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
+  include LockedDeliveryCounters
 
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS OPS_ALERT_EMAILS RESEND_API_KEY RESEND_FROM_EMAIL].freeze
 
@@ -55,15 +57,44 @@ class DeliverySignalsTest < ActiveSupport::TestCase
     assert_equal 1, @other_admin.notifications.count
   end
 
-  test "a cooldown keeps a lasting outage from alerting every hour" do
+  test "a lasting outage alerts once per 6-hour UTC window, and again once the window turns over" do
+    travel_to Time.utc(2026, 12, 1, 1, 10)
     perform_enqueued_jobs do
-      5.times { DeliverySignals.failure!(@other.id, :push) }
-      travel 1.hour
-      5.times { DeliverySignals.failure!(@other.id, :push) }
-      travel SchoolDeliveryAlert::COOLDOWN
-      5.times { DeliverySignals.failure!(@other.id, :push) }
+      6.times { DeliverySignals.failure!(@other.id, :push) }
+      travel_to Time.utc(2026, 12, 1, 5, 50)
+      7.times { DeliverySignals.failure!(@other.id, :push) }
+      travel_to Time.utc(2026, 12, 1, 6, 5)
+      4.times { DeliverySignals.failure!(@other.id, :push) }
+      assert_equal 1, SchoolDeliveryAlert.count, "under the threshold in the new hour"
+      DeliverySignals.failure!(@other.id, :push)
     end
-    assert_equal 2, SchoolDeliveryAlert.where(school_id: @other.id, kind: "failure:push").count
+    alerts = SchoolDeliveryAlert.where(school_id: @other.id, kind: "failure:push").order(:created_at)
+    assert_equal [ "cooldown:#{Time.utc(2026, 12, 1, 0).to_i}", "cooldown:#{Time.utc(2026, 12, 1, 6).to_i}" ], alerts.pluck(:dedupe_key)
+  end
+
+  test "an alert stays unique per school, kind and window even when two processes cross together" do
+    args = { school_id: @other.id, kind: "failure:email", count: 10, threshold: 10, window_start: Time.current }
+    first = DeliveryAlerts.raise!(**args)
+    second = DeliveryAlerts.raise!(**args.merge(count: 11))
+    assert first
+    assert_nil second
+    assert DeliveryAlerts.raise!(**args.merge(school_id: @csg.id)), "another school has its own alert"
+    assert DeliveryAlerts.raise!(**args.merge(school_id: nil)), "the platform has its own alert"
+    assert_nil DeliveryAlerts.raise!(**args.merge(school_id: nil))
+    assert_equal 3, SchoolDeliveryAlert.count
+    assert_enqueued_jobs 3, only: DeliveryAlertJob
+  end
+
+  test "a real counter failure inside a transaction never aborts it" do
+    with_locked_delivery_counters do
+      ActiveRecord::Base.transaction do
+        DeliverySignals.failure!(@other.id, :email)
+        assert_not SendBudget.consume(@other.id, :email).nil?
+        assert User.create!(clerk_id: "signals-after-lock", email: "signals-after-lock@example.test", role: :student)
+      end
+    end
+    assert User.exists?(clerk_id: "signals-after-lock")
+    assert_equal 0, DeliverySignals.current(@other.id).fetch("email")
   end
 
   test "flag off: CSG admins get no new notifications, while the ops list gets the alert" do

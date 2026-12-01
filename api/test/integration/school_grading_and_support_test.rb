@@ -612,6 +612,19 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
   end
 
+  test "a school's send hold never blocks or fails the grade intent's redo email" do
+    SchoolSendHold.trip!(@csg.id, "email_budget", { "count" => 5_001, "limit" => 5_000 })
+    with_redo_transport do |requests, responses|
+      responses << 200
+      intent = record_redo("Please revise")
+      perform_enqueued_jobs only: SubmissionNotificationJob
+      assert_equal [ "sent", 1, nil ], intent.reload.values_at(:email_status, :email_attempts, :email_error)
+      assert_equal 1, requests.size
+    end
+    assert SchoolSendHold.active_for(@csg.id), "the exempt email leaves the hold in place"
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("email"), "exempt email is not charged to the budget"
+  end
+
   test "Resend invalid idempotent conflicts are final" do
     with_redo_transport do |requests, responses|
       responses << [ 409, { "retry-after" => "15" }, { "name" => "invalid_idempotent_request" } ]

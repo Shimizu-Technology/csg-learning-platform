@@ -84,7 +84,7 @@ it('shows the pause reason and resumes sending with a note after confirming', as
   await act(async () => button('Resume sending')!.click())
   await tick()
 
-  expect(api.releaseSchoolSendHold).toHaveBeenCalledWith('Bounced list cleaned')
+  expect(api.releaseSchoolSendHold).toHaveBeenCalledWith(7, 'Bounced list cleaned')
   expect(mocks.success).toHaveBeenCalledWith('Sending resumed.')
   expect(container.textContent).toContain('Sending normally')
   expect(container.textContent).toContain('by Ada Admin')
@@ -103,6 +103,22 @@ it('keeps the pause when the admin cancels, and reports a failed release', async
   await tick()
   expect(mocks.error).toHaveBeenCalledWith('Sending is not paused for this school')
   expect(container.textContent).toContain('Sending is paused')
+})
+
+it('reloads the current state when the pause changed in another tab (409)', async () => {
+  await render(state({ hold: hold() }))
+  mocks.confirm.mockResolvedValue(true)
+  vi.mocked(api.releaseSchoolSendHold).mockResolvedValue({ data: null, error: 'This pause has changed since you opened it.', status: 409 } as never)
+  const newer = hold({ id: 9, reason: 'push_budget', reason_label: 'the school reached its daily push notification limit', message: 'Sending is paused for this school because the school reached its daily push notification limit.' })
+  vi.mocked(api.getSchoolSending).mockResolvedValue({ data: { school_sending: state({ hold: newer, recent_holds: [newer] }) } } as never)
+
+  await act(async () => button('Resume sending')!.click())
+  await tick()
+
+  expect(api.releaseSchoolSendHold).toHaveBeenCalledWith(7, '')
+  expect(mocks.error).toHaveBeenCalledWith('This pause has changed since you opened it.')
+  expect(api.getSchoolSending).toHaveBeenCalledTimes(2)
+  expect(container.textContent).toContain('daily push notification limit')
 })
 
 it('offers a retry when the status cannot load', async () => {

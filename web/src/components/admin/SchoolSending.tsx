@@ -50,7 +50,7 @@ export function SchoolSending() {
     void load()
   }, [load])
 
-  const release = async () => {
+  const release = async (holdId: number) => {
     const confirmed = await confirmAction({
       title: 'Resume sending?',
       description: 'Emails, push notifications and updates start going out again right away. Anything held while sending was paused is not sent.',
@@ -58,9 +58,14 @@ export function SchoolSending() {
     })
     if (!confirmed) return
     setReleasing(true)
-    const result = await api.releaseSchoolSendHold(note.trim())
+    const result = await api.releaseSchoolSendHold(holdId, note.trim())
     setReleasing(false)
-    if (!result.data) return toast.error(result.error || 'Could not resume sending.')
+    if (!result.data) {
+      toast.error(result.error || 'Could not resume sending.')
+      // Another admin may have resumed sending, or a new pause replaced this one.
+      if (result.status === 409) void load()
+      return
+    }
     loadVersionRef.current += 1
     setSending(result.data.school_sending)
     setNote('')
@@ -114,7 +119,7 @@ export function SchoolSending() {
                       className="app-control block w-full text-sm"
                     />
                   </div>
-                  <Button onClick={() => void release()} disabled={releasing}>
+                  <Button onClick={() => { if (sending.hold) void release(sending.hold.id) }} disabled={releasing}>
                     {releasing ? 'Resuming…' : 'Resume sending'}
                   </Button>
                 </div>

@@ -102,19 +102,25 @@ module SendBudget
 
     # Records the school's hold (if it has none) and alerts once per hold.
     def trip!(school_id, reason, detail, now: Time.current)
-      hold = SchoolSendHold.trip!(school_id, reason, detail)
-      if hold
-        Rails.logger.warn("[SendBudget] hold_tripped school_id=#{school_id} reason=#{reason} detail=#{detail.to_json}")
-        DeliveryAlerts.raise!(school_id: school_id, kind: "hold:#{reason}", count: detail.fetch("count", 0).to_i,
-          threshold: detail.fetch("limit", 0).to_i, window_start: now)
-        hold
-      else
-        SchoolSendHold.active_for(school_id)
+      DeliveryCounter.isolated do
+        hold = SchoolSendHold.trip!(school_id, reason, detail)
+        if hold
+          Rails.logger.warn("[SendBudget] hold_tripped school_id=#{school_id} reason=#{reason} detail=#{detail.to_json}")
+          DeliveryAlerts.raise!(school_id: school_id, kind: "hold:#{reason}", count: detail.fetch("count", 0).to_i,
+            threshold: detail.fetch("limit", 0).to_i, window_start: now, dedupe_key: "hold:#{hold.id}", now: now)
+          hold
+        else
+          SchoolSendHold.active_for(school_id)
+        end
       end
     end
 
     # Called when a bounce or complaint arrives for one of the school's sends.
     def evaluate_mail_reputation(school_id, now: Time.current)
+      DeliveryCounter.isolated { evaluate_mail_reputation_now(school_id, now) }
+    end
+
+    def evaluate_mail_reputation_now(school_id, now)
       stats = mail_reputation(school_id, now: now)
       reason = if stats[:sent] >= REPUTATION_MIN_SENT && stats[:complaints] >= COMPLAINT_MIN && stats[:complaints] >= stats[:sent] * COMPLAINT_RATE
         "complaint_rate"
@@ -130,6 +136,33 @@ module SendBudget
         Rails.logger.warn("[SendBudget] would_hold school_id=#{school_id} reason=#{reason} detail=#{detail.to_json}")
       end
       stats.merge(reason: reason)
+    end
+    private :evaluate_mail_reputation_now
+
+    RECONCILE_BATCH = 500
+
+    # Evaluates stored bounce and complaint events not yet checked: their
+    # accepted send was recorded after the webhook (PendingSchoolMailAcceptance),
+    # or the webhook's check failed. Each school is evaluated once per run.
+    # Events past the rate window, or with no send of ours (the Resend account
+    # is shared), are marked checked once they can no longer count.
+    def reconcile_reputation_events!(now: Time.current, metrics: {})
+      pending = ResendMailEvent.where(reputation_checked_at: nil)
+      rows = pending.joins("INNER JOIN school_mail_deliveries ON school_mail_deliveries.provider_id = resend_mail_events.provider_id")
+        .order("resend_mail_events.created_at").limit(RECONCILE_BATCH).pluck("resend_mail_events.id", "school_mail_deliveries.school_id")
+      checked = []
+      rows.group_by(&:last).each do |school_id, events|
+        evaluate_mail_reputation(school_id, now: now)
+        checked.concat(events.map(&:first))
+      rescue ActiveRecord::ActiveRecordError => error
+        Rails.logger.error("[SendBudget] reputation_reconcile_failed school_id=#{school_id} error_class=#{error.class.name}")
+      end
+      ResendMailEvent.where(id: checked).update_all(reputation_checked_at: now) if checked.any?
+      expired = pending.where(created_at: ...(now - REPUTATION_WINDOW)).limit(RECONCILE_BATCH).pluck(:id)
+      ResendMailEvent.where(id: expired).update_all(reputation_checked_at: now) if expired.any?
+      metrics[:reputation_checked] = checked.size
+      metrics[:reputation_expired] = expired.size
+      metrics
     end
 
     def mail_reputation(school_id, now: Time.current)

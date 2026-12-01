@@ -1,12 +1,14 @@
 require "test_helper"
 require "minitest/mock"
 require_relative "../support/query_counter"
+require_relative "../support/locked_delivery_counters"
 
 # W5-SIGNALS (#37) and W5-SEND-BUDGET (#38) across the send paths: the staff
 # endpoint, announcements, new DMs, push, email, message fan-out and the tick.
 class SchoolSendingTest < ActionDispatch::IntegrationTest
   include ActiveJob::TestHelper
   include QueryCounter
+  include LockedDeliveryCounters
 
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS SCHOOL_SEND_BUDGETS RESEND_API_KEY RESEND_FROM_EMAIL PUBLIC_FRONTEND_URL OPS_ALERT_EMAILS].freeze
 
@@ -49,24 +51,111 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/school_sending", headers: auth(@student_a, @school_a)
     assert_response :forbidden
-    post "/api/v1/school_sending/release", params: { note: "Not mine" }, headers: auth(@teacher_a, @school_a), as: :json
+    post "/api/v1/school_sending/release", params: { hold_id: hold.id, note: "Not mine" }, headers: auth(@teacher_a, @school_a), as: :json
     assert_response :forbidden
 
     get "/api/v1/school_sending", headers: auth(@admin_b, @school_b)
     assert_response :ok
     assert_nil response.parsed_body.dig("school_sending", "hold")
     assert_empty response.parsed_body.dig("school_sending", "recent_holds")
-    post "/api/v1/school_sending/release", headers: auth(@admin_b, @school_b), as: :json
-    assert_response :unprocessable_entity
+    post "/api/v1/school_sending/release", params: { hold_id: hold.id }, headers: auth(@admin_b, @school_b), as: :json
+    assert_response :conflict
+    assert_nil response.parsed_body.dig("school_sending", "hold"), "school B sees only its own state"
     assert SchoolSendHold.active_for(@school_a.id)
 
-    post "/api/v1/school_sending/release", params: { note: "x" * 501 }, headers: auth(@admin_a, @school_a), as: :json
+    post "/api/v1/school_sending/release", params: { hold_id: hold.id, note: "x" * 501 }, headers: auth(@admin_a, @school_a), as: :json
     assert_response :unprocessable_entity
-    post "/api/v1/school_sending/release", params: { note: "Expected launch-week volume" }, headers: auth(@admin_a, @school_a), as: :json
+    post "/api/v1/school_sending/release", params: { note: "No hold named" }, headers: auth(@admin_a, @school_a), as: :json
+    assert_response :unprocessable_entity
+    post "/api/v1/school_sending/release", params: { hold_id: hold.id, note: "Expected launch-week volume" }, headers: auth(@admin_a, @school_a), as: :json
     assert_response :ok
     released = response.parsed_body.fetch("school_sending")
     assert_nil released.fetch("hold")
     assert_equal [ "send-admin-a Admin", "Expected launch-week volume" ], released.dig("recent_holds", 0).values_at("released_by_name", "release_note")
+  end
+
+  test "a stale tab cannot release a newer pause: 409 with the current hold" do
+    old_hold = SchoolSendHold.trip!(@school_a.id, "push_budget", { "count" => 50_001 })
+    old_hold.release!(user: @admin_a)
+    current = SchoolSendHold.trip!(@school_a.id, "complaint_rate", { "count" => 4 })
+
+    post "/api/v1/school_sending/release", params: { hold_id: old_hold.id }, headers: auth(@admin_a, @school_a), as: :json
+    assert_response :conflict
+    body = response.parsed_body
+    assert_includes body.fetch("error"), "changed since you opened it"
+    assert_equal current.id, body.dig("school_sending", "hold", "id")
+    assert SchoolSendHold.active_for(@school_a.id), "the newer pause stays in place"
+
+    current.release!(user: @admin_b)
+    post "/api/v1/school_sending/release", params: { hold_id: current.id }, headers: auth(@admin_a, @school_a), as: :json
+    assert_response :conflict
+    assert_nil response.parsed_body.dig("school_sending", "hold")
+  end
+
+  test "flag off: a counter table that cannot be written never stops CSG from posting or publishing an update" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    legacy_admin = User.create!(clerk_id: "send-locked-admin", email: "send-locked-admin@example.test", first_name: "Locked", last_name: "Admin", role: :admin,
+      community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+    draft = Announcement.create!(title: "Draft", body: "Later", audience: :global, status: :draft, author: legacy_admin)
+    scheduled = Announcement.create!(title: "Scheduled", body: "Hi", audience: :global, status: :draft, author: legacy_admin)
+    scheduled.update_columns(scheduled_for: 1.minute.ago, scheduled_by_id: legacy_admin.id)
+
+    with_locked_delivery_counters do
+      post "/api/v1/announcements", params: { title: "Locked counters", body: "Hello", audience: "global", status: "published" }, headers: auth(legacy_admin), as: :json
+      assert_response :created
+      patch "/api/v1/announcements/#{draft.id}", params: { status: "published" }, headers: auth(legacy_admin), as: :json
+      assert_response :ok
+      ScheduledAnnouncementPublisher.new.call(now: Time.current)
+      # The business transaction is still usable after the failed counter write.
+      assert User.create!(clerk_id: "send-after-lock", email: "send-after-lock@example.test", role: :student)
+    end
+
+    assert Announcement.find_by!(title: "Locked counters").published?
+    assert draft.reload.published?
+    assert scheduled.reload.published?
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("announcements")
+  end
+
+  test "every counted path fails open on a real counter failure inside an open transaction" do
+    configure_mail
+    workspace, classmate, = community(@school_a, @student_a)
+    message = direct_message(@school_a, @admin_a, @teacher_a)
+    enrollment_id, notice_ids = enrollment_notices(@school_a, 2)
+    sent = []
+    original = Resend::Emails.method(:send)
+    Resend::Emails.define_singleton_method(:send) { |params, *_args, **_options| sent << params; { id: "locked-#{sent.size}" } }
+
+    deliveries = capture_push(:system_notice) do
+      with_locked_delivery_counters do
+        ActiveRecord::Base.transaction do
+          assert NotificationEmailService.send_message_mention(user: @teacher_a, message: message)
+          PushNotificationJob.perform_now("Enrollment", enrollment_id, notice_ids)
+          assert_nil NewDirectConversationLimit.check(school_id: @school_a.id, user: @student_a, staff: false)
+          DeliverySignals.failure!(@school_a.id, :email)
+          assert SendBudget.consume(@school_a.id, :announcements).allowed?
+          assert User.create!(clerk_id: "send-locked-tx", email: "send-locked-tx@example.test", role: :student)
+        end
+        post "/api/v1/direct_conversations", params: { workspace_id: workspace.id, user_ids: [ classmate.id ] }, headers: auth(@student_a, @school_a), as: :json
+        assert_response :created
+      end
+    end
+    assert_equal 1, sent.size
+    assert_equal 2, deliveries.size
+  ensure
+    Resend::Emails.define_singleton_method(:send, original) if original
+  end
+
+  test "an invalid update is refused before it is charged to the budget" do
+    post "/api/v1/announcements", params: { title: "", body: "Hello", audience: "global", status: "published" }, headers: auth(@admin_a, @school_a), as: :json
+    assert_response :unprocessable_entity
+    assert_equal 0, SendBudget.usage(@school_a.id).fetch("announcements")
+
+    post "/api/v1/announcements", params: { title: "Draft", body: "Later", audience: "global", status: "draft" }, headers: auth(@admin_a, @school_a), as: :json
+    assert_response :created
+    draft_id = response.parsed_body.dig("announcement", "id")
+    patch "/api/v1/announcements/#{draft_id}", params: { status: "published", title: "" }, headers: auth(@admin_a, @school_a), as: :json
+    assert_response :unprocessable_entity
+    assert_equal 0, SendBudget.usage(@school_a.id).fetch("announcements")
   end
 
   test "a paused school cannot post an update and staff see why; drafts save and school B still posts" do
@@ -225,6 +314,12 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
     assert_equal 1, sent.size
     assert_equal 1, SendBudget.usage(@school_a.id).fetch("email")
 
+    SchoolSendHold.trip!(@school_a.id, "email_budget", { "count" => 5_001 })
+    assert_equal :suppressed, NotificationEmailService.send_learner_nudge(user: @teacher_a, cohort: nudge_cohort(@school_a),
+      title: "Reminder", body: "Keep going", path: "/", essential: false), "reminders are discretionary"
+    assert_equal 1, sent.size
+    SchoolSendHold.active_for(@school_a.id).release!(user: @admin_a)
+
     Resend::Emails.define_singleton_method(:send) { |*_args, **_options| raise Resend::Error, "unavailable" }
     assert_equal false, NotificationEmailService.send_message_mention(user: @teacher_a, message: message)
     assert_equal 1, DeliverySignals.current(@school_a.id).fetch("email")
@@ -310,6 +405,11 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
     dm = DirectConversation.find_or_create_for!(workspace: workspace, users: [ author, recipient ],
       context: SchoolContext.resolve(user: author, selector: school.slug))
     dm.messages.create!(author: author, body: "Hello", school_id: school.id)
+  end
+
+  def nudge_cohort(school)
+    curriculum = Curriculum.create!(name: "#{school.slug} nudge", school_id: school.id)
+    Cohort.create!(curriculum: curriculum, name: "#{school.slug} nudge", start_date: Date.current, status: :active, school_id: school.id)
   end
 
   # An enrollment in the school and `count` system notices to its members.
