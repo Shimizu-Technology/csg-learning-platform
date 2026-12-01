@@ -44,15 +44,17 @@ class SendUserInviteEmailJob < ApplicationJob
   # The ledger records invite.sent (or invite.resent after an earlier
   # successful send) in the same transaction that marks delivery, so queued,
   # failed and retried attempts never appear as sent. The provider accepted
-  # this email, so the row is written even if the invitee signed in since;
-  # only the pending account's status is updated. Legacy CSG invitations are
+  # this email, so the row is written even if the invitee signed in or the
+  # invite was superseded. Only an account awaiting legacy delivery is updated. Legacy CSG invitations are
   # filed under the account's CSG membership, or CSG itself for an account
   # that predates the membership backfill.
   def mark_sent(user, invited_by)
+    # Superseding the invite clears its last successful delivery timestamp.
+    resend = user.invite_sent_at.present?
     user.with_lock do
       user.reload
-      resend = user.invite_sent_at.present?
-      user.update!(invite_delivery_status: "sent", invite_sent_at: Time.current, invite_last_error: nil) if user.invite_pending?
+      resend ||= user.invite_sent_at.present?
+      user.update!(invite_delivery_status: "sent", invite_sent_at: Time.current, invite_last_error: nil) if awaiting_legacy_delivery?(user)
       school_id = user.csg_membership&.school_id || (SchoolAuditLedger.existing_csg_id unless SchoolContext.enabled?)
       SchoolAuditLedger::Current.set(actor: invited_by) do
         SchoolAuditLedger.invite_dispatched(school_id: school_id, user_id: user.id, resend: resend)

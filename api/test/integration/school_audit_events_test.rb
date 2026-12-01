@@ -111,6 +111,26 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_equal [ @csg.id, legacy.id ], SchoolAuditEvent.where(action: "invite.sent", subject_id: legacy.id).pick(:school_id, :subject_id)
   end
 
+  test "an accepted resend remains in the ledger after its legacy invite is superseded" do
+    learner = account("ledger-superseded", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
+    @csg.school_memberships.create!(user: learner, role: :student, state: :pending)
+    learner.update!(invite_delivery_status: "queued", invite_sent_at: 1.day.ago)
+    supersede = -> {
+      learner.with_lock { LegacyCsgMembership.supersede_invite!(learner, school_id: @csg.id) }
+      true
+    }
+
+    with_invite_delivery(supersede) do
+      2.times { SendUserInviteEmailJob.perform_now(learner.id, @admin.id) }
+    end
+
+    assert_equal "not_sent", learner.reload.invite_delivery_status
+    assert_nil learner.invite_sent_at
+    assert_equal [ [ "invite.resent", @csg.id, @admin.id ] ],
+      SchoolAuditEvent.where(subject_type: "User", subject_id: learner.id, action: %w[invite.sent invite.resent])
+        .pluck(:action, :school_id, :actor_id)
+  end
+
   test "only verified acceptance counts as redemption, with the invitee as actor" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     learner = account("ledger-accepting", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
@@ -544,7 +564,7 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     singleton = UserInviteEmailService.singleton_class
     original = UserInviteEmailService.method(:send_invite)
     configured = UserInviteEmailService.method(:configured?)
-    singleton.define_method(:send_invite) { |**| success }
+    singleton.define_method(:send_invite) { |**| success.respond_to?(:call) ? success.call : success }
     singleton.define_method(:configured?) { false }
     yield
   ensure
