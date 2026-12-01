@@ -115,15 +115,20 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     learner = account("ledger-superseded", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
     @csg.school_memberships.create!(user: learner, role: :student, state: :pending)
     learner.update!(invite_delivery_status: "queued", invite_sent_at: 1.day.ago)
+    send_count = 0
     supersede = -> {
+      send_count += 1
       learner.with_lock { LegacyCsgMembership.supersede_invite!(learner, school_id: @csg.id) }
       true
     }
 
     with_invite_delivery(supersede) do
-      2.times { SendUserInviteEmailJob.perform_now(learner.id, @admin.id) }
+      SendUserInviteEmailJob.perform_now(learner.id, @admin.id)
+      assert_equal "not_sent", learner.reload.invite_delivery_status
+      SendUserInviteEmailJob.perform_now(learner.id, @admin.id)
     end
 
+    assert_equal 1, send_count
     assert_equal "not_sent", learner.reload.invite_delivery_status
     assert_nil learner.invite_sent_at
     assert_equal [ [ "invite.resent", @csg.id, @admin.id ] ],
