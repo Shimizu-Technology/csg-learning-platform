@@ -7,7 +7,7 @@ class PushNotificationJob < ApplicationJob
 
   def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil, grade_intent_id: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
-    if SchoolContext.enabled? && !Notification::PLATFORM_PUSH_NOTIFIABLE_TYPES.include?(notifiable_type)
+    if SchoolContext.enabled?
       notifications = Notification.where(id: notification_ids, notifiable_type: notifiable_type, notifiable_id: notifiable_id)
       LegacyPushSettlement.run(notifications, apply: true)
       notifications = LegacyPushSettlement.delivery_scope(notifications)

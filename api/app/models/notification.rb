@@ -21,8 +21,6 @@ class Notification < ApplicationRecord
     cohort_file: 12
   }
 
-  PLATFORM_PUSH_NOTIFIABLE_TYPES = %w[DataDeletionRequest].freeze
-
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
 
   belongs_to :school, optional: true
@@ -73,9 +71,21 @@ class Notification < ApplicationRecord
     reload
   end
 
+  # Platform routing is valid only for an unscoped alert to the current owner.
+  def self.platform_routed_pushes
+    owner = PlatformOwner.user
+    return none unless owner
+
+    unscoped_alerts = where(school_id: nil, user_id: owner.id)
+    unscoped_alerts.where(notifiable_type: "DataDeletionRequest", notification_type: :data_deletion_request)
+      .or(unscoped_alerts.where(notifiable_type: "CoursePurchase", notification_type: :course_purchase,
+        notifiable_id: CoursePurchase.needs_fulfillment_attention.where(school_id: nil).select(:id)))
+  end
+
   def push_delivery_allowed?
-    PLATFORM_PUSH_NOTIFIABLE_TYPES.include?(notifiable_type) ||
-      (school_id.present? && legacy_push_retirement_reason.nil?)
+    return legacy_push_retirement_reason.nil? if school_id
+
+    self.class.platform_routed_pushes.exists?(id: id)
   end
 
   def push_school_fields(payload, native: false, multi_school: nil)

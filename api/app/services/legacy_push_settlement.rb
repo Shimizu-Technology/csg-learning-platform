@@ -46,15 +46,16 @@ class LegacyPushSettlement
 
   def self.unsettled(scope)
     scope.where(school_id: nil, legacy_push_retirement_reason: nil)
-      .where.not(notifiable_type: Notification::PLATFORM_PUSH_NOTIFIABLE_TYPES)
+      .where.not(id: Notification.platform_routed_pushes.select(:id))
   end
 
   def self.delivery_scope(scope)
     members = SchoolMembership.active.where.not(role: :observer).where(
       "school_memberships.school_id = notifications.school_id AND school_memberships.user_id = notifications.user_id"
     )
-    scope.where(legacy_push_retirement_reason: nil, school_id: School.where(slug: SchoolContext.active_slugs).select(:id))
+    school_pushes = scope.where(legacy_push_retirement_reason: nil, school_id: School.where(slug: SchoolContext.active_slugs).select(:id))
       .where(user_id: User.not_archived.select(:id)).where(members.arel.exists)
+    school_pushes.or(scope.where(id: Notification.platform_routed_pushes.select(:id)))
   end
 
   def initialize(apply:)

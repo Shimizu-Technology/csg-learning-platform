@@ -131,6 +131,29 @@ class LegacyPushSettlementTest < ActiveJob::TestCase
     assert_nil pending.legacy_push_retirement_reason
   end
 
+  test "settlement preserves an unscoped needs-attention purchase alert only for the platform owner" do
+    buyer = User.create!(clerk_id: "s16-buyer", email: "s16-buyer@example.test")
+    curriculum = Curriculum.create!(name: "Legacy checkout")
+    cohort = Cohort.create!(curriculum:, name: "Legacy cohort", start_date: Date.current)
+    purchase = CoursePurchase.create!(user: buyer, cohort:, stripe_price_id: "price_fixture", status: "paid",
+      terms_snapshot: { fulfillment_attention: "unresolvable_school" })
+    unrelated = admin("unrelated", @csg)
+    ENV.update("ACTIVE_SCHOOL_SLUGS" => "csg", "PLATFORM_OWNER_USER_ID" => @recipient.id.to_s)
+    alert = NotificationDeliveryService.admin_alert(purchase, push: false).sole
+    stray = purchase.notifications.create!(user: unrelated, notification_type: :course_purchase,
+      title: alert.title, path: alert.path)
+    queue(alert)
+    queue(stray)
+
+    assert_equal [ stray.id ], LegacyPushSettlement.unsettled(LegacyPushSettlement.pending).ids
+    assert_equal({ "unscoped_notifiable" => 1 }, LegacyPushSettlement.run(apply: true))
+    assert_nil alert.reload.school_id
+    assert_nil alert.legacy_push_retirement_reason
+    assert alert.push_delivery_allowed?
+    refute stray.reload.push_delivery_allowed?
+    assert_equal [ alert.id ], LegacyPushSettlement.delivery_scope(purchase.notifications).ids
+  end
+
   test "both modes bound the candidate query and restore caller timeouts" do
     queue(@notice)
     settings = "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
