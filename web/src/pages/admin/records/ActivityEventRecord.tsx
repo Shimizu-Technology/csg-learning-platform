@@ -16,7 +16,7 @@ import type { ActivityEventDetail } from '../../../types/api'
 import { DetailGate, Facts, RecordLayout, Section, useRouteId } from './RecordParts'
 
 const CATEGORIES: Record<string, string> = { account: 'Sign-in', learning: 'Learning', work: 'Work and reviews', content: 'Content' }
-const ROLES: Record<string, string> = { student: 'Learner', instructor: 'Instructor', admin: 'Admin' }
+const ROLES: Record<string, string> = { student: 'Learner', instructor: 'Instructor', admin: 'Admin', observer: 'Observer' }
 
 /** One activity event (L-5.2): what happened, who did it, when, and the record it is about. */
 export function ActivityEventRecord() {
@@ -73,8 +73,8 @@ function EventPage({ detail }: { detail: ActivityEventDetail }) {
         <Facts items={[
           { label: 'Event', value: label },
           { label: 'When', value: <span className="tabular-nums">{formatShortDateTime(detail.created_at)}</span> },
-          { label: actor.id === subject.id ? 'Who' : 'For', value: <>{person(subject)} <span className="text-ink-muted">· {ROLES[subject.role] || humanize(subject.role)}</span></> },
-          actor.id !== subject.id && { label: 'Done by', value: <>{person(actor)} <span className="text-ink-muted">· {ROLES[actor.role] || humanize(actor.role)}</span></> },
+          { label: actor.id === subject.id ? 'Who' : 'For', value: <>{person(subject)}{subject.role && <span className="text-ink-muted"> · {ROLES[subject.role] || humanize(subject.role)}</span>}</> },
+          actor.id !== subject.id && { label: 'Done by', value: <>{person(actor)}{actor.role && <span className="text-ink-muted"> · {ROLES[actor.role] || humanize(actor.role)}</span>}</> },
           { label: 'Cohort', value: cohort ? <RecordLink record={{ type: 'cohort', id: cohort.id }} variant="plain">{cohort.name}</RecordLink> : 'None' },
           { label: 'Linked to', value: record && ref ? <RecordLink record={ref} variant="plain">{detail.record_label}</RecordLink> : detail.record_type ? 'Not available' : 'Nothing else' },
           { label: 'Recorded by', value: detail.evidence === 'player_reported' ? "The video player. It doesn't show attention." : 'The app' },
