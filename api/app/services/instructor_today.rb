@@ -1,9 +1,12 @@
 # Today is an action inbox, not another learner status definition. Quiet
 # qualification comes exclusively from AttentionProjection (#272).
 class InstructorToday
-  def initialize(user:, cohorts:, attention:, now: Time.current, scoped: false)
+  # `admin` is the viewer's role in the school under activation (flag off:
+  # the stored role).
+  def initialize(user:, cohorts:, attention:, now: Time.current, scoped: false, admin: user.admin?)
     @user, @cohorts, @attention, @now = user, cohorts, attention, now
     @scoped = scoped
+    @admin = admin
     @blocked_ids = user.blocked_relationship_user_ids
     @cohorts_by_id = cohorts.index_by(&:id)
     @review_slas = {}
@@ -14,7 +17,7 @@ class InstructorToday
   def call
     rows = @attention[:enrollments]
     paused = Enrollment.where(cohort_id: @cohorts.map(&:id), status: :paused).preload(module_assignments: :curriculum_module)
-    rows += AttentionProjection.new(enrollment_scope: paused, now: @now).call[:enrollments]
+    rows += AttentionProjection.new(enrollment_scope: paused, now: @now, context: SchoolContext.current).call[:enrollments]
     identities = rows.index_by { |row| [ row[:user_id], row[:cohort_id] ] }
     items = []
     HelpRequest.active_queue.where(cohort_id: feature_ids("help_requests")).order(:created_at, :id).each do |request|
@@ -107,7 +110,7 @@ class InstructorToday
       end
     end
     bookings = PrivateMeetingBooking.confirmed.where(cohort_id: @cohorts.map(&:id))
-    bookings = bookings.where(instructor_id: @user.id) unless @user.admin?
+    bookings = bookings.where(instructor_id: @user.id) unless @admin
     cohort_days.group_by { |_cohort_id, day| day }.each do |day, cohorts|
       bookings.where(cohort_id: cohorts.map(&:first), starts_at: day).where("ends_at >= ?", @now).includes(:student, :cohort).each do |booking|
         events << { title: "Meeting · #{booking.student.full_name} · #{booking.cohort.name}", starts_at: booking.starts_at, web_path: "/admin/meetings?cohort_id=#{booking.cohort_id}" }

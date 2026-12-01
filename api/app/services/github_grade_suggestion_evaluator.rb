@@ -32,7 +32,9 @@ class GithubGradeSuggestionEvaluator
   def self.enabled_for?(cohort, school: nil)
     return false unless cohort.present?
 
-    features = FeatureSwitches.for(cohort: cohort, school: school)
+    return false if SchoolContext.enabled? && !GithubSchoolScope.active_cohort?(cohort)
+
+    features = FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort, legacy: school))
     features["github_app"] == true && features["github_grade_suggestions"] == true
   end
 
@@ -85,11 +87,17 @@ class GithubGradeSuggestionEvaluator
         grading_scale = Curriculum.where(id: curriculum_id).pick(:grading_scale)
         enrollment = Enrollment.includes(:cohort).lock("FOR NO KEY UPDATE").find(submission.enrollment_id)
         cohort = enrollment.cohort
-        return nil unless enabled_for?(cohort)
+        return nil unless GithubSchoolScope.owns_enrollment?(cohort, enrollment) && enabled_for?(cohort)
 
         locked_submission = Submission.includes(content_block: { lesson: :curriculum_module }).lock("FOR NO KEY UPDATE").find(submission.id)
         return :curriculum_moved unless locked_submission.content_block.lesson.curriculum_module.curriculum_id == curriculum_id
-        active_policy = ExerciseCheckPolicy.active.find_by(content_block_id: locked_submission.content_block_id)
+        return nil unless GithubSchoolScope.owns_submission?(enrollment, locked_submission)
+
+        policies = ExerciseCheckPolicy.active
+        policies = policies.where(school_id: enrollment.school_id, curriculum_id: curriculum_id) if SchoolContext.enabled?
+        active_policy = policies.find_by(content_block_id: locked_submission.content_block_id)
+        return nil if SchoolContext.enabled? && policy != :active && policy &&
+          (policy.school_id != enrollment.school_id || policy.content_block_id != locked_submission.content_block_id)
         selected_policy = policy == :active ? active_policy : policy
         binding = GithubRepositoryAccess.binding_for(
           enrollment: enrollment,

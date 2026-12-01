@@ -311,10 +311,10 @@ module Api
 
       def resolved_workspace
         if conversation_params[:workspace_id].present?
-          scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace
+          scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace.legacy_csg
           scope.find(conversation_params[:workspace_id])
         elsif conversation_params[:cohort_id].present?
-          cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort
+          cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
           cohort = cohort_scope.find(conversation_params[:cohort_id])
           Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
         end

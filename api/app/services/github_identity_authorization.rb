@@ -3,8 +3,8 @@ require "base64"
 class GithubIdentityAuthorization
   PURPOSE = "github-user-identity".freeze
 
-  def self.prepare(user:, enrollment:, client: GithubUserAuthorizationClient.new)
-    authorize!(user: user, enrollment: enrollment)
+  def self.prepare(user:, enrollment:, school_slug: nil, client: GithubUserAuthorizationClient.new)
+    authorize!(user: user, enrollment: enrollment, school_slug: school_slug)
     raise GithubAppClient::Error, "GitHub user authorization is not configured" unless GithubAppCredentials.oauth_configured?
 
     nonce = SecureRandom.urlsafe_base64(32)
@@ -18,7 +18,7 @@ class GithubIdentityAuthorization
     { authorization_url: client.authorization_url(state: state, code_challenge: challenge) }
   end
 
-  def self.connect(user:, state:, code:, client: GithubUserAuthorizationClient.new)
+  def self.connect(user:, state:, code:, school_slug: nil, client: GithubUserAuthorizationClient.new)
     raise ActiveRecord::RecordNotFound unless state.is_a?(String) && state.bytesize.between?(1, 8192)
 
     context = encryptor.decrypt_and_verify(state, purpose: PURPOSE)
@@ -26,7 +26,7 @@ class GithubIdentityAuthorization
       raise ActiveRecord::RecordNotFound
     end
     enrollment = user.enrollments.includes(:cohort).find(context.fetch("enrollment_id"))
-    authorize!(user: user, enrollment: enrollment)
+    authorize!(user: user, enrollment: enrollment, school_slug: school_slug)
     # Consume once before provider I/O; no HTTP under a database lock. The PKCE
     # verifier lives only inside authenticated encrypted state, not a DB row.
     user.with_lock do
@@ -43,7 +43,16 @@ class GithubIdentityAuthorization
     raise ActiveRecord::RecordNotFound
   end
 
-  def self.authorize!(user:, enrollment:)
+  def self.authorize!(user:, enrollment:, school_slug: nil)
+    cohort = enrollment.cohort
+    if SchoolContext.enabled?
+      school_matches = school_slug.nil? || School.exists?(id: cohort.school_id, slug: school_slug)
+      unless school_matches && GithubSchoolScope.owns_enrollment?(cohort, enrollment) &&
+          user.school_memberships.active.where.not(role: :observer).exists?(school_id: cohort.school_id)
+        raise ActiveRecord::RecordNotFound
+      end
+    end
+
     unless enrollment.user_id == user.id && enrollment.active? && !user.archived? && !user.invite_pending? && GithubRepositoryAccess.enabled?(enrollment.cohort)
       raise ActiveRecord::RecordNotFound
     end

@@ -103,7 +103,7 @@ class PushNotificationJob < ApplicationJob
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
       if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
-        school_id = notifiable.try(:school_id)
+        school_id = NotificationDeliveryService.admin_alert_school_id(notifiable)
         return unless school_id
 
         admin_ids = SchoolRecipients.admins(school: school_id).select(:id)

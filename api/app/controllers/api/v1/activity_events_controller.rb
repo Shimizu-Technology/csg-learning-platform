@@ -8,6 +8,9 @@ module Api
         "content" => ActivityEvent::CONTENT_TYPES
       }.freeze
 
+      # Feeds and histories stay inside the selected school (school_activity).
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :validate_activity_filters!
@@ -29,19 +32,20 @@ module Api
         rows = rows.first(limit)
         records = records_for(rows)
         preload_learning_access(rows, records)
-        @activity_subject = RecordDetail::ActivitySubject.new(viewer: current_user, events: rows) if current_user.staff?
+        @activity_subject = RecordDetail::ActivitySubject.new(viewer: current_user, events: rows) if current_school_staff?
+        roles = activity_roles(rows)
 
         render json: {
           activity_events: rows.map { |event|
             record = records[[ event.record_type, event.record_id ]]
             destination = destination_for(event, record)
-            show_subject = !current_user.staff? || destination.present?
+            show_subject = !current_school_staff? || destination.present?
             {
               id: event.id,
               event_type: event.event_type,
-              actor: { id: event.actor_id, name: event.actor.full_name, role: event.actor.role },
+              actor: { id: event.actor_id, name: event.actor.full_name, role: roles[event.actor_id] },
               subject_user_id: event.subject_user_id,
-              subject_user: { id: event.subject_user_id, name: event.subject_user.full_name, role: event.subject_user.role },
+              subject_user: { id: event.subject_user_id, name: event.subject_user.full_name, role: roles[event.subject_user_id] },
               cohort_id: event.cohort_id,
               cohort_name: event.cohort&.name,
               record_type: event.record_type,
@@ -58,6 +62,49 @@ module Api
       end
 
       private
+
+      # Events carry no school. Under activation an event belongs to the school
+      # through its cohort. Without one, only a sign-in by an active member is
+      # shown: a cohort's deletion nulls the cohort on content events, which
+      # would otherwise follow a dual member into every school. A sign-in is
+      # account-wide, so a dual member's shows in each of their schools until
+      # activity_events carries a school. Flag off, every event, as before.
+      def school_activity(scope)
+        return scope unless SchoolContext.enabled?
+
+        context = current_school_context
+        scope.where(cohort_id: context.cohorts.select(:id))
+          .or(scope.where(cohort_id: nil, event_type: "account_signed_in", subject_user_id: context.memberships.active.select(:user_id)))
+      end
+
+      # The stored role flag off; under activation each person's role in the
+      # selected school (nil without a membership there). One query.
+      def activity_roles(rows)
+        people = rows.flat_map { |event| [ event.actor, event.subject_user ] }.uniq(&:id)
+        return people.to_h { |user| [ user.id, user.role ] } unless current_school_context
+
+        current_school_context.memberships.where(user_id: people.map(&:id)).pluck(:user_id, :role).to_h
+      end
+
+      # Flag off, CSG and unowned cohorts only (LegacyCsgOwned).
+      def activity_cohorts
+        current_school_context ? current_school_context.cohorts : Cohort.legacy_csg
+      end
+
+      # People in the selected school; a foreign id is a 404 like a missing one.
+      def activity_users
+        current_school_context ? User.where(id: current_school_context.memberships.select(:user_id)) : User.all
+      end
+
+      def subject_enrollments(user)
+        current_school_context ? current_school_context.enrollments_for(user) : user.enrollments
+      end
+
+      def school_student?(user)
+        return user.student? unless current_school_context
+
+        current_school_context.memberships.student.exists?(user_id: user.id)
+      end
 
       def validate_activity_filters!
         @filters = {}
@@ -115,9 +162,9 @@ module Api
         case @filters[:feed]
         when "school"
           require_admin!
-          ActivityEvent.all unless performed?
+          school_activity(ActivityEvent.all) unless performed?
         when "cohort"
-          cohort = Cohort.find(@filters[:cohort_id])
+          cohort = activity_cohorts.find(@filters[:cohort_id])
           return unless require_cohort_access!(cohort, teacher: true)
 
           ActivityEvent.where(cohort_id: cohort.id)
@@ -128,25 +175,25 @@ module Api
 
       # Preserve the no-feed account-history authorization and cohort semantics.
       def personal_activity_scope
-        subject = @filters[:user_id] ? User.find(@filters[:user_id]) : current_user
-        unless current_user.admin? || subject.id == current_user.id ||
-            (current_user.instructor? && subject.student? && subject.enrollments.where(cohort_id: current_user.accessible_cohorts.select(:id)).exists?)
+        subject = @filters[:user_id] ? activity_users.find(@filters[:user_id]) : current_user
+        unless current_school_admin? || subject.id == current_user.id ||
+            (current_school_role == "instructor" && school_student?(subject) && subject_enrollments(subject).where(cohort_id: current_user.accessible_cohorts.select(:id)).exists?)
           render_forbidden("Cannot view this activity")
           return
         end
 
-        scope = ActivityEvent.where(subject_user: subject)
+        scope = school_activity(ActivityEvent.where(subject_user: subject))
         if @filters[:cohort_id]
-          unless subject.enrollments.exists?(cohort_id: @filters[:cohort_id])
+          unless subject_enrollments(subject).exists?(cohort_id: @filters[:cohort_id])
             render json: { error: "Student is not enrolled in this cohort" }, status: :not_found
             return
           end
-          if current_user.instructor? && !current_user.can_teach_cohort?(Cohort.find(@filters[:cohort_id]))
+          if current_school_role == "instructor" && !current_user.can_teach_cohort?(activity_cohorts.find(@filters[:cohort_id]))
             render_forbidden("Cannot access this cohort")
             return
           end
           scope = scope.where(cohort_id: @filters[:cohort_id])
-        elsif current_user.instructor? && subject.id != current_user.id
+        elsif current_school_role == "instructor" && subject.id != current_user.id
           scope = scope.where(cohort_id: current_user.accessible_cohorts.select(:id))
         end
         scope
@@ -154,15 +201,15 @@ module Api
 
       def filtered_activity_scope(scope)
         if @filters[:feed] && @filters[:user_id]
-          learner = User.find(@filters[:user_id])
-          unless learner.student?
+          learner = activity_users.find(@filters[:user_id])
+          unless school_student?(learner)
             invalid_activity_filter!("user_id must identify a learner")
             return
           end
           scope = scope.where(subject_user_id: learner.id)
         end
         if @filters[:feed] == "school" && @filters[:cohort_id]
-          scope = scope.where(cohort_id: Cohort.find(@filters[:cohort_id]).id)
+          scope = scope.where(cohort_id: activity_cohorts.find(@filters[:cohort_id]).id)
         end
         scope = scope.where(actor_id: @filters[:actor_id]) if @filters[:actor_id]
         scope = scope.where(event_type: @filters[:event_type]) if @filters[:event_type]
@@ -192,9 +239,9 @@ module Api
       end
 
       def preload_learning_access(rows, records)
-        return if current_user.staff?
+        return if current_school_staff?
 
-        @read_enrollments = current_user.enrollments.with_read_access
+        @read_enrollments = subject_enrollments(current_user).with_read_access
           .where(cohort_id: (rows.filter_map(&:cohort_id) + records.values.grep(Submission).filter_map { |record| record.enrollment&.cohort_id }).uniq)
           .includes(module_assignments: :curriculum_module, lesson_assignments: [])
           .index_by(&:cohort_id)
@@ -211,26 +258,26 @@ module Api
 
         cohort = event.cohort || (record.enrollment&.cohort if record.is_a?(Submission))
         return unless cohort
-        if current_user.staff?
+        if current_school_staff?
           return unless @activity_subject.link(event, record)
         else
           return unless current_user.id == event.subject_user_id
         end
-        enrollment = @read_enrollments[cohort.id] unless current_user.staff?
-        return unless current_user.staff? || enrollment
+        enrollment = @read_enrollments[cohort.id] unless current_school_staff?
+        return unless current_school_staff? || enrollment
         enrollment.association(:cohort).target = cohort if enrollment
 
         context = { cohort_id: cohort.id, student_id: event.subject_user_id }
         case record
         when Submission
           return unless record.user_id == event.subject_user_id && record.enrollment&.cohort_id == cohort.id
-          return context.merge(RecordDestination.build(kind: "submission", id: record.id, context: context)).merge(submission_id: record.id) if current_user.staff?
+          return context.merge(RecordDestination.build(kind: "submission", id: record.id, context: context)).merge(submission_id: record.id) if current_school_staff?
 
           block = record.content_block
         when ContentBlock
           block = record
         when Recording
-          return unless record.cohort_id == cohort.id && (current_user.staff? || record.published?)
+          return unless record.cohort_id == cohort.id && (current_school_staff? || record.published?)
 
           return context.merge(RecordDestination.build(kind: "recording", id: record.id, context: context)).merge(recording_id: record.id, destination_path: LearningDestination.recording(recording_id: record.id, cohort_id: cohort.id))
         end
@@ -238,7 +285,7 @@ module Api
 
         lesson = block.lesson
         return unless lesson.curriculum_module.curriculum_id == cohort.curriculum_id
-        unless current_user.staff?
+        unless current_school_staff?
           assignment = @module_assignments[cohort.id][lesson.module_id]
           lesson_assignment = @lesson_assignments[cohort.id][lesson.id]
           return unless enrollment.module_reachable_for_read?(assignment) || lesson_assignment

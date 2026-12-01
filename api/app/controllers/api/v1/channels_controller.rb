@@ -249,7 +249,7 @@ module Api
 
       def workspace_for_mutation!
         if channel_params[:workspace_id].present?
-          workspace_scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace
+          workspace_scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace.legacy_csg
           workspace = workspace_scope.find(channel_params[:workspace_id])
           return workspace if workspace.channels_manageable_by?(current_user, context: current_school_context)
 
@@ -257,7 +257,7 @@ module Api
           return nil
         end
 
-        cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort
+        cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
         cohort = cohort_scope.find(channel_params[:cohort_id])
         return nil unless require_cohort_access!(cohort, teacher: true)
         Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
