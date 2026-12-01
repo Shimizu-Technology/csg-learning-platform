@@ -84,7 +84,8 @@ bin/rails schools:ownership_validate
 # Apply: one transaction per constraint with SET LOCAL lock_timeout (5s) and
 # statement_timeout (10min); override with LOCK_TIMEOUT= / STATEMENT_TIMEOUT=.
 bin/rails schools:ownership_validate APPLY=1 CONFIRM=validate-ownership | tee validate-output.jsonl
-# Resume after a stop, from the constraint it names:
+# Resume after a stop, from the constraint it names. FROM= must be the first
+# constraint still NOT VALID; it refuses to skip any, and names them.
 bin/rails schools:ownership_validate APPLY=1 CONFIRM=validate-ownership FROM=<constraint>
 ```
 
@@ -98,7 +99,9 @@ it includes every NOT VALID constraint present, including those from #466,
 #470, #459 and #456, and skips any constraint already validated. Before each
 VALIDATE it counts the violating rows. A non-zero count, a lock timeout or a
 failed VALIDATE stops the run with the constraint, its table, the violating
-count, the pre-check query and the `FROM=` command to resume. Earlier
+count (or that it could not be counted), the pre-check query and the `FROM=`
+command to resume. The pre-check runs under the same lock and statement
+timeouts, and timeouts must be non-zero (`0s` would disable the limit). Earlier
 constraints stay validated. Each validated constraint is logged with its
 duration in milliseconds. VALIDATE takes SHARE UPDATE EXCLUSIVE on the table
 (reads and writes continue) and ROW SHARE on the referenced table.

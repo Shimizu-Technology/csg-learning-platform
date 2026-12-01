@@ -641,6 +641,29 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     Object.send(:remove_const, :PushSettlementProbe) if Object.const_defined?(:PushSettlementProbe, false)
   end
 
+  test "a push #465 retired (still NULL, no longer unsettled) is stamped on the second run" do
+    notice = Notification.where(notifiable: @seed[:announcement], user: @seed[:student]).sole
+    retired = Set.new
+    Object.const_set(:PushSettlementProbe, Module.new do
+      define_singleton_method(:pending) { Notification.where(id: notice.id) }
+      # Like #465: unsettled excludes rows that carry a retirement reason.
+      define_singleton_method(:unsettled) { |scope| scope.where(school_id: nil).where.not(id: retired.to_a) }
+    end)
+    LegacyOwnershipStamp.push_settlement_name = "PushSettlementProbe"
+
+    first = stamp(apply: true).run[:tables].find { |row| row[:table] == "notifications" }
+    assert_equal 1, first[:skipped]["pending_push_unsettled"]
+    assert_nil notice.reload.school_id
+
+    retired << notice.id # #465 retires it: school_id stays NULL, the reason blocks delivery.
+    second = stamp(apply: true).run[:tables].find { |row| row[:table] == "notifications" }
+    assert_nil second[:skipped]["pending_push_unsettled"]
+    assert_equal School::CSG_ID, notice.reload.school_id
+  ensure
+    LegacyOwnershipStamp.push_settlement_name = nil
+    Object.send(:remove_const, :PushSettlementProbe) if Object.const_defined?(:PushSettlementProbe, false)
+  end
+
   test "APPLY refuses until #465's settlement is loaded; the dry run says the check is unavailable" do
     flag = LegacyOwnershipStamp.skip_push_settlement_gate_in_tests
     LegacyOwnershipStamp.skip_push_settlement_gate_in_tests = false
@@ -654,8 +677,18 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_nil @seed[:curriculum].reload.school_id
 
     LegacyOwnershipStamp.push_settlement_name = nil
+    # The names #465 must keep: its class and the two class methods the stamp calls.
+    assert_equal "LegacyPushSettlement", LegacyOwnershipStamp::PUSH_SETTLEMENT
+    assert_equal "LegacyPushSettlement", LegacyOwnershipStamp.push_settlement_name
     assert_equal %w[pending unsettled], LegacyOwnershipStamp::PUSH_SETTLEMENT_METHODS.map(&:to_s)
-    assert_equal !"LegacyPushSettlement".safe_constantize.nil?, LegacyOwnershipStamp.push_settlement_ready?
+    settlement = "LegacyPushSettlement".safe_constantize
+    if settlement
+      assert(LegacyOwnershipStamp::PUSH_SETTLEMENT_METHODS.all? { |method| settlement.respond_to?(method) },
+        "#465 renamed LegacyPushSettlement.pending or .unsettled")
+      assert LegacyOwnershipStamp.push_settlement_ready?
+    else
+      assert_not LegacyOwnershipStamp.push_settlement_ready?
+    end
   ensure
     LegacyOwnershipStamp.skip_push_settlement_gate_in_tests = flag
     LegacyOwnershipStamp.push_settlement_name = nil

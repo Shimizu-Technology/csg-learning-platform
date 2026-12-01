@@ -17,7 +17,8 @@ class OwnershipValidateRunner
   # VALIDATE scans the whole child table; keep it bounded but larger than a
   # stamp batch's limit.
   STATEMENT_TIMEOUT = "10min".freeze
-  TIMEOUT_FORMAT = /\A\d+(ms|s|min)\z/
+  # A zero timeout would disable the limit.
+  TIMEOUT_FORMAT = /\A[1-9]\d*(ms|s|min)\z/
   FAILURES = [ ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked,
                ActiveRecord::InvalidForeignKey, ActiveRecord::CheckViolation, ActiveRecord::StatementInvalid ].freeze
 
@@ -40,7 +41,13 @@ class OwnershipValidateRunner
       start = steps.index { |step| step[:constraint] == @from }
       raise Refused, "FROM=#{@from} is not a NOT VALID constraint in the plan (already validated, or misspelled)" unless start
 
-      steps = steps.drop(start)
+      # Every step in the plan is still NOT VALID, so starting later would skip
+      # constraints that were never validated.
+      if start.positive?
+        earlier = steps.first(start).map { |step| "#{step[:table]}.#{step[:constraint]}" }
+        raise Refused, "FROM=#{@from} would skip #{earlier.size} constraint(s) that are still NOT VALID: " \
+          "#{earlier.first(10).join(', ')}#{' …' if earlier.size > 10}. Start without FROM= (validated constraints are skipped)"
+      end
     end
     emit(event: "start", mode: mode, constraints: steps.size, from: @from, lock_timeout: @lock_timeout,
       statement_timeout: @statement_timeout)
@@ -56,16 +63,19 @@ class OwnershipValidateRunner
         next
       end
 
-      violations = count(step)
-      if violations.positive?
-        stop(step, violations: violations, error: "pre-check found violating rows")
+      violations = begin
+        count(step)
+      rescue *FAILURES => error
+        stop(step, violations: nil, error: "pre-check failed: #{describe(error)}")
       end
+      stop(step, violations: violations, error: "pre-check found violating rows") if violations.positive?
 
       started = monotonic
       begin
         validate(step)
       rescue *FAILURES => error
-        stop(step, violations: count(step), error: "#{error.class.name}: #{error.message.lines.first.to_s.strip}")
+        # The pre-check just counted 0; recounting could time out the same way.
+        stop(step, violations: nil, error: describe(error))
       end
       validated += 1
       emit(event: "validated", table: step[:table], constraint: step[:constraint], kind: step[:kind],
@@ -95,14 +105,22 @@ class OwnershipValidateRunner
 
   def dry_run(plan, steps)
     total = 0
+    failed = 0
     steps.each do |step|
-      violations = count(step)
+      violations = begin
+        count(step)
+      rescue *FAILURES => error
+        failed += 1
+        emit(event: "plan", table: step[:table], constraint: step[:constraint], kind: step[:kind], would_block: nil,
+          error: "pre-check failed: #{describe(error)}", precheck: step[:precheck], validate: step[:validate])
+        next
+      end
       total += violations
       emit(event: "plan", table: step[:table], constraint: step[:constraint], kind: step[:kind], would_block: violations,
         precheck: step[:precheck], validate: step[:validate])
     end
-    summary = { event: "summary", mode: mode, constraints: steps.size, violating_rows: total,
-                ready: total.zero?, not_valid_total: plan.constraints.size }
+    summary = { event: "summary", mode: mode, constraints: steps.size, violating_rows: total, precheck_failures: failed,
+                ready: total.zero? && failed.zero?, not_valid_total: plan.constraints.size }
     emit(summary)
     summary
   end
@@ -129,6 +147,7 @@ class OwnershipValidateRunner
     result = nil
     ActiveRecord::Base.transaction(requires_new: true) do
       connection.execute("SET TRANSACTION READ ONLY") if connection.open_transactions == 1
+      connection.execute("SET LOCAL lock_timeout = #{connection.quote(@lock_timeout)}")
       connection.execute("SET LOCAL statement_timeout = #{connection.quote(@statement_timeout)}")
       result = connection.select_value(step[:precheck]).to_i
       raise ActiveRecord::Rollback
@@ -136,13 +155,18 @@ class OwnershipValidateRunner
     result
   end
 
+  # violations is nil when it could not be counted (the pre-check itself failed
+  # or the VALIDATE failed after a zero pre-check).
   def stop(step, violations:, error:)
     resume = "bin/rails schools:ownership_validate APPLY=1 CONFIRM=#{CONFIRMATION} FROM=#{step[:constraint]}"
     emit(event: "stopped", table: step[:table], constraint: step[:constraint], kind: step[:kind],
       violating_rows: violations, error: error, precheck: step[:precheck], resume: resume)
-    raise Refused, "Stopped at #{step[:table]}.#{step[:constraint]} (#{violations} violating row(s); #{error}). " \
-      "Fix the rows, then resume with: #{resume}"
+    rows = violations.nil? ? "violating rows not counted" : "#{violations} violating row(s)"
+    raise Refused, "Stopped at #{step[:table]}.#{step[:constraint]} (#{rows}; #{error}). " \
+      "Fix the cause, then resume with: #{resume}"
   end
+
+  def describe(error) = "#{error.class.name}: #{error.message.lines.first.to_s.strip}"
 
   def emit(payload) = @output.puts(JSON.generate(payload))
 

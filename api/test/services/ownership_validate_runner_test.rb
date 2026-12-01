@@ -79,12 +79,52 @@ class OwnershipValidateRunnerTest < ActiveSupport::TestCase
     end
 
     assert_match(/LockWaitTimeout/, error.message)
-    assert_equal 0, events(output).find { |line| line["event"] == "stopped" }["violating_rows"]
+    stopped = events(output).find { |line| line["event"] == "stopped" }
+    assert_nil stopped["violating_rows"], "not recounted after a failed VALIDATE"
+    assert_includes stopped["resume"], "FROM=fk_cohorts_school"
     assert_not validated?("fk_cohorts_school")
     assert validated?("fk_curricula_school")
   end
 
+  test "a pre-check that cannot finish stops with FROM= instead of being skipped" do
+    failing = Class.new(OwnershipValidateRunner) do
+      define_method(:count) do |step|
+        raise ActiveRecord::LockWaitTimeout, "canceling statement due to lock timeout" if step[:constraint] == "fk_cohorts_school"
+
+        super(step)
+      end
+    end
+    output = StringIO.new
+
+    error = assert_raises(OwnershipValidateRunner::Refused) do
+      failing.new(apply: true, confirm: OwnershipValidateRunner::CONFIRMATION, output: output, allow_open_transaction: true).run
+    end
+
+    assert_match(/pre-check failed: ActiveRecord::LockWaitTimeout/, error.message)
+    stopped = events(output).find { |line| line["event"] == "stopped" }
+    assert_equal [ "fk_cohorts_school", nil ], stopped.values_at("constraint", "violating_rows")
+    assert_includes stopped["resume"], "FROM=fk_cohorts_school"
+    assert_not validated?("fk_cohorts_school")
+
+    dry = failing.new(output: StringIO.new).run
+    assert_equal 1, dry[:precheck_failures]
+    assert_not dry[:ready], "a dry run with a failed pre-check is not ready"
+  end
+
+  test "FROM= refuses to skip constraints that are still NOT VALID, naming them" do
+    error = assert_raises(OwnershipValidateRunner::Refused) { runner(from: "fk_cohorts_school").run }
+    assert_match(/would skip \d+ constraint\(s\) that are still NOT VALID: curricula\.fk_curricula_school/, error.message)
+    assert_raises(OwnershipValidateRunner::Refused) { runner(apply: true, from: "fk_cohorts_school").run }
+    assert_not validated?("fk_curricula_school")
+
+    first = OwnershipValidatePlan.new.plan.first[:constraint]
+    assert_operator runner(from: first).run[:constraints], :>, 0, "FROM= the first remaining constraint is allowed"
+  end
+
   test "apply refuses without confirmation, with an unknown FROM, or with a malformed timeout" do
+    %w[0ms 0s 0min 00s].each do |zero|
+      assert_raises(OwnershipValidateRunner::Refused, "#{zero} would disable the limit") { runner(lock_timeout: zero).run }
+    end
     assert_raises(OwnershipValidateRunner::Refused) { OwnershipValidateRunner.new(apply: true, output: StringIO.new).run }
     assert_raises(OwnershipValidateRunner::Refused) { runner(from: "no_such_constraint").run }
     assert_raises(OwnershipValidateRunner::Refused) { runner(lock_timeout: "5 seconds; DROP TABLE x").run }
