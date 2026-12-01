@@ -48,6 +48,7 @@ Rails.application.routes.draw do
       # Profile (current user)
       get "profile", to: "profile#show"
       patch "profile", to: "profile#update"
+      resource :learner_work_export, only: %i[show create]
       resource :community_policy, only: :show do
         post :accept
       end

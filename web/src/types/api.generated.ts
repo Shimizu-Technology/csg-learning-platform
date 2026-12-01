@@ -1551,6 +1551,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/learner_work_export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check for the current learner's work archive
+         * @description Uses the selected school and the caller's eligible enrollments. A ready archive has a private signed URL valid for at most five minutes.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current export status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearnerWorkExportStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Request the current learner's work archive
+         * @description Queues one export per user and school at a time, subject to a per-user request limit.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archive request accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearnerWorkExportQueued"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profile": {
         parameters: {
             query?: never;
@@ -10476,6 +10538,15 @@ export interface components {
             github_username: string | null;
             role: string | null;
             github_identity?: components["schemas"]["GithubIdentity"];
+        };
+        LearnerWorkExportStatus: {
+            /** Format: uri */
+            download_url: string | null;
+            pending: boolean;
+        };
+        LearnerWorkExportQueued: {
+            /** @enum {string} */
+            status: "queued";
         };
         ProfileResponse: {
             user: components["schemas"]["ProfileShowUser"];

@@ -94,10 +94,11 @@ class Notification < ApplicationRecord
   scope :recent, -> { order(created_at: :desc) }
   scope :unread, -> { where(read_at: nil) }
   scope :visible_to, lambda { |user, context: SchoolContext.current|
+    visible = where.not(notifiable_type: "School").or(where(notifiable_type: "School").where.not("path LIKE ?", "#{LearnerWorkExport::PENDING_PREFIX}%"))
     if SchoolContext.enabled?
       next none unless context&.for_user?(user) && !context.observer?
 
-      scope = where(school_id: context.school_id)
+      scope = visible.where(school_id: context.school_id)
       visible_message_ids = context.scope(Message).where(channel_id: Channel.visible_for(user, context: context).select(:id))
         .or(context.scope(Message).where(direct_conversation_id: DirectConversation.visible_for(user, context: context).select(:id))).select(:id)
       scope = scope.where.not(notifiable_type: "Message")
@@ -133,7 +134,9 @@ class Notification < ApplicationRecord
       .or(Message.where(direct_conversation_id: DirectConversation.visible_for(user).select(:id))).select(:id)
     scope = where.not(notifiable_type: "Message")
       .or(where(notifiable_type: "Message", notifiable_id: visible_message_ids))
-    scope = scope.where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
+    scope = scope.merge(visible)
+      .where.not(notifiable_type: "School", notifiable_id: School.where.not(id: School::CSG_ID).select(:id))
+      .where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
     blocked_actor_ids = user.blocked_relationship_user_ids
     scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
     owned_case_ids = if user.staff?
@@ -162,6 +165,8 @@ class Notification < ApplicationRecord
 
   # Keep the wire path compatible with installed clients; exact context is additive.
   def legacy_path
+    return LearnerWorkExport::PROFILE_PATH if learner_work_archive?
+
     # Installed mobile builds route help requests only by the bare path.
     return path.split(/[?#]/, 2).first if path.match?(%r{\A/(?:lessons/\d+|recordings|(?:admin/)?meetings|admin/help-requests/\d+)(?:[?#]|$)})
 
@@ -176,6 +181,8 @@ class Notification < ApplicationRecord
   end
 
   def destination_path(staff_viewer: nil)
+    return LearnerWorkExport::PROFILE_PATH if learner_work_archive?
+
     if notifiable.is_a?(Submission) || notifiable.is_a?(HelpRequest)
       staff = staff_viewer.nil? ? staff_recipient? : staff_viewer
     end
@@ -220,6 +227,10 @@ class Notification < ApplicationRecord
   end
 
   private
+
+  def learner_work_archive?
+    system? && notifiable_type == "School" && path.end_with?("#download-my-work")
+  end
 
   def actor_belongs_to_school
     return unless SchoolContext.enabled? && school_id.present? && actor_id.present?

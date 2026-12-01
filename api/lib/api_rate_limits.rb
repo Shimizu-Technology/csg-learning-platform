@@ -12,7 +12,8 @@ module ApiRateLimits
     enrollment: { to: 180, within: 10.minutes },
     checkout: { to: 30, within: 10.minutes },
     search: { to: 900, within: 1.minute },
-    exports: { to: 20, within: 10.minutes }
+    exports: { to: 20, within: 10.minutes },
+    learner_work_export: { to: 2, within: 1.hour }
   }.freeze
 
   PUBLIC = {
@@ -63,6 +64,7 @@ module ApiRateLimits
     when :exports
       (controller == "api/v1/cohort_files" && action == "export_zip") ||
         (controller == "api/v1/cohort_grading" && action == "export_csv")
+    when :learner_work_export then controller == "api/v1/learner_work_exports" && action == "create"
     when :bootstrap then controller == "api/v1/sessions"
     when :catalog then controller == "api/v1/course_offerings"
     when :certificate then controller == "api/v1/certificates" && action == "show"

@@ -22,7 +22,7 @@ describe('isAllowedNotificationPath', () => {
   });
 
   it('rejects unknown, malformed, and non-string paths', () => {
-    expect(isAllowedNotificationPath('/profile')).toBe(false);
+    expect(isAllowedNotificationPath('/profile/unknown')).toBe(false);
     expect(isAllowedNotificationPath('/conversation/channel/not-an-id')).toBe(false);
     expect(isAllowedNotificationPath('/conversation/dm/31?messageId=0')).toBe(false);
     expect(isAllowedNotificationPath('/conversation/dm/31?messageId=42&next=/profile')).toBe(false);
@@ -92,4 +92,9 @@ it.each([
 ])('recovers backlog route %s', (input, expected) => expect(mobileNotificationPath(input)).toBe(expected));
 it('keeps unsupported pages explicit and preserves the web destination', () => {
   expect(mobileNotificationPath('/admin/cohorts/4/bulk')).toBe('/link-unavailable?path=%2Fadmin%2Fcohorts%2F4%2Fbulk');
+});
+
+it('opens the native Profile from the learner archive notification', () => {
+  expect(mobileNotificationPath(null, undefined, '/profile#download-my-work')).toBe('/profile');
+  expect(isAllowedNotificationPath('/profile')).toBe(true);
 });

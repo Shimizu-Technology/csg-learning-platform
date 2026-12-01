@@ -13,7 +13,7 @@ export function cohortFileNotificationPath(path: unknown) {
   return /^\/staff\/files\?cohort_id=[1-9]\d*&student=[1-9]\d*&file=[1-9]\d*$/.test(path) ? path : null;
 }
 
-const SIMPLE = new Set(['/', '/meetings', '/learn', '/resources', '/recordings', '/updates', '/messages', '/staff/grading', '/staff/support']);
+const SIMPLE = new Set(['/', '/profile', '/meetings', '/learn', '/resources', '/recordings', '/updates', '/messages', '/staff/grading', '/staff/support']);
 export function descriptorFromPath(value: string): RecordDestination | null {
   if (/[\s\\]/.test(value) || value.startsWith('//') || value.split('?').length > 2 || value.split('#').length > 2) return null;
   const web = fromWebPath(value);
@@ -50,6 +50,7 @@ export function isAllowedNotificationPath(value: unknown): value is string {
 
 /** New descriptor first; legacy stored paths are parsed at this boundary. */
 export function mobileNotificationPath(value: unknown, messageId?: unknown, legacyPath?: unknown): string {
+  if (value === '/profile#download-my-work') return '/profile';
   // A file review notice opens the item itself, not just its cohort.
   const filePath = cohortFileNotificationPath(value);
   if (filePath) return filePath;
