@@ -51,7 +51,10 @@ class SchoolDirectory
       raise InvalidChange, "You cannot archive yourself" if membership.user_id == @context.user_id
 
       preserve_admin!(membership)
-      membership.update!(state: :revoked, updated_at: next_revision(membership)) unless membership.revoked?
+      unless membership.revoked?
+        LegacyCsgMembership.supersede_invite!(membership.user, school_id: membership.school_id)
+        membership.update!(state: :revoked, updated_at: next_revision(membership), invitation_dispatch: nil)
+      end
     end
   end
 
@@ -59,7 +62,10 @@ class SchoolDirectory
     change(user_id) do |membership|
       # A revoked invite must be redeemed again. Restoration alone cannot
       # restore access or revive any earlier invitation token.
-      membership.update!(state: :pending, updated_at: next_revision(membership)) if membership.revoked?
+      if membership.revoked?
+        LegacyCsgMembership.supersede_invite!(membership.user, school_id: membership.school_id)
+        membership.update!(state: :pending, updated_at: next_revision(membership), invitation_dispatch: nil)
+      end
     end
   end
 
@@ -92,7 +98,8 @@ class SchoolDirectory
     if membership.new_record?
       membership.update!(role: role, state: :pending)
     elsif membership.revoked? || (user.archived? && membership.active?)
-      membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
+      LegacyCsgMembership.supersede_invite!(user, school_id: school_id)
+      membership.update!(role: role, state: :pending, updated_at: next_revision(membership), invitation_dispatch: nil)
     elsif membership.role != role
       raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
     end
@@ -109,6 +116,8 @@ class SchoolDirectory
   def change(user_id)
     with_admin do
       membership = @context.memberships.find_by!(user_id: user_id)
+      membership.user.lock!
+      membership.lock!
       yield membership
       membership
     end

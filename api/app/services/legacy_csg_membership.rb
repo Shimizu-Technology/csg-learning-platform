@@ -22,10 +22,18 @@ module LegacyCsgMembership
   # School-bound delivery tracks attempts on the membership; only legacy delivery
   # records an attempt on the user. A placeholder alone grants no school access.
   def self.accept_existing_invite!(user)
-    return unless user.invite_pending? && user.invite_delivery_status.in?(%w[queued sent failed])
+    return unless user.invite_pending? && user.invite_delivery_status.in?(%w[queued sent])
 
-    membership = csg_memberships.pending.where.not(role: :observer).lock.find_by(user_id: user.id, role: user.role)
+    membership = csg_memberships.pending.where.not(role: :observer).lock.find_by(user_id: user.id, role: user.role, invitation_sent_at: nil, invitation_dispatch: nil)
     membership&.active!
+  end
+
+  # The caller holds the user lock before changing the CSG membership.
+  def self.supersede_invite!(user, school_id:)
+    return unless school_id == School::CSG_ID && user.invite_pending?
+    return if user.invite_delivery_status == "not_sent"
+
+    user.update_columns(invite_delivery_status: "not_sent", invite_sent_at: nil, invite_last_error: nil)
   end
 
   def self.csg_people(people)

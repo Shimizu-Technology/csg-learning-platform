@@ -3761,7 +3761,7 @@ api/v1/sessions#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext resolves verified identity, accepts existing verified legacy CSG invitations or redeems a single-use account- and school-bound invite, then resolves the selected-school role and enrollments"
+  policy: "SchoolContext resolves verified identity, accepts eligible legacy CSG invitations or redeems an account- and school-bound grant atomically with identity attachment, then resolves the selected-school role and enrollments"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
@@ -4285,7 +4285,7 @@ api/v1/users#destroy:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; revokes selected-school membership without archiving the platform account"
+  policy: "SchoolContext admin; revokes selected-school membership and cancels its invitations without archiving the platform account"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "DELETE /api/v1/users/:id(.:format)"
@@ -4314,7 +4314,7 @@ api/v1/users#resend_invite:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin can retry delivery only for a pending selected-school membership. Recent delivery of the current revision is deduplicated."
+  policy: "SchoolContext admin can retry delivery only for a pending selected-school membership. Recent delivery is deduplicated. A fresh send supersedes the old grant."
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/users/:id/resend_invite(.:format)"
@@ -4354,7 +4354,7 @@ api/v1/users#unarchive:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext admin; restores selected-school membership to pending for verified redemption"
+  policy: "SchoolContext admin; restores selected-school membership to pending and requires a fresh grant"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "PATCH /api/v1/users/:id/unarchive(.:format)"

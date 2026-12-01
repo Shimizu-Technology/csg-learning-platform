@@ -4,6 +4,17 @@ module ClerkAuthenticatable
   private
 
   def authenticate_user!
+    return authenticate_clerk_request! unless SchoolContext.enabled? && school_invitation_token
+
+    # A rejected grant must leave the verified account and its legacy CSG
+    # invitation untouched so the client can retry without the header.
+    User.transaction(requires_new: true) do
+      authenticate_clerk_request!(school_invite: true)
+      raise ActiveRecord::Rollback if performed?
+    end
+  end
+
+  def authenticate_clerk_request!(school_invite: false)
     header = request.headers["Authorization"]
     unless header.present?
       render_unauthorized("Missing authorization header")
@@ -49,6 +60,8 @@ module ClerkAuthenticatable
     end
 
     if @current_user
+      # Invite dispatch and legacy acceptance lock the account before the membership.
+      @current_user.lock! if school_invite
       authorize_school_request! if SchoolContext.enabled?
       return if performed?
 

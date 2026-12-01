@@ -35,25 +35,34 @@ class SchoolInvitationDispatch
   private
 
   def claim_dispatch
-    @membership.with_lock do
-      return false unless @membership.pending?
-      return true if recently_sent?
+    user = @membership.user
+    user.with_lock do
+      @membership.with_lock do
+        return false unless @membership.pending?
 
-      now = Time.current
-      revision = @membership.updated_at.utc.iso8601(6)
-      attempt = @membership.invitation_dispatch
-      if attempt&.fetch("revision") == revision
-        return false if attempt["lease_until"] && Time.iso8601(attempt["lease_until"]) > now
-        return false if attempt["email_started_at"] && Time.iso8601(attempt["email_started_at"]) <= now - SAFE_EMAIL_RETRY_WINDOW
-      else
-        issued_at = [ now, @membership.updated_at ].max
-        attempt = { "id" => SecureRandom.uuid, "revision" => revision, "issued_at" => issued_at.utc.iso8601(6),
-          "role" => @membership.role }
+        LegacyCsgMembership.supersede_invite!(user, school_id: @membership.school_id)
+        return true if recently_sent?
+
+        now = Time.current
+        revision = @membership.updated_at.utc.iso8601(6)
+        attempt = @membership.invitation_dispatch
+        matching_attempt = attempt && attempt["revision"] == revision
+        return false if matching_attempt && attempt["lease_until"] && Time.iso8601(attempt["lease_until"]) > now
+
+        email_started_at = attempt&.fetch("email_started_at", nil)
+        retrying_email = matching_attempt && email_started_at && Time.iso8601(email_started_at) > now - SAFE_EMAIL_RETRY_WINDOW
+        unless retrying_email
+          # A fresh send replaces the previous grant, including one that has not expired.
+          revision_time = [ now, @membership.updated_at + Rational(1, 1_000_000) ].max
+          revision = revision_time.utc.iso8601(6)
+          attempt = { "id" => SecureRandom.uuid, "revision" => revision, "issued_at" => revision,
+            "role" => @membership.role }
+        end
+
+        attempt = attempt.merge("lease" => SecureRandom.uuid, "lease_until" => (now + LEASE).utc.iso8601(6))
+        @membership.update_columns(invitation_dispatch: attempt, updated_at: Time.iso8601(revision))
+        attempt
       end
-
-      attempt = attempt.merge("lease" => SecureRandom.uuid, "lease_until" => (now + LEASE).utc.iso8601(6))
-      @membership.update_columns(invitation_dispatch: attempt)
-      attempt
     end
   end
 

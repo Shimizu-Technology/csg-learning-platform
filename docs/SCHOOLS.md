@@ -330,7 +330,9 @@ school. Existing pending CSG invitations sent through the legacy flow still
 work after activation. Clerk invitations land on the web for first-time accounts.
 Existing accounts also receive a direct school link for the app. A resend within ten
 minutes reuses a successful delivery for the current membership revision.
-After ten minutes, a resend issues a fresh link. Links expire after 30 days.
+After ten minutes, a fresh send supersedes the previous link. Links expire
+after 30 days. A retry after an ambiguous email response reuses the existing
+provider key for up to 23 hours. A later retry creates a fresh grant and key.
 Redeeming one link activates the pending membership and rejects further
 redemptions. Changing the pending role or revoking the membership invalidates
 earlier links. With activation off, CSG keeps its existing invitation flow.

@@ -30,7 +30,7 @@ module SchoolInvitation
         reject!
       end
 
-      membership.active!
+      membership.update!(state: :active, invitation_dispatch: nil, updated_at: [ Time.current, membership.updated_at ].max)
     end
   end
 
