@@ -397,7 +397,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           } else if (opts?.cohortRecording) {
             presignRes = await api.presignRecordingUpload(opts.cohortRecording.cohortId, file.name, contentType)
           } else {
-            presignRes = await api.presignGenericVideo(file.name, contentType)
+            presignRes = await api.presignGenericVideo(file.name, contentType, opts?.lessonId)
           }
 
           if (!presignRes.data) throw new Error(presignRes.error || 'Failed to get upload URL')
