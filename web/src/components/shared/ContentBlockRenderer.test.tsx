@@ -595,6 +595,37 @@ describe('linked recording compatibility and recovery', () => {
     }
   })
 
+  it('keeps the playlist part and its retry visible until the final linked progress save succeeds', async () => {
+    const save = vi.spyOn(api, 'updateContentBlockVideoProgress')
+      .mockResolvedValueOnce({ data: null, error: 'Unavailable', status: 503 })
+      .mockResolvedValueOnce({ data: { video_progress: { completed: true } } } as never)
+    const advance = vi.fn()
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    try {
+      const youtube = { ...block, video_url: 'https://youtu.be/abcdef12345', video_progress_sources: { default: 'source' } }
+      await act(async () => root.render(<ContentBlockRenderer block={youtube} cohortId={2} onVideoEnded={advance} />))
+      const frame = container.querySelector('iframe')!
+      const deliver = (data: object) => window.dispatchEvent(new MessageEvent('message', {
+        origin: 'https://www.youtube.com', source: frame.contentWindow, data,
+      }))
+      await act(async () => {
+        deliver({ event: 'infoDelivery', info: { duration: 60 } })
+        deliver({ event: 'onStateChange', id: block.id, info: 0 })
+      })
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(advance).not.toHaveBeenCalled()
+      const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Retry saving progress')
+      expect(retry).toBeDefined()
+      await act(async () => retry!.click())
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(advance).toHaveBeenCalledOnce()
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+    }
+  })
+
   it('settles a fast Vimeo seek without awarding the jump', async () => {
     const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
     const save = vi.spyOn(api, 'updateContentBlockVideoProgress').mockResolvedValue({ data: null, error: 'Unavailable', status: 503 })

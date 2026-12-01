@@ -24,6 +24,7 @@ import { CopyForCohortAction } from './lessonEditor/CopyForCohortDialog'
 import type { CurriculumCopyResponse } from '../../types/api'
 import { MoveLessonDialog } from './lessonEditor/MoveLessonDialog'
 import { AddBlockMenu } from './lessonEditor/AddBlockMenu'
+import { LessonVideoLayout } from '../../components/student/LessonVideoLayout'
 import { LESSON_VIDEO_LAYOUTS } from '../../lib/lessonVideoMarkers'
 import { BlockCard } from './lessonEditor/BlockCard'
 import { Inspector, type InspectorTab, type RubricDraft } from './lessonEditor/Inspector'
@@ -610,6 +611,8 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
   }
 
   const objectiveCode = (objectiveId: number | null) => objectives.find((objective) => objective.id === objectiveId)?.code || null
+  const previewPlacementIds = new Map(blocks.filter((block) => block.id === null)
+    .map((block, index) => [block.key, Number.MAX_SAFE_INTEGER - index]))
   const previewObjectives: LessonObjective[] = (draft?.alignments || []).flatMap((alignment, index) => {
     const objective = objectives.find((item) => item.id === alignment.learning_objective_id)
     if (!objective) return []
@@ -818,9 +821,11 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
           </div>
           <LearningObjectivesPanel objectives={previewObjectives} preview />
           <div className="space-y-4" data-testid="lesson-preview">
-            {blocks.map((block, index) => (
-              <ContentBlockRenderer key={block.key} block={previewBlock(block, index, objectiveCode)} isStaff={false} lessonReturn={{ url: `${window.location.origin}${lessonEditorPath(lessonId, { preview: true })}`, label: draft.title }} starterOpensNewTab />
-            ))}
+            <LessonVideoLayout layout={draft.video_layout}
+              blocks={blocks.map((block, index) => previewBlock(block, index, objectiveCode, previewPlacementIds))}
+              render={(block, playback) => (
+                <ContentBlockRenderer key={block.id} block={block} {...playback} isStaff={false} readOnly lessonReturn={{ url: `${window.location.origin}${lessonEditorPath(lessonId, { preview: true })}`, label: draft.title }} starterOpensNewTab />
+              )} />
           </div>
         </div>
       ) : (

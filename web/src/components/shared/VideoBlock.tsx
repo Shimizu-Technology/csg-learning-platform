@@ -38,7 +38,7 @@ export function VideoBlock({ controller, ...props }: ContentBlockRendererProps &
           onUserSeek={handleUserSeek}
           stopAtSeconds={selectedVideoSegment?.end_seconds ?? null}
           onStopAtReached={finishActiveVideoSegment}
-          onEnded={props.onVideoEnded}
+          onEnded={props.onVideoEnded ? controller.finishPlaylistPart : undefined}
           autoPlay={props.autoPlay}
           trackProgress={!isStaff && !readOnly}
           enablePageShortcuts={props.enableVideoPageShortcuts}

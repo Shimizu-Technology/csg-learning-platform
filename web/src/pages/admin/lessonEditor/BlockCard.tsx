@@ -69,7 +69,12 @@ export function BlockCard({
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
 }: BlockCardProps) {
   const id = useId()
-  const bodyEditor = useRef<MarkdownEditorHandle>(null)
+  const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
+  const [bodyEditorReady, setBodyEditorReady] = useState(false)
+  const attachBodyEditor = useCallback((editor: MarkdownEditorHandle | null) => {
+    bodyEditor.current = editor
+    setBodyEditorReady(editor !== null)
+  }, [])
   const [showPlacementChoices, setShowPlacementChoices] = useState(false)
   const placementChoices = lessonVideos.map((video, index) => ({
     id: video.id ? String(video.id) : `draft-${video.key}`,
@@ -236,7 +241,7 @@ export function BlockCard({
                 </Button>
                 {showPlacementChoices && <ul className="mt-2 rounded-xl border border-line">
                   {placementChoices.map((choice) => <li key={choice.id}>
-                    <button type="button" className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-surface-sunken" onClick={() => {
+                    <button type="button" disabled={!bodyEditorReady} className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-surface-sunken" onClick={() => {
                       bodyEditor.current?.insertMarkdown(`\n\n${lessonVideoMarker(choice.id)}\n\n`)
                       setShowPlacementChoices(false)
                     }}>{choice.label}</button>
@@ -245,7 +250,7 @@ export function BlockCard({
               </div>
             )}
             <LazyMarkdownEditor
-              ref={bodyEditor}
+              ref={attachBodyEditor}
               lessonVideoLabel={placementLabel}
               label={block.block_type === 'text' ? `Text block ${index + 1}` : `${label} instructions`}
               value={block.body}

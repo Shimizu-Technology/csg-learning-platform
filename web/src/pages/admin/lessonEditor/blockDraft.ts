@@ -1,3 +1,4 @@
+import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import type { ContentBlockSummary, LessonBlockEditorInput, LessonBlockInput, LessonDetail } from '../../../types/api'
 import { parseSectionTimestamp, readVideoSectionDrafts, sectionDuration, sectionPayload, videoSectionErrors, type VideoSectionDraft } from '../../../lib/videoSectionDraft'
 
@@ -326,10 +327,10 @@ export function draftPayload(
  * server, so its id is queued for removal; otherwise the next save wouldn't
  * account for it.
  */
-function rewriteDraftMarkers(body: string, ids: Map<string, string | number>, fallback?: number) {
-  return body.replace(/(<div data-lesson-video=")draft-([\w-]+)("><\/div>)/g, (marker, start, key, end) => {
-    const id = ids.get(key) ?? fallback
-    return id === undefined ? marker : `${start}${typeof id === 'string' ? `draft-${id}` : id}${end}`
+function rewriteDraftMarkers(body: string, ids: Map<string, string | number>) {
+  return rewriteDraftVideoMarkers(body, (key) => {
+    const id = ids.get(key)
+    return typeof id === 'string' ? `draft-${id}` : id
   })
 }
 
@@ -388,13 +389,13 @@ export function draftSignature(draft: LessonDraft) {
 }
 
 /** A block as the lesson page renders it, for Preview. */
-export function previewBlock(block: BlockDraft, index: number, objectiveCode: (id: number | null) => string | null) {
+export function previewBlock(block: BlockDraft, index: number, objectiveCode: (id: number | null) => string | null, placementIds?: Map<string, number>) {
   return {
-    id: block.id ?? -(index + 1),
+    id: block.id ?? placementIds?.get(block.key) ?? -(index + 1),
     block_type: block.block_type,
     position: index,
     title: block.title.trim() || null,
-    body: block.body.trim() || null,
+    body: (placementIds ? rewriteDraftMarkers(block.body, placementIds) : block.body).trim() || null,
     video_url: block.video_url.trim() || null,
     filename: block.filename.trim() || null,
     submission_type: block.submission_type,
@@ -403,6 +404,7 @@ export function previewBlock(block: BlockDraft, index: number, objectiveCode: (i
     solution: null,
     metadata: { ...block.metadata, video_segments: sectionPayload(block.video_segments.filter((section) => !Object.values(videoSectionErrors(section, null)).some(Boolean))) },
     s3_video_key: block.s3_video_key,
+    s3_video_duration_seconds: block.s3_video_duration_seconds,
     knowledge_check: block.block_type === 'checkpoint' && block.check?.prompt.trim() ? {
       id: block.id ?? -(index + 1),
       prompt: block.check.prompt.trim(),

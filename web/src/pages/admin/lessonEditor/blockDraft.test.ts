@@ -1,3 +1,4 @@
+import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import { describe, expect, it } from 'vitest'
 import type { LessonDetail } from '../../../types/api'
 import {
@@ -161,4 +162,11 @@ describe('block lesson draft', () => {
     expect(restored.alignments[0].block_key).toBe(restored.blocks[3].key)
     expect(restored.blocks[0].key).toBe(draft.blocks[0].key)
   })
+})
+
+it('resolves actual video placements without changing inline, fenced, or HTML code', () => {
+  const marker = '<div data-lesson-video="draft-new-1"></div>'
+  const examples = `Example: \`${marker}\`\n\n~~~html\n${marker}\n~~~\n\n<pre><code>${marker}</code></pre>`
+  expect(rewriteDraftVideoMarkers(`${examples}\n\n${marker}`, () => 42))
+    .toBe(`${examples}\n\n<div data-lesson-video="42"></div>`)
 })

@@ -134,18 +134,27 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
   const completeLegacyLinkedVideo = useCallback(async () => {
     if (source || completedRef.current || !latestRef.current.canTrack || latestRef.current.assetKey !== assetKey) return
     const result = await api.updateProgress(block.id, 'completed', cohortId, undefined, 'player')
-    if (!result.error && latestRef.current.assetKey === assetKey) recordCompletion()
+    if (result.error) return false
+    if (latestRef.current.assetKey === assetKey) recordCompletion()
   }, [assetKey, block.id, cohortId, recordCompletion, source])
 
+  const advancePending = useRef<string | null>(null)
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const activeRetryKey = useRef<string | null>(null)
   useLayoutEffect(() => {
     activeRetryKey.current = assetKey
     return () => {
       activeRetryKey.current = null
+      advancePending.current = null
       clearTimeout(retryTimer.current)
     }
   }, [assetKey])
+  const advanceIfSaved = useCallback(() => {
+    if (advancePending.current !== assetKey || activeRetryKey.current !== assetKey || report.notice || report.pending.size) return
+    advancePending.current = null
+    endedRef.current?.()
+  }, [assetKey, report])
+
   const saveBlockProgress = useCallback((data: VideoProgressData, retry = false) => {
     const allowed = () => {
       const latest = latestRef.current
@@ -167,7 +176,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       report.notice = notice
       setNotices((current) => ({ ...current, [assetKey]: { notice, rejected: report.rejected } }))
     }
-    saveQueueRef.current = saveQueueRef.current.then(async () => {
+    const queued = saveQueueRef.current.then(async () => {
       if (!allowed() || report.notice === 'stale' || (retry && activeRetryKey.current !== assetKey)) return
       const pending = offered.filter((range) => report.pending.has(range))
       const ready = Date.now() >= (report.retryAt ?? 0)
@@ -205,14 +214,35 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
         }))
       } else notify()
       if (saved.completed) recordCompletion()
+      if (report.pending.size && !report.notice && advancePending.current === assetKey) notify('retry')
     }).catch(() => { if (allowed()) notify('retry') })
-  }, [assetKey, block.id, cohortId, recordCompletion, report, scope, source])
+    saveQueueRef.current = queued
+    void queued.then(() => { if (saveQueueRef.current === queued) advanceIfSaved() })
+  }, [advanceIfSaved, assetKey, block.id, cohortId, recordCompletion, report, scope, source])
 
   const onSaveProgress = useCallback((data: VideoProgressData) => saveBlockProgress(data), [saveBlockProgress])
+  const finishPlaylistPart = useCallback(async () => {
+    if (!endedRef.current) return
+    advancePending.current = assetKey
+    if (!source && !block.s3_video_key) {
+      const saved = await completeLegacyLinkedVideo().catch(() => false)
+      if (activeRetryKey.current !== assetKey) return
+      report.notice = saved === false ? 'retry' : undefined
+      setNotices((current) => ({ ...current, [assetKey]: { notice: report.notice } }))
+    }
+    await saveQueueRef.current
+    if (advancePending.current === assetKey && report.pending.size && !report.notice) {
+      report.notice = 'retry'
+      setNotices((current) => ({ ...current, [assetKey]: { notice: 'retry' } }))
+    }
+    advanceIfSaved()
+  }, [advanceIfSaved, assetKey, block.s3_video_key, completeLegacyLinkedVideo, report, source])
+
   const retryProgress = useCallback(() => {
     clearTimeout(retryTimer.current)
-    if (report.last && activeRetryKey.current === assetKey) saveBlockProgress(report.last, true)
-  }, [assetKey, report, saveBlockProgress])
+    if (!source && !block.s3_video_key && advancePending.current === assetKey) void finishPlaylistPart()
+    else if (report.last && activeRetryKey.current === assetKey) saveBlockProgress(report.last, true)
+  }, [assetKey, block.s3_video_key, finishPlaylistPart, report, saveBlockProgress, source])
 
   const onPlaybackSample = useCallback<PlaybackSample>((from, to, watched) => {
     if (!source || latestRef.current.assetKey !== assetKey || !latestRef.current.canTrack) return
@@ -346,8 +376,8 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     player.on('timeupdate', sample)
     player.on('ended', (event) => {
       sample(event, true)
-      if (!source) void completeLegacyLinkedVideo()
-      endedRef.current?.()
+      if (endedRef.current) void finishPlaylistPart()
+      else if (!source) void completeLegacyLinkedVideo()
     })
     if (initialVideoPosition > 0) {
       void player.ready().then(() => player.setCurrentTime(initialVideoPosition)).catch(() => undefined)
@@ -357,7 +387,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       vimeoPlayerRef.current = null
       void player.destroy().catch(() => undefined)
     }
-  }, [autoPlay, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
+  }, [autoPlay, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, finishPlaylistPart, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
 
   useEffect(() => {
     if (block.s3_video_key || !block.video_url || !getYouTubeId(block.video_url)) return
@@ -377,8 +407,8 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
         finalized = true
         if (duration > 0) sampleLinkedVideo(duration, duration, false, rate, pause, true)
         else onPlaybackStateChange({ currentTime: linkedBaselineRef.current?.seconds ?? 0, playing: false })
-        if (!source) void completeLegacyLinkedVideo()
-        endedRef.current?.()
+        if (endedRef.current) void finishPlaylistPart()
+        else if (!source) void completeLegacyLinkedVideo()
       } else if (next === 2) {
         onPlaybackStateChange({ currentTime: linkedBaselineRef.current?.seconds ?? 0, playing: false })
         if (wasPlaying && linkedBaselineRef.current) {
@@ -405,7 +435,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
         sampleLinkedVideo(info.currentTime, duration, state === 1, rate, pause)
       }
     })
-  }, [block.id, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
+  }, [block.id, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, finishPlaylistPart, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
 
   const fetchBlockStreamUrl = useCallback(async () => {
     const res = await api.getContentBlockVideoStream(block.id, cohortId, versionId)
@@ -449,6 +479,6 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     versions, versionId, source, selectVideoVersion, selectedVideoSegment, activeVideoSegment, isExternalVideo, completedRanges, hasCore,
     saveNotice: notices[assetKey]?.notice, rejectedSection: notices[assetKey]?.rejected,
     retryProgress, vimeoContainerRef, ytIframeRef, s3VideoRef,
-    videoSegments, initialVideoPosition, finishActiveVideoSegment, onPlaybackSample, onPlaybackStateChange, handleUserSeek, fetchBlockStreamUrl, onSaveProgress, handleVideoSegmentSelect,
+    videoSegments, initialVideoPosition, finishActiveVideoSegment, onPlaybackSample, onPlaybackStateChange, handleUserSeek, fetchBlockStreamUrl, onSaveProgress, finishPlaylistPart, handleVideoSegmentSelect,
   }
 }

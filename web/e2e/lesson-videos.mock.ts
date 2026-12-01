@@ -98,6 +98,13 @@ for (const width of [1280, 390]) {
     await enter()
     await expect(playlist.getByRole('img', { name: 'Watched' }).first()).toBeVisible()
     await screenshot('playlist')
+    await page.goto(`/lessons/${lessonId}?cohort_id=${cohort.id}#block-2`)
+    await expect(playlist.getByRole('button', { name: /Add a task/ })).toHaveAttribute('aria-current', 'true')
+    await expect(page.locator('#block-2')).toBeFocused()
+    await playlist.getByRole('button', { name: /Show tasks with state/ }).click()
+    await expect(playlist.getByRole('button', { name: /Show tasks with state/ })).toHaveAttribute('aria-current', 'true')
+    await expect(page).toHaveURL(/#block-2$/)
+
 
     completed.clear()
     completed.add(2)
@@ -202,4 +209,13 @@ test('staff can insert, move and delete a placement chip', async ({ page, baseUR
   await moved.click()
   await page.keyboard.press('Backspace')
   await expect(moved).toHaveCount(0)
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const preview = page.getByTestId('lesson-preview')
+  await expect(preview.getByRole('navigation', { name: 'Lesson video parts' })).toBeVisible()
+  await expect(preview.getByRole('region', { name: 'Create a task list', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('radio', { name: /Playlist/ }).check()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(preview.getByRole('navigation', { name: 'Lesson video playlist' })).toBeVisible()
+
 })

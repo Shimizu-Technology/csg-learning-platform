@@ -1,12 +1,14 @@
 import { useState, type ReactNode } from 'react'
 import { Check } from 'lucide-react'
-import type { ContentBlockSummary as ContentBlock } from '../../types/api'
+import type { ContentBlock as RenderableBlock } from '../shared/contentBlockTypes'
 import { LessonVideoPlacementContext } from '../shared/LessonVideoPlacement'
 import { lessonVideoIds } from '../../lib/lessonVideoMarkdown'
 import type { LessonVideoLayout as Layout } from '../../lib/lessonVideoMarkers'
 
+type ContentBlock = RenderableBlock & { s3_video_duration_seconds?: number | null }
+
 export type PlaylistPlayback = { autoPlay: boolean; onVideoEnded: () => void }
-type RenderBlock = (block: ContentBlock, playback?: PlaylistPlayback) => ReactNode
+type RenderBlock<T extends ContentBlock = ContentBlock> = (block: T, playback?: PlaylistPlayback) => ReactNode
 
 const isVideo = (block: ContentBlock) => block.block_type === 'video' || block.block_type === 'recording'
 const isWatched = (block: ContentBlock) => block.progress?.status === 'completed'
@@ -27,7 +29,7 @@ function PartLabel({ block, title }: { block: ContentBlock; title: string }) {
   </>
 }
 
-function FoldedVideo({ block, title, render, initiallyOpen = false }: { block: ContentBlock; title: string; render: RenderBlock; initiallyOpen?: boolean }) {
+function FoldedVideo<T extends ContentBlock>({ block, title, render, initiallyOpen = false }: { block: T; title: string; render: RenderBlock<T>; initiallyOpen?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen)
   return <details open={open} className="rounded-xl border border-line bg-surface-raised" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary className="min-h-11 cursor-pointer px-3 py-2.5 font-semibold">
@@ -37,16 +39,19 @@ function FoldedVideo({ block, title, render, initiallyOpen = false }: { block: C
   </details>
 }
 
-export function LessonVideoLayout({ blocks, layout, render, staff }: {
-  blocks: ContentBlock[]
+export function LessonVideoLayout<T extends ContentBlock>({ blocks, layout, render, staff, anchor }: {
+  blocks: T[]
   layout?: Layout
-  render: RenderBlock
+  render: RenderBlock<T>
   staff?: boolean
+  anchor?: string
 }) {
   const videos = blocks.filter(isVideo)
   const parts = videos.filter((block) => !isExtra(block))
   const extra = videos.filter(isExtra)
-  const [selection, setSelection] = useState<{ id: number; autoPlay: boolean }>()
+  const [selection, setSelection] = useState<{ id: number; autoPlay: boolean; anchor?: string }>()
+  if (selection && selection.anchor !== anchor) setSelection(undefined)
+  const manual = selection?.anchor === anchor ? selection : undefined
   const mode = videos.length > 1 ? layout : 'stacked'
 
   if ((!mode || mode === 'stacked') && extra.length === 0) {
@@ -54,34 +59,37 @@ export function LessonVideoLayout({ blocks, layout, render, staff }: {
   }
 
   const content = blocks.filter((block) => !isVideo(block))
-  const title = (block: ContentBlock) => block.title || `Video ${videos.indexOf(block) + 1}`
+  const title = (block: T) => block.title || `Video ${videos.indexOf(block) + 1}`
   const placements = new Map<string, number>()
   if (mode === 'steps') {
     content.forEach((block) => lessonVideoIds(block.body).forEach((id) => {
       if (!placements.has(id)) placements.set(id, block.id)
     }))
   }
-  const partAt = (block: ContentBlock) => (
+  const partAt = (block: T) => (
     <section key={block.id} id={`video-part-${block.id}`} aria-label={title(block)} tabIndex={-1} className="my-4 scroll-mt-24">
       <FoldedVideo block={block} title={title(block)} render={render} initiallyOpen={!isWatched(block)} />
     </section>
   )
-  const active = parts.find((block) => block.id === selection?.id) ?? parts[0]
+  const anchoredId = /^#block-(\d+)$/.exec(anchor || '')?.[1]
+  const active = parts.find((block) => block.id === manual?.id)
+    ?? parts.find((block) => String(block.id) === anchoredId)
+    ?? parts[0]
   const next = active && parts[parts.indexOf(active) + 1]
 
   return <>
     {mode === 'playlist' && active && (
       <div className="space-y-3">
         <div aria-live="polite" className="sr-only">Selected video {title(active)}</div>
-        {render(active, { autoPlay: selection?.id === active.id && selection.autoPlay, onVideoEnded: () => {
-          if (next) setSelection({ id: next.id, autoPlay: true })
+        {render(active, { autoPlay: manual?.id === active.id && manual.autoPlay, onVideoEnded: () => {
+          if (next) setSelection({ id: next.id, autoPlay: true, anchor })
         } })}
         <nav aria-label="Lesson video playlist">
           <ol className="divide-y divide-line overflow-hidden rounded-xl border border-line">
             {parts.map((block, index) => <li key={block.id}>
               <button type="button" aria-current={block.id === active.id ? 'true' : undefined}
                 className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm aria-current:bg-surface-sunken hover:bg-surface-sunken"
-                onClick={() => { if (block.id !== active.id) setSelection({ id: block.id, autoPlay: false }) }}>
+                onClick={() => { if (block.id !== active.id) setSelection({ id: block.id, autoPlay: false, anchor }) }}>
                 <span className="tabular-nums text-ink-muted">{index + 1}</span>
                 <PartLabel block={block} title={title(block)} />
               </button>

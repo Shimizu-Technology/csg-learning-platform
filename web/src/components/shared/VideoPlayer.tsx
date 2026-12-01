@@ -172,6 +172,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     return () => { clearInterval(refreshTimer); refreshCleanupRef.current?.() }
   }, [loadUrl])
 
+  const onEndedRef = useRef(onEnded)
+  useEffect(() => { onEndedRef.current = onEnded }, [onEnded])
+
   const sendProgress = useCallback((ended: boolean) => {
     if (!trackProgress) return
     const video = videoRef.current
@@ -307,6 +310,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         }
         sendProgress(true)
       }
+      onEndedRef.current?.()
     }
     const handleProgress = () => {
       try {
@@ -626,7 +630,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           muted={muted}
           className="absolute inset-0 w-full h-full object-contain"
           onClick={togglePlay}
-          onEnded={onEnded}
           autoPlay={autoPlay}
           playsInline
           preload="metadata"

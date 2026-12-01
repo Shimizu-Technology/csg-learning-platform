@@ -90,7 +90,8 @@ class Lesson < ApplicationRecord
   end
 
   def completion_blocks
-    blocks = teaching_content_blocks.reject(&:optional_extra?)
+    teaching = teaching_content_blocks.to_a
+    blocks = teaching.reject(&:optional_extra?).presence || teaching
     actionable_blocks = blocks.select { |block| block.exercise_like? || block.checkpoint? }
     actionable_blocks.presence || blocks.to_a
   end

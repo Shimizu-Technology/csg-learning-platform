@@ -17,6 +17,31 @@ class LessonVideoLayoutTest < ActiveSupport::TestCase
     assert_not @lesson.update(video_layout: "unknown")
   end
 
+  test "a required optional-only lesson counts its recording toward completion" do
+    lesson = @lesson.curriculum_module.all_lessons.create!(title: "Recording only", required: true)
+    extra = lesson.content_blocks.create!(block_type: :video, title: "Bonus", metadata: { optional_extra: true })
+
+    assert_equal [ extra.id ], lesson.completion_block_ids
+  end
+
+  test "marker remapping preserves inline, fenced, and HTML code" do
+    marker = %(<div data-lesson-video="41"></div>)
+    body = "Sample `#{marker}`
+
+```html
+#{marker}
+```
+
+<pre><code>#{marker}</code></pre>
+
+#{marker}"
+    expected = body.sub(/#{Regexp.escape(marker)}\z/, %(<div data-lesson-video="42"></div>))
+    assert_equal expected, LessonVideoMarkers.remap(body, { 41 => 42 })
+    drafts = body.gsub('="41"', '="draft-new-1"')
+    assert_equal drafts.sub(/<div data-lesson-video="draft-new-1"><\/div>\z/, %(<div data-lesson-video="42"></div>)),
+      LessonVideoMarkers.resolve_drafts(drafts, { "new-1" => 42 })
+  end
+
   test "the curriculum copy rewrites all four placements to the copied videos" do
     copied = AuthoringContentClone.new(source: @curriculum, name: "Video curriculum copy").call
     lesson = copied.modules.sole.lessons.sole

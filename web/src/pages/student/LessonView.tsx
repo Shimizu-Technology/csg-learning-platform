@@ -257,7 +257,7 @@ export function LegacyLessonView() {
     </div>
   )
 
-  const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, staff: user?.is_staff }
+  const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, anchor: location.hash, staff: user?.is_staff }
   const redesigned = lesson.learning_navigation && <LessonExperience key={`${lesson.id}:${lesson.cohort_id}`} lesson={lesson} readOnly={readOnly} savedData={savedData} error={loadError} reload={() => loadLesson({ silent: true })} helpRequests={helpRequests} helpRequestsLoading={helpRequestsLoading} setHelpRequests={setHelpRequests} refreshHelp={loadHelpRequests}>
     {redoBanner}
     {githubStatus}
