@@ -165,6 +165,23 @@ class NonTransactionalTestCleanupTest < ActiveSupport::TestCase
   end
 
   test "preserves the fixture teardown exception while reporting a dead owner" do
+    assert_reports_dead_owner_with_teardown_error
+  end
+
+  # Racing `silence_warnings { require ... }` calls in gems can leave the
+  # process-global $VERBOSE nil for the rest of a suite run, which turns
+  # Kernel#warn into a no-op. The report must still reach stderr.
+  test "reports a dead owner while warnings are globally silenced" do
+    verbose = $VERBOSE
+    $VERBOSE = nil
+    assert_reports_dead_owner_with_teardown_error
+  ensure
+    $VERBOSE = verbose
+  end
+
+  private
+
+  def assert_reports_dead_owner_with_teardown_error
     ready = Queue.new
     finish = Queue.new
     worker = Thread.new do
