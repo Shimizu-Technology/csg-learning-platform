@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -158,11 +159,17 @@ def print_summary(state):
     for key, user in clerk['users'].items():
         print(f'  {key:<10} Rails user {user["railsId"]:<2} {user["email"]}')
     if clerk['mode'] == 'clerk':
-        print('Sign in with the email above and code 424242 (Clerk test mode).')
+        print('Sign in with "Email and password": the email above and the run password, copied with')
+        print(f'  {PASSWORD_COPY}')
+        print('(observer: flag on only, so sign-in is denied with --schools off.)')
         print(f'Metro (from mobile/): {" ".join(metro_env(state))} npx expo start --dev-client --localhost --clear')
     else:
         print('Offline issuer: headless checks only. The app cannot sign in against it.')
     print('Logs: .qa-local/native/api.log')
+
+
+PASSWORD_COPY = ("python3 -c 'import json; print(json.load(open(\".qa-local/native/clerk.json\"))[\"password\"], end=\"\")' | pbcopy"
+                 '   # from the repo root; paste it into the password field')
 
 
 def metro_env(state):
@@ -191,7 +198,10 @@ def up(args):
     if args.offline_clerk:
         node(['offline', '--out', str(CLERK_STATE)])
     else:
-        node(['clerk', '--out', str(CLERK_STATE), *env_file_args(args.clerk_env_file)])
+        # One password per run for every persona: set in development Clerk and kept
+        # only in the 0600 state file. It is never printed.
+        node(['clerk', '--out', str(CLERK_STATE), *env_file_args(args.clerk_env_file)],
+             env=dict(os.environ, NATIVE_QA_PERSONA_PASSWORD=secrets.token_urlsafe(24)))
     state['issuer'] = json.loads(CLERK_STATE.read_text())['issuer']
     save(state)
     try:

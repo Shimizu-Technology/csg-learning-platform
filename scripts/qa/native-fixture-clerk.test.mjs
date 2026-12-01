@@ -45,6 +45,7 @@ const PUBLIC_JWKS = { keys: [{ kid: 'ins_dev_key', kty: 'RSA' }] }
 
 function fakeClerk({ environment = 'development', existing = {}, backendKid = 'ins_dev_key' } = {}) {
   const calls = []
+  const bodies = []
   const users = { ...existing }
   const fetchImpl = async (url, init = {}) => {
     if (url === 'https://quiet-heron-12.clerk.accounts.dev/.well-known/jwks.json') {
@@ -62,11 +63,13 @@ function fakeClerk({ environment = 'development', existing = {}, backendKid = 'i
       body = Object.values(users).filter(user => user.email === email)
     } else if (init.method === 'POST' && path === '/users') {
       const input = JSON.parse(init.body)
+      bodies.push(input)
       const user = { id: `user_${Object.keys(users).length + 1}`, email: input.email_address[0], external_id: input.external_id }
       users[user.id] = user
       body = user
     } else if (init.method === 'PATCH') {
       const id = path.split('/')[2]
+      bodies.push(JSON.parse(init.body))
       users[id].external_id = JSON.parse(init.body).external_id
       body = users[id]
     } else if (init.method === 'DELETE') {
@@ -75,7 +78,7 @@ function fakeClerk({ environment = 'development', existing = {}, backendKid = 'i
     }
     return { ok: true, status: 200, text: async () => JSON.stringify(body) }
   }
-  return { calls, users, fetchImpl, call: clerkClient(DEV_SK, fetchImpl) }
+  return { calls, bodies, users, fetchImpl, call: clerkClient(DEV_SK, fetchImpl) }
 }
 
 test('creates missing users once and reuses them on the next run', async () => {
@@ -141,4 +144,15 @@ test('verify checks the instance before minting any session', async () => {
   const other = fakeClerk({ backendKid: 'ins_other_key' })
   await assert.rejects(verify(state, 'http://127.0.0.1:9', 'off', other.call, other.fetchImpl), /different Clerk instances/)
   assert.ok(!other.calls.includes('POST /sessions'))
+})
+
+test('a run password is set on new users and reset on existing ones', async () => {
+  const clerk = fakeClerk()
+  await ensureUsers(clerk.call, 'run-one-password-xxxxxxxx')
+  assert.ok(clerk.bodies.every(body => body.password === 'run-one-password-xxxxxxxx' && body.skip_password_checks === true))
+  clerk.bodies.length = 0
+  await ensureUsers(clerk.call, 'run-two-password-xxxxxxxx')
+  assert.equal(clerk.bodies.length, PERSONAS.length)
+  assert.ok(clerk.bodies.every(body => body.password === 'run-two-password-xxxxxxxx'))
+  assert.ok(PERSONAS.some(p => p.key === 'observer' && p.railsId === 10))
 })

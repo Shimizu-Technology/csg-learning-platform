@@ -6,7 +6,7 @@
 // JWKS, Clerk user IDs and synthetic test emails. Offline mode also stores a
 // throwaway private key for a synthetic issuer that only the local API trusts.
 import { generateKeyPairSync, createSign, randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 
 export const OFFLINE_ISSUER = 'https://native-qa.clerk.invalid'
 const CLERK_API = 'https://api.clerk.com/v1'
@@ -23,6 +23,9 @@ export const PERSONAS = [
     csgRole: 'admin', partD: 'Presence on the admin stream' },
   { key: 'dual', railsId: 9, email: 'hafa-native-dual+clerk_test@example.com', firstName: 'Native', lastName: 'Dual',
     csgRole: 'instructor', otherSchool: { slug: 'actualize-demo', role: 'admin' }, partD: 'School switch: CSG instructor and actualize-demo admin' },
+  // Observers (#437) only exist in activated schools: flag off, sign-in is denied.
+  { key: 'observer', railsId: 10, email: 'hafa-native-observer+clerk_test@example.com', firstName: 'Native', lastName: 'Observer',
+    csgRole: null, otherSchool: { slug: 'actualize-demo', role: 'observer' }, partD: 'Read-only school overview (flag on only)' },
 ]
 const FIXTURE_EMAILS = new Set(PERSONAS.map(p => p.email))
 
@@ -101,8 +104,9 @@ export async function assertInstance(call, issuer, fetchImpl = fetch) {
 }
 
 // Idempotent: find by email, create if missing, and keep external_id on the
-// Rails user ID (the API uses it to match a verified profile).
-export async function ensureUsers(call) {
+// Rails user ID (the API uses it to match a verified profile). With a password,
+// every persona's password is (re)set to it, so each run has its own.
+export async function ensureUsers(call, password) {
   await assertDevelopmentInstance(call)
   const users = {}
   for (const persona of PERSONAS) {
@@ -111,10 +115,13 @@ export async function ensureUsers(call) {
     if (!user) {
       user = await call('POST', '/users', {
         email_address: [persona.email], first_name: persona.firstName, last_name: persona.lastName,
-        external_id: String(persona.railsId), skip_password_requirement: true,
+        external_id: String(persona.railsId),
+        ...(password ? { password, skip_password_checks: true } : { skip_password_requirement: true }),
       })
-    } else if (user.external_id !== String(persona.railsId)) {
-      user = await call('PATCH', `/users/${user.id}`, { external_id: String(persona.railsId) })
+    } else if (user.external_id !== String(persona.railsId) || password) {
+      user = await call('PATCH', `/users/${user.id}`, {
+        external_id: String(persona.railsId), ...(password ? { password, skip_password_checks: true } : {}),
+      })
     }
     users[persona.key] = { clerkUserId: user.id, email: persona.email, railsId: persona.railsId }
   }
@@ -204,6 +211,24 @@ async function cableSubscribe(base, cableToken, channel) {
   })
 }
 
+async function verifyObserver(base, schools, token, check) {
+  const session = await api(base, '/api/v1/sessions', token, { method: 'POST' })
+  if (schools !== 'on') {
+    check('observer', 'flag off: sign-in denied', session.status === 403 && session.body.code === 'account_not_authorized',
+      `HTTP ${session.status} ${session.body.code}`)
+    return
+  }
+  check('observer', 'session', session.status === 200 && session.body.user?.id === 10 && session.body.user?.role === 'observer'
+    && session.body.user?.is_staff === false && session.body.school?.slug === 'actualize-demo' && (session.body.enrollments || []).length === 0,
+  `HTTP ${session.status}, user ${session.body.user?.id} role ${session.body.user?.role} staff ${session.body.user?.is_staff} school ${session.body.school?.slug}`)
+  const cohorts = await api(base, '/api/v1/cohorts', token, { school: 'actualize-demo' })
+  const list = Array.isArray(cohorts.body) ? cohorts.body : cohorts.body.cohorts || []
+  check('observer', 'read-only cohorts', cohorts.status === 200 && list.some(c => c.name === 'Actualize Demo Cohort'),
+    `HTTP ${cohorts.status} [${list.map(c => c.name)}]`)
+  const cable = await api(base, '/api/v1/cable_token', token, { method: 'POST', school: 'actualize-demo' })
+  check('observer', 'no Cable or presence', cable.status === 403 && cable.body.code === 'observer_read_only', `HTTP ${cable.status} ${cable.body.code}`)
+}
+
 const schoolSlugs = body => (body.schools || body.available_schools || []).map(s => s.slug).sort()
 
 export async function verify(state, base, schools, call, fetchImpl = fetch) {
@@ -217,6 +242,10 @@ export async function verify(state, base, schools, call, fetchImpl = fetch) {
 
   for (const persona of PERSONAS) {
     const user = state.users[persona.key]
+    if (persona.key === 'observer') {
+      await withToken(user, token => verifyObserver(base, schools, token, check))
+      continue
+    }
     await withToken(user, async token => {
       const school = schools === 'on' && persona.key === 'dual' ? 'csg' : undefined
       const session = await api(base, '/api/v1/sessions', token, { method: 'POST', school })
@@ -264,6 +293,7 @@ async function main() {
   const statePath = option('--state')
   if (command === 'offline') {
     writeFileSync(out, JSON.stringify(offlineState(), null, 2), { mode: 0o600 })
+    chmodSync(out, 0o600)
     return
   }
   const state = statePath ? JSON.parse(readFileSync(statePath, 'utf8')) : null
@@ -271,8 +301,12 @@ async function main() {
   const call = keys && clerkClient(keys.secretKey)
   if (command === 'clerk') {
     const jwks = await assertInstance(call, keys.issuer)
-    const users = await ensureUsers(call)
-    writeFileSync(out, JSON.stringify({ mode: 'clerk', issuer: keys.issuer, publishableKey: keys.publishableKey, jwks, users }, null, 2), { mode: 0o600 })
+    // Generated per run by the launcher; stored only in the 0600 state file.
+    const password = process.env.NATIVE_QA_PERSONA_PASSWORD
+    if (!password || password.length < 16) throw new Error('NATIVE_QA_PERSONA_PASSWORD (from the launcher) is missing')
+    const users = await ensureUsers(call, password)
+    writeFileSync(out, JSON.stringify({ mode: 'clerk', issuer: keys.issuer, publishableKey: keys.publishableKey, jwks, users, password }, null, 2), { mode: 0o600 })
+    chmodSync(out, 0o600)
     console.log(`Development Clerk users ready on ${keys.issuer}: ${Object.keys(users).join(', ')}`)
   } else if (command === 'delete-users') {
     if (keys.issuer !== state.issuer) throw new Error('Keys are for a different Clerk instance than the fixture state')

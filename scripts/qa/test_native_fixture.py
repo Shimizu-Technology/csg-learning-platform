@@ -56,6 +56,24 @@ class LibpqEnvironmentTest(unittest.TestCase):
             fixture.assert_database({'DATABASE_URL': ok, 'PRIMARY_DATABASE_URL': dev}, STATE['database'])
 
 
+class PasswordTest(unittest.TestCase):
+    def test_summary_explains_how_to_copy_the_password_without_printing_it(self):
+        import contextlib
+        import io
+        import json
+        secret = 'per-run-secret-value-123456'
+        with tempfile.TemporaryDirectory() as directory:
+            clerk = Path(directory) / 'clerk.json'
+            clerk.write_text(json.dumps({'mode': 'clerk', 'issuer': 'https://x.clerk.accounts.dev', 'publishableKey': 'pk_test_x',
+                                         'password': secret, 'users': {'learner': {'railsId': 3, 'email': 'l@example.com'}}}))
+            output = io.StringIO()
+            state = dict(STATE, schools='off', processes=[{'pid': 1}])
+            with mock.patch.object(fixture, 'CLERK_STATE', clerk), contextlib.redirect_stdout(output):
+                fixture.print_summary(state)
+        self.assertNotIn(secret, output.getvalue())
+        self.assertIn('pbcopy', output.getvalue())
+
+
 class StopProcessesTest(unittest.TestCase):
     def test_reaps_its_own_child_instead_of_timing_out(self):
         child = subprocess.Popen(['sleep', '30'], start_new_session=True)

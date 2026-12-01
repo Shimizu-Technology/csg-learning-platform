@@ -18,8 +18,8 @@ config and dependencies stay unchanged, so the iOS fingerprint stays
   reads `CLERK_DEVELOPMENT_SECRET_KEY`, `CLERK_SECRET_KEY`,
   `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and `VITE_CLERK_PUBLISHABLE_KEY`). The
   secret key is never printed or written to disk.
-- On that Clerk instance: email code sign-in on, test mode on (the default for
-  development instances) and the Native API enabled.
+- On that Clerk instance: email and password sign-in on, test mode on (the
+  default for development instances) and the Native API enabled.
 
 The script refuses `sk_live_`/`pk_live_` keys, a publishable key whose Frontend
 API is not `*.clerk.accounts.dev`, and any instance whose `GET /v1/instance`
@@ -35,8 +35,20 @@ variables (`PGHOSTADDR`, `PGSERVICE`, `PGHOST`, …), which could otherwise send
 
 ## Personas
 
-All sign in with Clerk test mode: enter the email, then code **424242**. No
-email is sent.
+The app offers Google or email and password. Every persona signs in with
+**email and password**: the email below and the run password. `up` generates one
+password per run, sets it on all five development Clerk users, and stores it
+only in `.qa-local/native/clerk.json` (mode 0600, ignored by Git). It is never
+printed. `up` and `status` show this command to copy it:
+
+```sh
+python3 -c 'import json; print(json.load(open(".qa-local/native/clerk.json"))["password"], end="")' | pbcopy
+```
+
+Paste it into the password field: with Simulator's Edit > Automatically Sync
+Pasteboard on (the default), long-press the field and tap Paste. If the password is ever
+rejected, the Reset password path still works for these test-mode addresses:
+the reset code is **424242** and no email is sent.
 
 | Persona | Email | Rails user | Memberships | Part D use |
 |---|---|---|---|---|
@@ -44,12 +56,16 @@ email is sent.
 | instructor | `hafa-native-instructor+clerk_test@example.com` | 2 | CSG instructor, assigned to all three QA cohorts | Presence; DM partner of the learner |
 | admin | `hafa-native-admin+clerk_test@example.com` | 1 | CSG admin | Presence on the admin stream |
 | dual | `hafa-native-dual+clerk_test@example.com` | 9 | CSG instructor (QA Program) and `actualize-demo` admin (America/Chicago) | School switch and presence in both schools |
+| observer | `hafa-native-observer+clerk_test@example.com` | 10 | `actualize-demo` observer only | #437 read-only view, `--schools on` only. Observers exist only in activated schools, so with `--schools off` sign-in is refused (`403 account_not_authorized`). |
 
 The learner has three text submissions (graded A, graded Redo, waiting for
 review), a DM from themself to the instructor that starts "Practice question",
 the `qa-class` channel, an announcement and office hours. The Clerk users are
 created once and reused (matched by email, `external_id` kept on the Rails user
 ID). Each `up` links them to the fresh database through `clerk_identities`.
+`actualize-demo` has its own small class for the observer to read: "Actualize
+Demo Cohort" with one Rails-only synthetic learner, one lesson and a graded
+submission.
 
 ## Commands (MacBook)
 
@@ -134,8 +150,9 @@ With `--schools off`:
 | D6 Profile | learner | Native Learner, `hafa-native-learner+clerk_test@example.com`, CSG. |
 | D7 Sign-out | learner | Returns to sign-in. Signing in again works. |
 | D8 Presence | instructor | Open Messages. Log: `PresenceChannel is transmitting the subscription confirmation` and `PresenceChannel is streaming from presence:cohort:1` (also `:2`, `:3`). |
-| D9 Presence | admin | Log: `PresenceChannel is streaming from presence:admins`. |
-| D10 No stale channel | all | The log never shows `Subscription class not found: "StaffPresenceChannel"` (the build-62 rejection). |
+| D9 Presence | admin | Admins also use `PresenceChannel`; it streams the admin stream. Log: `PresenceChannel is streaming from presence:admins`. |
+| D10 No stale channel | all | There is no `StaffPresenceChannel` class. The log never shows `Subscription class not found: "StaffPresenceChannel"` (the build-62 rejection). |
+| D10b Observer refused | observer | Sign-in is refused (flag off). Log: `Completed 403`. |
 
 Then `scripts/qa/native-fixture restart --schools on`, kill and reopen the app:
 
@@ -146,6 +163,7 @@ Then `scripts/qa/native-fixture restart --schools on`, kill and reopen the app:
 | D13 Switch | dual | Switch to Actualize: its branding and Central time. This persona has not accepted Actualize's community guidelines (`accepted=false` in the session), so the app's acceptance prompt should appear; its links are synthetic `example.com` pages. Log: `PresenceChannel is streaming from school:2:presence:admins`. |
 | D14 Switch back | dual | Back to CSG without signing out; no `Completed 403` other than the expected `school_selection_required` before the first choice. |
 | D15 Single school | learner | Signs in straight to CSG with no picker. |
+| D16 Observer | observer | Signs in to Actualize with the read-only School overview: "Actualize Demo Cohort", its learner, progress and the graded submission. No DM composer, posting or presence. The app never calls `POST /api/v1/cable_token` successfully (log: `Completed 403` with `observer_read_only` if it tries), and the log shows no `PresenceChannel` line for this sign-in. |
 
 Under `--schools on`, CSG rows keep `school_id` empty, as production does
 before its ownership backfill, so CSG cohort lists, enrollments and cohort
