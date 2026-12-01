@@ -51,6 +51,30 @@ class ChannelTest < ModelCoverageTestCase
     assert_equal school.id, moved.reload.school_id
   end
 
+  test "a failed move leaves school ownership clean for a retry on the same channel" do
+    school = School.create!(name: "Actualize", slug: "actualize", time_zone: "America/Chicago")
+    owned = Workspace.create!(name: "Owned", slug: "owned", workspace_type: :community, school_id: school.id)
+    legacy = Workspace.create!(name: "Legacy", slug: "legacy", workspace_type: :community)
+    owned.channels.create!(name: "General")
+    channel = legacy.channels.create!(name: "General")
+
+    assert_not channel.update(workspace: owned)
+    assert channel.errors.added?(:name, :taken, value: "General")
+    assert_nil channel.school_id
+    assert_not channel.will_save_change_to_school_id?
+
+    assert_raises(ActiveRecord::RecordNotUnique) do
+      Channel.transaction(requires_new: true) { channel.save!(validate: false) }
+    end
+    assert_nil channel.school_id
+    assert_not channel.will_save_change_to_school_id?
+
+    channel.update!(workspace: legacy, description: "Retried")
+    assert_nil channel.reload.school_id
+    channel.update!(workspace: owned, name: "Moved")
+    assert_equal school.id, channel.reload.school_id
+  end
+
   test "self paced peer space requires both switches active enrollment and active support to post" do
     instructor = User.create!(clerk_id: "channel_sp_instructor", email: "channel-sp-instructor@example.com", role: :instructor)
     course.cohort_instructor_assignments.create!(user: instructor)

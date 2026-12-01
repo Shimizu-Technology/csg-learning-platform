@@ -9,6 +9,7 @@ class Channel < ApplicationRecord
   has_many :message_preferences, as: :target, dependent: :destroy
 
   before_validation :sync_workspace_links
+  around_save :inherit_workspace_school
 
   validate :preserve_school_ownership
 
@@ -214,10 +215,18 @@ class Channel < ApplicationRecord
   def sync_workspace_links
     self[:cohort_id] ||= workspace&.cohort_id
     self.workspace ||= cohort&.workspace
+  end
 
-    if (new_record? || will_save_change_to_workspace_id?) && has_attribute?(:school_id)
-      self.school_id ||= workspace&.try(:school_id)
-    end
+  def inherit_workspace_school
+    return yield unless (new_record? || will_save_change_to_workspace_id?) && has_attribute?(:school_id) && school_id.nil?
+
+    inherited_school = workspace.try(:school_id)
+    return yield unless inherited_school
+
+    self.school_id = inherited_school
+    saved = yield
+  ensure
+    restore_school_id! if inherited_school && !saved
   end
 
   def preserve_school_ownership
