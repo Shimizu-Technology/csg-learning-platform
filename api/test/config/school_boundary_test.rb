@@ -22,7 +22,8 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
   ].freeze
   RACK_KEYS = {
     "/cable" => "action_cable/connection#connect",
-    "/api/v1/webhooks/github" => "github_webhook_endpoint#call"
+    "/api/v1/webhooks/github" => "github_webhook_endpoint#call",
+    "/api/v1/webhooks/resend" => "resend_mail_webhook_endpoint#call"
   }.freeze
 
   require_relative "../integration/school_observer_test"

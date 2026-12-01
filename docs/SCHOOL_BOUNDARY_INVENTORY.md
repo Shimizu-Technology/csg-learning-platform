@@ -25,7 +25,7 @@ the admin branch of `LessonEditAccess`, and `Workspace.visible_for`.
 
 The 340 manifest entries cover 338 controller actions plus Cable and the
 GitHub Rack webhook, represented as `action_cable/connection#connect` and
-`github_webhook_endpoint#call`. There are 381 non-internal Rails route rows
+`github_webhook_endpoint#call`. W5-MAIL adds `resend_mail_webhook_endpoint#call`. There are 381 non-internal Rails route rows
 when method/path aliases are counted separately. Each manifest entry records
 its method/path signatures and a `school_path` showing the primary ownership
 path to check in Wave 2. It can be `cohort`, `enrollment`, `curriculum`,
@@ -483,6 +483,7 @@ instructor assignment. That bypass must become school-aware.
 | --- | --- | --- | --- | --- | --- |
 | `action_cable/connection#connect` | `GET upgrade /cable` | single-use Cable token | `ApplicationCable::Connection#verified_user + channel subscription policies` | Current user connection and per-channel subscriptions | `platform_global` |
 | `github_webhook_endpoint#call` | `POST /api/v1/webhooks/github` | GitHub signature | `GithubWebhookReceiver#valid_signature?` | Delivery ledger, connected installation, repository bindings and check runs | `webhook` |
+| `resend_mail_webhook_endpoint#call` | `POST /api/v1/webhooks/resend` | Resend/Svix signature | Fresh timestamp, constant-time signature check and unique Svix ID | Reconciles a provider delivery ID and recipient digest against a school-owned send | `webhook` |
 | `health#show` | `GET /health` | public | `none (liveness)` | Platform liveness | `public` |
 | `rails/health#show` | `GET /up` | public | `Rails boot health` | Platform boot health | `public` |
 | `readiness#show` | `GET /api/v1/ready` | public | `none (readiness)` | Platform database and queue readiness | `public` |

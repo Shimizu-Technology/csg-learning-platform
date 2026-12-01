@@ -1,6 +1,8 @@
 require "test_helper"
+require "webmock"
 
 class SchoolNotificationDeliveryTest < ActionDispatch::IntegrationTest
+  include WebMock::API
   setup do
     @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "RESEND_API_KEY", "RESEND_FROM_EMAIL", "PUBLIC_FRONTEND_URL")
     ENV.update("ACTIVE_SCHOOL_SLUGS" => "csg,actualize", "RESEND_API_KEY" => "re_test",
@@ -35,6 +37,7 @@ class SchoolNotificationDeliveryTest < ActionDispatch::IntegrationTest
     assert_equal "[Actualize] notif-single Staff mentioned you - Actualize", requests[0][:subject]
     assert_equal "notif-single Staff mentioned you - Actualize", requests[1][:subject]
     requests.each do |payload|
+      assert_equal @actualize.support_email, payload.fetch(:reply_to)
       assert_equal '"Actualize Class" <noreply@shimizu-technology.com>', payload[:from]
       assert_includes payload[:html], "school_slug=actualize"
       assert_includes payload[:html], @actualize.logo_url
@@ -52,6 +55,30 @@ class SchoolNotificationDeliveryTest < ActionDispatch::IntegrationTest
     end
   ensure
     Resend::Emails.define_singleton_method(:send, original_send) if original_send
+  end
+
+  test "a complaint skips Actualize mail but leaves CSG mail and notification records available" do
+    WebMock.enable!
+    previous_api_key = Resend.api_key
+    Resend.api_key = "re_test"
+    SchoolMailDelivery.record_acceptance(@actualize.id, @dual.email, "actualize-accepted")
+    ResendMailEvent.create!(webhook_id: "complaint", provider_id: "actualize-accepted",
+      recipient_digest: SchoolMailDelivery.recipient_digest(@dual.email), kind: "email.complained", suppress: true)
+    csg_message = message_for(@csg, @csg_staff, @dual)
+    csg_notice = notification_for(csg_message, @dual)
+    actualize_notice = notification_for(@message, @dual)
+    accepted = stub_request(:post, "https://api.resend.com/emails").with { |request|
+      JSON.parse(request.body).then { |payload| payload["to"] == @dual.email && !payload.key?("reply_to") }
+    }.to_return(status: 200, body: '{"id":"csg-accepted"}', headers: { "Content-Type" => "application/json" })
+
+    refute NotificationEmailService.send_message_notification(user: @dual, message: @message, notification: actualize_notice)
+    assert NotificationEmailService.send_message_notification(user: @dual, message: csg_message, notification: csg_notice)
+    assert_requested accepted, times: 1
+    assert actualize_notice.reload.persisted?
+  ensure
+    Resend.api_key = previous_api_key
+    WebMock.reset!
+    WebMock.disable!
   end
 
   test "inbox JSON and school choices keep pending counts and destinations school-scoped" do

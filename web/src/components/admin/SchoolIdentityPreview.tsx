@@ -187,6 +187,20 @@ export function SchoolIdentityPreview() {
         </div>}
       </section>
 
+      {schools.some((school) => school.suppressed_email_count !== undefined) && (
+        <section className="app-surface space-y-3 p-5 sm:p-6" aria-labelledby="mail-delivery-heading">
+          <h2 id="mail-delivery-heading" className="text-lg font-bold text-ink">Suppressed email addresses</h2>
+          <dl className="space-y-2 text-sm">
+            {schools.map((school) => school.suppressed_email_count !== undefined && (
+              <div key={school.id} className="flex justify-between gap-4">
+                <dt className="min-w-0 break-words text-ink-secondary">{school.name}</dt>
+                <dd className="font-semibold tabular-nums text-ink">{school.suppressed_email_count}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
       {schools.some((school) => school.editable) && (
         <section className="app-surface space-y-4 p-5 sm:p-6" aria-labelledby="school-brands-heading">
           <div>
