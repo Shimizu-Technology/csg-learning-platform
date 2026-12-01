@@ -910,6 +910,40 @@ Neon provides point-in-time recovery. Check the Neon dashboard for backup settin
 
 ---
 
+### Hafa Class OK B channel ownership cutover
+
+Verify the approved releases and migrations, including #465 migration
+`20261201120000`. Keep `ACTIVE_SCHOOL_SLUGS` empty. Pause application writes
+and push-producing work, then drain in-flight writers. Apply this sequence in
+one maintenance window:
+
+1. Run the #453 CSG membership backfill.
+2. Run the #467 ownership stamp. It stamps source ownership and leaves pending,
+   unsettled push notifications with a NULL school ID, reporting them as
+   `pending_push_unsettled`. Follow #467's deployment prerequisites before
+   applying the stamp.
+3. Run #465 settlement from `api/`. Review `bin/rails schools:settle_legacy_pushes`
+   in dry-run mode, then apply with
+   `DRY_RUN=0 APPLY=1 CONFIRM=settle-legacy-pushes bin/rails schools:settle_legacy_pushes`.
+   Save the outcome counts and confirm a repeat dry run finds zero unsettled
+   candidates. Batches use a 5-second lock timeout and a 60-second statement
+   timeout. If a batch times out, earlier committed batches remain applied and
+   the task can be rerun.
+4. Run the #467 ownership stamp again. Confirm it reports no
+   `pending_push_unsettled` rows.
+5. Run #467's `schools:ownership_validate` task in dry-run mode, then apply with
+   `APPLY=1 CONFIRM=validate-ownership` to validate existing ownership constraints.
+6. Deploy #466 and apply channel ownership migration `20261201110000` while
+   writers remain paused.
+7. Run ownership validation again for the #466 constraint.
+8. Activate the approved school slugs and resume writes and push processing on
+   the reviewed releases.
+
+For schema rollback, check applied versions and work newest-first. For these
+PRs, the descending version order is #467 `20261201130000`, #465
+`20261201120000`, then #466 `20261201110000`. Use the ownership stamp's separate
+rollback procedure for stamped data.
+
 ## Post-Deploy Checklist
 
 After first deployment or major changes:
@@ -1169,6 +1203,198 @@ The tests deliberately prime the activity snapshot before starting workers and
 retain the lock-order and saved-outcome assertions. Polling uses a monotonic
 60-second deadline with lock diagnostics rather than interrupting SQL with
 `Timeout.timeout`.
+
+## Delivery signals and send holds (W5-SIGNALS, W5-SEND-BUDGET)
+
+Every school's outbound sends and delivery failures are counted in
+`delivery_counters`, a Postgres table that each increment updates with one
+atomic `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`. It needs no Redis, no
+session state and no advisory lock, so it is safe behind Neon's transaction
+pooler and across Puma workers. Every counter, budget, hold and alert write
+runs in its own savepoint and fails open. A counter failure, such as a lock or
+statement timeout, never aborts the request's own transaction, such as an
+update being posted. The hourly tick task
+`delivery_counter_retention` deletes windows older than 8 days in batches of
+5,000.
+
+### Failure signals and alerts
+
+Failures are counted per school and per hour. At or over its threshold, a
+failure requests a `school_delivery_alerts` row. The insert is unique per
+school, kind and fixed 6-hour UTC window (00:00, 06:00, 12:00, 18:00), so
+concurrent processes raise one alert per window. An outage still failing in a
+later window alerts again. A new alert sends an in-app notice to the school's
+admins and an email to `OPS_ALERT_EMAILS`. Each send hold alerts once.
+
+| Channel | Counted when | Alert at (per hour) |
+| --- | --- | --- |
+| `email` | A Resend send raises, or a scoped redo email is rejected or transient | 10 |
+| `push` | A provider attempt fails: it raises in `PushNotificationJob`, Expo answers with an error or an unreadable body, a request times out, the network fails, or a web push request fails or never finishes. One per school with a request in the failed batch, per attempt. The provider service owns the count, and the job counts only errors a service raises. Retries are unchanged | 5 |
+| `message_fanout` | A message's notification or broadcast stage fails (lease contention and push deadlines excluded) | 3 |
+| `scheduled_task` | A tick task ends in error (per school for school tasks, otherwise the platform) | 1 |
+| `github` | A GitHub issue delivery fails or is rescheduled | 5 |
+
+- In-app notices go to admins only for schools in `ACTIVE_SCHOOL_SLUGS`. While
+  the flag is off, CSG admins see no new notifications. The alert row, the
+  `[DeliveryAlert]` and `[DeliverySignal]` log lines and the ops email still
+  record it.
+- Platform alerts (school `NULL`) go only to the ops list.
+- Set `OPS_ALERT_EMAILS=admin@shimizu-technology.com` on Render. Leon sets
+  this with the OK B batch. When it is empty, alerts are logged as `[OpsAlert]`
+  and not emailed.
+
+### Send budgets and the spam hold
+
+Each school has a daily budget per channel. Days are UTC days (00:00 UTC, which
+is 10:00 in Guam), not school-local days. The defaults are set from CSG's
+current send patterns, so real use stays far below them:
+
+| Channel | Counted | CSG's heaviest plausible day | Default limit |
+| --- | --- | --- | --- |
+| `email` | Each discretionary `NotificationEmailService` email: daily unlocks (one per learner per day), learner nudges, DM emails (one per DM per recipient) and mentions | about 500-1,000 | 5,000 |
+| `push` | Each notification pushed by `PushNotificationJob`, counted once even though web push and Expo both send it (channel messages go to every member) | about 12,000 (300 messages to a 40-person cohort) | 50,000 |
+| `announcements` | Each update posted, now or on schedule | a few per week | 100 |
+
+Override a limit per school slug with `SCHOOL_SEND_BUDGETS`, for example
+`{"csg":{"email":8000}}`.
+
+**Exempt mail.** Mail addressed to one person about account access or an
+academic action is never budgeted or held. It still honours recipient
+suppression, and it is already rate limited on its own path:
+
+- invite emails (`UserInviteEmailService`, school invitations). A suppressed
+  address is skipped, and the roster shows the inviter why in
+  `invite_last_error`, as "Invite not sent" with the reason. The reason stays
+  until a send succeeds, even across a failed resend. **This is new behaviour
+  for flag-off CSG invites:** an invite to an address already suppressed for a
+  hard bounce or a spam complaint is now skipped, with the reason shown,
+  instead of sent,
+- sign-in and password email (sent by Clerk, outside this app),
+- grade, redo and feedback emails (`send_redo_notification`, and the grade
+  intent's `send_scoped_redo_notification`, which therefore never records a
+  failure because of a hold).
+
+Grade feedback pushes to the learner are academic actions too, so they are
+never held or charged, whether they go through the grade intent or
+`PushNotificationJob`. New-submission alerts to staff are not exempt: a held
+school's alerts are dropped.
+Intervention follow-up pushes go to the providers directly and are not
+counted either. Once the flag is on, a platform notice with no school (a data
+deletion request to platform admins) is not any school's push: it is never
+held or charged. While the flag is off, school-less rows are CSG's.
+
+A school's sending is held (`school_send_holds`, at most one active hold) when:
+
+- a budget is exceeded. The check reads today's count, and the count is
+  written after the send's transaction ends. Two concurrent sends can both
+  take the last slot; the increment that takes the total over the budget
+  trips the hold right then, so a burst overshoots by at most its own size.
+  Or
+- over the trailing 7 days (or since the last reputation release), with at
+  least 50 accepted emails:
+  - complaints reach at least 3 and 0.3% of sends, or
+  - permanent bounces reach at least 10 and 4% of sends.
+
+  This is checked whenever the Resend webhook stores a new bounce or complaint
+(`resend_mail_events.reputation_checked_at` records the check). If the
+event arrives before its accepted send is recorded, or the check fails, the
+hourly `school_mail_acceptance_recovery` task evaluates it after it records
+deferred acceptances. Events with no send of ours (the Resend account is
+shared) are marked checked once they are older than the 7-day window.
+
+While a hold is active:
+
+- that school's discretionary emails (daily unlocks, reminders, DM and mention
+  emails) are skipped like a suppressed recipient; exempt mail still goes,
+- its pushes are dropped (the notification stays claimed), and
+- posting an update returns 422 with the reason. A scheduled update returns to
+  its author's drafts with "Not sent: sending is paused for this school."
+
+Paused sends are dropped, not queued. Other schools are not affected. A
+hold only pauses sends while the school is enforced. If a school has a hold
+while enforcement is off, the Sending tab shows "Pause not enforced" and says
+sends continue, and an admin can still clear it.
+
+**Enforcement follows the activation flag.** Only schools in
+`ACTIVE_SCHOOL_SLUGS` are held. Every other school, including CSG while the
+flag is off, runs in shadow mode. Its sends are counted and a would-be hold
+is logged as `[SendBudget] would_hold`, but nothing is refused. Before adding
+CSG to `ACTIVE_SCHOOL_SLUGS`, search the logs for `would_hold` and run the
+canary below to compare CSG's real daily use with the limits.
+
+**New direct conversations.** A sender may start 20 new DMs per hour in one
+school (staff: 120). Reopening an existing conversation is free. Over the
+limit, the API returns 429 with `Retry-After`. The same shadow rule applies,
+logged as `[NewDirectConversationLimit] would_refuse`. The process-local
+`ApiRateLimits` store is unchanged. It is still only correct with one Puma
+worker.
+
+### Operator runbook
+
+**See a school's state.** Staff open **School settings → Sending**
+(`/admin/settings?tab=sending`). It shows the active hold and its reason,
+today's use against each limit, this hour's failures and recent pauses and
+alerts. `GET /api/v1/school_sending` returns the same data.
+
+**Release a hold.** First find out why it tripped: the reason, `detail` and the
+`[SendBudget] hold_tripped` log line. A school admin presses **Resume sending**
+(an optional note is kept), or calls `POST /api/v1/school_sending/release` with
+`hold_id` and `note`. The release names the hold the admin was looking at. If
+another admin already resumed sending, or a newer hold replaced it, the API
+returns 409 with the current state, and the page reloads it. An operator
+without a school admin account runs this from the Render shell:
+
+```bash
+SCHOOL=<slug> HOLD_ID=<id> NOTE="why it is safe" bin/rails delivery:release_hold
+```
+
+Releasing a budget hold restarts that channel's count for the day. Releasing a
+reputation hold restarts the complaint and bounce window at the release.
+Released holds stay as history. For a repeated budget hold, raise the school's
+limit with `SCHOOL_SEND_BUDGETS` rather than releasing it again and again.
+
+**Run the canary.** This is read-only. Its queries run in a `READ ONLY`
+transaction, and it sends nothing.
+
+```bash
+bin/rails delivery:canary              # every school
+SCHOOL=<slug> bin/rails delivery:canary
+```
+
+It prints one JSON line per check, then a summary. It exits 1 if any check
+fails. The checks cover:
+
+- Resend key, links, the school's sender, and the bounce webhook secret
+- web push keys and member devices
+- admins and the ops list for alerts
+- the hold, budget use and this hour's failures
+- the freshness of platform and school tick tasks
+
+Staging can run it after every deploy.
+
+**Rollback.** Roll the schema back while the migration file is still deployed,
+then revert the source:
+
+1. Stop the feature's writers. Pause the Render cron
+   `csg-learning-platform-scheduled-jobs` and wait for any active run to
+   finish. Do steps 2-4 together. Between steps 3 and 4, sends keep working:
+   each counter write fails open and logs `[SendBudget] check_failed`. Only the
+   Sending tab errors.
+2. Remove the alert notices:
+   `Notification.where(notifiable_type: "SchoolDeliveryAlert").delete_all`.
+3. Roll back this migration only, with the current release still deployed:
+
+   ```bash
+   bin/rails db:migrate:down VERSION=20261201150000
+   ```
+
+   This drops `school_send_holds`, `school_delivery_alerts`,
+   `delivery_counters`, and `resend_mail_events.reputation_checked_at`.
+4. Deploy the reverted source right away, then resume the cron.
+
+To disable enforcement without a deploy, remove the school from
+`ACTIVE_SCHOOL_SLUGS` (that also turns off its other school-scoped behaviour)
+or raise its limits with `SCHOOL_SEND_BUDGETS`.
 
 ## API rate limiting and HTTPS (R-4)
 

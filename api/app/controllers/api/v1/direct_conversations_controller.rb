@@ -125,6 +125,8 @@ module Api
           render json: { error: "This direct conversation is unavailable because one of its members is blocked" }, status: :forbidden
           return
         end
+        return if new_conversation_limited?(workspace, users)
+
         conversation = DirectConversation.find_or_create_for!(workspace: workspace, users: users, context: current_school_context)
         school_roles = school_roles_for(conversation.users)
 
@@ -172,6 +174,23 @@ module Api
       end
 
       private
+
+      # Starting a new conversation counts against the sender's hourly limit
+      # (NewDirectConversationLimit); reopening an existing one does not.
+      def new_conversation_limited?(workspace, users)
+        member_key = DirectConversation.member_key_for(users.map(&:id).uniq.sort)
+        return false if workspace.direct_conversations.exists?(member_key: member_key)
+
+        staff = SchoolContext.enabled? ? current_school_staff? : current_user.staff?
+        retry_after = NewDirectConversationLimit.check(school_id: workspace.school_id, user: current_user, staff: staff)
+        return false unless retry_after
+
+        response.set_header("Retry-After", retry_after.to_s)
+        response.set_header("Cache-Control", "no-store")
+        minutes = (retry_after / 60.0).ceil
+        render json: { error: "You've started a lot of new conversations this hour. Try again in #{minutes} #{"minute".pluralize(minutes)}, or continue an existing conversation.", retry_after: retry_after }, status: :too_many_requests
+        true
+      end
 
       def set_conversation
         scope = SchoolContext.enabled? ? current_school_context.scope(DirectConversation) : DirectConversation

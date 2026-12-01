@@ -6,6 +6,9 @@ class SchoolSetting < ApplicationRecord
     value.is_a?(Integer) && (0..30).cover?(value) ? value : 14
   end
 
+  # School audit ledger rows join this save's transaction (W5-AUDIT).
+  after_update { SchoolAuditLedger.setting_updated(self) }
+
   validates :public_catalog_mode, inclusion: { in: %w[automatic always hidden] }
 
   validates :review_response_time, presence: true, length: { maximum: 200 }

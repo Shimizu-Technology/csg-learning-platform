@@ -55,6 +55,7 @@ class SchoolPrivateMeetingBookingRaceTest < ActionDispatch::IntegrationTest
     Curriculum.where(id: @curriculum&.id).delete_all
     Notification.where(school_id: @school.id).delete_all if @school
     SchoolMembership.where(school_id: @school&.id).delete_all
+    SchoolAuditEvent.where(school_id: [ @school&.id, (School::CSG_ID if @created_csg) ].compact).delete_all
     School.where(id: @school&.id).delete_all
     School.where(id: School::CSG_ID).delete_all if @created_csg
     delete_test_users(@instructor, @student_a, @student_b)

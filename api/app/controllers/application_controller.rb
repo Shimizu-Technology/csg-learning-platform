@@ -18,6 +18,9 @@ class ApplicationController < ActionController::API
 
   around_action :cache_school_settings
   before_action :enforce_maintenance_mode!
+  # Ledger rows (SchoolAuditLedger) carry the request id; ClerkAuthenticatable
+  # sets the actor once the account is resolved.
+  before_action { SchoolAuditLedger::Current.request_id = request.request_id }
   before_action :capture_learning_request_started_at
 
   rescue_from Enrollment::StaleLearningWrite do |error|

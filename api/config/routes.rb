@@ -13,11 +13,14 @@ Rails.application.routes.draw do
       get "cohorts/:cohort_id/feature_settings", to: "feature_settings#show"
       patch "cohorts/:cohort_id/feature_settings", to: "feature_settings#update"
       get "cohorts/:cohort_id/feature_settings/changes", to: "feature_settings#changes"
+      get "school_audit_events", to: "school_audit_events#index"
       resource :school_identity, only: :show
       resources :schools, only: [ :index, :show, :update ] do
         post :observer_invitations, on: :member
       end
       get "my_schools", to: "my_schools#index"
+      get "school_sending", to: "school_sending#show"
+      post "school_sending/release", to: "school_sending#release"
       get "ready", to: "/readiness#show", as: :readiness_check
       get "maintenance", to: "maintenance#show"
 

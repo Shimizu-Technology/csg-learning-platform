@@ -22,6 +22,8 @@ class Notification < ApplicationRecord
   }
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
+  # Delivery alerts and send holds (W5-SIGNALS) are system notices for admins.
+  ADMIN_ONLY_NOTIFIABLES = %w[SchoolDeliveryAlert].freeze
 
   belongs_to :school, optional: true
   belongs_to :user
@@ -62,6 +64,31 @@ class Notification < ApplicationRecord
     with_connection { |connection| connection.select_rows(sql).to_h }
   end
   private_class_method :counts_by_school
+
+  # Called under the notification row lock after a writer validates a newer
+  # occurrence and resolves its school and recipient from the source.
+  def reopen_legacy_push!(school_id:)
+    self.class.where(id: id).update_all(school_id: school_id, legacy_push_retirement_reason: nil,
+      legacy_push_retirement_audit: { reason: legacy_push_retirement_reason, reopened_at: Time.current.iso8601(6) })
+    reload
+  end
+
+  # Platform routing is valid only for an unscoped alert to the current owner.
+  def self.platform_routed_pushes
+    owner = PlatformOwner.user
+    return none unless owner
+
+    unscoped_alerts = where(school_id: nil, user_id: owner.id)
+    unscoped_alerts.where(notifiable_type: "DataDeletionRequest", notification_type: :data_deletion_request)
+      .or(unscoped_alerts.where(notifiable_type: "CoursePurchase", notification_type: :course_purchase,
+        notifiable_id: CoursePurchase.needs_fulfillment_attention.where(school_id: nil).select(:id)))
+  end
+
+  def push_delivery_allowed?
+    return legacy_push_retirement_reason.nil? if school_id
+
+    self.class.platform_routed_pushes.exists?(id: id)
+  end
 
   def push_school_fields(payload, native: false, multi_school: nil)
     return payload unless SchoolContext.enabled?
@@ -116,7 +143,7 @@ class Notification < ApplicationRecord
       else
         Intervention.none.select(:id)
       end
-      scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES) unless context.admin?
+      scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES).where.not(notifiable_type: ADMIN_ONLY_NOTIFIABLES) unless context.admin?
       scope = if context.staff?
         scope.where.not(notifiable_type: "CohortFile")
           .or(scope.where(notifiable_type: "CohortFile", notifiable_id: CohortFile.where(cohort_id: context.accessible_cohorts(user).select(:id)).select(:id)))
@@ -146,7 +173,7 @@ class Notification < ApplicationRecord
       Intervention.none.select(:id)
     end
     # An admin alert stays with the role: someone who is no longer an admin stops seeing it.
-    scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES) unless user.admin?
+    scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES).where.not(notifiable_type: ADMIN_ONLY_NOTIFIABLES) unless user.admin?
     # A file notice stays with access to the file: staff of its cohort, or the
     # student whose student-visible folder item it is, while still enrolled,
     # and for a paused student only events from before the pause.

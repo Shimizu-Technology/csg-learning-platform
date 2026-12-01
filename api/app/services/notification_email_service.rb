@@ -10,7 +10,8 @@ class NotificationEmailService
     # Sends only the lessons this learner can open in this cohort today, by the
     # same rule as the lesson page (LessonReadAccess). Returns nil, and sends
     # nothing, when none are readable; true when sent; false on failure. A
-    # recipient blocked by mail suppression returns :suppressed.
+    # recipient blocked by mail suppression, or a school whose sending is
+    # paused (SendBudget), returns :suppressed.
     def send_daily_unlock(user:, cohort:, lessons:)
       return false unless configured?
 
@@ -79,6 +80,8 @@ class NotificationEmailService
           user: user, cohort: cohort, lesson_list: lesson_list, count: lessons.size, school_brand: school_brand
         ))
       }
+      return :suppressed if over_budget?(school_id)
+
       attempted = true
       response = send_and_record(school_id, school_brand, payload)
 
@@ -121,15 +124,16 @@ class NotificationEmailService
       return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
       return false unless (sender = sender_for(school_brand))
 
-      send_and_record(school_id, school_brand,
-        {
-          from: sender,
-          tags: [ { name: "application", value: "csg_learn" } ],
-          to: user.email,
-          subject: notification_subject("#{title} - #{school_brand.name}", school_brand, user),
-          html: school_brand.paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential, school_brand: school_brand))
-        }
-      )
+      payload = {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: user.email,
+        subject: notification_subject("#{title} - #{school_brand.name}", school_brand, user),
+        html: school_brand.paint_email(learner_nudge_html(user: user, cohort: cohort, title: title, body: body, path: path, essential: essential, school_brand: school_brand))
+      }
+      return :suppressed if over_budget?(school_id)
+
+      send_and_record(school_id, school_brand, payload)
       Rails.logger.info("[LearnerNudgeEmail] delivered recipient_user_id=#{user.id}")
       true
     rescue StandardError => e
@@ -137,6 +141,9 @@ class NotificationEmailService
       false
     end
 
+    # Redo and grade feedback emails are academic actions addressed to one
+    # learner, so a school's send hold and email budget do not apply to them
+    # (SendBudget, "exempt mail"). Recipient suppression still does.
     def send_redo_notification(user:, submission:, feedback:)
       return false unless configured?
 
@@ -176,15 +183,20 @@ class NotificationEmailService
       )
       code = response.code
       return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
-      return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+      if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+        DeliverySignals.failure!(school_id, :email, detail: "redo_rejected")
+        return :rejected
+      end
       if (200..299).cover?(code) && (id = provider_message_id(response.parsed_response)).present?
         record_acceptance(school_id, user.email, id)
         return :sent
       end
 
+      DeliverySignals.failure!(school_id, :email, detail: "redo_transient")
       yield parse_retry_after(response.headers["retry-after"]) if block_given?
       :transient
     rescue StandardError => e
+      DeliverySignals.failure!(school_id, :email, detail: "redo_transient") if school_id
       log_redo_failure(user, submission, e)
       :transient
     end
@@ -198,16 +210,17 @@ class NotificationEmailService
       return false if SchoolMailDelivery.suppressed?(school_id, user.email)
       return false unless (sender = sender_for(school_brand))
 
-      response = send_and_record(school_id, school_brand,
-        {
-          from: sender,
-          **message.provider_application_tags,
-          to: user.email,
-          subject: notification_subject("#{message.author.full_name} mentioned you - #{school_brand.name}", school_brand, user),
-          html: school_brand.paint_email(mention_html(user: user, message: message, school_brand: school_brand))
-        },
-        options: { idempotency_key: "message-mention/#{message.id}/#{user.id}" }
-      )
+      payload = {
+        from: sender,
+        **message.provider_application_tags,
+        to: user.email,
+        subject: notification_subject("#{message.author.full_name} mentioned you - #{school_brand.name}", school_brand, user),
+        html: school_brand.paint_email(mention_html(user: user, message: message, school_brand: school_brand))
+      }
+      return false if over_budget?(school_id)
+
+      response = send_and_record(school_id, school_brand, payload,
+        options: { idempotency_key: "message-mention/#{message.id}/#{user.id}" })
 
       Rails.logger.info(
         "[MentionEmail] delivered recipient_user_id=#{user.id} message_id=#{message.id} " \
@@ -232,16 +245,17 @@ class NotificationEmailService
       sender = sender_for(school_brand)
       raise ConfigurationError, "school sender is not configured" unless sender
 
-      response = send_and_record(school_id, school_brand,
-        {
-          from: sender,
-          **notification.provider_application_tags,
-          to: user.email,
-          subject: notification_subject("#{notification.title} - #{school_brand.name}", school_brand, user),
-          html: school_brand.paint_email(message_notification_html(user: user, message: message, notification: notification, school_brand: school_brand))
-        },
-        options: { idempotency_key: "message-notification/#{notification.id}" }
-      )
+      payload = {
+        from: sender,
+        **notification.provider_application_tags,
+        to: user.email,
+        subject: notification_subject("#{notification.title} - #{school_brand.name}", school_brand, user),
+        html: school_brand.paint_email(message_notification_html(user: user, message: message, notification: notification, school_brand: school_brand))
+      }
+      return false if over_budget?(school_id)
+
+      response = send_and_record(school_id, school_brand, payload,
+        options: { idempotency_key: "message-notification/#{notification.id}" })
 
       provider_message_id = provider_message_id(response)
       raise DeliveryError, "email provider did not return a delivery id" if provider_message_id.blank?
@@ -294,9 +308,25 @@ class NotificationEmailService
     end
 
     def send_and_record(school_id, school_brand, payload, **options)
-      response = Resend::Emails.send(with_reply_to(payload, school_brand), **options)
+      begin
+        response = Resend::Emails.send(with_reply_to(payload, school_brand), **options)
+      rescue StandardError
+        DeliverySignals.failure!(school_id, :email)
+        raise
+      end
       record_acceptance(school_id, payload.fetch(:to), provider_message_id(response))
       response
+    end
+
+    # For discretionary mail (daily unlocks, reminders, DM and mention
+    # emails), checked after suppression and after the sender and payload
+    # are ready, so only a send that would really go out uses the school's
+    # budget. A school whose sending is paused (or that has just used up its
+    # daily email budget) is skipped like a suppressed recipient and not
+    # retried. Exempt mail (invites, redo and grade feedback) checks
+    # suppression only.
+    def over_budget?(school_id)
+      !SendBudget.consume(school_id, :email).allowed?
     end
 
     def record_acceptance(school_id, address, provider_id)

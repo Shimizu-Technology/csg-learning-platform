@@ -31,6 +31,112 @@ class ExpoPushNotificationServiceTest < ActiveSupport::TestCase
     ExpoPushReceiptJob.define_singleton_method(:track, original_track) if original_track
   end
 
+  test "an HTTP error or an unfinished request counts one push failure per school for the attempt" do
+    schools = %w[expo-signal-a expo-signal-b].map { |slug| School.create!(slug: slug, name: slug, time_zone: "UTC") }
+    record = Curriculum.create!(name: "Expo failure signal")
+    notifications = schools.flat_map do |school|
+      2.times.map do |index|
+        user = User.create!(clerk_id: "#{school.slug}-#{index}", email: "#{school.slug}-#{index}@example.test", role: :student)
+        user.mobile_push_tokens.create!(token: "ExpoPushToken[#{school.slug}-#{index}]", platform: "ios", last_seen_at: Time.current)
+        school.school_memberships.create!(user: user, role: :student, state: :active)
+        user.notifications.create!(notifiable: record, notification_type: :system, title: "Added", path: "/", school_id: school.id)
+      end
+    end
+    unavailable = Net::HTTPServiceUnavailable.new("1.1", "503", "Service Unavailable")
+    unavailable.instance_variable_set(:@read, true)
+    unavailable.body = ""
+
+    with_http_response(unavailable) do
+      assert ExpoPushNotificationService.system_notice(record, notifications), "an error response is not retried"
+    end
+    assert_equal [ 1, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+
+    with_http_response(nil) do |connection|
+      connection.define_singleton_method(:request) { |_request| raise Net::ReadTimeout, "slow" }
+      assert_nothing_raised { ExpoPushNotificationService.system_notice(record, notifications.first(2)) }
+    end
+    assert_equal [ 2, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+
+    ok = Net::HTTPOK.new("1.1", "200", "OK")
+    ok.instance_variable_set(:@read, true)
+    ok.body = { data: notifications.map { { status: "ok" } } }.to_json
+    with_http_response(ok) { ExpoPushNotificationService.system_notice(record, notifications) }
+    assert_equal [ 2, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }, "a successful attempt counts nothing"
+  end
+
+  test "only schools with a request in a failed batch are counted, once per attempt" do
+    schools = %w[expo-batch-a expo-batch-b expo-batch-c].map { |slug| School.create!(slug: slug, name: slug, time_zone: "UTC") }
+    record = Curriculum.create!(name: "Expo batch attribution")
+    notices = schools.flat_map { |school| [ expo_notice(school, record, "one"), expo_notice(school, record, "two") ] }
+    # School C's second recipient has no device, so it is never in a batch.
+    notices.last.user.mobile_push_tokens.delete_all
+    responses = [ expo_response(Net::HTTPOK, notices.first(2)), expo_response(Net::HTTPServiceUnavailable), expo_response(Net::HTTPOK, notices.first(1)) ]
+
+    with_expo_batch_size(2) do
+      with_http_response(nil) do |connection|
+        connection.define_singleton_method(:request) { |_request| responses.shift }
+        assert ExpoPushNotificationService.system_notice(record, notices)
+      end
+    end
+
+    # Batches: [A1 A2] ok, [B1 B2] 503, [C1] ok.
+    assert_equal [ 0, 1, 0 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+  end
+
+  test "a timeout followed by a batch that never started counts the attempt once" do
+    school = School.create!(slug: "expo-timeout-once", name: "Expo timeout once", time_zone: "UTC")
+    curriculum = Curriculum.create!(name: "Expo timeout once", school_id: school.id)
+    cohort = Cohort.create!(curriculum: curriculum, name: "Expo timeout once", start_date: Date.current, status: :active, school_id: school.id)
+    learner = User.create!(clerk_id: "expo-timeout-learner", email: "expo-timeout-learner@example.test", role: :student)
+    school.school_memberships.create!(user: learner, role: :student, state: :active)
+    enrollment = cohort.enrollments.create!(user: learner, school_id: school.id, curriculum_id: curriculum.id, status: :active)
+    notices = %w[one two].map { |name| expo_notice(school, enrollment, name) }
+    original_web = WebPushNotificationService.method(:system_notice)
+    WebPushNotificationService.define_singleton_method(:system_notice) { |*| true }
+
+    with_expo_batch_size(1) do
+      with_http_response(nil) do |connection|
+        connection.define_singleton_method(:request) { |_request| raise Net::ReadTimeout, "slow" }
+        PushNotificationJob.perform_now("Enrollment", enrollment.id, notices.map(&:id))
+      end
+    end
+
+    assert_equal 1, DeliverySignals.current(school.id).fetch("push"), "the service counted it; the job did not count the not-started batch again"
+  ensure
+    WebPushNotificationService.define_singleton_method(:system_notice, original_web) if original_web
+  end
+
+  test "a network failure counts only schools with a request to send" do
+    sending = School.create!(slug: "expo-net-sending", name: "Expo net sending", time_zone: "UTC")
+    idle = School.create!(slug: "expo-net-idle", name: "Expo net idle", time_zone: "UTC")
+    record = Curriculum.create!(name: "Expo network attribution")
+    notices = [ expo_notice(sending, record, "one"), expo_notice(idle, record, "one") ]
+    notices.last.user.mobile_push_tokens.delete_all
+
+    with_http_response(nil) do |connection|
+      connection.define_singleton_method(:start) { raise SocketError, "unreachable" }
+      assert ExpoPushNotificationService.system_notice(record, notices)
+    end
+    assert_equal [ 1, 0 ], [ sending, idle ].map { |school| DeliverySignals.current(school.id).fetch("push") }
+  end
+
+  test "a connection reset after a completed batch counts only the schools whose requests did not complete" do
+    schools = %w[expo-reset-a expo-reset-b expo-reset-c].map { |slug| School.create!(slug: slug, name: slug, time_zone: "UTC") }
+    record = Curriculum.create!(name: "Expo connection reset attribution")
+    notices = schools.map { |school| expo_notice(school, record, "one") }
+    responses = [ -> { expo_response(Net::HTTPOK, notices.first(1)) }, -> { raise Errno::ECONNRESET } ]
+
+    with_expo_batch_size(1) do
+      with_http_response(nil) do |connection|
+        connection.define_singleton_method(:request) { |_request| responses.shift.call }
+        assert ExpoPushNotificationService.system_notice(record, notices)
+      end
+    end
+
+    # Batches: [A] completed, [B] reset mid-request, [C] never started.
+    assert_equal [ 0, 1, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+  end
+
   test "recordings without an id never emit an empty recording route" do
     assert_equal "/recordings?cohort_id=2", ExpoPushNotificationService.mobile_learning_path("/recordings?cohort_id=2")
   end
@@ -435,6 +541,31 @@ class ExpoPushNotificationServiceTest < ActiveSupport::TestCase
   end
 
   private
+
+  def expo_notice(school, record, name)
+    user = User.create!(clerk_id: "#{school.slug}-#{name}", email: "#{school.slug}-#{name}@example.test", role: :student)
+    user.mobile_push_tokens.create!(token: "ExpoPushToken[#{school.slug}-#{name}]", platform: "ios", last_seen_at: Time.current)
+    school.school_memberships.find_or_create_by!(user: user) { |membership| membership.assign_attributes(role: :student, state: :active) }
+    user.notifications.create!(notifiable: record, notification_type: :system, title: "Added", path: "/", school_id: school.id)
+  end
+
+  def expo_response(klass, notices = [])
+    code = klass == Net::HTTPOK ? "200" : "503"
+    response = klass.new("1.1", code, "")
+    response.instance_variable_set(:@read, true)
+    response.body = klass == Net::HTTPOK ? { data: notices.map { { status: "ok" } } }.to_json : ""
+    response
+  end
+
+  def with_expo_batch_size(size)
+    original = ExpoPushNotificationService::BATCH_SIZE
+    ExpoPushNotificationService.send(:remove_const, :BATCH_SIZE)
+    ExpoPushNotificationService.const_set(:BATCH_SIZE, size)
+    yield
+  ensure
+    ExpoPushNotificationService.send(:remove_const, :BATCH_SIZE)
+    ExpoPushNotificationService.const_set(:BATCH_SIZE, original)
+  end
 
   def with_http_response(response)
     connection = Struct.new(:use_ssl, :open_timeout, :read_timeout, :write_timeout) do

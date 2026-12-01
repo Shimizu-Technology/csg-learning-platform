@@ -1250,6 +1250,14 @@ export const api = {
     fetchApi<components['schemas']['AgentPostingTokenCreatedResponse']>('/api/v1/agent_posting_tokens', {
       method: 'POST', body: JSON.stringify(data),
     }),
+  /** The school's send hold, daily budgets and delivery failures (staff; W5-SIGNALS / W5-SEND-BUDGET). */
+  getSchoolSending: () =>
+    fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending', { cache: 'no-store' }),
+  /** Release the school's send hold (admins). 409 when the displayed hold is no longer the active one. */
+  releaseSchoolSendHold: (holdId: number, note: string) =>
+    fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending/release', {
+      method: 'POST', body: JSON.stringify({ hold_id: holdId, note }),
+    }),
   revokeAgentPostingToken: (id: number) =>
     fetchApi<components['schemas']['AgentPostingTokenResponse']>(`/api/v1/agent_posting_tokens/${id}/revoke`, { method: 'PATCH' }),
   requestDataDeletion: () => fetchApi<components['schemas']['DataDeletionRequestResponse']>('/api/v1/data_deletion_requests', { method: 'POST' }),
