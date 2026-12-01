@@ -82,6 +82,7 @@ module Api
           email_sender_name: school.email_sender_name,
           time_zone: school.time_zone,
           editable: !school.csg?,
+          suppressed_email_count: SchoolMailDelivery.suppressed.where(school_id: school.id).distinct.count(:recipient_digest),
           brand: brand.as_json,
           sender_display_name: brand.sender_display_name,
           # For the editor's From preview; CSG shows its configured deployment mailbox.

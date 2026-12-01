@@ -536,6 +536,8 @@ class LearnerNudges
 
     sent = NotificationEmailService.send_learner_nudge(user: user, cohort: candidate.enrollment.cohort,
       title: candidate.title, body: candidate.body, path: candidate.path, essential: candidate.essential)
+    return if sent == :suppressed
+
     record.update_all(email_status: sent ? "sent" : "failed")
     metrics[:email_failed] += 1 unless sent
   end

@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 require_relative "../support/query_counter"
 
 class DailyUnlockNotificationsTest < ActiveSupport::TestCase
@@ -139,7 +140,32 @@ class DailyUnlockNotificationsTest < ActiveSupport::TestCase
     ScheduledTaskRun.define_method(:update!, original) if original
   end
 
-  test "queries including writes stay flat as recipients grow" do
+  test "accepted daily unlock is counted as sent and its pending tracking catches up without resending" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+    metrics = {}
+    failed_writes = 0
+    fail_tracking = ->(*) { failed_writes += 1; raise ActiveRecord::ConnectionNotEstablished }
+
+    SchoolMailDelivery.stub(:record_acceptance, fail_tracking) do
+      DailyUnlockNotifications.new.call(metrics: metrics)
+    end
+    assert_equal 2, failed_writes
+    assert_equal [ 1, 0, 1 ], [ metrics[:sent], metrics[:failed], @sent.size ]
+    assert_equal [ school.id, "scheduled-test" ], PendingSchoolMailAcceptance.sole.attributes.values_at("school_id", "provider_id")
+
+    ResendMailEvent.create!(webhook_id: "daily-complaint", provider_id: "scheduled-test", kind: "email.complained", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(@enrollment.user.email))
+    assert_not SchoolMailDelivery.suppressed?(school.id, @enrollment.user.email)
+    recovery = ScheduledTick::TASKS.find { |task| task.name == "school_mail_acceptance_recovery" }
+    assert ScheduledTick.new(tasks: [ recovery ]).call
+    assert SchoolMailDelivery.suppressed?(school.id, @enrollment.user.email)
+    assert_equal 0, PendingSchoolMailAcceptance.count
+    DailyUnlockNotifications.new.call
+    assert_equal 1, @sent.size
+  end
+
+  test "queries stay flat as recipients grow apart from indexed mail tracking per send" do
+    School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
     DailyUnlockNotifications.new.call
     ScheduledNotificationAttempt.delete_all
     @sent.clear
@@ -149,7 +175,12 @@ class DailyUnlockNotificationsTest < ActiveSupport::TestCase
     @sent.clear
     large = capture_queries { DailyUnlockNotifications.new.call }
     assert_equal 10, @sent.size
-    assert_equal small.size, large.size, "1 recipient: #{small.size}; 10 recipients: #{large.size}\n#{large.join("\n")}"
+    mail_lookup = /FROM "school_mail_deliveries" .*LIMIT (?:1|\$\d+)\z/
+    mail_write = /INSERT INTO "school_mail_deliveries"/
+    size_without_mail_tracking = ->(queries) { queries.reject { |query| query.match?(mail_lookup) || query.match?(mail_write) }.size }
+    assert_equal 10, large.count { |query| query.include?("INNER JOIN resend_mail_events") }
+    assert_equal 10, large.count { |query| query.match?(mail_write) }
+    assert_equal size_without_mail_tracking.call(small), size_without_mail_tracking.call(large), "1 recipient: #{small.size}; 10 recipients: #{large.size}\n#{large.join("\n")}"
   end
 
   test "upcoming cohorts whose start date arrived use Learn's active scope" do
