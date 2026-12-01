@@ -2295,7 +2295,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_080000) do
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
   add_foreign_key "course_purchases", "cohorts"
-  add_foreign_key "course_purchases", "schools", validate: false
+  add_foreign_key "course_purchases", "schools", name: "fk_course_purchases_school", validate: false
   add_foreign_key "course_purchases", "users"
   add_foreign_key "curricula", "schools", name: "fk_curricula_school", validate: false
   add_foreign_key "curriculum_copies", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_cohort_school", on_delete: :cascade, validate: false

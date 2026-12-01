@@ -75,6 +75,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   SITE_URL_VERSION = "20261130110000"
   SCHOOL_SETTINGS_VERSION = "20261130120000"
   OBSERVER_VERSION = "20261130150000"
+  COURSE_PURCHASE_SCHOOL_VERSION = "20261201080000"
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -82,7 +83,26 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, COURSE_PURCHASE_SCHOOL_VERSION ]).freeze
+
+  test "purchase school ownership explicitly rolls back and restores the unvalidated foreign key" do
+    assert_migration_succeeds("db:schema:load")
+    version = COURSE_PURCHASE_SCHOOL_VERSION
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_equal 0, db.exec("SELECT 1 FROM information_schema.columns WHERE table_name = 'course_purchases' AND column_name = 'school_id'").ntuples
+      assert_nil db.exec("SELECT to_regclass('index_course_purchases_on_school_id')").getvalue(0, 0)
+    end
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_equal "YES", db.exec("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'course_purchases' AND column_name = 'school_id'").getvalue(0, 0)
+      assert_equal "index_course_purchases_on_school_id", db.exec("SELECT to_regclass('index_course_purchases_on_school_id')").getvalue(0, 0)
+      assert_equal [ "schools", "f" ], db.exec(<<~SQL).values.sole
+        SELECT confrelid::regclass::text, convalidated
+        FROM pg_constraint WHERE conrelid = 'course_purchases'::regclass AND conname = 'fk_course_purchases_school'
+      SQL
+    end
+  end
 
   test "observer migration explicitly rolls back and restores the role and audit boundary" do
     assert_migration_succeeds("db:schema:load")
