@@ -1071,7 +1071,7 @@ api/v1/content_reports#create:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
-      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/content_reports#index:
   observer: deny
   scope: school_scoped
@@ -1091,7 +1091,7 @@ api/v1/content_reports#index:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
-      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/content_reports#show:
   observer: deny
   scope: school_scoped
@@ -1111,7 +1111,7 @@ api/v1/content_reports#show:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
-      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/content_reports#update:
   observer: deny
   scope: school_scoped
@@ -1132,7 +1132,7 @@ api/v1/content_reports#update:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "load_school_roles: SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)"
-      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. create renders a report from another school as a neutral receipt (filed_report_json)."
+      guard: "Activated only. Roles of the people already on the rendered reports, limited to the selected school; only PlatformOwner.granted_to? reads each report's own school. When create dedupes onto another school's or a pre-activation report, render_filed_report returns a receipt built only from the request (placeholder id 0)."
 api/v1/course_checkout_webhooks#create:
   observer: deny
   scope: webhook

@@ -66,6 +66,12 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
       params: { content_report: { reported_user_id: @csg_peer.id, reason: "spam" } }
     assert_response :created
     assert_equal @csg.id, ContentReport.find(json.dig("content_report", "id")).school_id
+    # A same-school repeat still returns the reporter's real open report.
+    person_report_id = json.dig("content_report", "id")
+    post "/api/v1/content_reports", headers: auth(@csg_student, "csg"), as: :json,
+      params: { content_report: { reported_user_id: @csg_peer.id, reason: "other" } }
+    assert_response :created
+    assert_equal [ person_report_id, "spam" ], json["content_report"].values_at("id", "reason")
 
     # Foreign content is not reportable from the CSG context.
     post "/api/v1/content_reports", headers: auth(@csg_student, "csg"), as: :json,
@@ -322,7 +328,7 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
       status: :reviewing, reviewed_by: @act_admin, resolution_note: "Actualize-only note")
 
     expected = {
-      "id" => existing.id, "reason" => "harassment", "details" => "First report", "status" => "pending", "resolved_at" => nil,
+      "id" => 0, "reason" => "spam", "details" => "Again", "status" => "pending", "resolved_at" => nil,
       "reporter" => { "id" => @dual.id, "full_name" => @dual.full_name, "email" => @dual.email, "role" => "student" },
       "reported_user" => { "id" => target.id, "full_name" => target.full_name, "email" => target.email, "role" => "student" },
       "message" => nil, "reviewed_by" => nil
@@ -330,16 +336,23 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
     2.times do |attempt|
       # The second attempt comes after @dual lost access to Actualize.
       @act.school_memberships.find_by!(user: @dual).update!(state: :revoked) if attempt == 1
+      travel 1.hour
       assert_no_difference -> { ContentReport.count } do
         post "/api/v1/content_reports", headers: auth(@dual, "csg"), as: :json,
           params: { content_report: { reported_user_id: target.id, reason: "spam", details: "Again" } }
       end
       assert_response :created
-      assert_equal expected, json["content_report"].except("created_at")
-      refute_includes response.body, "Actualize-only note"
-      refute_includes response.body, @act_admin.email
-      refute_includes response.body, "reviewing"
+      receipt = json["content_report"]
+      assert_equal expected, receipt.except("created_at")
+      refute_equal existing.id, receipt["id"]
+      assert_in_delta Time.current, Time.iso8601(receipt["created_at"]), 5
+      assert_operator Time.iso8601(receipt["created_at"]), :>, existing.created_at + 30.minutes
+      [ "Actualize-only note", "First report", "harassment", "reviewing", @act_admin.email ].each { |text| refute_includes response.body, text }
     end
+    # The receipt is validated like a new report.
+    post "/api/v1/content_reports", headers: auth(@dual, "csg"), as: :json,
+      params: { content_report: { reported_user_id: target.id, reason: "spam", details: "x" * 1001 } }
+    assert_response :unprocessable_entity
     assert_equal [ @act.id, "reviewing" ], existing.reload.values_at(:school_id, :status)
   end
 

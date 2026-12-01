@@ -80,13 +80,13 @@ module Api
         report.save!
         # A repeat of the same report is not news; only a new one alerts admins.
         AdminAlertJob.perform_later("ContentReport", report.id) if created
-        render json: { content_report: filed_report_json(report) }, status: :created
+        render_filed_report(report, message, reported_user)
       rescue ActiveRecord::RecordNotUnique
         # A second request can arrive between the lookup and insert. The partial
         # unique indexes are the source of truth, so return the report that won
         # the race instead of surfacing a 500 to the reporter.
         report = find_open_report(message, reported_user)
-        render json: { content_report: filed_report_json(report) }, status: :created
+        render_filed_report(report, message, reported_user)
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
@@ -198,20 +198,27 @@ module Api
 
       # The reporter's view of what they filed. Activated, the open report a
       # repeat finds can belong to another school (person reports dedupe per
-      # reporter across schools) or predate activation. Acknowledge it with
-      # the reporter's own words only: none of that school's progress,
-      # reviewer, message or roles.
-      def filed_report_json(report)
-        return report_json(report) unless SchoolContext.enabled? && report.school_id != current_school_context.school_id
+      # reporter across schools) or predate activation. Then nothing of that
+      # report is returned, not even its ID or timestamp: the receipt is built
+      # from this request alone, validated like a new report, with a
+      # placeholder ID (clients only confirm receipt).
+      def render_filed_report(report, message, reported_user)
+        unless SchoolContext.enabled? && report.school_id != current_school_context.school_id
+          return render json: { content_report: report_json(report) }, status: :created
+        end
 
-        roles = SchoolRecipients.roles_by_user_id(user_ids: [ current_user.id, report.reported_user_id ], school: current_school_context)
+        receipt = ContentReport.new(reporter: current_user, message: message, reported_user: reported_user,
+          school_id: current_school_context.school_id, reason: report_params[:reason], details: report_params[:details])
+        return render json: { errors: receipt.errors.full_messages }, status: :unprocessable_entity unless receipt.valid?
+
+        roles = SchoolRecipients.roles_by_user_id(user_ids: [ current_user.id, reported_user.id ], school: current_school_context)
         person = ->(user) { { id: user.id, full_name: user.full_name, email: user.email, role: roles[user.id] } }
-        {
-          id: report.id, reason: report.reason, details: report.details, status: "pending",
-          created_at: report.created_at, resolved_at: nil,
-          reporter: person.call(current_user), reported_user: person.call(report.reported_user),
+        render json: { content_report: {
+          id: 0, reason: receipt.reason, details: receipt.details, status: "pending",
+          created_at: Time.current, resolved_at: nil,
+          reporter: person.call(current_user), reported_user: person.call(reported_user),
           message: nil, reviewed_by: nil
-        }
+        } }, status: :created
       end
 
       def report_json(report, access = nil, include_resolution_note: false)
