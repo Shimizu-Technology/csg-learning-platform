@@ -83,7 +83,7 @@ module Api
           return
         end
 
-        @cohort.enrollments.find_by(user: current_user)&.mark_joined! if current_school_role == "student"
+        @cohort.enrollments.find_by(user: current_user)&.mark_joined! if current_school_role == "student" && !maintenance_read_only_request?
         render json: { home: CohortHomeProjection.new(cohort: @cohort, viewer: current_user, context: current_school_context).call }
       end
 

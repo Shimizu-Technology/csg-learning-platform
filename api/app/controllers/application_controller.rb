@@ -4,6 +4,8 @@ class ApplicationController < ActionController::API
   # Controllers opt in once their boundary is reviewed. During activation an
   # authenticated action without a reviewed policy fails closed.
   class_attribute :school_access, instance_writer: false, default: :unmigrated
+  # Webhook controllers handle maintenance explicitly based on provider retry semantics.
+  class_attribute :maintenance_webhook, instance_writer: false, default: false
 
   # Before authentication: bound bootstrap and public catalog abuse. All other
   # authenticated traffic shares allowances by user, never by campus/NAT IP.
@@ -15,6 +17,10 @@ class ApplicationController < ActionController::API
   end
 
   around_action :cache_school_settings
+  before_action :enforce_maintenance_mode!
+  # Ledger rows (SchoolAuditLedger) carry the request id; ClerkAuthenticatable
+  # sets the actor once the account is resolved.
+  before_action { SchoolAuditLedger::Current.request_id = request.request_id }
   before_action :capture_learning_request_started_at
 
   rescue_from Enrollment::StaleLearningWrite do |error|
@@ -109,7 +115,7 @@ class ApplicationController < ActionController::API
   def authorize_observer_request!
     # Session bootstrap establishes the role for clients and redeems a bound
     # invitation. It is separate from school data writes.
-    return if controller_path == "api/v1/sessions" && action_name == "create"
+    return if controller_path == "api/v1/sessions" && %w[create show].include?(action_name)
 
     response.headers["Cache-Control"] = "private, no-store"
     return if observer_read_action?
@@ -146,6 +152,15 @@ class ApplicationController < ActionController::API
 
   def record_observer_access!(cohort, kind:, row_count:)
     return unless current_school_observer?
+
+    if maintenance_read_only_request?
+      Rails.logger.warn(
+        "[MaintenanceMode] observer_access_audit_skipped actor_id=#{current_user&.id} " \
+        "school_id=#{current_school_context&.school_id} cohort_id=#{cohort&.id} " \
+        "kind=#{kind} row_count=#{row_count} request_id=#{request.request_id}"
+      )
+      return
+    end
 
     SchoolAccessAudit.create!(actor: current_user, school_id: current_school_context.school_id,
       cohort: cohort, export_kind: kind, row_count: row_count, request_id: request.request_id)
@@ -192,9 +207,49 @@ class ApplicationController < ActionController::API
     render json: { error: "Too many requests", retry_after: window.to_i }, status: :too_many_requests
   end
 
+  def enforce_maintenance_mode!
+    state = MaintenanceMode.current
+    return unless state.enabled?
+
+    response.set_header("X-Maintenance-Mode", "true")
+    if request.get? || request.head?
+      MaintenanceMode::Request.read_only = true
+      return
+    end
+    return if self.class.maintenance_webhook
+
+    if maintenance_bypass_request?
+      Rails.logger.info("[MaintenanceMode] bypass user_id=#{@maintenance_bypass_user.id} method=#{request.request_method} path=#{request.path}")
+      return
+    end
+
+    render_maintenance_mode(state)
+  end
+
+  def maintenance_read_only_request?
+    maintenance_read_only_auth?(current_user)
+  end
+
+  def maintenance_bypass_request?
+    user = MaintenanceMode.bypass_user_for_authorization(request.headers["Authorization"])
+    return false unless user
+
+    @maintenance_bypass_user = user
+    true
+  end
+
+  def render_maintenance_mode(state = MaintenanceMode.current)
+    payload = state.response_payload
+    response.set_header("Retry-After", payload[:retry_after].to_s)
+    response.set_header("Cache-Control", "no-store")
+    render json: payload, status: :service_unavailable
+  end
+
   def cache_school_settings(&block)
-    SchoolContext::Request.set(context: nil, legacy_csg_cache: {}, resolved: false) do
-      SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
+    MaintenanceMode::Request.set(read_only: false) do
+      SchoolContext::Request.set(context: nil, legacy_csg_cache: {}, resolved: false) do
+        SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
+      end
     end
   end
 

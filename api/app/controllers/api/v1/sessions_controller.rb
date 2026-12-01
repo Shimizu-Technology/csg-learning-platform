@@ -6,10 +6,20 @@ module Api
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
+      # GET /api/v1/session — read-only session bootstrap (used during maintenance so learners can keep reading)
+      def show
+        render_session_payload
+      end
+
       # POST /api/v1/sessions — Clerk auth sync
       def create
         record_new_session! unless current_school_observer?
+        render_session_payload
+      end
 
+      private
+
+      def render_session_payload
         return render_scoped_session if SchoolContext.enabled?
 
         brand = current_school_brand
@@ -21,9 +31,11 @@ module Api
         }
       end
 
-      private
+      def school_invitation_token
+        return nil unless action_name == "create"
 
-      def school_invitation_token = request.headers[SchoolInvitation::HEADER]
+        request.headers[SchoolInvitation::HEADER]
+      end
 
       def render_scoped_session
         context = current_school_context
@@ -108,6 +120,7 @@ module Api
           last_seen_at: user.last_seen_at,
           is_admin: current_school_admin?,
           is_staff: current_school_staff?,
+          maintenance_exempt: PlatformOwner.maintenance_exempt?(user),
           community_policy: session_community_policy(user),
           editor_preferences: user.editor_preferences,
           time_zone: user.time_zone,

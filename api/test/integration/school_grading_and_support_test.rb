@@ -526,6 +526,27 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal 0, Notification.where(notifiable: sub2, user: @other_csg_student).count
   end
 
+  test "a later eligible grade reuses the notice and keeps the previous retirement for audit" do
+    first = record_redo("First grade")
+    perform_enqueued_jobs only: SubmissionNotificationJob
+    notice = Notification.find(first.reload.notification_id)
+    Notification.where(id: notice.id).update_all(school_id: nil, legacy_push_retirement_reason: "ineligible_recipient")
+    perform_enqueued_jobs only: PushNotificationJob
+    assert_nil first.reload.web_push_attempted_at
+    assert_nil first.expo_push_attempted_at
+
+    second = nil
+    travel 1.minute do
+      second = record_redo("Second grade")
+      assert_one_redo_push { perform_enqueued_jobs only: SubmissionNotificationJob }
+    end
+
+    assert_equal notice.id, second.reload.notification_id
+    assert second.expo_push_attempted_at
+    assert_equal [ @csg.id, nil ], notice.reload.values_at(:school_id, :legacy_push_retirement_reason)
+    assert_equal "ineligible_recipient", notice.legacy_push_retirement_audit.fetch("reason")
+  end
+
   test "the grade tick recovers an unavailable push enqueue and deduplicates replay by notification" do
     intent = record_redo("Please revise")
     enqueue_failure = PushNotificationJob.method(:perform_later)
@@ -617,6 +638,39 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal [ "sent", 1, "retry_window_expired", nil ],
       intent.reload.values_at(:status, :push_attempts, :push_error, :push_available_at)
     assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
+  end
+
+  test "during a send hold, grade feedback still reaches the learner while new-submission alerts to staff are held" do
+    SchoolSendHold.trip!(@csg.id, "push_budget", { "count" => 50_001 })
+    feedback = @student.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+      title: "Graded", path: "/my-work")
+    alert = @instructor.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+      title: "New submission", path: "/admin/grading")
+    delivered = []
+    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:submission_changed) ] }
+    originals.each_key { |service| service.define_singleton_method(:submission_changed) { |_record, notices| delivered << notices.to_a.map(&:id) } }
+
+    PushNotificationJob.perform_now("Submission", @submission.id, [ feedback.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ alert.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ feedback.id, alert.id ])
+
+    assert_equal [ [ feedback.id ] ] * 4, delivered, "grade feedback only, from both providers each time"
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("push"), "exempt feedback is not charged; held alerts are not counted"
+  ensure
+    originals&.each { |service, original| service.define_singleton_method(:submission_changed, original) }
+  end
+
+  test "a school's send hold never blocks or fails the grade intent's redo email" do
+    SchoolSendHold.trip!(@csg.id, "email_budget", { "count" => 5_001, "limit" => 5_000 })
+    with_redo_transport do |requests, responses|
+      responses << 200
+      intent = record_redo("Please revise")
+      perform_enqueued_jobs only: SubmissionNotificationJob
+      assert_equal [ "sent", 1, nil ], intent.reload.values_at(:email_status, :email_attempts, :email_error)
+      assert_equal 1, requests.size
+    end
+    assert SchoolSendHold.active_for(@csg.id), "the exempt email leaves the hold in place"
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("email"), "exempt email is not charged to the budget"
   end
 
   test "Resend invalid idempotent conflicts are final" do

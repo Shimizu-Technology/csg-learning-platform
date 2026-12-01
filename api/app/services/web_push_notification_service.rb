@@ -241,7 +241,11 @@ class WebPushNotificationService
       batches.each do |batch|
         ActiveRecord::Associations::Preloader.new(records: batch, associations: :school).call
         @multi_school_notification_ids = SchoolBranding.multi_school_notification_user_ids(batch.map(&:user_id).uniq)
-        batch.each { |notification| with_current_notification(notification) { yield notification } }
+        batch.each do |notification|
+          next unless notification.push_delivery_allowed?
+
+          with_current_notification(notification) { yield notification }
+        end
       end
     elsif notifications.is_a?(ActiveRecord::Relation)
       notifications.find_each { |notification| with_current_notification(notification) { yield notification } }
@@ -290,6 +294,7 @@ class WebPushNotificationService
       )
     end
     deliveries.zip(outcomes).each { |(subscription, _request, _notification_id), outcome| record_outcome(subscription, outcome) }
+    signal_failed_attempt(deliveries, outcomes)
 
     retryable_ids = deliveries.zip(outcomes)
       .group_by { |(_subscription, _request, notification_id), _outcome| notification_id }
@@ -384,6 +389,18 @@ class WebPushNotificationService
 
   def monotonic_now
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  # A failed or unfinished request is one failure of this attempt for each
+  # school whose notification it carried (W5-SIGNALS). A gone subscription
+  # is routine cleanup, not a failure. Retry rules are unchanged.
+  def signal_failed_attempt(deliveries, outcomes)
+    failed = deliveries.zip(outcomes).select { |_delivery, outcome| outcome == :deadline_exceeded || outcome.is_a?(Exception) }
+    return if failed.empty?
+
+    notification_ids = failed.filter_map { |(_subscription, _request, notification_id), _outcome| notification_id }.uniq
+    school_ids = notification_ids.empty? ? [] : Notification.where(id: notification_ids).distinct.pluck(:school_id)
+    DeliverySignals.push_attempt_failed!(school_ids, provider: "WebPushNotificationService", reason: "failed_requests=#{failed.size}")
   end
 
   def record_outcome(subscription, outcome)
