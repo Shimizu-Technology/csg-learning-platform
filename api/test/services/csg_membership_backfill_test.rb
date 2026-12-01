@@ -25,10 +25,19 @@ class CsgMembershipBackfillTest < ActiveSupport::TestCase
     end
 
     ENV["OWNER_ADMIN_EMAILS"] = "admin-active@example.test"
-    assert_difference("SchoolMembership.count", 9) { backfill(accept_recipient_changes: true) }
+    ledger_statements = []
+    counter = ->(*, payload) { ledger_statements << payload[:sql] if payload[:sql].include?("school_audit_events") }
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+      assert_difference("SchoolMembership.count", 9) { backfill(accept_recipient_changes: true) }
+    end
     assert_equal expected, @school.school_memberships.pluck(:user_id, :role, :state).to_h { |id, role, state| [ id, [ role, state ] ] }
     created = events.select { |event| event.fetch("event") == "created" }
     assert_equal @school.school_memberships.ids.sort, created.pluck("membership_id").sort
+    # One batch, one ledger INSERT for all nine memberships, attributed to the task.
+    assert_equal 1, ledger_statements.count { |sql| sql.start_with?("INSERT") }, ledger_statements.join("\n")
+    audited = SchoolAuditEvent.where(action: "membership.added", school_id: @school.id, subject_id: created.pluck("membership_id"))
+    assert_equal 9, audited.count
+    assert_equal [ [ nil, "system", CsgMembershipBackfill::AUDIT_LABEL ] ], audited.distinct.pluck(:actor_id, :actor_kind, :actor_label)
     snapshot = @school.school_memberships.as_json
     assert_no_difference("SchoolMembership.count") { backfill }
     assert_equal snapshot, @school.school_memberships.reload.as_json
@@ -94,6 +103,8 @@ class CsgMembershipBackfillTest < ActiveSupport::TestCase
     assert_raises(CsgMembershipBackfill::Refused, match: /ACTIVE_SCHOOL_SLUGS/) { backfill }
 
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    # A missing school 1 predates bootstrap, so it has no ledger history yet.
+    SchoolAuditEvent.where(school_id: @school.id).delete_all
     @school.destroy!
     assert_raises(CsgMembershipBackfill::Refused, match: /School 1/) { backfill }
   end
@@ -211,8 +222,11 @@ class CsgMembershipBackfillConcurrencyTest < ActiveSupport::TestCase
   end
 
   teardown do
-    SchoolMembership.where(user_id: [ @owner&.id, @invite&.id ].compact).delete_all
+    memberships = SchoolMembership.where(user_id: [ @owner&.id, @invite&.id ].compact)
+    SchoolAuditEvent.where(subject_type: "SchoolMembership", subject_id: memberships.select(:id)).delete_all
+    memberships.delete_all
     delete_test_users(@owner, @invite)
+    SchoolAuditEvent.where(school_id: @school.id).delete_all if @school && !@had_school
     @school&.destroy! unless @had_school
     @environment.each { |key, value| ENV[key] = value }
   end
