@@ -95,7 +95,7 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
       const seen = new Set<string>()
       setVideoSlots(Array.from(el.querySelectorAll('div[data-lesson-video]')).flatMap((element) => {
         const id = element.getAttribute('data-lesson-video')
-        if (!id || !/^\d+$/.test(id) || seen.has(id) || element.hasChildNodes() || element.closest('pre')) return []
+        if (!id || !/^\d+$/.test(id) || seen.has(id) || element.hasChildNodes() || element.closest('pre, code, textarea')) return []
         seen.add(id)
         return [{ element, id }]
       }))

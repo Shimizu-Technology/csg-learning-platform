@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Code2, Copy, GripVertical, Plus, SlidersHorizontal,
 import { Modal } from '../../../components/shared/Modal'
 import { LazyMarkdownEditor } from '../../../components/shared/LazyMarkdownEditor'
 import type { MarkdownEditorHandle } from '../../../components/shared/MarkdownEditor'
-import { lessonVideoMarker } from '../../../lib/lessonVideoMarkers'
+import { lessonVideoMarker, type LessonVideoLayout } from '../../../lib/lessonVideoMarkers'
 import { MarkdownRenderer } from '../../../components/shared/MarkdownRenderer'
 import { CodeEditor, detectLanguage } from '../../../components/shared/CodeEditor'
 import { videoVersions, type VideoVersion } from '../../../lib/videoVersions'
@@ -40,6 +40,7 @@ const renderLessonPreview = (markdown: string) => <MarkdownRenderer content={mar
 interface BlockCardProps {
   block: BlockDraft
   lessonVideos?: BlockDraft[]
+  videoLayout?: LessonVideoLayout
   solutionRevision: number
   index: number
   total: number
@@ -65,7 +66,7 @@ interface BlockCardProps {
 }
 
 export function BlockCard({
-  block, lessonVideos = [], solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
+  block, lessonVideos = [], videoLayout, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
 }: BlockCardProps) {
   const id = useId()
@@ -76,11 +77,19 @@ export function BlockCard({
     setBodyEditorReady(editor !== null)
   }, [])
   const [showPlacementChoices, setShowPlacementChoices] = useState(false)
-  const placementChoices = lessonVideos.map((video, index) => ({
-    id: video.id ? String(video.id) : `draft-${video.key}`,
-    label: `Lesson video ${index + 1} of ${lessonVideos.length}: ${video.title.trim() || 'Untitled video'}`,
+  const videoId = (video: BlockDraft) => video.id ? String(video.id) : `draft-${video.key}`
+  const videoTitle = (video: BlockDraft) => video.title.trim() || 'Untitled video'
+  const eligibleVideos = videoLayout === 'steps' ? lessonVideos.filter((video) => video.metadata.optional_extra !== true) : lessonVideos
+  const placementChoices = eligibleVideos.map((video, index) => ({
+    id: videoId(video),
+    label: `Lesson video ${index + 1} of ${eligibleVideos.length}: ${videoTitle(video)}`,
   }))
-  const placementLabel = (id: string) => placementChoices.find((choice) => choice.id === id)?.label || 'Video removed'
+  const placementLabel = (id: string) => {
+    const choice = placementChoices.find((item) => item.id === id)
+    if (choice) return choice.label
+    const extra = lessonVideos.find((video) => videoId(video) === id)
+    return extra ? `Optional: ${videoTitle(extra)}` : 'Video removed'
+  }
   const [solutionOpen, setSolutionOpen] = useState(false)
   const Icon = BLOCK_ICONS[block.block_type]
   const label = BLOCK_LABELS[block.block_type]

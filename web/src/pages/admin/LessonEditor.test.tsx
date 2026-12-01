@@ -21,7 +21,7 @@ vi.mock('../../components/admin/VideoUploadField', () => ({
 }))
 vi.mock('../../components/admin/AdminVideoPreview', () => ({ AdminVideoPreview: () => null }))
 vi.mock('../../components/shared/ContentBlockRenderer', () => ({
-  ContentBlockRenderer: ({ block }: { block: { block_type: string; title: string | null; body: string | null } }) => <div data-preview-block={block.block_type}>{block.title} {block.body}</div>,
+  ContentBlockRenderer: ({ block, isStaff }: { block: { block_type: string; title: string | null; body: string | null }; isStaff?: boolean }) => <div data-preview-block={block.block_type} data-staff-preview={isStaff}>{block.title} {block.body}</div>,
 }))
 vi.mock('../../components/shared/LazyMarkdownEditor', async () => {
   const { MarkdownEditor } = await import('../../components/shared/MarkdownEditor/MarkdownEditor')
@@ -774,6 +774,28 @@ describe('lesson editing access', () => {
     expect(cards()).toHaveLength(0)
     expect(button('Save')).toBeUndefined()
     expect(api.getLearningObjectives).not.toHaveBeenCalled()
+  })
+
+  it('uses the saved layout for read-only staff and keeps the optional recording playable', async () => {
+    session.user = { id: 7, role: 'instructor', is_staff: true, is_admin: false }
+    access = { ...adminAccess, can_edit: false, reason: 'no_grant' }
+    vi.mocked(api.getLessonBlockEditor).mockResolvedValue({ data: response({
+      video_layout: 'steps',
+      content_blocks: blocks.map((block) => block.id === 6 ? { ...block, metadata: { optional_extra: true } } : block),
+    }), error: null })
+    await mount()
+
+    const parts = container.querySelector('nav[aria-label="Lesson video parts"]')
+    expect(parts?.textContent).toContain('Walkthrough')
+    expect(parts?.textContent).not.toContain('Class recording')
+    const extra = Array.from(container.querySelectorAll('details')).find((item) => item.querySelector('summary')?.textContent?.includes('Optional:'))
+    expect(extra?.querySelector('summary')?.textContent).toContain('Class recording')
+    expect(extra?.querySelector('[data-preview-block="recording"]')).toBeNull()
+    await act(async () => {
+      extra!.open = true
+      extra!.dispatchEvent(new Event('toggle'))
+    })
+    expect(extra?.querySelector('[data-preview-block="recording"]')?.getAttribute('data-staff-preview')).toBe('true')
   })
 
   it('names the other cohorts when a shared curriculum keeps a granted instructor read only', async () => {

@@ -1,4 +1,4 @@
-import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
+import { lessonVideoIds, rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import { describe, expect, it } from 'vitest'
 import type { LessonDetail } from '../../../types/api'
 import {
@@ -178,4 +178,14 @@ it('blocks an all-extra required draft and allows an optional lesson', () => {
 
   expect(draftProblems(onlyExtras, new Map()).get(extra.key)).toBe('Mark at least one block as required, or make the lesson optional.')
   expect(draftProblems({ ...onlyExtras, required: false }, new Map()).size).toBe(0)
+})
+
+
+it('preserves a code example split across HTML blocks and resolves the following placement', () => {
+  const draft = '<div data-lesson-video="draft-new-1"></div>'
+  const sample = (marker: string) => `Reading\n\n<div><pre><code>\nSample code\n\n${marker}\n\n</code></pre></div>`
+  const example = sample(draft)
+  const actual = '<div data-lesson-video="42"></div>'
+  expect(rewriteDraftVideoMarkers(`${example}\n\n${draft}`, () => 42)).toBe(`${example}\n\n${actual}`)
+  expect(lessonVideoIds(`${sample('<div data-lesson-video="41"></div>')}\n\n${actual}`)).toEqual(['42'])
 })

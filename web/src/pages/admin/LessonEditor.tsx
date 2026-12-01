@@ -878,6 +878,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
                 <Fragment key={block.key}>
                   <BlockCard
                     block={block}
+                    videoLayout={draft.video_layout}
                     lessonVideos={blocks.filter((item) => item.block_type === 'video' || item.block_type === 'recording')}
                     solutionRevision={solutionRevision}
                     index={index}
@@ -1076,7 +1077,11 @@ function ReadOnlyLesson({ lesson, access, back, context, backup, onCopied }: { l
       )}
       {lesson.archived_at && <p className="text-sm text-ink-muted">Archived lesson</p>}
       <LearningObjectivesPanel objectives={lesson.objectives || []} preview />
-      {blocks.map((block) => <ContentBlockRenderer key={block.id} block={{ ...block, progress: undefined }} isStaff lessonReturn={{ url: window.location.href, label: lesson.title }} starterOpensNewTab />)}
+      <LessonVideoLayout layout={lesson.video_layout} staff
+        blocks={blocks.map((block) => ({ ...block, progress: undefined }))}
+        render={(block, playback) => (
+          <ContentBlockRenderer key={block.id} block={block} {...playback} isStaff lessonReturn={{ url: window.location.href, label: lesson.title }} starterOpensNewTab />
+        )} />
     </div>
   )
 }
