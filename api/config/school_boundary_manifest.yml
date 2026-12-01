@@ -18,13 +18,13 @@ api/v1/activity_events#index:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + school_activity (school cohorts, or no cohort and a school member subject) + context admin/instructor/learner role + context.cohorts and school members for cohort_id/user_id filters"
+  policy: "authorize_school_request! (required) + school_activity (school cohorts, or no cohort and an active member's sign-in) + school roles + context admin/instructor/learner role + context.cohorts and school members for cohort_id/user_id filters"
   routes:
     - "GET /api/v1/activity_events(.:format)"
   tests:
     - test/integration/school_records_and_dashboard_test.rb
     - test/integration/school_records_and_dashboard_legacy_parity_test.rb
-  reviewed_lookups: &clerk_authentication_lookups
+  reviewed_lookups:
     - &clerk_attach_subject
       lookup: "attach_clerk_identity: ClerkIdentity.find_by(issuer: issuer, clerk_user_id: clerk_id)"
       guard: "authenticate_user! verifies the Clerk issuer and subject. attach_clerk_identity rejects an identity owned by another user."
@@ -44,6 +44,8 @@ api/v1/activity_events#index:
     - &clerk_legacy_subject
       lookup: "resolve_known_clerk_user: User.find_by(clerk_id: clerk_id)"
       guard: "resolve_known_clerk_user limits the unscoped subject fallback to the configured legacy issuer and calls authorized_user."
+    - lookup: "activity_roles: current_school_context.memberships.where(user_id: people.map(&:id))"
+      guard: "Roles to display for people on an already authorized page of events, read from the selected school's memberships."
 api/v1/agent/messages#create:
   observer: deny
   scope: school_scoped
@@ -66,7 +68,14 @@ api/v1/agent_posting_tokens#create:
     - "POST /api/v1/agent_posting_tokens(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups: &clerk_authentication_lookups
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
 api/v1/agent_posting_tokens#index:
   observer: deny
   scope: school_scoped
@@ -584,8 +593,6 @@ api/v1/cohort_grading#sync_student:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "sync_student: User.find(params[:user_id])"
-      guard: "require_staff! + authorize_cohort_teacher!"
 api/v1/cohort_instructor_assignments#create:
   observer: deny
   scope: school_scoped

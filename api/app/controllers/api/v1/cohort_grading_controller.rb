@@ -173,8 +173,9 @@ module Api
 
       # POST /api/v1/cohorts/:cohort_id/modules/:module_id/sync_github/:user_id
       def sync_student
-        user = User.find(params[:user_id])
-        enrollment = @cohort.enrollments.active.find_by(user: user)
+        # One 404 whether the person is missing, elsewhere, or not enrolled here.
+        enrollment = @cohort.enrollments.active.includes(:user).find_by(user_id: params[:user_id])
+        user = enrollment&.user
         unless enrollment
           render json: { error: "Student is not actively enrolled in this cohort" }, status: :not_found
           return

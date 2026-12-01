@@ -38,6 +38,17 @@ module RecordSchoolScope
     school_context ? school_context.enrollments_for(@viewer) : Enrollment.none
   end
 
+  # The role to show for each person: the stored role flag off, their role in
+  # the school under activation (nil for someone with no membership there).
+  # One query for the page.
+  def school_roles_for(users)
+    users = users.compact.uniq(&:id)
+    return users.to_h { |user| [ user.id, user.role ] } unless school_scoped?
+    return {} unless school_context
+
+    school_context.memberships.where(user_id: users.map(&:id)).pluck(:user_id, :role).to_h
+  end
+
   # Users holding one of `roles` in the school, or the stored role flag off.
   def users_with_school_role(*roles)
     return User.where(role: roles) unless school_scoped?

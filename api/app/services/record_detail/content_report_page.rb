@@ -33,7 +33,9 @@ class RecordDetail
       report = ContentReport.includes(:reporter, :reported_user, :reviewed_by, message: [ { channel: :cohort }, { direct_conversation: :cohort } ]).find(@id)
       message = report.message
       others = reports.where(reported_user_id: report.reported_user_id).where.not(id: report.id)
-      blocks = UserBlock.between(report.reporter_id, [ report.reported_user_id ]).order(:id).to_a
+      # Blocks are not school-owned yet (Wave 2 slice 10); left out under activation.
+      blocks = school_scoped? ? [] : UserBlock.between(report.reporter_id, [ report.reported_user_id ]).order(:id).to_a
+      @roles = school_roles_for([ report.reporter, report.reported_user ])
 
       {
         type: "content_report",
@@ -59,7 +61,7 @@ class RecordDetail
     end
 
     def account(user)
-      person(user).merge(role: user.role, archived: user.archived?)
+      person(user).merge(role: @roles[user.id], archived: user.archived?)
     end
 
     def message_json(message, access)

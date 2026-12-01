@@ -204,7 +204,7 @@ class RecordRelated
   def learner_lesson_related(lesson, enrollment)
     cohort = enrollment.cohort
     features = FeatureSwitches.for(cohort: cohort)
-    capabilities = EnrollmentCapabilities.for(enrollment, features: features)
+    capabilities = EnrollmentCapabilities.for(enrollment, features: features, context: school_context)
     blocks = lesson.content_blocks.order(:position).to_a
     work_blocks = blocks.select(&:gradable_work_block?)
     latest = latest_submissions(enrollment, blocks.map(&:id))

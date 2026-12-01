@@ -238,6 +238,80 @@ class SchoolRecordsAndDashboardTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "an inactive learning plan can't name or read another school's lessons" do
+    csg = @csg_tree
+    act = @act_tree
+    enrollment = act[:cohort].enrollments.find_by!(user: @foreign_learner)
+    plan = { active: false, title: "Paused plan", target_date: (Date.current + 30).iso8601,
+      milestones: [ { title: "Peek", due_on: (Date.current + 7).iso8601, lesson_ids: [ csg[:lesson].id ] } ], lesson_overrides: [] }
+    put "/api/v1/enrollments/#{enrollment.id}/learning_plan", params: { learning_plan: plan }, headers: auth(@foreign_admin, "actualize"), as: :json
+    assert_response :unprocessable_entity
+    assert_nil enrollment.reload.learning_plan
+
+    # A row saved before the check (or by any other path) still never shows the title.
+    saved = LearningPlan.new(enrollment: enrollment, active: false, title: "Old plan", milestones: plan[:milestones].map(&:stringify_keys), lesson_overrides: [])
+    saved.save!(validate: false)
+    get "/api/v1/records/learning_plan/#{saved.id}/detail", headers: auth(@foreign_admin, "actualize")
+    assert_response :ok
+    assert_equal [], body.dig("detail", "milestones", 0, "lessons")
+    refute_includes response.body, "Guam Loops"
+
+    own = plan.merge(lock_version: saved.reload.lock_version, milestones: [ { title: "Own", due_on: (Date.current + 7).iso8601, lesson_ids: [ act[:lesson].id ] } ])
+    put "/api/v1/enrollments/#{enrollment.id}/learning_plan", params: { learning_plan: own }, headers: auth(@foreign_admin, "actualize"), as: :json
+    assert_response :ok
+  end
+
+  test "cohort-less events show only active members' sign-ins, and roles come from the school" do
+    act = @act_tree
+    # A dual member's content audit event whose cohort was deleted (cohort_id nulled).
+    orphan = ActivityEvent.create!(event_type: "lesson_editing_granted", actor: @dual, subject_user: @dual)
+    revoked = person("csg-revoked", "Guam", "Former", { @csg => :student })
+    revoked.school_memberships.update_all(state: "revoked")
+    stale_sign_in = ActivityEvent.create!(event_type: "account_signed_in", actor: revoked, subject_user: revoked)
+
+    get "/api/v1/activity_events", params: { feed: "school", category: "content" }, headers: auth(@foreign_admin, "actualize")
+    assert_response :ok
+    refute_includes body["activity_events"].pluck("id"), orphan.id
+    get "/api/v1/activity_events", params: { feed: "school", category: "content" }, headers: auth(@admin, "csg")
+    refute_includes body["activity_events"].pluck("id"), orphan.id
+    get "/api/v1/activity_events", params: { feed: "school" }, headers: auth(@admin, "csg")
+    refute_includes body["activity_events"].pluck("id"), stale_sign_in.id
+    [ [ @foreign_admin, "actualize", orphan ], [ @admin, "csg", orphan ], [ @admin, "csg", stale_sign_in ] ].each do |viewer, slug, event|
+      get "/api/v1/records/activity_event/#{event.id}/detail", headers: auth(viewer, slug)
+      assert_response :not_found, "#{slug} #{event.event_type}"
+    end
+
+    dual_sign_in = ActivityEvent.create!(event_type: "account_signed_in", actor: @dual, subject_user: @dual)
+    { "csg" => [ @admin, "student" ], "actualize" => [ @foreign_admin, "admin" ] }.each do |slug, (viewer, role)|
+      get "/api/v1/activity_events", params: { feed: "school" }, headers: auth(viewer, slug)
+      row = body["activity_events"].find { |event| event["id"] == dual_sign_in.id }
+      assert_equal [ role, role ], [ row.dig("actor", "role"), row.dig("subject_user", "role") ], slug
+      get "/api/v1/records/activity_event/#{dual_sign_in.id}/detail", headers: auth(viewer, slug)
+      assert_equal [ role, role ], [ body.dig("detail", "actor", "role"), body.dig("detail", "subject", "role") ], slug
+    end
+    get "/api/v1/records/activity_event/#{act[:event].id}/detail", headers: auth(@foreign_admin, "actualize")
+    assert_equal "student", body.dig("detail", "subject", "role")
+  end
+
+  test "GitHub sync for one learner gives one 404 for missing, foreign and unenrolled people" do
+    csg = @csg_tree
+    path = "/api/v1/cohorts/#{csg[:cohort].id}/modules/#{csg[:module].id}/sync_github"
+    responses = [ @foreign_learner.id, User.maximum(:id) + 1000, @teacher.id ].map do |user_id|
+      post "#{path}/#{user_id}", headers: auth(@teacher, "csg")
+      [ response.status, response.body ]
+    end
+    assert_equal 1, responses.uniq.size, responses.inspect
+    assert_equal 404, responses.first.first
+  end
+
+  test "a recording page counts a dual member who is a learner in this school" do
+    csg = @csg_tree
+    recording = csg[:cohort].recordings.create!(title: "Guam capture", source_kind: "external", source_url: "https://example.test/guam", status: :published)
+    get "/api/v1/records/recording/#{recording.id}/detail", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal 2, body.dig("detail", "students_count")
+  end
+
   test "staff Today, search and the activity feed do not add queries per record under activation" do
     csg = @csg_tree
     measure = lambda do

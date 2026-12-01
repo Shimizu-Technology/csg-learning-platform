@@ -33,6 +33,7 @@ module Api
         records = records_for(rows)
         preload_learning_access(rows, records)
         @activity_subject = RecordDetail::ActivitySubject.new(viewer: current_user, events: rows) if current_school_staff?
+        roles = activity_roles(rows)
 
         render json: {
           activity_events: rows.map { |event|
@@ -42,9 +43,9 @@ module Api
             {
               id: event.id,
               event_type: event.event_type,
-              actor: { id: event.actor_id, name: event.actor.full_name, role: event.actor.role },
+              actor: { id: event.actor_id, name: event.actor.full_name, role: roles[event.actor_id] },
               subject_user_id: event.subject_user_id,
-              subject_user: { id: event.subject_user_id, name: event.subject_user.full_name, role: event.subject_user.role },
+              subject_user: { id: event.subject_user_id, name: event.subject_user.full_name, role: roles[event.subject_user_id] },
               cohort_id: event.cohort_id,
               cohort_name: event.cohort&.name,
               record_type: event.record_type,
@@ -63,14 +64,26 @@ module Api
       private
 
       # Events carry no school. Under activation an event belongs to the school
-      # through its cohort or, with no cohort (a sign-in), through its
-      # subject's membership. Flag off, every event, as before.
+      # through its cohort. Without one, only a sign-in by an active member is
+      # shown: a cohort's deletion nulls the cohort on content events, which
+      # would otherwise follow a dual member into every school. A sign-in is
+      # account-wide, so a dual member's shows in each of their schools until
+      # activity_events carries a school. Flag off, every event, as before.
       def school_activity(scope)
         return scope unless SchoolContext.enabled?
 
         context = current_school_context
         scope.where(cohort_id: context.cohorts.select(:id))
-          .or(scope.where(cohort_id: nil, subject_user_id: context.memberships.select(:user_id)))
+          .or(scope.where(cohort_id: nil, event_type: "account_signed_in", subject_user_id: context.memberships.active.select(:user_id)))
+      end
+
+      # The stored role flag off; under activation each person's role in the
+      # selected school (nil without a membership there). One query.
+      def activity_roles(rows)
+        people = rows.flat_map { |event| [ event.actor, event.subject_user ] }.uniq(&:id)
+        return people.to_h { |user| [ user.id, user.role ] } unless current_school_context
+
+        current_school_context.memberships.where(user_id: people.map(&:id)).pluck(:user_id, :role).to_h
       end
 
       # Flag off, CSG and unowned cohorts only (LegacyCsgOwned).

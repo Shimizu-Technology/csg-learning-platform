@@ -189,9 +189,9 @@ module Api
           start_here: cohort.self_paced? && enrollment.active? && enrollment.start_here_dismissed_at.nil?,
           review_response_time: cohort.effective_review_response_time,
           enrollment_status: enrollment.status,
-          support_instructor_id: EnrollmentCapabilities.for(enrollment)[:support_instructor_id] || enrollment.cohort.instructors.not_archived.order(:id).first&.id,
+          support_instructor_id: EnrollmentCapabilities.for(enrollment, context: current_school_context)[:support_instructor_id] || enrollment.cohort.instructors.not_archived.order(:id).first&.id,
           paused_since: enrollment.pause_date,
-          capabilities: EnrollmentCapabilities.for(enrollment),
+          capabilities: EnrollmentCapabilities.for(enrollment, context: current_school_context),
           user: user_summary,
           cohort: {
             features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort)),

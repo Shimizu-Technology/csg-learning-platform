@@ -46,7 +46,7 @@ class RecordDetail
         members: {
           count: members.count,
           staff_count: staff_count,
-          list: admin? ? members.limit(MEMBERS_SHOWN).map { |user| person(user).merge(role: user.role) } : nil
+          list: admin? ? member_list(members) : nil
         },
         activity: {
           messages_count: messages.count,
@@ -59,6 +59,12 @@ class RecordDetail
           end
         }
       }
+    end
+
+    def member_list(members)
+      shown = members.limit(MEMBERS_SHOWN).to_a
+      roles = school_roles_for(shown)
+      shown.map { |user| person(user).merge(role: roles[user.id]) }
     end
   end
 end

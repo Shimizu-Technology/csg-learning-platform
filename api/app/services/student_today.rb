@@ -286,7 +286,7 @@ class StudentToday
 
   # One support message for the course (U-5.5), from the same rules lessons use.
   def support_json
-    capabilities = EnrollmentCapabilities.for(@enrollment, features: @features)
+    capabilities = EnrollmentCapabilities.for(@enrollment, features: @features, context: (SchoolContext.current if SchoolContext.enabled?))
     {
       mode: capabilities[:support_mode],
       live_support: capabilities[:live_support],
