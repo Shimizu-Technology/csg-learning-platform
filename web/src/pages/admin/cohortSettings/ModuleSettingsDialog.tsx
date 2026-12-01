@@ -283,7 +283,9 @@ export function ModuleSettingsDialog({ settings }: { settings: CohortSettingsCon
                               </Button>
                             </div>
                           </div>
-                          <QuietWindowWarning cohortId={cohort.id} at={closeAt}>This deadline falls within the quiet window. You can still save it.</QuietWindowWarning>
+                          <QuietWindowWarning cohortId={cohort.id} at={closeAt}>
+                            This deadline falls within the quiet window. You can still save it.
+                          </QuietWindowWarning>
                         </div>
                       )
                     })}

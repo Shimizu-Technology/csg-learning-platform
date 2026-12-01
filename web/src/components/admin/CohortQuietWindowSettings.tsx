@@ -49,7 +49,8 @@ export function CohortQuietWindowSettings({ cohortId }: { cohortId: number }) {
     <section className="app-surface space-y-4 p-5 sm:p-6" aria-labelledby="quiet-window-heading">
       <h2 id="quiet-window-heading" className="text-lg font-bold text-ink">Quiet window</h2>
       <p className="text-sm text-ink-secondary">
-        Scheduled class updates, lesson release emails, and routine reminders wait until the window ends. Deadline reminders may go out before it starts.
+        Scheduled updates, lesson release emails, and routine reminders wait until the window ends.
+        Deadline reminders may go out before it starts.
       </p>
       {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
       {notice && <p role="status" className="text-sm text-ink-secondary">{notice}</p>}
