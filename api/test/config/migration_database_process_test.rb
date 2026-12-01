@@ -75,6 +75,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   SITE_URL_VERSION = "20261130110000"
   SCHOOL_SETTINGS_VERSION = "20261130120000"
   OBSERVER_VERSION = "20261130150000"
+  MAIL_DELIVERY_VERSION = "20261201010000"
+  MAIL_RECOVERY_VERSION = "20261201011000"
+  INVITATION_VERSIONS = %w[20261201040000 20261201040100].freeze
+  CONTENT_REPORT_SCHOOL_VERSION = "20261201070000"
   COURSE_PURCHASE_SCHOOL_VERSION = "20261201080000"
 
   WAVE2_VERSIONS = %w[
@@ -83,7 +87,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, COURSE_PURCHASE_SCHOOL_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION ]).freeze
 
   test "purchase school ownership explicitly rolls back and restores the unvalidated foreign key" do
     assert_migration_succeeds("db:schema:load")
@@ -107,7 +111,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   test "observer migration explicitly rolls back and restores the role and audit boundary" do
     assert_migration_succeeds("db:schema:load")
     version = OBSERVER_VERSION
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+    rollback_wave2_from(version)
     with_probe_database do |db|
       assert_nil db.exec("SELECT to_regclass('school_access_audits')").getvalue(0, 0)
       assert_equal 1, db.exec("SELECT 1 FROM pg_constraint WHERE conname = 'school_memberships_role_valid'").ntuples
@@ -126,6 +130,68 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         index = "index_school_access_audits_on_#{column}"
         assert_equal index, db.exec_params("SELECT to_regclass($1)", [ index ]).getvalue(0, 0)
       end
+    end
+  end
+
+  test "content report ownership migration explicitly rolls back and restores the nullable school and NOT VALID keys" do
+    assert_migration_succeeds("db:schema:load")
+    version = CONTENT_REPORT_SCHOOL_VERSION
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_equal 0, db.exec("SELECT 1 FROM information_schema.columns WHERE table_name = 'content_reports' AND column_name = 'school_id'").ntuples
+      assert_equal 0, db.exec("SELECT 1 FROM pg_constraint WHERE conname IN ('fk_content_reports_school', 'fk_content_reports_message_school')").ntuples
+      assert_nil db.exec("SELECT to_regclass('idx_content_reports_school_id_status_created_at')").getvalue(0, 0)
+    end
+    # The message key depends on the communications index, so that rollback now waits for this one.
+    _out, err, status = run_rails("db:migrate:up", "VERSION=#{version}")
+    assert status.success?, err
+    _out, err, status = run_rails("db:migrate:down", "VERSION=20261130022100")
+    refute status.success?
+    assert_includes err, "fk_content_reports_message_school"
+    with_probe_database do |db|
+      assert_equal "YES", db.exec("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'content_reports' AND column_name = 'school_id'").getvalue(0, 0)
+      keys = db.exec(<<~SQL).map { |row| row.values_at("conname", "target", "convalidated") }
+        SELECT conname, confrelid::regclass::text AS target, convalidated FROM pg_constraint
+        WHERE conrelid = 'content_reports'::regclass AND conname IN ('fk_content_reports_school', 'fk_content_reports_message_school')
+        ORDER BY conname
+      SQL
+      assert_equal [ [ "fk_content_reports_message_school", "messages", "f" ], [ "fk_content_reports_school", "schools", "f" ] ], keys
+      assert_equal "idx_content_reports_school_id_status_created_at",
+        db.exec("SELECT to_regclass('idx_content_reports_school_id_status_created_at')").getvalue(0, 0)
+    end
+  end
+
+  test "invitation migrations fail on a held lock and round trip newest first" do
+    assert_migration_succeeds("db:schema:load")
+    rollback_wave2_from(INVITATION_VERSIONS.first)
+
+    with_probe_database do |db|
+      columns = <<~SQL
+        SELECT column_name, data_type, is_nullable, column_default
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'school_memberships'
+          AND column_name IN ('invitation_sent_at', 'invitation_dispatch')
+        ORDER BY column_name
+      SQL
+      assert_empty db.exec(columns).to_a
+
+      INVITATION_VERSIONS.each do |version|
+        db.transaction do |locked|
+          locked.exec("LOCK TABLE school_memberships IN ACCESS SHARE MODE")
+          _out, err, status = run_rails("db:migrate:up", "VERSION=#{version}")
+          refute status.success?
+          assert_includes err, "lock timeout"
+          assert_equal 0, locked.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ version ]).ntuples
+        end
+        assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+      end
+
+      assert_equal [
+        [ "invitation_dispatch", "jsonb", "YES", nil ],
+        [ "invitation_sent_at", "timestamp without time zone", "YES", nil ]
+      ], db.exec(columns).values
+      rollback_wave2_from(INVITATION_VERSIONS.first)
+      assert_empty db.exec(columns).to_a
     end
   end
 
@@ -602,8 +668,10 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     _out, _err, status = Open3.capture3(@env, "bundle", "exec", "rails", "db:prepare", chdir: Rails.root)
     assert status.success?, "exact native build migration command failed"
     assert_migration_succeeds("db:migrate:status")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{OBSERVER_VERSION}")
-    assert_migration_succeeds("db:migrate:up", "VERSION=#{OBSERVER_VERSION}")
+    rollback_wave2_from(OBSERVER_VERSION)
+    WAVE2_VERSIONS.drop_while { |version| version < OBSERVER_VERSION }.each do |version|
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+    end
     with_probe_database { |db| assert_equal "0", db.exec("SELECT count(*) FROM users").getvalue(0, 0) }
     # A fresh runtime process ignores the migration secret and keeps runtime locks.
     out, err, status = run_rails("runner", probe)

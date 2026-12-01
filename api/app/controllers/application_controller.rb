@@ -102,6 +102,10 @@ class ApplicationController < ActionController::API
     Rails.root.join("config/school_boundary_manifest.yml"), aliases: true
   ).select { |_, entry| entry["observer"] == "read" }.keys.to_set.freeze
 
+  OBSERVER_ACCOUNT_WRITES = YAML.safe_load_file(
+    Rails.root.join("config/school_boundary_manifest.yml"), aliases: true
+  ).select { |_, entry| entry["observer"] == "own_account" }.keys.to_set.freeze
+
   def authorize_observer_request!
     # Session bootstrap establishes the role for clients and redeems a bound
     # invitation. It is separate from school data writes.
@@ -109,6 +113,7 @@ class ApplicationController < ActionController::API
 
     response.headers["Cache-Control"] = "private, no-store"
     return if observer_read_action?
+    return if request.patch? && school_access == :account && OBSERVER_ACCOUNT_WRITES.include?("#{controller_path}##{action_name}")
 
     render_forbidden("This page isn't available with observer access", code: "observer_read_only")
   end

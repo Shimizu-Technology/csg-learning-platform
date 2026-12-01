@@ -862,8 +862,11 @@ module Api
           # The one "last active" staff see everywhere (LearnerActivity).
           last_active = LearnerActivity.for_all(enrollments)
           pending_learners = current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))&.pluck(:user_id)&.to_set
+          class_zone = LearningCalendar.time_zone(school_id: cohort.school_id)
           json[:students] = enrollments.map { |e|
+            zone = SchoolTime.staff_learner_zone(e.user, staff: current_user, school_zone: class_zone) if current_school_staff?
             {
+              **(zone ? { time_zone: zone } : {}),
               enrollment_id: e.id,
               user_id: e.user.id,
               full_name: e.user.full_name,

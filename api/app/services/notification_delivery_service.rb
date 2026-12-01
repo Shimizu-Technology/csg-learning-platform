@@ -45,9 +45,9 @@ class NotificationDeliveryService
     new.admin_alert(record, push: push)
   end
 
-  # Background jobs resolve purchases from their stamped school or, for
-  # legacy rows, their cohort. Message reports inherit the message's school.
-  # Person-only reports need an explicit school until they have ownership.
+  # Use stamped ownership first. Legacy purchases fall back to their cohort
+  # and legacy message reports fall back to their message. Person-only reports
+  # without a school fail closed in background jobs until backfill.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
       (record.cohort.try(:school_id) if record.is_a?(CoursePurchase)) ||

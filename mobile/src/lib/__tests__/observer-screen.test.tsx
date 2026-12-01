@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Directory, Paths } from 'expo-file-system';
+import { resolveClassTimeZone } from '@/lib/school-time';
 import ObserverScreen from '../../app/(app)/observer/[...view]';
 
 const mockRequest = jest.fn();
@@ -11,7 +12,10 @@ const mockDeleteDirectory = jest.fn();
 const mockWriteFile = jest.fn();
 const mockShare = jest.fn();
 const mockSession = {
-  user: { role: 'observer' },
+  user: { role: 'observer' } as { role: string; time_zone?: string },
+  deviceZone: undefined as string | undefined,
+  schoolActivationOn: false,
+  updateTimeZone: jest.fn(),
   availableSchools: [{ slug: 'csg' }, { slug: 'actualize' }],
   schoolScope: 'csg',
   api: { request: mockRequest, gradeProgressCsv: mockGradeProgressCsv },
@@ -58,6 +62,10 @@ jest.mock('@/components/ui/button', () => {
   return { Button: ({ label, onPress }: { label: string; onPress: () => void }) =>
     <Pressable onPress={onPress} accessibilityRole="button"><Text>{label}</Text></Pressable> };
 });
+jest.mock('@/components/time-zone-settings', () => {
+  const { Text } = jest.requireActual('react-native');
+  return { TimeZoneSettings: () => <Text>Time zone</Text> };
+});
 jest.mock('@/components/screen-states', () => ({
   LoadingState: () => null,
 }));
@@ -83,7 +91,9 @@ const fixtures: Record<string, unknown> = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockSession.user = { role: 'observer' };
+  mockSession.user = { role: 'observer', time_zone: undefined };
+  mockSession.deviceZone = undefined;
+  mockSession.schoolActivationOn = false;
   mockRequest.mockImplementation(async (path: string) => {
     if (path in fixtures) return fixtures[path];
     if (path.includes('/99')) throw new ApiError('Forbidden', 403, 'observer_read_only');
@@ -150,4 +160,25 @@ it('does not mount observer reads for staff', () => {
   render(<ObserverScreen />);
   expect(screen.queryByText('School overview')).toBeNull();
   expect(mockRequest).not.toHaveBeenCalled();
+});
+
+
+it('hides Profile navigation and settings for a matching clock with activation off', async () => {
+  mockView = ['profile'];
+  mockSession.user.time_zone = resolveClassTimeZone();
+  mockSession.deviceZone = resolveClassTimeZone();
+  render(<ObserverScreen />);
+  expect(screen.queryByRole('button', { name: 'Profile' })).toBeNull();
+  expect(screen.queryByText('Time zone')).toBeNull();
+  expect(screen.getByText("This page isn't available with observer access.")).toBeTruthy();
+});
+
+it('offers Profile and an in-screen return to school when activation is on', () => {
+  mockView = ['profile'];
+  mockSession.schoolActivationOn = true;
+  render(<ObserverScreen />);
+  expect(screen.getByRole('button', { name: 'Profile' })).toBeTruthy();
+  expect(screen.getByText('Time zone')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Back to school' }));
+  expect(mockPush).toHaveBeenCalledWith('/observer/school');
 });

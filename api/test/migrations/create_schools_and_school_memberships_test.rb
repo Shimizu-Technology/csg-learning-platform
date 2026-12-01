@@ -17,6 +17,9 @@ require Rails.root.join("db/migrate/20261130060000_add_completion_claimed_at_to_
 require Rails.root.join("db/migrate/20261130110000_add_site_url_to_schools").to_s
 require Rails.root.join("db/migrate/20261130120000_scope_school_settings_to_schools").to_s
 require Rails.root.join("db/migrate/20261130150000_add_observer_membership_and_access_audits").to_s
+require Rails.root.join("db/migrate/20261201070000_add_school_to_content_reports").to_s
+require Rails.root.join("db/migrate/20261201010000_create_school_mail_delivery_tracking").to_s
+require Rails.root.join("db/migrate/20261201011000_create_school_mail_suppression_reversals").to_s
 require Rails.root.join("db/migrate/20261201080000_add_school_to_course_purchases").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
@@ -28,6 +31,9 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # the original migration in isolation. The real rollback follows the same order.
     [
       AddSchoolToCoursePurchases,
+      AddSchoolToContentReports,
+      CreateSchoolMailSuppressionReversals,
+      CreateSchoolMailDeliveryTracking,
       AddObserverMembershipAndAccessAudits,
       ScopeSchoolSettingsToSchools,
       AddSiteUrlToSchools,

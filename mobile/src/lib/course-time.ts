@@ -1,4 +1,4 @@
-import { formatForViewer, preservesLegacyViewerTime, resolveClassTimeZone, resolveTimeZone, resolveViewerZone, schoolTimeLabel } from './school-time';
+import { formatForViewer, isValidTimeZone, preservesLegacyViewerTime, resolveClassTimeZone, resolveTimeZone, resolveViewerZone, schoolTimeLabel } from './school-time';
 export { schoolTimeZone as COURSE_TIME_ZONE, schoolTimeZoneLabel as COURSE_TIME_ZONE_LABEL } from './school-time';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -89,14 +89,16 @@ export function formatCourseTimeRange(start: string | Date | null | undefined, e
   return `${format(startDate, { weekday: 'short', month: 'short', day: 'numeric' }, zone)}, ${time(startDate)} – ${time(endDate)} ${startLabel}`;
 }
 
-export function formatViewerTimeRange(start: string, end: string, fallback: string, timeZone?: string | null) {
+export function formatViewerTimeRange(start: string, end: string, fallback: string, timeZone?: string | null, host?: { instructor_time_zone?: string | null; instructor_name: string }) {
   const date = toDate(start);
   if (!date) return fallback;
-  const classZone = resolveClassTimeZone(timeZone);
-  const viewerZone = resolveViewerZone() ?? classZone;
+  const instructorZone = isValidTimeZone(host?.instructor_time_zone) ? host.instructor_time_zone : undefined;
+  const classZone = resolveClassTimeZone(instructorZone ?? timeZone);
+  const viewerZone = resolveViewerZone();
   if (preservesLegacyViewerTime(classZone, viewerZone)) return formatCourseTimeRange(start, end, fallback, classZone);
 
-  const formatted = formatForViewer(date, { classZone, viewerZone });
+  const secondaryName = instructorZone ? host?.instructor_name.split(' ')[0] : undefined;
+  const formatted = formatForViewer(date, { classZone, viewerZone, secondaryName });
   const endDate = toDate(end);
   const minutes = endDate ? Math.round((endDate.getTime() - date.getTime()) / 60_000) : 0;
   return minutes > 0 ? `${formatted} · ${minutes} min` : formatted;

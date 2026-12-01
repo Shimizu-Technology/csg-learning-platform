@@ -2,7 +2,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 import { MeetingCohort, MeetingConfirmation } from '../private-meetings';
 import { booking, cohort, now } from '@/lib/meeting-test-fixtures';
-import { configureSchoolTime } from '@/lib/school-time';
+import { configureSchoolTime, configureViewerTime, resolveClassTimeZone } from '@/lib/school-time';
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 const select = jest.fn();
 const message = jest.fn();
@@ -165,4 +165,30 @@ it('keeps existing upcoming bookings visible and cancelable without reschedule o
   expect(screen.getByTestId('cancel-week-2')).toBeTruthy();
   expect(screen.queryByTestId('reschedule-week-2')).toBeNull();
   expect(screen.getByText(/New bookings are currently turned off for this course\./)).toBeTruthy();
+});
+
+
+it('shows a Chicago learner the Guam host clock in the slot and in confirmation', async () => {
+  const instructorTimeZone = resolveClassTimeZone();
+  configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CT' });
+  configureViewerTime({ time_zone: 'America/Chicago', time_zone_source: 'manual' });
+  try {
+    const slot = { ...cohort.slots[0], instructor_name: 'Leon Shimizu', instructor_time_zone: instructorTimeZone, starts_at: '2027-03-16T13:00:00Z', ends_at: '2027-03-16T13:30:00Z' };
+    const actualize = { ...cohort, start_date: '2027-03-14', timezone: 'America/Chicago', bookable_week_numbers: [1], slots: [slot], bookings: [] };
+    const clock = /8:00 AM your time · Leon's time .*11:00 PM ChST/;
+    const screen = show(actualize, false, Date.parse('2027-03-14T10:00:00Z'));
+    await settle();
+    expect(screen.getByLabelText(clock)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('meeting-slot-1-0'));
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({ kind: 'book', slot }));
+    screen.unmount();
+
+    const confirm = jest.fn();
+    const confirmation = render(<MeetingConfirmation action={{ kind: 'book', cohort: actualize, week: 1, slot }} busy={false} disabled={false} onDismiss={jest.fn()} onConfirm={confirm} />);
+    expect(confirmation.getByText(clock)).toBeTruthy();
+    fireEvent.press(confirmation.getByText('Book meeting'));
+    expect(confirm).toHaveBeenCalledTimes(1);
+  } finally {
+    configureViewerTime(null);
+  }
 });

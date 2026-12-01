@@ -8,6 +8,7 @@ import App from './App'
 import { clerkAppearanceFor, clerkLocalizationFor, useClerkAuthMode } from './lib/clerkAppearance'
 import { initTheme, useTheme } from './lib/theme'
 import { startSchoolBrand } from './lib/schoolBrand'
+import { captureSchoolInvitation } from './lib/schoolInvitation'
 import './index.css'
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
@@ -44,6 +45,7 @@ function Root() {
 }
 
 // index.html already set data-theme; this keeps it in step with the OS and other tabs.
+captureSchoolInvitation()
 initTheme()
 // The school boot hint ends here. The mounted app uses its Rails session.
 startSchoolBrand(window.location.pathname)
