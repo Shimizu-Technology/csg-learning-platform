@@ -10248,6 +10248,8 @@ export interface components {
             lesson_id: number | null;
             cohort_id: number | null;
             learner_path: string | null;
+            /** @description Present and true when the viewer can't open the record in their school: the card is a neutral placeholder with no title or link. */
+            unavailable?: boolean;
         };
         ChannelMessage: {
             id: number;

@@ -52,6 +52,30 @@ class LessonReadAccess
     lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id, context: context).check(enrollments: enrollments) ] }
   end
 
+  # `check` for one loaded lesson and several users, each with their own
+  # school context (`contexts`: user id => SchoolContext, all for one school),
+  # keyed by user id. The learners' readable enrollments load in one query
+  # instead of one per user, so a message broadcast costs the same however
+  # many people it reaches.
+  def self.check_users(users, lesson, cohort_id: nil, contexts: {})
+    checks = users.to_h { |user| [ user.id, new(user, lesson, cohort_id: cohort_id, context: contexts[user.id]) ] }
+    results = checks.transform_values(&:precheck)
+    pending = checks.reject { |user_id, _check| results[user_id] }
+    return results if pending.empty?
+
+    curriculum_id = lesson.curriculum_module&.curriculum_id
+    loaded = pending.each_value.first.send(:readable_enrollments, user_ids: pending.keys)
+      .includes(*ENROLLMENT_INCLUDES, :lesson_assignments).group_by(&:user_id)
+    # Every learner's assignment for this lesson's module shares the one module.
+    loaded.each_value.flat_map { |enrollments| enrollments.flat_map(&:module_assignments) }
+      .select { |assignment| assignment.module_id == lesson.module_id }
+      .each { |assignment| assignment.association(:curriculum_module).target = lesson.curriculum_module }
+    pending.each do |user_id, check|
+      results[user_id] = check.check(enrollments: { curriculum_id => loaded[user_id]&.first })
+    end
+    results
+  end
+
   # A learner's access to lesson `lesson_id`, or nil when there is no such
   # lesson (or it has no module). Same rule as `check`, decided in at most two
   # queries that read only LOOKUP_COLUMNS: one for the lesson and its module,
@@ -97,14 +121,8 @@ class LessonReadAccess
 
   # `enrollments` is check_many's per-curriculum cache; leave it nil for one lesson.
   def check(enrollments: nil)
-    return Result.new(enrollment: nil, error: NOT_ACCESSIBLE) unless @user && @lesson
-    if @scoped
-      return denied unless @context && owned_lesson?
-      return Result.new(enrollment: nil, error: nil) if @context.staff?
-    elsif @user.staff?
-      return Result.new(enrollment: nil, error: nil)
-    end
-    return denied if @lesson.archived? || @lesson.draft?
+    early = precheck
+    return early if early
     return check_with_cached_enrollment(enrollments) if enrollments
 
     enrollment = readable_enrollments.includes(*ENROLLMENT_INCLUDES).first
@@ -113,6 +131,19 @@ class LessonReadAccess
     assignment = enrollment.teaching_assignment_scope(ModuleAssignment, context: @context).find_by(module_id: @lesson.module_id)
     lesson_assignment = enrollment.teaching_assignment_scope(LessonAssignment, context: @context).find_by(lesson_id: @lesson.id)
     decide(enrollment, assignment, lesson_assignment)
+  end
+
+  # The result `check` reaches without the learner's enrollment, or nil when
+  # it needs one.
+  def precheck
+    return Result.new(enrollment: nil, error: NOT_ACCESSIBLE) unless @user && @lesson
+    if @scoped
+      return denied unless @context && owned_lesson?
+      return Result.new(enrollment: nil, error: nil) if @context.staff?
+    elsif @user.staff?
+      return Result.new(enrollment: nil, error: nil)
+    end
+    denied if @lesson.archived? || @lesson.draft?
   end
 
   def lookup
@@ -160,15 +191,16 @@ class LessonReadAccess
     Result.new(enrollment: enrollment, error: NOT_ACCESSIBLE)
   end
 
-  # Newest first; the caller takes the first.
-  def readable_enrollments
+  # Newest first; the caller takes the first. `user_ids` widens it to several
+  # learners in this check's school (check_users).
+  def readable_enrollments(user_ids: nil)
     curriculum_id = @lesson.curriculum_module&.curriculum_id
     enrollments = if @scoped
-      @context.enrollments_for(@user)
+      (user_ids ? Enrollment.for_school(context: @context).where(user_id: user_ids) : @context.enrollments_for(@user))
         .joins(:cohort)
         .where(cohorts: { school_id: @context.school_id, curriculum_id: curriculum_id })
     else
-      @user.enrollments
+      (user_ids ? Enrollment.where(user_id: user_ids) : @user.enrollments)
         .joins(:cohort)
         .where(cohorts: { curriculum_id: curriculum_id })
     end
