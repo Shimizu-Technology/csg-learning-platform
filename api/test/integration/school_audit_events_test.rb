@@ -103,15 +103,37 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_equal %w[invite.sent invite.resent], events.pluck(:action)
     assert_equal [ [ @csg.id, @admin.id, "user", "User", learner.id ] ] * 2,
       events.pluck(:school_id, :actor_id, :actor_kind, :subject_type, :subject_id)
+
+    # An account that predates the membership backfill is filed under CSG.
+    legacy = account("ledger-prebackfill", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
+    SchoolMembership.where(user: legacy).delete_all
+    with_invite_delivery(true) { SendUserInviteEmailJob.perform_now(legacy.id, @admin.id) }
+    assert_equal [ @csg.id, legacy.id ], SchoolAuditEvent.where(action: "invite.sent", subject_id: legacy.id).pick(:school_id, :subject_id)
   end
 
   test "only verified acceptance counts as redemption, with the invitee as actor" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     learner = account("ledger-accepting", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
     membership = @csg.school_memberships.find_by!(user: learner)
-    learner.update!(clerk_id: "ledger-accepting-real")
+    original_fetch = ClerkUserProfileService.instance_method(:fetch)
+    ClerkUserProfileService.define_method(:fetch) do |issuer:, clerk_user_id:|
+      { email: learner.email, email_verified: true, first_name: "Accepting", external_id: nil }
+    end
+    begin
+      post "/api/v1/sessions", headers: auth(User.new(clerk_id: "ledger-accepting-real"))
+    ensure
+      ClerkUserProfileService.define_method(:fetch, original_fetch)
+    end
+    assert_response :success
+    assert_equal "ledger-accepting-real", learner.reload.clerk_id
     redeemed = latest("invite.redeemed")
     assert_equal [ @csg.id, learner.id, membership.id ], [ redeemed.school_id, redeemed.actor_id, redeemed.subject_id ]
+
+    repaired = account("ledger-repaired", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
+    repaired_membership = @csg.school_memberships.find_by!(user: repaired)
+    repaired.update!(clerk_id: "ledger-repaired-real")
+    assert repaired_membership.reload.active?
+    assert_nil SchoolAuditEvent.find_by(action: "invite.redeemed", subject_id: repaired_membership.id)
 
     seeded = account("ledger-seeded", role: :student, clerk_id: "pending_#{SecureRandom.uuid}")
     seeded_membership = @csg.school_memberships.find_by!(user: seeded)
@@ -251,6 +273,47 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
     assert_equal "admin", dropped.reload.role
   end
 
+  test "a rollback swallowed inside a batch never commits a change without its row" do
+    membership = @csg.school_memberships.find_by!(user: @instructor)
+    ApplicationRecord.transaction do
+      SchoolAuditLedger.batch do
+        membership.update!(role: :student)
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_equal "instructor", membership.reload.role
+    assert_empty SchoolAuditEvent.where(action: "membership.role_changed")
+
+    SchoolAuditLedger.batch do
+      ApplicationRecord.transaction(requires_new: true) do
+        ApplicationRecord.transaction(requires_new: true) { membership.update!(role: :student) }
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_equal "instructor", membership.reload.role
+    assert_empty SchoolAuditEvent.where(action: "membership.role_changed")
+  end
+
+  test "school directory writes lock the school without blocking foreign-key inserts" do
+    context = SchoolContext.resolve(user: @admin, selector: "csg")
+    statements = capture_sql { SchoolDirectory.new(context).update(@instructor.id, role: "student") }
+    school_locks = statements.grep(/FROM "schools".*FOR/)
+    assert_equal 1, school_locks.size, statements.join("\n")
+    assert_match(/FOR NO KEY UPDATE/, school_locks.first)
+  end
+
+  test "flag-off legacy cohorts without a school are filed under CSG" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    cohort = Cohort.create!(name: "Unowned cohort", curriculum: Curriculum.create!(name: "Unowned curriculum"),
+      start_date: Date.new(2026, 12, 1))
+    cohort.update_columns(school_id: nil) if cohort[:school_id]
+    patch "/api/v1/cohorts/#{cohort.id}/feature_settings", params: { features: { recordings: false }, review_response_time: "within a day" },
+      headers: auth(@admin), as: :json
+    assert_response :success
+    assert_equal [ [ "cohort.settings_updated", @csg.id ], [ "feature_switches.cohort_updated", @csg.id ] ],
+      SchoolAuditEvent.where(subject_type: "Cohort", subject_id: cohort.id).order(:action).pluck(:action, :school_id)
+  end
+
   test "legacy bulk enrollment adds exactly one ledger insert per new membership and no other queries" do
     ENV["ACTIVE_SCHOOL_SLUGS"] = ""
     cohort = Cohort.create!(name: "Legacy cohort", school_id: @csg.id,
@@ -333,6 +396,10 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
   test "malformed paging and filter values are ignored rather than raising" do
     get "/api/v1/school_audit_events", params: { page: [ "1" ], per_page: { "x" => "1" }, actor_id: [ "2" ], page_size: "9" }, headers: auth(@admin, "csg")
     assert_response :success
+    record(@csg, "membership.added", @admin)
+    get "/api/v1/school_audit_events", params: { actor_id: "#{@admin.id}abc" }, headers: auth(@admin, "csg")
+    assert_response :success
+    assert_empty body.fetch("events")
     get "/api/v1/school_audit_events", params: { page: "999999999999" }, headers: auth(@admin, "csg")
     assert_response :success
     assert_equal Api::V1::SchoolAuditEventsController::MAX_PAGE, body.dig("meta", "page")

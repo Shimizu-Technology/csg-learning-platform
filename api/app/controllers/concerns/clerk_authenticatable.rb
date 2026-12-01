@@ -210,12 +210,14 @@ module ClerkAuthenticatable
       # Preserve established Clerk IDs during the transition. Pending users
       # still graduate to their first real Clerk subject as they do today.
       if user.clerk_id.blank? || user.invite_pending?
-        user.update!(
-          clerk_id: clerk_id,
-          last_sign_in_at: Time.current,
-          invite_delivery_status: "accepted",
-          invite_last_error: nil
-        )
+        attributes = { clerk_id: clerk_id, last_sign_in_at: Time.current, invite_delivery_status: "accepted", invite_last_error: nil }
+        # A verified first sign-in accepts the legacy invitation; the ledger
+        # records invite.redeemed only inside this context.
+        if accepting_invite
+          SchoolAuditLedger.redeeming(user) { user.update!(attributes) }
+        else
+          user.update!(attributes)
+        end
       end
 
       identity

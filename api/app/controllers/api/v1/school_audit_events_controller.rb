@@ -18,7 +18,10 @@ module Api
       def index
         scope = all_schools? ? SchoolAuditEvent.all : SchoolAuditEvent.where(school_id: ledger_school_id)
         scope = scope.where(action: scalar(:event_action)) if scalar(:event_action)
-        scope = scope.where(actor_id: scalar(:actor_id).to_i) if scalar(:actor_id)
+        if scalar(:actor_id)
+          actor_id = Integer(scalar(:actor_id), 10, exception: false)
+          scope = actor_id ? scope.where(actor_id: actor_id) : scope.none
+        end
         scope = scope.where(actor_kind: scalar(:actor_kind)) if scalar(:actor_kind)
         total_count = scope.count
         rows = scope.order(created_at: :desc, id: :desc).offset((page - 1) * per_page).limit(per_page).to_a
@@ -27,7 +30,7 @@ module Api
         render json: {
           events: rows.map { |row| event_json(row, actors[row.actor_id]) },
           meta: { page: page, per_page: per_page, total_count: total_count,
-            total_pages: (total_count.to_f / per_page).ceil, all_schools: all_schools? }
+            total_pages: [ (total_count.to_f / per_page).ceil, MAX_PAGE ].min, all_schools: all_schools? }
         }
       end
 

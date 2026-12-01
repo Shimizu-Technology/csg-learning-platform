@@ -115,17 +115,12 @@ module LegacyCsgMembership
     # lock. Use a separate instance so the callback keeps its original changes.
     persisted = User.uncached { User.find(user.id) }
     membership.role = persisted.role if explicit_role || user.saved_change_to_role?
-    accepted = false
     if user.saved_change_to_archived_at?
       membership.state = account_state(persisted)
     elsif membership.pending? && user.saved_change_to_clerk_id? && !persisted.invite_pending? && !persisted.archived?
-      # The invitee's first verified sign-in accepts the legacy invitation.
       membership.state = "active"
-      accepted = true
     end
-    return unless membership.changed?
-
-    accepted ? SchoolAuditLedger.redeeming(persisted) { membership.save! } : membership.save!
+    membership.save! if membership.changed?
   end
 
   def self.account_state(user)

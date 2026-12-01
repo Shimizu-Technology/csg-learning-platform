@@ -464,7 +464,7 @@ Pagination on `GET /api/v1/users` is opt-in because every current web and mobile
 
 School admins only; instructors, students and observers get 403. Each event has `school_id`, `action`, `actor` (`id`, `kind`, `label`, `full_name`), `subject` (`type`, `id`), `changes` (changed fields only, as `{ field: [before, after] }`; `support_email` values are recorded as `[redacted]`), `details` (for membership events, the member's `user_id`), `request_id` and `created_at`. The response also has a `meta` block (`page`, `per_page`, `total_count`, `total_pages`, `all_schools`).
 
-Recorded actions: `membership.added`, `membership.removed`, `membership.restored`, `membership.state_changed`, `membership.role_changed`, `invite.sent`, `invite.resent`, `invite.revoked`, `invite.redeemed`, `school.created`, `school.brand_updated`, `school.policy_updated`, `school.settings_updated`, `feature_switches.updated` and `feature_switches.cohort_updated`.
+Recorded actions: `membership.added`, `membership.removed`, `membership.restored`, `membership.state_changed`, `membership.role_changed`, `invite.sent`, `invite.resent`, `invite.revoked`, `invite.redeemed`, `school.created`, `school.brand_updated`, `school.policy_updated`, `school.settings_updated`, `cohort.settings_updated`, `feature_switches.updated` and `feature_switches.cohort_updated`.
 
 ---
 

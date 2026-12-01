@@ -6,8 +6,9 @@
 # record, the request's actor and request id, and inserted with one INSERT (no
 # validations). Inside SchoolAuditLedger.batch, rows are buffered and flushed
 # with one multi-row INSERT before the block's transaction commits, so bulk
-# membership changes cost one ledger statement. A buffered row whose savepoint
-# rolls back is dropped before the flush.
+# membership changes cost one ledger statement. Only rows recorded at the
+# batch's own transaction level are buffered; a row recorded inside a nested
+# savepoint is inserted there, so it commits or rolls back with its change.
 #
 # Changesets hold changed fields only, as { field => [before, after] }.
 # Values of REDACTED_FIELDS (contact addresses and URLs, which can carry
@@ -25,9 +26,10 @@ module SchoolAuditLedger
 
   class Current < ActiveSupport::CurrentAttributes
     # actor: the signed-in User, or nil for system work. actor_label names
-    # system work (a rake task or job). buffer collects rows inside batch.
+    # system work (a rake task or job). buffer collects rows inside batch,
+    # and buffer_transaction is the transaction that will flush them.
     # redeeming is set only around a verified invitation acceptance.
-    attribute :actor, :actor_label, :request_id, :buffer, :redeeming
+    attribute :actor, :actor_label, :request_id, :buffer, :buffer_transaction, :redeeming
   end
 
   module_function
@@ -37,29 +39,34 @@ module SchoolAuditLedger
     raise ArgumentError, "Unknown school audit action: #{action}" unless SchoolAuditEvent::ACTIONS.include?(action)
 
     row = build_row(school_id, action, subject_type, subject_id, changeset, details)
-    if (buffer = Current.buffer)
-      buffer << row
-      transaction = SchoolAuditEvent.connection.current_transaction
-      # A savepoint inside the batch that rolls back takes its rows with it.
-      transaction.after_rollback { buffer.delete_if { |buffered| buffered.equal?(row) } } if transaction.open?
-    else
-      SchoolAuditEvent.insert_all!([ row ])
-    end
+    write([ row ])
     row
   end
 
-  # Buffers every row recorded in the block and writes them with one INSERT
-  # inside the same transaction. A failed flush rolls the whole block back.
+  # Buffers rows recorded at this block's transaction level and writes them
+  # with one INSERT before that transaction commits. The block always runs in
+  # its own transaction (a savepoint when nested), so a swallowed
+  # ActiveRecord::Rollback can never commit a change without its rows. A
+  # failed flush rolls the whole block back.
   def batch
     return yield if Current.buffer
 
-    ApplicationRecord.transaction do
-      rows = Current.set(buffer: []) do
-        result = yield
-        [ Current.buffer, result ]
+    ApplicationRecord.transaction(requires_new: true) do
+      transaction = SchoolAuditEvent.connection.current_transaction
+      rows, result = Current.set(buffer: [], buffer_transaction: transaction) do
+        [ Current.buffer, yield ]
       end
-      SchoolAuditEvent.insert_all!(rows.first) if rows.first.any?
-      rows.last
+      SchoolAuditEvent.insert_all!(rows) if rows.any?
+      result
+    end
+  end
+
+  def write(rows)
+    buffer = Current.buffer
+    if buffer && SchoolAuditEvent.connection.current_transaction.equal?(Current.buffer_transaction)
+      buffer.concat(rows)
+    elsif rows.any?
+      SchoolAuditEvent.insert_all!(rows)
     end
   end
 
@@ -90,14 +97,11 @@ module SchoolAuditLedger
     if membership.saved_change_to_role?
       rows << [ "membership.role_changed", { "role" => membership.saved_change_to_role } ]
     end
-    return if rows.empty?
+    return if rows.empty? || !ledger_available?
 
-    batch do
-      rows.each do |action, changeset|
-        record!(school_id: membership.school_id, action: action, subject_type: "SchoolMembership",
-          subject_id: membership.id, changeset: changeset, details: details)
-      end
-    end
+    write(rows.map do |action, changeset|
+      build_row(membership.school_id, action, "SchoolMembership", membership.id, changeset, details)
+    end)
   end
 
   def membership_destroyed(membership)
@@ -158,42 +162,39 @@ module SchoolAuditLedger
   def setting_updated(setting)
     # [] tolerates the pre-ownership schema, where the column is absent.
     school_id = setting[:school_id]
-    school_id ||= School::CSG_ID if setting.id == 1 && School.exists?(id: School::CSG_ID)
-    return unless school_id
+    school_id ||= existing_csg_id if setting.id == 1
+    return unless school_id && ledger_available?
 
-    batch do
-      features = feature_changes(setting.saved_change_to_features)
-      if features.any?
-        record!(school_id: school_id, action: "feature_switches.updated", subject_type: "SchoolSetting",
-          subject_id: setting.id, changeset: features)
-      end
-      changeset = changed_fields(setting, SETTING_FIELDS)
-      if changeset.any?
-        record!(school_id: school_id, action: "school.settings_updated", subject_type: "SchoolSetting",
-          subject_id: setting.id, changeset: changeset)
-      end
-    end
+    rows = []
+    features = feature_changes(setting.saved_change_to_features)
+    rows << build_row(school_id, "feature_switches.updated", "SchoolSetting", setting.id, features, {}) if features.any?
+    changeset = changed_fields(setting, SETTING_FIELDS)
+    rows << build_row(school_id, "school.settings_updated", "SchoolSetting", setting.id, changeset, {}) if changeset.any?
+    write(rows)
   end
 
+  # A legacy cohort without school_id belongs to CSG while the flag is off.
   def cohort_updated(cohort)
-    school_id = cohort[:school_id]
-    return unless school_id
-
-    batch do
-      if cohort.saved_change_to_settings?
-        before, after = cohort.saved_change_to_settings
-        features = feature_changes([ (before || {})["features"], (after || {})["features"] ])
-        if features.any?
-          record!(school_id: school_id, action: "feature_switches.cohort_updated", subject_type: "Cohort",
-            subject_id: cohort.id, changeset: features)
-        end
-      end
-      changeset = changed_fields(cohort, COHORT_SETTING_FIELDS)
-      if changeset.any?
-        record!(school_id: school_id, action: "cohort.settings_updated", subject_type: "Cohort",
-          subject_id: cohort.id, changeset: changeset)
-      end
+    features = {}
+    if cohort.saved_change_to_settings?
+      before, after = cohort.saved_change_to_settings
+      features = feature_changes([ (before || {})["features"], (after || {})["features"] ])
     end
+    changeset = changed_fields(cohort, COHORT_SETTING_FIELDS)
+    return if features.empty? && changeset.empty?
+
+    school_id = cohort[:school_id] || (existing_csg_id unless SchoolContext.enabled?)
+    return unless school_id && ledger_available?
+
+    rows = []
+    rows << build_row(school_id, "feature_switches.cohort_updated", "Cohort", cohort.id, features, {}) if features.any?
+    rows << build_row(school_id, "cohort.settings_updated", "Cohort", cohort.id, changeset, {}) if changeset.any?
+    write(rows)
+  end
+
+  # CSG's id once school 1 exists (legacy rows that predate their stamp).
+  def existing_csg_id
+    School::CSG_ID if School.exists?(id: School::CSG_ID)
   end
 
   def changed_fields(record, fields)
@@ -212,7 +213,8 @@ module SchoolAuditLedger
     before, after = change || []
     before = before.is_a?(Hash) ? before : {}
     after = after.is_a?(Hash) ? after : {}
-    changed = (before.keys | after.keys).reject { |key| before[key] == after[key] }
+    # eql? keeps 7 and 7.0 distinct; readers accept only integers.
+    changed = (before.keys | after.keys).reject { |key| before.key?(key) == after.key?(key) && before[key].eql?(after[key]) }
     changes = (changed & FEATURE_KEYS).sort.to_h do |key|
       [ "features.#{key}", [ feature_value(before, key), feature_value(after, key) ] ]
     end
