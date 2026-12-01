@@ -59,6 +59,10 @@ api/test/fixtures/school_grading_and_support_legacy.json:
   count: 10
   signature: e04f125e36873fcdbe5cba6ad92d5c926a661ce24857225578bfa9c4adfdaa9e
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/fixtures/school_records_and_dashboard_legacy.json:
+  count: 2
+  signature: d1223fcfe04d7c3ad718b1486c3034b475e37ae2f341be9d820bcbbda3f42e5d
+  reason: Recorded flag-off CSG Today, search and record payloads that name the CSG school time zone.
 api/test/golden/personal_pace_off_cohorts.json:
   count: 8
   signature: c543e4d08e2f06210053b26646d03710dc1be23201cb14fd5d17bdd588be7438
@@ -195,6 +199,14 @@ api/test/integration/school_private_meeting_booking_race_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/school_records_and_dashboard_legacy_parity_test.rb:
+  count: 1
+  signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
+  reason: CSG school fixture for flag-off Today, search and record parity.
+api/test/integration/school_records_and_dashboard_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: CSG school fixture for Today, search and record isolation under activation.
 api/test/integration/school_request_resolution_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41

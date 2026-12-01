@@ -19,6 +19,8 @@
 #   and lessons, with counts limited to those cohorts.
 # - Students: lessons they can open, with only their own work and help.
 class RecordRelated
+  include RecordSchoolScope
+
   TYPES = %w[submission help_request intervention lesson student cohort].freeze
 
   def self.for(viewer:, type:, id:, cohort_id: nil, student_id: nil)
@@ -46,7 +48,7 @@ class RecordRelated
   # --- Submissions (staff) ---------------------------------------------------
 
   def submission_related
-    return nil unless @viewer.staff?
+    return nil unless viewer_staff?
 
     return nil unless cohort_access?(Submission.joins(:enrollment).where(id: @id).pick("enrollments.cohort_id"))
 
@@ -86,7 +88,7 @@ class RecordRelated
   # --- Help requests (staff) -------------------------------------------------
 
   def help_request_related
-    return nil unless @viewer.staff?
+    return nil unless viewer_staff?
 
     return nil unless cohort_access?(HelpRequest.where(id: @id).pick(:cohort_id))
 
@@ -127,7 +129,7 @@ class RecordRelated
   # --- Follow-up plans, stored as interventions (staff) ---------------------
 
   def intervention_related
-    return nil unless @viewer.staff?
+    return nil unless viewer_staff?
 
     return nil unless cohort_access?(Intervention.joins(:enrollment).where(id: @id).pick("enrollments.cohort_id"))
 
@@ -157,12 +159,12 @@ class RecordRelated
   # learner's access is decided from the lesson's schedule columns alone
   # (LessonReadAccess.lookup); its title and module name load only once allowed.
   def lesson_related
-    if @viewer.staff?
+    if viewer_staff?
       return nil if @cohort_id && !cohort_access?(@cohort_id)
       return nil if @student_id && !@cohort_id
 
       @id = moved_lesson_id
-      lesson = Lesson.eager_load(:curriculum_module).find_by(id: @id)
+      lesson = school_rows(Lesson).eager_load(:curriculum_module).find_by(id: @id)
       return nil unless lesson&.curriculum_module
 
       @student_id ? previewed_lesson_related(lesson) : staff_lesson_related(lesson)
@@ -262,12 +264,12 @@ class RecordRelated
   # --- Student workspaces: one learner in one cohort (staff) ---------------
 
   def student_related
-    return nil unless @viewer.staff? && cohort_access?(@cohort_id)
+    return nil unless viewer_staff? && cohort_access?(@cohort_id)
 
     cohort = Cohort.find_by(id: @cohort_id)
     return nil unless cohort
 
-    enrollment = Enrollment.joins(:user).merge(User.where(role: :student)).includes(:user).find_by(cohort_id: cohort.id, user_id: @id)
+    enrollment = Enrollment.joins(:user).merge(users_with_school_role(:student)).includes(:user).find_by(cohort_id: cohort.id, user_id: @id)
     return nil unless enrollment
 
     student = enrollment.user
@@ -287,7 +289,9 @@ class RecordRelated
     items << item("other_enrollments", count: others.count, cohort_id: others.pick(:cohort_id), user_id: student.id)
     # Admins: reports by or about the learner and blocks they made or received (L-3.2). The
     # count is the open reports about them; Safety, filtered to them, lists the rest.
-    safety = PersonSafety.for(viewer: @viewer, user_id: student.id)
+    # Reports and blocks are not school-owned yet (Wave 2 slice 10), so under
+    # activation the row is left out rather than counting another school's.
+    safety = PersonSafety.for(viewer: @viewer, user_id: student.id) unless school_scoped?
     items << item("safety", count: safety[:open_reports_about], user_id: student.id, **safety) if safety
 
     result("student", student.id, items, cohort: cohort, student: student)
@@ -296,7 +300,7 @@ class RecordRelated
   # --- Cohorts (staff) -------------------------------------------------------
 
   def cohort_related
-    return nil unless @viewer.staff? && cohort_access?(@id)
+    return nil unless viewer_staff? && cohort_access?(@id)
 
     cohort = Cohort.find_by(id: @id)
     return nil unless cohort
@@ -317,7 +321,7 @@ class RecordRelated
     # Posted updates only: a draft is private to its author and admins.
     items << item("updates", count: cohort.announcements.published.count, cohort_id: cohort.id) if features["announcements"]
     # Admins: a checkout-eligible course's paid purchases (L-3.2 "offering → purchases"), on its offering page.
-    items << item("purchases", count: CoursePurchase.where(cohort_id: cohort.id, status: "paid").count, cohort_id: cohort.id) if @viewer.admin? && cohort.checkout_eligible_delivery?
+    items << item("purchases", count: CoursePurchase.where(cohort_id: cohort.id, status: "paid").count, cohort_id: cohort.id) if viewer_admin? && cohort.checkout_eligible_delivery?
 
     result("cohort", cohort.id, items, cohort: cohort)
   end
@@ -328,9 +332,11 @@ class RecordRelated
   # staff), so nothing about the cohort or the record loads before it passes.
   # At most one query; none for admins or a missing id.
   def cohort_access?(cohort_id)
-    return false unless cohort_id && @viewer.staff?
+    return false unless cohort_id && viewer_staff?
+    # Under activation the cohort must be one of the school's (StaffCohortScope).
+    return StaffCohortScope.new(@viewer, context: school_context).visible?(cohort_id) if school_scoped?
 
-    @viewer.admin? || @viewer.cohort_instructor_assignments.exists?(cohort_id: cohort_id)
+    viewer_admin? || @viewer.cohort_instructor_assignments.exists?(cohort_id: cohort_id)
   end
 
   def student_help(student, cohort)

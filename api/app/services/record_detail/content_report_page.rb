@@ -18,13 +18,21 @@ class RecordDetail
     private
 
     def authorized?
-      admin? && ContentReport.exists?(id: @id)
+      admin? && reports.exists?(id: @id)
+    end
+
+    # Reports are not school-owned yet (Wave 2 slice 10). Under activation an
+    # admin opens only a report on a message posted in their school.
+    def reports
+      return ContentReport.all unless school_scoped?
+
+      ContentReport.where(message_id: school_rows(Message).select(:id))
     end
 
     def build
       report = ContentReport.includes(:reporter, :reported_user, :reviewed_by, message: [ { channel: :cohort }, { direct_conversation: :cohort } ]).find(@id)
       message = report.message
-      others = ContentReport.where(reported_user_id: report.reported_user_id).where.not(id: report.id)
+      others = reports.where(reported_user_id: report.reported_user_id).where.not(id: report.id)
       blocks = UserBlock.between(report.reporter_id, [ report.reported_user_id ]).order(:id).to_a
 
       {
@@ -40,8 +48,8 @@ class RecordDetail
         reported_user: account(report.reported_user),
         reviewed_by: person(report.reviewed_by),
         message: message && message_json(message, ContentReportConversation.access(@viewer, [ report ])),
-        reporter_safety: PersonSafety.for(viewer: @viewer, user_id: report.reporter_id),
-        reported_user_safety: PersonSafety.for(viewer: @viewer, user_id: report.reported_user_id),
+        reporter_safety: (PersonSafety.for(viewer: @viewer, user_id: report.reporter_id) unless school_scoped?),
+        reported_user_safety: (PersonSafety.for(viewer: @viewer, user_id: report.reported_user_id) unless school_scoped?),
         other_reports_count: others.count,
         other_reports: others.includes(:reporter).recent_first.limit(OTHER_REPORTS_SHOWN).map do |other|
           { id: other.id, reason: other.reason, status: other.status, created_at: iso(other.created_at), reporter: person(other.reporter) }

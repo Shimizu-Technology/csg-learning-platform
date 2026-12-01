@@ -18,7 +18,7 @@ class RecordDetail
     private
 
     def authorized?
-      admin? && Cohort.where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
+      admin? && (school_scoped? ? school_context.cohorts : Cohort).where(id: @id, course_delivery: Cohort::CHECKOUT_DELIVERIES).where.not(cohort_type: :alumni).exists?
     end
 
     def build

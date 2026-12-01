@@ -1,6 +1,10 @@
 module Api
   module V1
     class DashboardController < ApplicationController
+      # Today belongs to the selected school: its cohorts, enrollments,
+      # announcements and notifications only.
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
@@ -14,14 +18,14 @@ module Api
         end
 
         if params[:cohort_id].present?
-          @selected_cohort = Cohort.find_by(id: params[:cohort_id])
+          @selected_cohort = school_cohorts.find_by(id: params[:cohort_id])
           unless current_user.can_access_cohort?(@selected_cohort)
             render_forbidden("Cannot access this cohort")
             return
           end
         end
 
-        if current_user.staff?
+        if current_school_staff?
           render_admin_dashboard
         else
           render_student_dashboard
@@ -29,7 +33,7 @@ module Api
       end
 
       def dismiss_start_here
-        enrollment = current_user.enrollments.with_read_access.find_by!(cohort_id: params.require(:cohort_id))
+        enrollment = learner_enrollments.with_read_access.find_by!(cohort_id: params.require(:cohort_id))
         enrollment.update!(start_here_dismissed_at: enrollment.start_here_dismissed_at || Time.current)
         render json: { dismissed: true }
       end
@@ -37,7 +41,7 @@ module Api
       private
 
       def render_student_dashboard
-        enrollment_scope = current_user.enrollments.includes(
+        enrollment_scope = learner_enrollments.includes(
           :module_assignments,
           :lesson_assignments,
           cohort: [
@@ -59,8 +63,8 @@ module Api
           render json: { dashboard: { enrolled: false, user: user_summary,
             catalog_enabled: SchoolSetting.catalog_mode_for(current_school_context&.school_id) != "hidden" &&
               CourseCheckout.enabled? &&
-              Cohort.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
-            pending_purchases: current_user.course_purchases.where(status: "pending").includes(:cohort).map { |purchase|
+              school_cohorts.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
+            pending_purchases: pending_purchases.map { |purchase|
               default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
               { id: purchase.id, cohort_id: purchase.cohort_id, course_name: purchase.cohort.public_title.presence || default_name }
             } } }
@@ -176,7 +180,7 @@ module Api
           .ordered
           .limit(5)
           .to_a
-        announcement_notifications = current_user.notifications
+        announcement_notifications = learner_notifications
           .where(notifiable_type: "Announcement", notifiable_id: visible_announcements.map(&:id))
           .index_by(&:notifiable_id)
 
@@ -265,8 +269,8 @@ module Api
         cohorts_scope = cohorts_scope.where(id: @selected_cohort.id) if @selected_cohort
         cohorts = cohorts_scope.to_a
 
-        attention = AttentionProjection.new(cohort_ids: cohorts.map(&:id)).call
-        today = InstructorToday.new(user: current_user, cohorts: cohorts, attention: attention, scoped: @selected_cohort.present?).call
+        attention = AttentionProjection.new(cohort_ids: cohorts.map(&:id), context: current_school_context).call
+        today = InstructorToday.new(user: current_user, cohorts: cohorts, attention: attention, scoped: @selected_cohort.present?, admin: current_school_admin?).call
         @school_features = FeatureSwitches.school
 
         if cohorts.empty?
@@ -321,11 +325,31 @@ module Api
           id: current_user.id,
           full_name: current_user.full_name,
           email: current_user.email,
-          role: current_user.role,
+          role: current_school_role,
           avatar_url: current_user.avatar_url,
-          is_admin: current_user.admin?,
-          is_staff: current_user.staff?
+          is_admin: current_school_admin?,
+          is_staff: current_school_staff?
         }
+      end
+
+      # Flag off: the legacy relations, unchanged. Under activation: the
+      # selected school's rows only.
+      def school_cohorts
+        current_school_context ? current_school_context.cohorts : Cohort.all
+      end
+
+      def learner_enrollments
+        current_school_context ? current_school_context.enrollments_for(current_user) : current_user.enrollments
+      end
+
+      def learner_notifications
+        current_school_context ? current_school_context.scope(Notification).where(user_id: current_user.id) : current_user.notifications
+      end
+
+      # Purchases carry no school yet (Wave 2 slice 9); their cohort does.
+      def pending_purchases
+        purchases = current_user.course_purchases.where(status: "pending").includes(:cohort)
+        current_school_context ? purchases.where(cohort_id: school_cohorts.select(:id)) : purchases
       end
     end
   end

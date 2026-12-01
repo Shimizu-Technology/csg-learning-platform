@@ -27,18 +27,28 @@ class RecordDetail
     def authorized?
       cohort_id, subject_id, actor_id = ActivityEvent.where(id: @id).pick(:cohort_id, :subject_user_id, :actor_id)
       return false unless subject_id
+      return false if school_scoped? && !school_event?(cohort_id, subject_id)
       return true if admin? || subject_id == @viewer.id
 
       cohort_id.present? && scope.visible?(cohort_id) && cohort_members?(cohort_id, [ subject_id, actor_id ])
+    end
+
+    # Events carry no school. Under activation one belongs to the school
+    # through its cohort, or, with no cohort (a sign-in), through its
+    # subject's membership there.
+    def school_event?(cohort_id, subject_id)
+      return scope.visible?(cohort_id) if cohort_id
+
+      school_context.present? && school_context.memberships.exists?(user_id: subject_id)
     end
 
     # Each person is enrolled in the cohort, teaches it, or is an admin. One query.
     def cohort_members?(cohort_id, user_ids)
       ids = user_ids.uniq
       members = User.where(id: ids).where(
-        "users.role = :admin OR EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = users.id AND enrollments.cohort_id = :cohort) " \
+        "#{admin_user_sql("users.id")} OR EXISTS (SELECT 1 FROM enrollments WHERE enrollments.user_id = users.id AND enrollments.cohort_id = :cohort) " \
         "OR EXISTS (SELECT 1 FROM cohort_instructor_assignments WHERE cohort_instructor_assignments.user_id = users.id AND cohort_instructor_assignments.cohort_id = :cohort)",
-        admin: User.roles[:admin], cohort: cohort_id
+        cohort: cohort_id
       ).count
       members == ids.size
     end
