@@ -9,7 +9,7 @@ module Api
       include AuthenticatedRateLimits
 
       # GET /api/v1/push_subscriptions/config
-      def config
+      def configuration
         public_key = safe_env_value("WEB_PUSH_PUBLIC_KEY")
         private_key = safe_env_value("WEB_PUSH_PRIVATE_KEY")
         subject = safe_env_value("WEB_PUSH_SUBJECT")

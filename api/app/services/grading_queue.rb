@@ -93,7 +93,11 @@ class GradingQueue
   end
 
   def base_scope
-    submission_scope.where(enrollment_id: enrollment_scope.where(cohort_id: scope_cohort_ids).select(:id))
+    scope = submission_scope.where(enrollment_id: enrollment_scope.where(cohort_id: scope_cohort_ids).select(:id))
+    return scope unless @context&.observer?
+
+    visible_blocks = content_block_scope.where(lesson_id: lesson_scope.active.select(:id))
+    scope.where(content_block_id: visible_blocks.select(:id))
   end
 
   # Labels for a chosen filter come only from records inside the scope: a learner enrolled in
@@ -234,6 +238,7 @@ class GradingQueue
   end
 
   def github_sync_module_ids
+    return [] if @context&.observer?
     return [] unless @cohort && FeatureSwitches.for(cohort: @cohort, school: school_features)["github_sync"]
 
     modules = @scoped ? @cohort.teaching_modules(context: @context).order(:position, :id) : @cohort.curriculum.modules.order(:position, :id)
@@ -259,6 +264,8 @@ class GradingQueue
   end
 
   def extension_fields(enrollment, lesson)
+    return {} if @context&.observer?
+
     return {} unless enrollment && (enrollment.cohort.personal_pace? || enrollment.learner_extensions.any?(&:effective?))
 
     { extensions: @submission_windows.fetch(enrollment.id).matching_extensions(lesson).map(&:staff_json),
@@ -304,6 +311,8 @@ class GradingQueue
   end
 
   def school_suggestions_enabled?
+    return false if @context&.observer?
+
     school_features["github_app"] == true && school_features["github_grade_suggestions"] == true
   end
 

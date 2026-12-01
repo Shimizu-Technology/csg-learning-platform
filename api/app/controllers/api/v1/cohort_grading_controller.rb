@@ -3,15 +3,22 @@ module Api
     class CohortGradingController < ApplicationController
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_staff!
+      include GradingSupportSchoolBoundary
+      before_action :require_staff_or_observer_read!, only: %i[index export_csv]
+      before_action :require_staff!, except: %i[index export_csv]
       before_action :set_cohort
       before_action :authorize_cohort_teacher!
       before_action :set_module, except: :export_csv
 
       # GET /api/v1/cohorts/:cohort_id/grade_progress.csv
       def export_csv
-        school_features = FeatureSwitches.school(read_only: true)
-        unless FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort, school: school_features)
+        school_features = scoped_school_features
+        enabled = if current_school_observer?
+          observer_grade_csv_enabled?(@cohort)
+        else
+          FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort, school: school_features)
+        end
+        unless enabled
           return render json: { error: "Grade CSV downloads are disabled for this cohort", code: "feature_disabled" }, status: :forbidden
         end
 
@@ -20,26 +27,34 @@ module Api
           return render json: { error: "include_former_learners must be empty, 0, or 1" }, status: :unprocessable_entity
         end
         include_former_learners = former_learners_param == "1"
-        if include_former_learners && !current_user.admin?
+        if include_former_learners && !current_school_admin?
           return render_forbidden("Admin access required to include former learners")
         end
 
         export = CohortGradeProgressExport.new(@cohort, school_features: school_features, now: @learning_request_started_at,
-          include_former_learners: include_former_learners)
+          include_former_learners: include_former_learners, context: current_school_context)
         event_type = include_former_learners ? "grade_progress_exported_with_former_learners" : "grade_progress_exported"
-        ActivityEvent.record!(event_type: event_type, actor: current_user, cohort: @cohort)
+        ActivityEvent.record!(event_type: event_type, actor: current_user, cohort: @cohort) unless current_school_observer?
         response.headers["Content-Type"] = "text/csv; charset=utf-8"
         response.headers["Content-Disposition"] = %(attachment; filename="#{export.filename}")
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        self.response_body = export.each
+        if current_school_observer?
+          rows = export.each(strict: true).to_a
+          record_observer_access!(@cohort, kind: "grade_progress_csv", row_count: rows.length - 2)
+          self.response_body = rows
+        else
+          self.response_body = export.each
+        end
       end
 
       # GET /api/v1/cohorts/:cohort_id/modules/:module_id/submissions
       def index
-        active_enrollments = @cohort.enrollments.active(at: @learning_request_started_at)
-        exercise_blocks = ContentBlock.joins(:lesson)
-          .where(lessons: { module_id: @curriculum_module.id })
+        active_enrollments = school_enrollments.where(cohort_id: @cohort.id).active(at: @learning_request_started_at)
+        lessons = school_lessons.where(module_id: @curriculum_module.id)
+        lessons = lessons.active if current_school_observer?
+        exercise_blocks = school_content_blocks.joins(:lesson)
+          .where(lesson_id: lessons.select(:id))
           .where(block_type: [ :exercise, :code_challenge, :checkpoint ])
           .includes(lesson: :curriculum_module)
           .order("lessons.release_day ASC, lessons.position ASC, content_blocks.position ASC")
@@ -48,13 +63,13 @@ module Api
         block_ids = exercise_blocks.map(&:id)
 
         enrollment_ids = active_enrollments.pluck(:id)
-        submissions = Submission.includes(:user, { enrollment: :cohort }, { content_block: { lesson: :curriculum_module } }, :grader)
+        submissions = school_submissions.includes(:user, { enrollment: :cohort }, { content_block: { lesson: :curriculum_module } }, :grader)
           .where(enrollment_id: enrollment_ids, content_block_id: block_ids)
           .order(created_at: :desc, id: :desc).to_a
         latest_attempt_ids = Submission.latest_attempt_ids_for(submissions)
-        progress_records = Progress.where(enrollment_id: enrollment_ids, content_block_id: block_ids)
+        progress_records = school_progresses.where(enrollment_id: enrollment_ids, content_block_id: block_ids)
 
-        school_features = FeatureSwitches.school(read_only: true)
+        school_features = scoped_school_features
         enrollments = active_enrollments.joins(:user).includes(:user).merge(User.not_archived).to_a
         projections = LearnerProgress.for_all(enrollments, now: @learning_request_started_at, school_features: school_features)
         submissions_by_user = submissions.group_by(&:user_id)
@@ -75,7 +90,7 @@ module Api
           }
         end
 
-        mod_gh = module_github_config
+        mod_gh = current_school_observer? ? {} : module_github_config
         requires_github = mod_gh["requires_github"] || false
 
         exercises = exercise_blocks.map do |cb|
@@ -91,7 +106,7 @@ module Api
             lesson_title: cb.lesson.title,
             requires_submission: ContentBlock::REVIEW_REQUIRED_SUBMISSION_TYPES.include?(submission_type),
             submission_type: submission_type,
-            submission_config: cb.submission_config || {},
+            submission_config: current_school_observer? ? {} : cb.submission_config || {},
             github_sync: submission_type == "prework_github_sync",
             submission_window: submission_window
           }
@@ -104,14 +119,14 @@ module Api
           module_name: @curriculum_module.name,
           grading_scale: @cohort.curriculum.grading_scale,
           requires_github: requires_github,
-          github_sync_enabled: FeatureSwitches.for(cohort: @cohort)["github_sync"],
+          github_sync_enabled: !current_school_observer? && FeatureSwitches.for(cohort: @cohort)["github_sync"],
           # Only when the hourly reconciliation really covers this cohort's module.
-          github_auto_sync: GithubReconciliationService.covers_module?(@cohort, @curriculum_module),
+          github_auto_sync: !current_school_observer? && GithubReconciliationService.covers_module?(@cohort, @curriculum_module),
           supports_github_sync: exercises.any? { |exercise| exercise[:github_sync] },
           open_github_sync_count: exercises.count do |exercise|
             exercise[:github_sync] && !exercise[:submission_window][:submissions_closed]
           end,
-          repository_name: mod_gh["repository_name"].presence || @cohort.repository_name,
+          repository_name: (mod_gh["repository_name"].presence || @cohort.repository_name unless current_school_observer?),
           students: students_data,
           exercises: exercises,
           progresses: progress_records.map { |progress|
@@ -203,12 +218,16 @@ module Api
       end
 
       def set_cohort
-        @cohort = Cohort.includes(:cohort_module_submission_windows).find(params[:cohort_id])
+        @cohort = school_cohorts.includes(:cohort_module_submission_windows).find(params[:cohort_id])
       end
 
       def set_module
         # A module id from before "Make a copy for this cohort" opens the copy's grid (MovedContent).
-        @curriculum_module = @cohort.curriculum.modules.find(moved_content_id("CurriculumModule", params[:module_id], cohort_id: @cohort.id))
+        if current_school_observer?
+          @curriculum_module = @cohort.teaching_modules(context: current_school_context).find(params[:module_id])
+        else
+          @curriculum_module = @cohort.curriculum.modules.find(moved_content_id("CurriculumModule", params[:module_id], cohort_id: @cohort.id))
+        end
       end
 
       def resolve_github_token
@@ -240,8 +259,8 @@ module Api
           feedback: submission.feedback,
           graded_by: submission.grader&.full_name,
           graded_at: submission.graded_at,
-          github_issue_url: submission.github_issue_url,
-          github_code_url: submission.github_code_url,
+          github_issue_url: (submission.github_issue_url unless current_school_observer?),
+          github_code_url: (submission.github_code_url unless current_school_observer?),
           repo_url: submission.repo_url,
           pr_url: submission.pr_url,
           live_url: submission.live_url,
@@ -256,7 +275,7 @@ module Api
           lesson_id: submission.content_block.lesson_id,
           lesson_title: submission.content_block.lesson.title,
           filename: submission.content_block.filename,
-          submission_config: submission.content_block.submission_config || {},
+          submission_config: current_school_observer? ? {} : submission.content_block.submission_config || {},
           language_hint: submission.content_block.metadata.is_a?(Hash) ? submission.content_block.metadata["language"] : nil
         }
       end

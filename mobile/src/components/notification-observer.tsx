@@ -122,7 +122,7 @@ export function NotificationObserver() {
         return;
       }
       const choice = session.availableSchools?.find((entry) => entry.slug === school);
-      if (!choice) {
+      if (!choice || choice.role === 'observer') {
         finish(pending.id);
         return;
       }
@@ -138,6 +138,10 @@ export function NotificationObserver() {
           switching.current = null;
           setNavigationTick(tick => tick + 1);
         });
+      return;
+    }
+    if (session.user.role === 'observer') {
+      finish(pending.id);
       return;
     }
     if (!ready) return;

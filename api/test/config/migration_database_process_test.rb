@@ -74,6 +74,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   CLAIM_LEASE_VERSION = "20261130060000"
   SITE_URL_VERSION = "20261130110000"
   SCHOOL_SETTINGS_VERSION = "20261130120000"
+  OBSERVER_VERSION = "20261130150000"
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -81,7 +82,32 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION ]).freeze
+
+  test "observer migration explicitly rolls back and restores the role and audit boundary" do
+    assert_migration_succeeds("db:schema:load")
+    version = OBSERVER_VERSION
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_nil db.exec("SELECT to_regclass('school_access_audits')").getvalue(0, 0)
+      assert_equal 1, db.exec("SELECT 1 FROM pg_constraint WHERE conname = 'school_memberships_role_valid'").ntuples
+    end
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+    with_probe_database do |db|
+      assert_equal "school_access_audits", db.exec("SELECT to_regclass('school_access_audits')").getvalue(0, 0)
+      assert_equal "f", db.exec("SELECT convalidated FROM pg_constraint WHERE conname = 'school_memberships_observer_role_valid'").getvalue(0, 0)
+      foreign_keys = db.exec(<<~SQL).map { |row| [ row.fetch("target"), row.fetch("convalidated"), row.fetch("confdeltype") ] }
+        SELECT confrelid::regclass::text AS target, convalidated, confdeltype
+        FROM pg_constraint WHERE conrelid = 'school_access_audits'::regclass AND contype = 'f'
+        ORDER BY target
+      SQL
+      assert_equal [ [ "cohorts", "f", "n" ], [ "schools", "f", "a" ], [ "users", "f", "n" ] ], foreign_keys
+      %w[actor_reference_id cohort_reference_id].each do |column|
+        index = "index_school_access_audits_on_#{column}"
+        assert_equal index, db.exec_params("SELECT to_regclass($1)", [ index ]).getvalue(0, 0)
+      end
+    end
+  end
 
   test "production upgrades an existing teaching spine through the pooler-style URL" do
     assert_migration_succeeds("db:schema:load")
@@ -171,6 +197,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_includes err, "Non-CSG settings or audit rows exist"
       db.exec_params("DELETE FROM feature_switch_changes WHERE school_id = $1", [ other ])
 
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{OBSERVER_VERSION}")
       rollback_wave2_from(CLAIM_LEASE_VERSION)
       assert_equal [ legacy_values ], db.exec("SELECT features, public_catalog_mode, review_response_time FROM school_settings").to_a
       assert_equal audit_before, db.exec('SELECT id, "before", "after" FROM feature_switch_changes').to_a
@@ -555,8 +582,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     _out, _err, status = Open3.capture3(@env, "bundle", "exec", "rails", "db:prepare", chdir: Rails.root)
     assert status.success?, "exact native build migration command failed"
     assert_migration_succeeds("db:migrate:status")
-    assert_migration_succeeds("db:migrate:down", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
-    assert_migration_succeeds("db:migrate:up", "VERSION=#{SCHOOL_SETTINGS_VERSION}")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{OBSERVER_VERSION}")
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{OBSERVER_VERSION}")
     with_probe_database { |db| assert_equal "0", db.exec("SELECT count(*) FROM users").getvalue(0, 0) }
     # A fresh runtime process ignores the migration secret and keeps runtime locks.
     out, err, status = run_rails("runner", probe)

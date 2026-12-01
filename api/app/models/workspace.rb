@@ -40,7 +40,7 @@ class Workspace < ApplicationRecord
   end
 
   def self.visible_for_school(user, context)
-    return none unless context&.for_user?(user)
+    return none unless context&.for_user?(user) && !context.observer?
 
     visible = context.scope(self).active
     cohort_scope = visible.where(cohort_id: context.accessible_cohorts(user).select(:id))
@@ -55,7 +55,7 @@ class Workspace < ApplicationRecord
   def visible_to?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
     if SchoolContext.enabled?
-      return false unless context&.for_user?(user) && context.owns?(self)
+      return false unless context&.for_user?(user) && !context.observer? && context.owns?(self)
       return context.can_access_cohort?(user, cohort) if cohort?
       return context.admin? || context.scope(workspace_memberships).exists?(user_id: user.id)
     end

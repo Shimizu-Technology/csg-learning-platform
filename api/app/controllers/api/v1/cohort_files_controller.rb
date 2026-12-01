@@ -34,6 +34,14 @@ module Api
       class NotFeedbackTarget < StandardError; end
 
       def index
+        if current_school_observer?
+          files = readable_files.ready.order(:folder, :title, :id)
+          return render json: {
+            class_files: files.map { |file| file.file_json(can_manage: false, can_edit_doc: false) },
+            my_files: [], folders: files.map(&:folder).uniq, storage_configured: S3Service.configured?, can_upload_personal: false
+          }
+        end
+
         return render json: staff_index if current_school_staff?
 
         with_read_snapshot { render json: learner_index }
@@ -135,16 +143,18 @@ module Api
 
       # `version_id` downloads an earlier version of the file.
       def download
-        return storage_unavailable unless S3Service.configured?
+        return storage_unavailable unless current_school_observer? || S3Service.configured?
 
         file, shown, expiry = readable_target
         return if performed?
+        return storage_unavailable if current_school_observer? && !S3Service.configured?
         return no_stored_file(file) unless file.stored_file?
 
         response.headers["Cache-Control"] = "no-store"
         url = StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: shown,
           s3_key: shown.s3_key, purpose: "cohort_file_read", expires_in: expiry,
           response_content_disposition: "attachment; filename=\"#{shown.filename}\"")
+        record_observer_access!(@cohort, kind: "class_file_download", row_count: 1)
         render json: { url: url, expires_in: expiry, filename: shown.filename }
       rescue Aws::S3::Errors::ServiceError => error
         storage_error(error)
@@ -412,6 +422,18 @@ module Api
       # A Learn Doc's Markdown for this viewer: for a paused learner, the
       # newest state saved before the pause (read-only).
       def doc
+        if current_school_observer?
+          file = readable_files.ready.find(params[:id])
+          return not_a_doc unless file.doc?
+
+          state = file.current_doc_state
+          return render json: {
+            file: file.file_json(can_manage: false, can_edit_doc: false),
+            doc_content: state.content, doc_updated_at: state.updated_at.iso8601(6),
+            doc_version: nil, doc_updated_by_name: nil, can_edit_doc: false, revision_count: 0
+          }
+        end
+
         with_read_snapshot do
           file, = readable_target(allow_version: false)
           return if performed?
@@ -795,7 +817,7 @@ module Api
 
       def authorize_cohort!
         return render_forbidden("Cannot access this cohort") unless current_user.can_access_cohort?(@cohort, context: current_school_context)
-        return if current_school_staff?
+        return if current_school_staff? || current_school_observer?
 
         @enrollment = learner_enrollments.with_read_access.find_by(cohort: @cohort)
         render_forbidden("Not enrolled in this cohort") unless @enrollment
@@ -861,6 +883,7 @@ module Api
       def readable_target(allow_version: true)
         file = readable_files.ready.find(params[:id])
         expiry = CohortFile::DOWNLOAD_EXPIRY
+        return [ file, file, expiry ] if current_school_observer?
         return [ file, (allow_version && requested_version(file)) || file, expiry ] if current_school_staff?
 
         shown = @enrollment.file_version_for_read(file, context: current_school_context)
@@ -1171,6 +1194,7 @@ module Api
       end
 
       def readable_files
+        return cohort_files_scope.class_files.student_visible if current_school_observer?
         return cohort_files_scope if current_school_staff?
 
         cohort_files_scope.student_visible.where(student_id: [ nil, current_user.id ])

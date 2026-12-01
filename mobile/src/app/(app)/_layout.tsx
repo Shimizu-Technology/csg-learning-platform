@@ -65,7 +65,7 @@ export default function AppLayout() {
   const lastPresenceAtRef = useRef(0);
 
   useEffect(() => {
-    if (!loaded || !signedIn || demo || !user || typeof api.presence !== 'function') return;
+    if (!loaded || !signedIn || demo || !user || user.role === 'observer' || typeof api.presence !== 'function') return;
     let active = AppState.currentState === 'active';
     let controller: AbortController | null = null;
     const ping = () => {
@@ -124,6 +124,16 @@ export default function AppLayout() {
       </View>
     );
   }
+  if (user.role === 'observer' && !pathname.startsWith('/observer/')) {
+    const view = ['/', '/index', '/dashboard', '/today'].includes(pathname) ? 'school' : pathname
+      .replace(/^\/(?:staff\/)?/, '')
+      .replace(/^cohort\//, 'cohorts/')
+      .replace(/^module\//, 'modules/')
+      .replace(/^lesson\//, 'lessons/')
+      .replace(/^submission\//, 'submissions/');
+    return <Redirect href={`/observer/${view}` as Href} />;
+  }
+  if (user.role !== 'observer' && pathname.startsWith('/observer/')) return <Redirect href={'/' as Href} />;
   if (user.community_policy && !user.community_policy.accepted) {
     return <CommunityStandardsGate policy={user.community_policy} accountEmail={user.email} onSignOut={signOut} onAccept={async () => { await api.acceptCommunityPolicy(user.community_policy!.version); await refresh(); }} />;
   }
@@ -131,6 +141,7 @@ export default function AppLayout() {
   const closeButton = () => <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><X color={c.text.body} size={22} /></Pressable>;
   return (
     <Stack screenOptions={{ statusBarStyle: dark ? 'light' : 'dark', headerStyle: { backgroundColor: c.surface.page }, headerTintColor: c.text.strong, headerBackButtonDisplayMode: 'minimal', headerBackTitle: 'Back', headerShadowVisible: false, contentStyle: { backgroundColor: c.surface.page } }}>
+      <Stack.Screen name="observer/[...view]" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="activity" options={{ headerShown: false }} />
       <Stack.Screen name="conversation/[kind]/[id]" options={{ headerShown: false }} />

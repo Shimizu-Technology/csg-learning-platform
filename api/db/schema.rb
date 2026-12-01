@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1742,6 +1742,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.index ["name"], name: "index_scheduled_task_runs_on_name", unique: true
   end
 
+  create_table "school_access_audits", force: :cascade do |t|
+    t.bigint "actor_id", null: false
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "actor_reference_id"
+    t.bigint "cohort_reference_id"
+    t.string "export_kind", null: false
+    t.integer "row_count", null: false
+    t.string "request_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_school_access_audits_on_actor_id"
+    t.index ["actor_reference_id"], name: "index_school_access_audits_on_actor_reference_id"
+    t.index ["cohort_reference_id"], name: "index_school_access_audits_on_cohort_reference_id"
+    t.index ["school_id"], name: "index_school_access_audits_on_school_id"
+    t.check_constraint "row_count >= 0", name: "school_access_audits_nonnegative_row_count"
+  end
+
   create_table "school_community_policies", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.string "version", limit: 32, null: false
@@ -1764,9 +1781,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.index ["school_id", "state", "role"], name: "index_school_memberships_on_school_id_and_state_and_role"
     t.index ["school_id", "user_id"], name: "index_school_memberships_on_school_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_school_memberships_on_user_id"
-    t.check_constraint "role::text = ANY (ARRAY['student'::character varying::text, 'instructor'::character varying::text, 'admin'::character varying::text])", name: "school_memberships_role_valid"
     t.check_constraint "state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'paused'::character varying::text, 'revoked'::character varying::text])", name: "school_memberships_state_valid"
   end
+
+  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying, 'observer'::character varying]::text[])", name: "school_memberships_observer_role_valid", validate: false
 
   create_table "school_settings", force: :cascade do |t|
     t.jsonb "features", default: {}, null: false
@@ -2494,6 +2512,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   add_foreign_key "rubrics", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_rubrics_curriculum_school", validate: false
   add_foreign_key "s3_object_grants", "school_memberships", column: ["school_id", "actor_id"], primary_key: ["school_id", "user_id"], name: "fk_s3_object_grants_actor_membership", validate: false
   add_foreign_key "s3_object_grants", "schools", name: "fk_s3_object_grants_school", validate: false
+  add_foreign_key "school_access_audits", "cohorts", column: "cohort_reference_id", on_delete: :nullify, validate: false
+  add_foreign_key "school_access_audits", "schools", validate: false
+  add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"

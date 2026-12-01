@@ -20,7 +20,15 @@ module Api
       # GET /api/v1/cohorts/:cohort_id/office_hours
       def index
         office_hours = OfficeHourSerializer.active_for(@cohort, context: current_school_context)
-        render json: OfficeHourSerializer.collection_json(office_hours, upcoming_limit: 6)
+        payload = OfficeHourSerializer.collection_json(office_hours, upcoming_limit: 6)
+        if current_school_observer?
+          payload[:office_hours].each do |event|
+            event.except!(:meeting_url, :created_by)
+            event[:occurrences].each { |occurrence| occurrence.delete(:meeting_url) }
+          end
+          payload[:upcoming].each { |event| event.delete(:meeting_url) }
+        end
+        render json: payload
       end
 
       # POST /api/v1/cohorts/:cohort_id/office_hours

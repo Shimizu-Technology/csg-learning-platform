@@ -36,8 +36,8 @@ module Api
         end
         submissions = school_submissions.includes(*includes)
 
-        # Staff can filter by any student; students can only see themselves.
-        if current_school_staff?
+        # School reviewers can filter by learner. Students see their own work.
+        if current_school_staff? || current_school_observer?
           submissions = submissions.where(enrollment_id: school_enrollments.where(cohort_id: current_user.accessible_cohorts(context: current_school_context).select(:id)).select(:id))
           submissions = submissions.where(user_id: params[:user_id]) if params[:user_id].present?
         else
@@ -47,6 +47,13 @@ module Api
           cohort = school_cohorts.find(params[:cohort_id])
           return unless require_cohort_access!(cohort, teacher: current_school_staff?)
           submissions = submissions.joins(:enrollment).where(enrollments: { cohort_id: cohort.id })
+        end
+
+        if current_school_observer?
+          school_modules.find(params[:module_id]) if params[:module_id].present?
+          school_member_user(params[:user_id]) if params[:user_id].present?
+          visible_blocks = school_content_blocks.where(lesson_id: school_lessons.active.select(:id))
+          submissions = submissions.where(content_block_id: visible_blocks.select(:id))
         end
 
         # Filter by module
@@ -73,7 +80,7 @@ module Api
       def show
         staff_view = current_school_staff? && @submission.enrollment.present? && current_user.can_teach_cohort?(@submission.enrollment.cohort, context: current_school_context)
         no_store_scoped_staff_response! if staff_view
-        render json: { submission: submission_json(@submission, include_solution: staff_view, include_github_checks: true, staff_view: staff_view) }
+        render json: { submission: submission_json(@submission, include_solution: staff_view, include_github_checks: !current_school_observer?, staff_view: staff_view) }
       end
 
       # POST /api/v1/submissions
@@ -511,6 +518,15 @@ module Api
       end
 
       def authorize_submission_read!
+        if current_school_observer?
+          enrollment = @submission.enrollment
+          raise ActiveRecord::RecordNotFound unless current_school_context.owns?(enrollment) &&
+            can_observe_cohort?(enrollment.cohort) && current_school_context.owns?(@submission.content_block) &&
+            current_school_context.owns?(@submission.content_block.lesson) && !@submission.content_block.lesson.archived? &&
+            @submission.content_block.lesson.published? && @submission.content_block.lesson.curriculum_id == enrollment.cohort.curriculum_id
+
+          return
+        end
         return if @submission.user_id == current_user.id
         return if current_school_staff? && @submission.enrollment && (!current_school_context || current_school_context.owns?(@submission.enrollment)) && current_user.can_teach_cohort?(@submission.enrollment.cohort, context: current_school_context)
 
@@ -587,6 +603,11 @@ module Api
           language_hint: submission.content_block.metadata.is_a?(Hash) ? submission.content_block.metadata["language"] : nil
         }
 
+        if current_school_observer?
+          json[:github_issue_url] = nil
+          json[:github_code_url] = nil
+          json[:submission_config] = {}
+        end
         json[:rubric] = rubric_json(submission)
         json[:github_checks] = GithubCheckRunSerializer.collection_json(submission) if include_github_checks
         # Read the captured column, without feature/configuration or binding

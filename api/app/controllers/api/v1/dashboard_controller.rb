@@ -6,6 +6,13 @@ module Api
 
       # GET /api/v1/dashboard
       def show
+        if current_school_observer?
+          cohorts = current_school_context.cohorts
+          cohorts = cohorts.where(id: cohorts.find(params[:cohort_id]).id) if params[:cohort_id].present?
+          enrollments = Enrollment.roster_for_school(context: current_school_context).where(cohort_id: cohorts.select(:id))
+          return render json: { cohort_count: cohorts.count, learner_count: enrollments.distinct.count(:user_id) }
+        end
+
         if params[:cohort_id].present?
           @selected_cohort = Cohort.find_by(id: params[:cohort_id])
           unless current_user.can_access_cohort?(@selected_cohort)

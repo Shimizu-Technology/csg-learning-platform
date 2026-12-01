@@ -113,6 +113,7 @@ class Announcement < ApplicationRecord
     return none unless context&.for_user?(user)
 
     base = context.scope(self).visible_now
+    return none if context.observer?
     return base.where(audience: audiences.values) if context.admin?
 
     if context.instructor?

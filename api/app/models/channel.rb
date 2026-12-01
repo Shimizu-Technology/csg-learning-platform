@@ -88,6 +88,8 @@ class Channel < ApplicationRecord
   end
 
   def visible_to?(user, context: SchoolContext.current)
+    return false if context&.observer?
+
     return false unless user
     if SchoolContext.enabled?
       return false unless context&.for_user?(user) && context.owns?(self)

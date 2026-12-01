@@ -95,7 +95,7 @@ class Notification < ApplicationRecord
   scope :unread, -> { where(read_at: nil) }
   scope :visible_to, lambda { |user, context: SchoolContext.current|
     if SchoolContext.enabled?
-      next none unless context&.for_user?(user)
+      next none unless context&.for_user?(user) && !context.observer?
 
       scope = where(school_id: context.school_id)
       visible_message_ids = context.scope(Message).where(channel_id: Channel.visible_for(user, context: context).select(:id))

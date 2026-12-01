@@ -351,7 +351,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       sessionCacheWriteRef.current = cacheWrite.catch(() => undefined);
 
       const pushRegistration = pushRegistrationRef.current.catch(() => undefined).then(async () => {
-        if (!isCurrentRefresh()) return;
+        if (!isCurrentRefresh() || result.user.role === 'observer') return;
         await registerPushNotifications(api, isCurrentRefresh);
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);

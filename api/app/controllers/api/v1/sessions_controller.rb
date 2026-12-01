@@ -8,7 +8,7 @@ module Api
 
       # POST /api/v1/sessions — Clerk auth sync
       def create
-        record_new_session!
+        record_new_session! unless current_school_observer?
 
         return render_scoped_session if SchoolContext.enabled?
 
@@ -40,7 +40,7 @@ module Api
           ),
           schools: SchoolContext.selectable_schools_for(current_user),
           user: user_json(current_user),
-          enrollments: session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
+          enrollments: context.observer? ? [] : session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
         }
       end
 
@@ -88,6 +88,8 @@ module Api
       end
 
       def session_community_policy(user)
+        return if current_school_observer?
+
         CommunityPolicy.as_json(user, context: current_school_context)
       end
 

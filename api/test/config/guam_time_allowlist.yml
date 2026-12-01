@@ -179,6 +179,10 @@ api/test/integration/school_notification_delivery_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/school_observer_test.rb:
+  count: 2
+  signature: 545462272596bc716faa1b85aefedfa5bcb9dead595e3838f90295fff1d80ed2
+  reason: CSG school and live class fixtures for observer access.
 api/test/integration/school_private_meeting_booking_race_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
@@ -339,6 +343,10 @@ mobile/src/lib/__tests__/assigned-content-screens.test.tsx:
   count: 3
   signature: 7bb65b36766ef3692fc3b37adc1efc336f1f34d6df766aaa03585d926f91d09f
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+mobile/src/lib/__tests__/observer-screen.test.tsx:
+  count: 1
+  signature: 3e4c0f97bd845a8e537bb73e9158dd3d68f2fdf8725f2e548317ebeb889175b7
+  reason: Live class fixture for the native observer schedule.
 mobile/src/lib/__tests__/private-meetings.test.ts:
   count: 4
   signature: ef8c61f842a2eb89d05b6ea0bf9cbd06d201404e70199c826f6a26eac2804944
