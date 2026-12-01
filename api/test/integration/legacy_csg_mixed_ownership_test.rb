@@ -41,6 +41,21 @@ class LegacyCsgMixedOwnershipTest < ActiveSupport::TestCase
     assert SchoolOwnership.same_school?(School::CSG_ID, School::CSG_ID)
   end
 
+  test "SchoolOwnership never widens another school's School or partially loaded record" do
+    other = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    curriculum = Curriculum.create!(name: "Other school", status: :active)
+    cohort = Cohort.create!(curriculum: curriculum, name: "Other cohort", start_date: Date.current, status: :active)
+    Curriculum.where(id: curriculum.id).update_all(school_id: other.id)
+    Cohort.where(id: cohort.id).update_all(school_id: other.id)
+
+    assert_equal [ other.id ], SchoolOwnership.legacy_ids_for(other)
+    assert_equal [ nil, School::CSG_ID ], SchoolOwnership.legacy_ids_for(School.csg)
+    partial = Cohort.select(:id).find(cohort.id)
+    assert_not partial.has_attribute?(:school_id)
+    assert_equal [ other.id ], SchoolOwnership.legacy_ids_for(partial)
+    assert_not SchoolOwnership.same_school?(partial, nil)
+  end
+
   # Reproduced path 1: lib/tasks/curriculum.rake
   test "the CSG curriculum import reuses a stamped curriculum instead of creating a duplicate" do
     Rails.application.load_tasks unless Rake::Task.task_defined?("curriculum:import_prework")
@@ -108,6 +123,23 @@ class LegacyCsgMixedOwnershipTest < ActiveSupport::TestCase
 
     preview = CurriculumCopyForCohort.new(cohort: f.cohort, user: f.admin, source_curriculum_id: f.curriculum.id, context: context).preview
     assert_includes preview[:blockers].pluck(:code), "ownership_incomplete"
+  end
+
+  test "flag off, another school's copy still refuses NULL rows" do
+    other = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    f = build_shared_curriculum
+    stamp_csg!(school_id: other.id)
+    Enrollment.create!(user: copy_user(:student, "foreign-#{SecureRandom.hex(3)}", "Fen"), cohort: f.cohort, status: :active)
+    assert_equal other.id, f.cohort.reload.school_id
+
+    preview = CurriculumCopyForCohort.new(cohort: f.cohort, user: f.admin, source_curriculum_id: f.curriculum.id).preview
+    assert_includes preview[:blockers].pluck(:code), "ownership_incomplete"
+
+    service = CurriculumCopyForCohort.new(cohort: f.cohort, user: f.admin, source_curriculum_id: f.curriculum.id)
+    service.define_singleton_method(:incomplete_ownership?) { |*| false }
+    error = assert_raises(CurriculumCopyForCohort::VerificationFailed) { service.copy! }
+    assert_match "not repointed", error.message
+    assert_equal f.curriculum.id, f.cohort.reload.curriculum_id
   end
 
   # Reproduced path 3: CurriculumModule and Lesson enrollment filters

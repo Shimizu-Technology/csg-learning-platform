@@ -28,8 +28,19 @@ module SchoolOwnership
   def school_id_of(record_or_school_id)
     case record_or_school_id
     when nil, Integer then record_or_school_id
-    when ActiveRecord::Base then record_or_school_id.has_attribute?(:school_id) ? record_or_school_id[:school_id] : nil
+    when School then record_or_school_id.id
+    when ActiveRecord::Base then record_school_id(record_or_school_id)
     else record_or_school_id.school_id
     end
+  end
+
+  # Only a model without the column (the pre-deploy schema) is legacy CSG. A
+  # row loaded without school_id is read again, never assumed unowned.
+  def record_school_id(record)
+    return record[:school_id] if record.has_attribute?(:school_id)
+    return nil unless record.class.column_names.include?("school_id")
+    raise ArgumentError, "#{record.class.name} was loaded without school_id" unless record.persisted?
+
+    record.class.where(id: record.id).pick(:school_id)
   end
 end

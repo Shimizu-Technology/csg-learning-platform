@@ -663,9 +663,9 @@ class CurriculumCopyForCohort
       raise VerificationFailed, "#{@locked_cohort.name}'s enrollment set changed during the copy, so nothing was copied."
     end
     if @copy.school_id
-      # Flag off, NULL enrollments carry no keys and stay as they are.
+      # Flag off, a CSG copy's NULL enrollments are legacy CSG: no keys to move.
       keyed = Enrollment.where(cohort_id: @locked_cohort.id)
-      keyed = keyed.where.not(school_id: nil) unless @scoped
+      keyed = keyed.where.not(school_id: nil) if legacy_null_exempt?(@copy.school_id)
       stranded = keyed.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", @copy.school_id, @copy.id).exists?
       if stranded
         raise VerificationFailed, "#{@locked_cohort.name} has enrollments that were not repointed to the copy, so nothing was copied."
@@ -839,7 +839,7 @@ class CurriculumCopyForCohort
       return true unless SchoolOwnership.same_school?(school_id, source.school_id)
     end
     content_school_id = @scoped ? school_id : source.school_id
-    keyed = ->(scope) { @scoped ? scope : scope.where.not(school_id: nil) }
+    keyed = ->(scope) { legacy_null_exempt?(school_id) ? scope.where.not(school_id: nil) : scope }
     cohort_keys = [ "school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id ]
     content_keys = [ "school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", content_school_id, source.id ]
     content_school = [ "school_id IS DISTINCT FROM ?", content_school_id ]
@@ -869,6 +869,13 @@ class CurriculumCopyForCohort
     return true if keyed.(ObjectiveAlignment.where(lesson_id: all_lessons.select(:id))).where(*content_keys).exists?
 
     false
+  end
+
+  # Flag off, NULL rows are exempt from key checks only under a legacy-CSG
+  # owner (same_school? already put the cohort and source in one scope).
+  # Another school's rows must always carry its keys.
+  def legacy_null_exempt?(owner_school_id)
+    !@scoped && LegacyCsgOwned::LEGACY_SCHOOL_IDS.include?(owner_school_id)
   end
 
   # Rows with no enrollment, on this curriculum, for learners of the cohort
