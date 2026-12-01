@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1458,6 +1458,35 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
     t.index ["created_by_id"], name: "index_office_hours_on_created_by_id"
   end
 
+  create_table "ownership_stamp_entries", force: :cascade do |t|
+    t.string "run_id", limit: 64, null: false
+    t.string "table_name", limit: 63, null: false
+    t.bigint "row_id", null: false
+    t.string "key_columns", default: [], null: false, array: true
+    t.datetime "stamped_at", null: false
+    t.datetime "unstamped_at"
+    t.string "unstamped_by_run_id", limit: 64
+    t.index ["run_id", "table_name", "row_id"], name: "idx_ownership_stamp_entries_run_table_row", unique: true
+    t.index ["table_name", "row_id"], name: "idx_ownership_stamp_entries_table_row"
+  end
+
+  create_table "ownership_stamp_runs", force: :cascade do |t|
+    t.string "run_id", limit: 64, null: false
+    t.string "kind", limit: 16, null: false
+    t.string "status", limit: 16, default: "running", null: false
+    t.string "target_run_id", limit: 64
+    t.string "release", limit: 64
+    t.bigint "row_count", default: 0, null: false
+    t.datetime "started_at", null: false
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index "(1)", name: "idx_ownership_stamp_runs_one_running", unique: true, where: "((status)::text = 'running'::text)"
+    t.index ["run_id"], name: "index_ownership_stamp_runs_on_run_id", unique: true
+    t.check_constraint "kind::text = ANY (ARRAY['stamp'::character varying, 'unstamp'::character varying]::text[])", name: "chk_ownership_stamp_runs_kind"
+    t.check_constraint "status::text = ANY (ARRAY['running'::character varying, 'finished'::character varying, 'interrupted'::character varying, 'abandoned'::character varying]::text[])", name: "chk_ownership_stamp_runs_status"
+  end
+
   create_table "pending_s3_deletions", force: :cascade do |t|
     t.string "key", limit: 1024, null: false
     t.string "reason", limit: 80, null: false
@@ -2459,6 +2488,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_150000) do
   add_foreign_key "office_hours", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_office_hours_cohort_school", validate: false
   add_foreign_key "office_hours", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_office_hours_created_by_membership", validate: false
   add_foreign_key "office_hours", "users", column: "created_by_id"
+  add_foreign_key "ownership_stamp_entries", "ownership_stamp_runs", column: "run_id", primary_key: "run_id", name: "fk_ownership_stamp_entries_run"
   add_foreign_key "pending_s3_deletions", "schools", name: "fk_pending_s3_deletions_school", validate: false
   add_foreign_key "private_meeting_booking_events", "private_meeting_bookings"
   add_foreign_key "private_meeting_booking_events", "private_meeting_bookings", column: ["school_id", "private_meeting_booking_id"], primary_key: ["school_id", "id"], name: "fk_pm_booking_events_booking_school", validate: false

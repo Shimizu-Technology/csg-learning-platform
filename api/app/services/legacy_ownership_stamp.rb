@@ -1,21 +1,23 @@
 # Stamp legacy (NULL school_id) rows with CSG's school ID, parents before
 # children, so the NOT VALID ownership constraints can be validated and later
 # tightened. Dry run by default; APPLY writes in short, batched transactions
-# and records every stamped ID in a ledger that LegacyOwnershipUnstamp reverses.
+# and records every stamped row in ownership_stamp_entries in the same
+# transaction, which LegacyOwnershipUnstamp reverses by run.
 #
 # A NULL row is stamped only when the stamped row would satisfy every
 # ownership foreign key and CHECK on its table. The task reads those from
 # pg_constraint, so a constraint added later is checked without code changes.
-# Rows under another school's parent, rows whose parent was skipped, rows
-# whose user has no CSG membership and rows that would break a CHECK are
-# reported with the reason and left NULL.
+# Owner edges with no composite key (polymorphic parents, cursors, storage
+# keys) are checked explicitly. Rows under another school's parent, rows
+# whose parent was skipped, rows whose user has no CSG membership and rows
+# that would break a CHECK are reported with the reason and left NULL.
 #
 # Production safety: one transaction per batch of at most BATCH_SIZE rows,
-# with SET LOCAL lock and statement timeouts, an advisory transaction lock
-# against concurrent runs, no session state (PgBouncer transaction pooling)
-# and update_all-style SQL that never touches updated_at. Only NULL school_id
-# rows are written. A rerun finds only rows still NULL, so it is resumable and
-# stamps nothing new once complete.
+# with SET LOCAL lock and statement timeouts, one running apply at a time
+# (ownership_stamp_runs), no session state (PgBouncer transaction pooling) and
+# plain UPDATEs that never touch updated_at. Only NULL school_id rows are
+# written. A rerun finds only rows still NULL, so it is resumable and stamps
+# nothing new once complete.
 class LegacyOwnershipStamp
   class Refused < StandardError; end
 
@@ -26,13 +28,15 @@ class LegacyOwnershipStamp
   STATEMENT_TIMEOUT = "30s".freeze
   ADVISORY_LOCK_KEY = 1_983_147_611
   SAMPLE_IDS = 20
+  MAX_PASSES = 20
   CSG_ID = School::CSG_ID
 
-  Spec = Data.define(:table, :keys, :owners, :polymorphic)
+  Spec = Data.define(:table, :keys, :owners, :polymorphic, :conditions, :storage_key)
 
-  def self.spec(table, keys: {}, owners: {}, polymorphic: {})
+  def self.spec(table, keys: {}, owners: {}, polymorphic: {}, conditions: {}, storage_key: nil)
     Spec.new(table: table.to_s, keys: keys.transform_keys(&:to_s), owners: owners.transform_keys(&:to_s).transform_values(&:to_s),
-      polymorphic: polymorphic.transform_keys(&:to_s).transform_values(&:to_s))
+      polymorphic: polymorphic.transform_keys(&:to_s).transform_values(&:to_s), conditions: conditions.transform_keys(&:to_s),
+      storage_key: storage_key&.to_s)
   end
 
   # Native-column derivations of the checked ownership keys. `%{t}` is the row
@@ -54,16 +58,21 @@ class LegacyOwnershipStamp
   RECORDING_COHORT = "(SELECT stamp_rec.cohort_id FROM recordings stamp_rec WHERE stamp_rec.id = %{t}.recording_id)".freeze
   RECORDING_CURRICULUM = "(SELECT stamp_c.curriculum_id FROM recordings stamp_rec " \
     "JOIN cohorts stamp_c ON stamp_c.id = stamp_rec.cohort_id WHERE stamp_rec.id = %{t}.recording_id)".freeze
-  # SubmissionGradeWriter stores the block rubric on a submission when it
-  # writes criterion results; criterion results copy the submission's rubric.
-  SUBMISSION_RUBRIC = "CASE WHEN EXISTS (SELECT 1 FROM submission_criterion_results stamp_scr " \
-    "WHERE stamp_scr.submission_id = %{t}.id) THEN (SELECT stamp_b.rubric_id FROM content_blocks stamp_b " \
-    "WHERE stamp_b.id = %{t}.content_block_id) END".freeze
-  RESULT_RUBRIC = "(SELECT COALESCE(stamp_s.rubric_id, stamp_b.rubric_id) FROM submissions stamp_s " \
-    "JOIN content_blocks stamp_b ON stamp_b.id = stamp_s.content_block_id WHERE stamp_s.id = %{t}.submission_id)".freeze
+  # The rubric a legacy submission was graded on: the one rubric its recorded
+  # criteria belong to. NULL when it has no criterion results; a submission
+  # whose results span rubrics is reported (ambiguous_rubric), not stamped.
+  SUBMISSION_RUBRIC = "(SELECT CASE WHEN count(DISTINCT stamp_rc.rubric_id) = 1 THEN min(stamp_rc.rubric_id) END " \
+    "FROM submission_criterion_results stamp_scr JOIN rubric_criteria stamp_rc ON stamp_rc.id = stamp_scr.rubric_criterion_id " \
+    "WHERE stamp_scr.submission_id = %{t}.id)".freeze
+  RESULT_RUBRIC = "(SELECT stamp_rc.rubric_id FROM rubric_criteria stamp_rc WHERE stamp_rc.id = %{t}.rubric_criterion_id)".freeze
+  AMBIGUOUS_RUBRIC = "(SELECT count(DISTINCT stamp_rc.rubric_id) FROM submission_criterion_results stamp_scr " \
+    "JOIN rubric_criteria stamp_rc ON stamp_rc.id = stamp_scr.rubric_criterion_id WHERE stamp_scr.submission_id = %{t}.id) > 1".freeze
+
+  def self.typed_redirect(record_type) = "CASE WHEN %{t}.record_type = '#{record_type}' THEN %{t}.new_id END"
 
   # Parents before children. The order test checks every ownership foreign key
-  # points at an earlier (or the same) table.
+  # points at an earlier (or the same) table; owner edges are listed after
+  # their parents too.
   TABLES = [
     spec(:curricula),
     spec(:cohorts),
@@ -85,8 +94,15 @@ class LegacyOwnershipStamp
     spec(:module_assignments, keys: { curriculum_id: ENROLLMENT_CURRICULUM }),
     spec(:lesson_assignments, keys: { curriculum_id: ENROLLMENT_CURRICULUM }),
     spec(:curriculum_copies),
-    spec(:content_redirects, keys: { destination_curriculum_id:
-      "(SELECT stamp_cc.copy_curriculum_id FROM curriculum_copies stamp_cc WHERE stamp_cc.id = %{t}.curriculum_copy_id)" }),
+    # MovedContent reads the typed target column once activated.
+    spec(:content_redirects, keys: {
+      destination_curriculum_id:
+        "(SELECT stamp_cc.copy_curriculum_id FROM curriculum_copies stamp_cc WHERE stamp_cc.id = %{t}.curriculum_copy_id)",
+      new_module_id: typed_redirect("CurriculumModule"),
+      new_lesson_id: typed_redirect("Lesson"),
+      new_content_block_id: typed_redirect("ContentBlock"),
+      new_knowledge_check_id: typed_redirect("KnowledgeCheck")
+    }),
     spec(:authoring_clones, polymorphic: { record_id: :record_type }),
     spec(:cohort_files, keys: { curriculum_id: "CASE WHEN %{t}.source_curriculum_file_id IS NOT NULL THEN #{COHORT_CURRICULUM} END" }),
     spec(:cohort_file_versions),
@@ -95,8 +111,8 @@ class LegacyOwnershipStamp
     spec(:recordings),
     spec(:lesson_recordings, keys: { cohort_id: RECORDING_COHORT, curriculum_id: RECORDING_CURRICULUM }),
     spec(:watch_progresses),
-    spec(:pending_s3_deletions),
-    spec(:submissions, keys: { curriculum_id: "COALESCE(#{ENROLLMENT_CURRICULUM}, #{BLOCK_CURRICULUM})", rubric_id: SUBMISSION_RUBRIC }),
+    spec(:submissions, keys: { curriculum_id: "COALESCE(#{ENROLLMENT_CURRICULUM}, #{BLOCK_CURRICULUM})", rubric_id: SUBMISSION_RUBRIC },
+      conditions: { ambiguous_rubric: AMBIGUOUS_RUBRIC }),
     spec(:submission_criterion_results, keys: { rubric_id: RESULT_RUBRIC }),
     spec(:submission_audit_reviews, keys: { curriculum_id: BLOCK_CURRICULUM }),
     spec(:submission_grade_suggestions, keys: { curriculum_id: ENROLLMENT_CURRICULUM }),
@@ -118,17 +134,17 @@ class LegacyOwnershipStamp
     spec(:private_meeting_configs),
     spec(:private_meeting_slots, keys: { cohort_id:
       "(SELECT stamp_pc.cohort_id FROM private_meeting_configs stamp_pc WHERE stamp_pc.id = %{t}.private_meeting_config_id)" }),
-    spec(:private_meeting_bookings),
+    spec(:private_meeting_bookings, owners: { private_meeting_slot_id: :private_meeting_slots }),
     spec(:private_meeting_booking_events),
     spec(:workspaces),
     spec(:workspace_memberships),
     spec(:channels),
-    spec(:channel_read_states),
     spec(:direct_conversations),
-    spec(:direct_conversation_members),
     spec(:agent_posting_tokens),
     spec(:cable_token_nonces),
     spec(:messages, polymorphic: { source_id: :source_type }),
+    spec(:channel_read_states, owners: { last_read_message_id: :messages }),
+    spec(:direct_conversation_members, owners: { last_read_message_id: :messages }),
     spec(:message_attachments),
     spec(:message_preferences, keys: {
       channel_id: "CASE WHEN %{t}.target_type = 'Channel' THEN %{t}.target_id END",
@@ -136,13 +152,31 @@ class LegacyOwnershipStamp
     }),
     spec(:message_reactions),
     spec(:announcements, owners: { cohort_id: :cohorts }),
-    spec(:notifications, polymorphic: { notifiable_id: :notifiable_type }),
     # Pending PRs add these columns (#459, #456). Skipped until they exist.
     spec(:content_reports, owners: { message_id: :messages }),
     spec(:course_purchases, owners: { cohort_id: :cohorts }),
     spec(:feature_switch_changes, owners: { cohort_id: :cohorts }),
-    spec(:school_settings)
+    spec(:school_settings),
+    # Storage keys encode their owner; StorageGrant decides (storage_owner_conflict).
+    spec(:pending_s3_deletions, storage_key: :key),
+    # Last: a notification can point at any school-owned record.
+    spec(:notifications, polymorphic: { notifiable_id: :notifiable_type })
   ].freeze
+
+
+  # Constraint errors a single row can raise when the classifier missed a
+  # case. Anything else (lock or statement timeout included) stops the run.
+  ROW_REJECTIONS = [ ActiveRecord::InvalidForeignKey, ActiveRecord::CheckViolation,
+                     ActiveRecord::RecordNotUnique, ActiveRecord::NotNullViolation ].freeze
+
+  class BatchRejected < StandardError
+    attr_reader :last_id
+
+    def initialize(last_id)
+      @last_id = last_id
+      super("batch rejected through id #{last_id}")
+    end
+  end
 
   def self.specs_by_table = TABLES.index_by(&:table)
 
@@ -150,27 +184,31 @@ class LegacyOwnershipStamp
     TABLES.select { |spec| connection.table_exists?(spec.table) && connection.column_exists?(spec.table, :school_id) }
   end
 
-  attr_reader :run_id, :ledger_path
+  attr_reader :run_id
 
-  def initialize(apply: false, confirm: nil, batch_size: BATCH_SIZE, ledger_path: nil, output: $stdout, run_id: nil)
+  # allow_open_transaction exists for the transactional test suite only: an
+  # outer transaction turns each batch commit into a savepoint release.
+  def initialize(apply: false, confirm: nil, batch_size: BATCH_SIZE, takeover: nil, output: $stdout,
+    run_id: nil, allow_open_transaction: false)
     @apply = apply
     @confirm = confirm
     @batch_size = Integer(batch_size)
+    @takeover = takeover
     @output = output
-    @run_id = run_id || "#{Time.now.utc.strftime('%Y%m%dT%H%M%SZ')}-#{SecureRandom.hex(3)}"
-    @ledger_path = ledger_path.presence || Rails.root.join("log/ownership_stamp/stamp-#{@run_id}.jsonl").to_s
+    @run_id = run_id || OwnershipStampLedger.new_run_id
+    @allow_open_transaction = allow_open_transaction
     @skipped = Hash.new { |hash, key| hash[key] = [] }
     @processed = Set.new
-    @batch_seq = 0
   end
 
   def run
     refuse_unless_ready!
     specs = self.class.present_specs(connection)
     missing = TABLES.map(&:table) - specs.map(&:table)
-    emit(event: "start", mode: mode, run_id: @run_id, batch_size: @batch_size,
-      ledger: (@ledger_path if @apply), tables: specs.size, tables_without_school_id: missing)
-    open_ledger if @apply
+    OwnershipStampLedger.start!(connection, run_id: @run_id, kind: "stamp", takeover: @takeover) if @apply
+    @started = true
+    emit(event: "start", mode: mode, run_id: @run_id, batch_size: @batch_size, tables: specs.size,
+      tables_without_school_id: missing)
 
     results = specs.map do |spec|
       result = stamp_table(spec)
@@ -183,22 +221,25 @@ class LegacyOwnershipStamp
       result[:validate_blockers] = blockers.fetch(result[:table], {})
       emit(event: "table", **result)
     end
+    total = results.sum { |r| r[:stamped] }
+    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "finished", row_count: total) if @apply
     summary = {
       event: "summary", mode: mode, run_id: @run_id,
-      (@apply ? :stamped : :would_stamp) => results.sum { |r| r[:stamped] },
+      (@apply ? :stamped : :would_stamp) => total,
       skipped: results.sum { |r| r[:skipped_rows] },
-      validate_blockers: blockers.values.sum { |counts| counts.values.sum },
-      ledger: (@ledger_path if @apply)
+      validate_blockers: blockers.values.sum { |counts| counts.values.sum }
     }
     emit(summary)
     @output.puts(text_table(results)) if @output.respond_to?(:puts)
     { summary: summary, tables: results }
   rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked => error
+    close_interrupted
     emit(event: "interrupted", run_id: @run_id, error: error.class.name,
-      detail: "Batch rolled back. Committed batches stay stamped and in the ledger; rerun to resume.")
-    raise Refused, "Batch transaction interrupted (#{error.class.name}). Rerun to resume; committed batches are in #{@ledger_path}"
-  ensure
-    @ledger&.close
+      detail: "Batch rolled back. Committed batches stay stamped and recorded under this run; rerun to resume.")
+    raise Refused, "Batch transaction interrupted (#{error.class.name}). Rerun to resume; run #{@run_id} recorded what it stamped"
+  rescue StandardError
+    close_interrupted
+    raise
   end
 
   private
@@ -207,39 +248,47 @@ class LegacyOwnershipStamp
 
   def connection = ActiveRecord::Base.connection
 
+  def close_interrupted
+    return unless @apply && @started && !connection.transaction_open?
+
+    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "interrupted",
+      row_count: OwnershipStampEntry.where(run_id: @run_id).count)
+  rescue ActiveRecord::ActiveRecordError
+    nil # The run row stays "running"; TAKEOVER_RUN releases it.
+  end
+
   def refuse_unless_ready!
     raise Refused, "APPLY requires CONFIRM=#{CONFIRMATION}" if @apply && @confirm != CONFIRMATION
     raise Refused, "BATCH_SIZE must be between 1 and #{MAX_BATCH_SIZE}" unless @batch_size.between?(1, MAX_BATCH_SIZE)
     raise Refused, "ACTIVE_SCHOOL_SLUGS must be empty" if SchoolContext.enabled?
     raise Refused, "School 1 must exist with slug csg (run schools:bootstrap_csg)" unless School.csg&.slug == School::CSG_SLUG
-    raise Refused, "Ledger #{@ledger_path} already exists; use a new path" if @apply && File.exist?(@ledger_path)
+    if @apply && connection.transaction_open? && !@allow_open_transaction
+      raise Refused, "Run APPLY outside any transaction so each batch commits on its own"
+    end
+    raise Refused, "Run the ledger migration (20261201130000) before applying" if @apply && !OwnershipStampLedger.ready?(connection)
   end
 
+  # A table whose rows reference rows of the same table (message threads,
+  # cohort file sources) runs passes until nothing changes: an apply until a
+  # pass stamps nothing, a dry run until its skipped set stops growing.
   def stamp_table(spec)
     before = ownership_counts(spec.table)
+    self_ref = self_referencing?(spec)
     stamped = 0
-    skipped_rows = 0
-    skipped = Hash.new(0)
-    samples = Hash.new { |hash, key| hash[key] = [] }
-    after_id = 0
+    previous = []
+    pass = nil
+    MAX_PASSES.times do
+      @pass_skipped = previous
+      @skipped[spec.table] = []
+      pass = stamp_pass(spec)
+      stamped = @apply ? stamped + pass[:stamped] : pass[:stamped]
+      break unless self_ref
+      break if @apply ? pass[:stamped].zero? : pass[:skipped_ids].to_set == previous.to_set
 
-    loop do
-      batch = in_batch_transaction { process_batch(spec, after_id) }
-      break if batch.nil?
-
-      ledger_line(event: "batch", status: "committed", run_id: @run_id, seq: batch[:seq]) if batch[:seq]
-
-      after_id = batch[:last_id]
-      stamped += batch[:stamped].size
-      skipped_rows += batch[:skipped].size
-      batch[:skipped].each do |id, reasons|
-        @skipped[spec.table] << id
-        reasons.each do |reason|
-          skipped[reason] += 1
-          samples[reason] << id if samples[reason].size < SAMPLE_IDS
-        end
-      end
+      previous = pass[:skipped_ids]
     end
+    @pass_skipped = nil
+    @skipped[spec.table] = pass[:skipped_ids]
 
     after = @apply ? ownership_counts(spec.table) : before
     {
@@ -248,29 +297,59 @@ class LegacyOwnershipStamp
       already_csg: before[:csg],
       other_school: before[:other],
       stamped: stamped,
-      skipped_rows: skipped_rows,
+      skipped_rows: pass[:skipped_ids].size,
       remaining_null: @apply ? after[:null] : before[:null] - stamped,
       keys: spec.keys.keys,
-      skipped: skipped.sort.to_h,
-      skipped_sample_ids: samples.sort.to_h
+      skipped: pass[:reasons].sort.to_h,
+      skipped_sample_ids: pass[:samples].sort.to_h
     }
   end
 
-  def in_batch_transaction(&block)
+  def stamp_pass(spec)
+    stamped = 0
+    skipped_ids = []
+    reasons = Hash.new(0)
+    samples = Hash.new { |hash, key| hash[key] = [] }
+    after_id = 0
+    single_until = nil
+
+    loop do
+      limit = single_until && after_id < single_until ? 1 : @batch_size
+      batch = begin
+        in_batch_transaction { process_batch(spec, after_id, limit) }
+      rescue BatchRejected => rejected
+        # The batch rolled back and released its locks. Retry its rows one
+        # per transaction so one bad row cannot hold or block the rest.
+        single_until = rejected.last_id
+        next
+      end
+      break if batch.nil?
+
+      after_id = batch[:last_id]
+      stamped += batch[:stamped].size
+      batch[:skipped].each do |id, row_reasons|
+        skipped_ids << id
+        @skipped[spec.table] << id unless @apply
+        row_reasons.each do |reason|
+          reasons[reason] += 1
+          samples[reason] << id if samples[reason].size < SAMPLE_IDS
+        end
+      end
+    end
+    { stamped: stamped, skipped_ids: skipped_ids, reasons: reasons, samples: samples }
+  end
+
+  def in_batch_transaction(read_only: !@apply, &block)
     ActiveRecord::Base.transaction(requires_new: true) do
-      read_only = !@apply && connection.open_transactions == 1
-      connection.execute("SET TRANSACTION READ ONLY") if read_only
+      connection.execute("SET TRANSACTION READ ONLY") if read_only && connection.open_transactions == 1
       connection.execute("SET LOCAL lock_timeout = '#{LOCK_TIMEOUT}'")
       connection.execute("SET LOCAL statement_timeout = '#{STATEMENT_TIMEOUT}'")
-      if @apply && !connection.select_value("SELECT pg_try_advisory_xact_lock(#{ADVISORY_LOCK_KEY})")
-        raise Refused, "Another ownership stamp or unstamp run holds the advisory lock"
-      end
       block.call
     end
   end
 
-  def process_batch(spec, after_id)
-    rows = connection.select_rows(classify_sql(spec, after_id))
+  def process_batch(spec, after_id, limit)
+    rows = connection.select_rows(classify_sql(spec, after_id, limit))
     return nil if rows.empty?
 
     stampable = []
@@ -280,35 +359,24 @@ class LegacyOwnershipStamp
       reasons = decode_array(reasons).uniq
       reasons.empty? ? stampable << id : skipped[id] = reasons
     end
+    storage_conflicts(spec, stampable).each do |id|
+      stampable.delete(id)
+      skipped[id] = [ "storage_owner_conflict" ]
+    end
 
-    seq = nil
+    last_id = rows.last.first.to_i
     if @apply && stampable.any?
-      stampable, rejected = write_batch(spec, stampable)
-      skipped.merge!(rejected)
-      seq = ledger_write(spec, stampable) if stampable.any?
-    end
-    { last_id: rows.last.first.to_i, stamped: stampable, skipped: skipped, seq: seq }
-  end
+      begin
+        ActiveRecord::Base.transaction(requires_new: true) { update_rows(spec, stampable) }
+      rescue *ROW_REJECTIONS => error
+        raise BatchRejected, last_id if limit > 1
 
-  # One UPDATE for the batch; if a constraint the classifier did not foresee
-  # rejects it, retry row by row so one bad row cannot block the rest.
-  def write_batch(spec, ids)
-    ActiveRecord::Base.transaction(requires_new: true) { update_rows(spec, ids) }
-    [ ids, {} ]
-  rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
-    raise
-  rescue ActiveRecord::StatementInvalid
-    stamped = []
-    rejected = {}
-    ids.each do |id|
-      ActiveRecord::Base.transaction(requires_new: true) { update_rows(spec, [ id ]) }
-      stamped << id
-    rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
-      raise
-    rescue ActiveRecord::StatementInvalid => error
-      rejected[id] = [ "update_rejected:#{constraint_name(error) || error.class.name.demodulize}" ]
+        stampable.each { |id| skipped[id] = [ "update_rejected:#{constraint_name(error) || error.class.name.demodulize}" ] }
+        stampable = []
+      end
+      record_entries(spec, stampable) if stampable.any?
     end
-    [ stamped, rejected ]
+    { last_id: last_id, stamped: stampable, skipped: skipped }
   end
 
   def update_rows(spec, ids)
@@ -320,20 +388,29 @@ class LegacyOwnershipStamp
     raise ActiveRecord::StatementInvalid, "#{spec.table}: expected #{ids.size} rows, updated #{count}" unless count == ids.size
   end
 
-  def classify_sql(spec, after_id)
+  # Same transaction as the UPDATE: a committed stamp always has its record.
+  def record_entries(spec, ids)
+    now = Time.current
+    OwnershipStampEntry.insert_all!(ids.map do |id|
+      { run_id: @run_id, table_name: spec.table, row_id: id, key_columns: spec.keys.keys, stamped_at: now }
+    end)
+  end
+
+  def classify_sql(spec, after_id, limit)
     columns = connection.columns(spec.table).map(&:name)
     overrides = { "school_id" => "#{CSG_ID}::bigint" }
     spec.keys.each { |column, expr| overrides[column] = bind(expr, "stamp_src") }
     projection = columns.map { |column| overrides[column] ? "#{overrides[column]} AS #{quote_column(column)}" : "stamp_src.#{quote_column(column)}" }
     partial = spec.keys.keys.map { |column| "stamp_src.#{quote_column(column)} IS NOT NULL" }.join(" OR ").presence || "FALSE"
     reasons = [ "CASE WHEN stamp_prop.stamp__partial THEN 'partially_keyed' END" ] +
+      spec.conditions.map { |reason, expr| "CASE WHEN #{bind(expr, 'stamp_prop')} THEN #{quote(reason)} END" } +
       foreign_key_reasons(spec, overrides.keys) + owner_reasons(spec) + check_reasons(spec)
 
     <<~SQL.squish
       WITH stamp_cand AS MATERIALIZED (
         SELECT * FROM #{quote_table(spec.table)}
         WHERE school_id IS NULL AND id > #{Integer(after_id)}
-        ORDER BY id LIMIT #{@batch_size}
+        ORDER BY id LIMIT #{Integer(limit)}
         #{'FOR UPDATE' if @apply}
       ), stamp_prop AS MATERIALIZED (
         SELECT #{projection.join(', ')}, (#{partial}) AS stamp__partial FROM stamp_cand stamp_src
@@ -393,6 +470,16 @@ class LegacyOwnershipStamp
     end
   end
 
+  # Storage keys encode their owning school; only keys StorageGrant would let
+  # CSG delete are stamped.
+  def storage_conflicts(spec, ids)
+    return [] unless spec.storage_key && ids.any?
+
+    connection.select_rows(
+      "SELECT id, #{quote_column(spec.storage_key)} FROM #{quote_table(spec.table)} WHERE id = ANY(#{int_array(ids)})"
+    ).reject { |_, key| StorageGrant.deletion_allowed_for_school?(key, school_id: CSG_ID) }.map { |id, _| id.to_i }
+  end
+
   # Why a referenced parent blocks the stamp: NULL means it does not.
   def parent_state_sql(parent, id_sql, otherwise)
     school = effective_school(parent)
@@ -402,23 +489,37 @@ class LegacyOwnershipStamp
       "FROM #{quote_table(parent)} stamp_par WHERE stamp_par.id = #{id_sql}"
   end
 
-  # The parent's value after this run. Tables already processed by an APPLY
-  # are read as stored. Otherwise a NULL row is legacy CSG unless this run
-  # skipped it, so a dry run reports what an APPLY would do.
+  # The parent's value after this run. An apply reads tables it has reached
+  # (including the current one) as stored. Otherwise a NULL row is legacy CSG
+  # unless this run skipped it, and its derived keys are what the stamp would
+  # write; a row already stamped keeps its stored keys.
   def parent_value(parent, column)
     return "stamp_par.#{quote_column(column)}" if parent == "school_memberships"
     return effective_school(parent) if column == "school_id"
 
     expr = self.class.specs_by_table[parent]&.keys&.fetch(column, nil)
-    expr ? "COALESCE(stamp_par.#{quote_column(column)}, #{bind(expr, 'stamp_par')})" : "stamp_par.#{quote_column(column)}"
+    return "stamp_par.#{quote_column(column)}" if expr.nil? || stored?(parent)
+
+    "CASE WHEN stamp_par.school_id IS NULL THEN #{bind(expr, 'stamp_par')} ELSE stamp_par.#{quote_column(column)} END"
   end
 
   def effective_school(parent)
-    return "stamp_par.school_id" if @apply && @processed.include?(parent)
+    return "stamp_par.school_id" if stored?(parent)
 
     skipped = @skipped[parent]
+    skipped |= @pass_skipped if parent == @current_table && @pass_skipped
     guard = skipped.empty? ? "TRUE" : "NOT (stamp_par.id = ANY(#{int_array(skipped)}))"
     "COALESCE(stamp_par.school_id, CASE WHEN #{guard} THEN #{CSG_ID} END)"
+  end
+
+  def stored?(parent)
+    @apply && (@processed.include?(parent) || parent == @current_table)
+  end
+
+  def self_referencing?(spec)
+    @current_table = spec.table
+    OwnershipValidatePlan.foreign_keys(connection, spec.table).any? { |fk| fk[:parent] == spec.table } ||
+      spec.owners.value?(spec.table)
   end
 
   def polymorphic_tables
@@ -436,7 +537,7 @@ class LegacyOwnershipStamp
   end
 
   def ownership_counts(table)
-    row = in_batch_transaction { ownership_count_row(table) }
+    row = in_batch_transaction(read_only: true) { ownership_count_row(table) }
     { null: row["null_count"].to_i, csg: row["csg_count"].to_i, other: row["other_count"].to_i }
   end
 
@@ -447,36 +548,6 @@ class LegacyOwnershipStamp
         count(*) FILTER (WHERE school_id <> #{CSG_ID}) AS other_count
       FROM #{quote_table(table)}
     SQL
-  end
-
-  def open_ledger
-    FileUtils.mkdir_p(File.dirname(@ledger_path))
-    @ledger = File.open(@ledger_path, File::WRONLY | File::CREAT | File::EXCL | File::APPEND)
-    ledger_line(event: "run", run_id: @run_id, csg_school_id: CSG_ID, started_at: Time.now.utc.iso8601(6),
-      release: ENV["RENDER_GIT_COMMIT"], database: connection.current_database)
-  end
-
-  # Written and synced before the batch commits; the "committed" line follows
-  # the commit. The unstamp task reverses only committed batches.
-  def ledger_write(spec, ids)
-    seq = (@batch_seq += 1)
-    ledger_line(event: "batch", status: "pending", run_id: @run_id, seq: seq, table: spec.table,
-      keys: spec.keys.keys, count: ids.size, id_ranges: self.class.ranges(ids))
-    seq
-  end
-
-  # Each line also goes to the output, so a lost ledger file can be rebuilt
-  # from the captured log: grep '"event":"(run|batch)"' output > ledger.jsonl
-  def ledger_line(payload)
-    line = JSON.generate(payload)
-    @ledger.write("#{line}\n")
-    @ledger.flush
-    @ledger.fsync
-    @output.puts(line)
-  end
-
-  def self.ranges(ids)
-    ids.sort.slice_when { |a, b| b != a + 1 }.map { |run| [ run.first, run.last ] }
   end
 
   def text_table(results)

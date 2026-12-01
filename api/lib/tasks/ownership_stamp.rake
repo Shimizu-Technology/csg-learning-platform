@@ -9,24 +9,24 @@ namespace :schools do
     ENV["APPLY"] == "1" && ENV["DRY_RUN"] != "1"
   end
 
-  desc "Stamp legacy NULL school_id rows with CSG (dry run unless APPLY=1 CONFIRM=stamp-legacy-ownership; DRY_RUN=1 wins; LEDGER=path BATCH_SIZE=1000)"
+  desc "Stamp legacy NULL school_id rows with CSG (dry run unless APPLY=1 CONFIRM=stamp-legacy-ownership; DRY_RUN=1 wins; BATCH_SIZE=1000)"
   task stamp_legacy_ownership: :environment do
     apply = ownership_flags.call("APPLY", "DRY_RUN")
     ActiveRecord::Base.logger.silence do
-      LegacyOwnershipStamp.new(apply: apply, confirm: ENV["CONFIRM"], ledger_path: ENV["LEDGER"],
+      LegacyOwnershipStamp.new(apply: apply, confirm: ENV["CONFIRM"], takeover: ENV["TAKEOVER_RUN"],
         batch_size: ENV.fetch("BATCH_SIZE", LegacyOwnershipStamp::BATCH_SIZE)).run
     end
-  rescue LegacyOwnershipStamp::Refused, ArgumentError => error
+  rescue LegacyOwnershipStamp::Refused, OwnershipStampLedger::Refused, ArgumentError => error
     abort JSON.generate(event: "refused", reason: error.message)
   end
 
-  desc "Reverse one stamp run from its ledger (dry run unless APPLY=1 CONFIRM=unstamp-legacy-ownership LEDGER=path)"
+  desc "Reverse one stamp run (dry run unless APPLY=1 CONFIRM=unstamp-legacy-ownership RUN_ID=<stamp run>)"
   task unstamp_legacy_ownership: :environment do
     apply = ownership_flags.call("APPLY", "DRY_RUN")
     ActiveRecord::Base.logger.silence do
-      LegacyOwnershipUnstamp.new(ledger_path: ENV["LEDGER"], apply: apply, confirm: ENV["CONFIRM"]).run
+      LegacyOwnershipUnstamp.new(run_id: ENV["RUN_ID"], apply: apply, confirm: ENV["CONFIRM"], takeover: ENV["TAKEOVER_RUN"]).run
     end
-  rescue LegacyOwnershipUnstamp::Refused => error
+  rescue LegacyOwnershipUnstamp::Refused, OwnershipStampLedger::Refused => error
     abort JSON.generate(event: "refused", reason: error.message)
   end
 

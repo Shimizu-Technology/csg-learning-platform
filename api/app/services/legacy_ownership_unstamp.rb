@@ -1,130 +1,160 @@
-# Reverse one LegacyOwnershipStamp run from its ledger: set school_id and the
-# derived ownership keys back to NULL on exactly the rows that run committed,
-# children before parents. Dry run by default. Rows changed since (school_id
-# no longer CSG) are left alone and reported; a row a newer stamped child still
-# references is reported instead of breaking the batch.
+# Reverse one LegacyOwnershipStamp run: set school_id and the derived
+# ownership keys back to NULL on exactly the rows that run stamped and that are
+# still recorded as stamped, children before parents, and mark those ledger
+# entries unstamped in the same transaction. Dry run by default.
+#
+# Rows whose school_id is no longer CSG are left alone and reported. A row a
+# stamped child still references (a later stamp, or the app after activation)
+# is reported as blocked instead of orphaning the child. Passes repeat until
+# one reverses nothing, so a parent freed by its child later in the run is
+# still reversed.
 class LegacyOwnershipUnstamp
   class Refused < StandardError; end
 
   CONFIRMATION = "unstamp-legacy-ownership".freeze
   BATCH_SIZE = LegacyOwnershipStamp::BATCH_SIZE
   CSG_ID = School::CSG_ID
+  MAX_PASSES = LegacyOwnershipStamp::MAX_PASSES
 
-  def initialize(ledger_path:, apply: false, confirm: nil, output: $stdout)
-    @ledger_path = ledger_path.to_s
+  def initialize(run_id:, apply: false, confirm: nil, takeover: nil, output: $stdout, allow_open_transaction: false)
+    @target = run_id.to_s
     @apply = apply
     @confirm = confirm
+    @takeover = takeover
     @output = output
+    @allow_open_transaction = allow_open_transaction
+    @run_id = OwnershipStampLedger.new_run_id
   end
 
   def run
-    raise Refused, "APPLY requires CONFIRM=#{CONFIRMATION}" if @apply && @confirm != CONFIRMATION
-    raise Refused, "LEDGER must name a stamp ledger file" if @ledger_path.blank? || !File.file?(@ledger_path)
-    raise Refused, "ACTIVE_SCHOOL_SLUGS must be empty" if SchoolContext.enabled?
+    refuse_unless_ready!
+    OwnershipStampLedger.start!(connection, run_id: @run_id, kind: "unstamp", target_run_id: @target, takeover: @takeover) if @apply
+    @started = true
+    order = LegacyOwnershipStamp::TABLES.map(&:table)
+    tables = OwnershipStampEntry.live.where(run_id: @target).distinct.pluck(:table_name)
+      .sort_by { |table| -order.index(table).to_i }
+    unknown = tables - order
+    raise Refused, "Run #{@target} names tables the stamp never writes: #{unknown.join(', ')}" if unknown.any?
 
-    ledger = read_ledger
-    emit(event: "start", mode: @apply ? "apply" : "dry_run", run_id: ledger[:run_id], ledger: @ledger_path,
-      committed_batches: ledger[:committed], unconfirmed_batches: ledger[:unconfirmed].size)
-    ledger[:unconfirmed].each do |batch|
-      emit(event: "unconfirmed_batch", seq: batch["seq"], table: batch["table"], count: batch["count"],
-        detail: "No committed line: the batch rolled back or the run stopped right after commit. Not unstamped.")
+    emit(event: "start", mode: mode, run_id: @run_id, target_run_id: @target, tables: tables)
+    results = tables.to_h { |table| [ table, { table: table, unstamped: 0, not_csg: 0, missing: 0, blocked: {} } ] }
+    MAX_PASSES.times do
+      results.each_value { |result| result[:not_csg] = 0 }
+      progress = tables.sum { |table| unstamp_table(table, results[table]) }
+      break if !@apply || progress.zero?
     end
 
-    order = LegacyOwnershipStamp::TABLES.map(&:table)
-    tables = ledger[:tables].sort_by { |table, _| -order.index(table).to_i }
-    results = tables.map { |table, entry| unstamp_table(table, entry) }
-    summary = { event: "summary", mode: @apply ? "apply" : "dry_run", run_id: ledger[:run_id],
-                (@apply ? :unstamped : :would_unstamp) => results.sum { |r| r[:unstamped] },
-                not_csg_anymore: results.sum { |r| r[:not_csg] }, blocked: results.sum { |r| r[:blocked].size } }
+    results = results.values.map do |result|
+      blocked = result.delete(:blocked)
+      result.merge(blocked_count: blocked.size, blocked: blocked.first(LegacyOwnershipStamp::SAMPLE_IDS).to_h)
+    end
+    total = results.sum { |r| r[:unstamped] }
+    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "finished", row_count: total) if @apply
+    summary = { event: "summary", mode: mode, run_id: @run_id, target_run_id: @target,
+                (@apply ? :unstamped : :would_unstamp) => total,
+                not_csg_anymore: results.sum { |r| r[:not_csg] }, missing: results.sum { |r| r[:missing] },
+                blocked: results.sum { |r| r[:blocked_count] } }
     results.each { |result| emit(event: "table", **result) }
     emit(summary)
     { summary: summary, tables: results }
   rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked => error
+    close_interrupted
     raise Refused, "Batch transaction interrupted (#{error.class.name}). Committed batches stay unstamped; rerun to resume."
+  rescue StandardError
+    close_interrupted
+    raise
   end
 
   private
 
+  def mode = @apply ? "apply" : "dry_run"
+
   def connection = ActiveRecord::Base.connection
 
-  def read_ledger
-    lines = File.readlines(@ledger_path).map { |line| JSON.parse(line) }
-    run = lines.find { |line| line["event"] == "run" } or raise Refused, "Ledger has no run header"
-    raise Refused, "Ledger was written for school #{run['csg_school_id']}" unless run["csg_school_id"] == CSG_ID
-
-    batches = lines.select { |line| line["event"] == "batch" }
-    raise Refused, "Ledger mixes runs" if batches.any? { |line| line["run_id"] != run["run_id"] }
-
-    known = LegacyOwnershipStamp::TABLES.map(&:table)
-    unknown = batches.filter_map { |line| line["table"] }.uniq - known
-    raise Refused, "Ledger names tables the stamp never writes: #{unknown.join(', ')}" if unknown.any?
-
-    committed = batches.select { |line| line["status"] == "committed" }.map { |line| line["seq"] }.to_set
-    pending = batches.select { |line| line["status"] == "pending" }
-    tables = {}
-    pending.select { |batch| committed.include?(batch["seq"]) }.each do |batch|
-      entry = tables[batch["table"]] ||= { ids: [], keys: [] }
-      entry[:keys] |= batch["keys"]
-      batch["id_ranges"].each { |first, last| entry[:ids].concat((Integer(first)..Integer(last)).to_a) }
+  def refuse_unless_ready!
+    raise Refused, "APPLY requires CONFIRM=#{CONFIRMATION}" if @apply && @confirm != CONFIRMATION
+    raise Refused, "RUN_ID must name a stamp run" if @target.blank?
+    raise Refused, "ACTIVE_SCHOOL_SLUGS must be empty" if SchoolContext.enabled?
+    raise Refused, "The ownership stamp ledger tables do not exist" unless OwnershipStampLedger.ready?(connection)
+    if @apply && connection.transaction_open? && !@allow_open_transaction
+      raise Refused, "Run APPLY outside any transaction so each batch commits on its own"
     end
-    { run_id: run["run_id"], committed: committed.size, unconfirmed: pending.reject { |batch| committed.include?(batch["seq"]) },
-      tables: tables }
+    kind = OwnershipStampRun.where(run_id: @target).pick(:kind)
+    raise Refused, "RUN_ID #{@target} is not a stamp run in this database" unless kind == "stamp"
   end
 
-  def unstamp_table(table, entry)
-    keys = entry[:keys].select { |column| connection.column_exists?(table, column) }
-    return { table: table, ledger_rows: entry[:ids].size, unstamped: 0, not_csg: entry[:ids].size, blocked: [], note: "school_id column missing" } unless connection.column_exists?(table, :school_id)
+  def close_interrupted
+    return unless @apply && @started && !connection.transaction_open?
 
-    unstamped = 0
-    not_csg = 0
-    blocked = {}
-    entry[:ids].uniq.sort.each_slice(BATCH_SIZE) do |ids|
-      ActiveRecord::Base.transaction(requires_new: true) do
-        connection.execute("SET TRANSACTION READ ONLY") if !@apply && connection.open_transactions == 1
-        connection.execute("SET LOCAL lock_timeout = '#{LegacyOwnershipStamp::LOCK_TIMEOUT}'")
-        connection.execute("SET LOCAL statement_timeout = '#{LegacyOwnershipStamp::STATEMENT_TIMEOUT}'")
-        if @apply && !connection.select_value("SELECT pg_try_advisory_xact_lock(#{LegacyOwnershipStamp::ADVISORY_LOCK_KEY})")
-          raise Refused, "Another ownership stamp or unstamp run holds the advisory lock"
-        end
+    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "interrupted", row_count: 0)
+  rescue ActiveRecord::ActiveRecordError
+    nil
+  end
 
-        lock = @apply ? " FOR UPDATE" : ""
-        csg_ids = connection.select_values(
-          "SELECT id FROM #{quote_table(table)} WHERE id = ANY(#{int_array(ids)}) AND school_id = #{CSG_ID} ORDER BY id#{lock}"
-        ).map(&:to_i)
-        not_csg += ids.size - csg_ids.size
-        if @apply
-          done, rejected = write(table, keys, csg_ids)
-          unstamped += done
-          blocked.merge!(rejected)
-        else
-          unstamped += csg_ids.size
-        end
+  # Newest rows first within a table, so replies clear before their parents.
+  def unstamp_table(table, result)
+    progress = 0
+    before_id = nil
+    single_until = nil
+    loop do
+      limit = single_until && (before_id.nil? || before_id > single_until) ? 1 : BATCH_SIZE
+      batch = begin
+        with_batch_transaction { unstamp_batch(table, before_id, limit, result) }
+      rescue LegacyOwnershipStamp::BatchRejected => rejected
+        single_until = rejected.last_id
+        next
       end
+      break if batch.nil?
+
+      before_id = batch[:last_id]
+      progress += batch[:done]
     end
-    { table: table, ledger_rows: entry[:ids].size, unstamped: unstamped, not_csg: not_csg, keys: keys,
-      blocked: blocked.first(LegacyOwnershipStamp::SAMPLE_IDS).to_h, blocked_count: blocked.size }
+    progress
   end
 
-  def write(table, keys, ids)
-    return [ 0, {} ] if ids.empty?
+  def unstamp_batch(table, before_id, limit, result)
+    scope = OwnershipStampEntry.live.where(run_id: @target, table_name: table)
+    scope = scope.where(row_id: ...before_id) if before_id
+    entries = scope.order(row_id: :desc).limit(limit).pluck(:row_id, :key_columns)
+    return nil if entries.empty?
 
-    ActiveRecord::Base.transaction(requires_new: true) { update(table, keys, ids) }
-    [ ids.size, {} ]
-  rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
-    raise
-  rescue ActiveRecord::StatementInvalid
-    done = 0
-    rejected = {}
-    ids.each do |id|
-      ActiveRecord::Base.transaction(requires_new: true) { update(table, keys, [ id ]) }
-      done += 1
-    rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
-      raise
-    rescue ActiveRecord::StatementInvalid => error
-      name = error.cause.respond_to?(:result) && error.cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
-      rejected[id] = "update_rejected:#{name || error.class.name.demodulize}"
+    ids = entries.map { |row_id, _| row_id.to_i }
+    keys = entries.flat_map { |_, columns| decode_array(columns) }.uniq.select { |column| connection.column_exists?(table, column) }
+    lock = @apply ? " FOR UPDATE" : ""
+    rows = connection.select_rows(
+      "SELECT id, school_id FROM #{quote_table(table)} WHERE id = ANY(#{int_array(ids)}) ORDER BY id DESC#{lock}"
+    ).to_h { |id, school| [ id.to_i, school&.to_i ] }
+    csg_ids = ids.select { |id| rows[id] == CSG_ID }
+    missing = ids.count { |id| !rows.key?(id) }
+    not_csg = ids.size - csg_ids.size - missing
+    last_id = ids.last
+
+    if @apply
+      begin
+        ActiveRecord::Base.transaction(requires_new: true) { update(table, keys, csg_ids) } if csg_ids.any?
+      rescue *LegacyOwnershipStamp::ROW_REJECTIONS => error
+        raise LegacyOwnershipStamp::BatchRejected, last_id if limit > 1
+
+        result[:blocked][csg_ids.first] = "update_rejected:#{constraint_name(error) || error.class.name.demodulize}"
+        return { last_id: last_id, done: 0 }
+      end
+      # Missing rows are settled too; rows no longer CSG stay recorded for review.
+      settle(table, csg_ids + ids.reject { |id| rows.key?(id) })
+      csg_ids.each { |id| result[:blocked].delete(id) }
     end
-    [ done, rejected ]
+    result[:unstamped] += csg_ids.size
+    result[:not_csg] += not_csg
+    result[:missing] += missing
+    { last_id: last_id, done: @apply ? csg_ids.size : 0 }
+  end
+
+  def with_batch_transaction(&block)
+    ActiveRecord::Base.transaction(requires_new: true) do
+      connection.execute("SET TRANSACTION READ ONLY") if !@apply && connection.open_transactions == 1
+      connection.execute("SET LOCAL lock_timeout = '#{LegacyOwnershipStamp::LOCK_TIMEOUT}'")
+      connection.execute("SET LOCAL statement_timeout = '#{LegacyOwnershipStamp::STATEMENT_TIMEOUT}'")
+      block.call
+    end
   end
 
   def update(table, keys, ids)
@@ -136,9 +166,22 @@ class LegacyOwnershipUnstamp
     raise ActiveRecord::StatementInvalid, "#{table}: expected #{ids.size} rows, updated #{count}" unless count == ids.size
   end
 
+  def settle(table, ids)
+    return if ids.empty?
+
+    OwnershipStampEntry.live.where(run_id: @target, table_name: table, row_id: ids)
+      .update_all(unstamped_at: Time.current, unstamped_by_run_id: @run_id)
+  end
+
   def emit(payload) = @output.puts(JSON.generate(payload))
 
   def quote_table(table) = connection.quote_table_name(table)
 
   def int_array(ids) = "ARRAY[#{ids.map { |id| Integer(id) }.join(',')}]::bigint[]"
+
+  def decode_array(value) = value.is_a?(Array) ? value : PG::TextDecoder::Array.new.decode(value.to_s)
+
+  def constraint_name(error)
+    error.cause.respond_to?(:result) && error.cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME)
+  end
 end

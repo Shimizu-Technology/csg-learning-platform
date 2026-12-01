@@ -4,16 +4,14 @@ require_relative "../support/legacy_ownership_seed"
 class LegacyOwnershipStampTest < ActiveSupport::TestCase
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
-    @dir = Dir.mktmpdir("ownership-stamp")
     @seed = LegacyOwnershipSeed.build
   end
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
-    FileUtils.remove_entry(@dir) if @dir
   end
 
-  test "every nullable school_id table is covered and ownership foreign keys point at earlier tables" do
+  test "every nullable school_id table is covered and ownership edges point at earlier tables" do
     connection = ActiveRecord::Base.connection
     nullable = connection.select_values(<<~SQL).sort
       SELECT table_name FROM information_schema.columns
@@ -28,22 +26,27 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
       assert_operator order.fetch(fk[:parent]), :<=, order.fetch(fk[:table_name]),
         "#{fk[:name]}: #{fk[:parent]} must be stamped before #{fk[:table_name]}"
     end
+    LegacyOwnershipStamp::TABLES.each do |spec|
+      spec.owners.each_value do |parent|
+        assert_operator order.fetch(parent), :<, order.fetch(spec.table), "#{spec.table} owner #{parent} must come first"
+      end
+    end
   end
 
-  test "a dry run writes nothing and reports what an apply would do" do
+  test "a dry run writes nothing and predicts the apply" do
     before = snapshot
     result = stamp.run
 
     assert_equal before, snapshot
-    assert_empty Dir.children(@dir), "a dry run writes no ledger"
+    assert_equal 0, ActiveRecord::Base.connection.select_value("SELECT count(*) FROM ownership_stamp_runs")
     assert_equal "dry_run", result[:summary][:mode]
     assert_operator result[:summary][:would_stamp], :>, 20
     applied = stamp(apply: true).run
     assert_equal result[:summary][:would_stamp], applied[:summary][:stamped]
-    assert_equal result[:summary][:skipped], applied[:summary][:skipped]
+    assert_equal result[:tables].map { |r| r.slice(:table, :skipped) }, applied[:tables].map { |r| r.slice(:table, :skipped) }
   end
 
-  test "apply stamps legacy rows parent before child with derived keys and leaves updated_at alone" do
+  test "apply stamps legacy rows parent before child with derived keys, records each row and leaves updated_at alone" do
     updated_before = updated_at_snapshot
     result = stamp(apply: true).run
     s = @seed
@@ -59,14 +62,19 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal [ [ 1, s[:cohort].id ] ], PrivateMeetingSlot.pluck(:school_id, :cohort_id)
     assert_equal [ [ 1, s[:channel].id, nil ] ], MessagePreference.pluck(:school_id, :channel_id, :direct_conversation_id)
     assert_equal [ 1 ], Message.distinct.pluck(:school_id)
-    assert_equal updated_before, updated_at_snapshot, "update_all never touches updated_at"
+    assert_equal updated_before, updated_at_snapshot, "plain UPDATEs never touch updated_at"
 
-    ledger = ledger_lines(result)
-    tables = ledger.select { |line| line["status"] == "pending" }.map { |line| line["table"] }
+    entries = ActiveRecord::Base.connection.select_rows(
+      "SELECT table_name, row_id FROM ownership_stamp_entries WHERE run_id = '#{result[:summary][:run_id]}' ORDER BY id"
+    )
+    assert_equal result[:summary][:stamped], entries.size
     order = LegacyOwnershipStamp::TABLES.map(&:table)
+    tables = entries.map(&:first).chunk_while { |a, b| a == b }.map(&:first)
     assert_equal tables.sort_by { |table| order.index(table) }, tables, "batches run parent before child"
-    assert_includes tables, "curricula"
-    assert_includes tables, "submission_criterion_results"
+    assert_includes entries, [ "submissions", s[:submission].id ]
+    assert_equal "finished", ActiveRecord::Base.connection.select_value(
+      "SELECT status FROM ownership_stamp_runs WHERE run_id = '#{result[:summary][:run_id]}'"
+    )
 
     assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
     OwnershipValidatePlan.new.plan.each { |step| ActiveRecord::Base.connection.execute(step[:validate]) }
@@ -97,6 +105,127 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal tables.fetch("channels")[:skipped_rows], Channel.where(school_id: nil).count
   end
 
+  test "owner edges without a composite key are checked: booking slots, read cursors and storage keys" do
+    s = @seed
+    connection = ActiveRecord::Base.connection
+    other_cohort = Cohort.where(school_id: s[:other].id).first
+    s[:other].school_memberships.create!(user: s[:teacher], role: :instructor, state: :active)
+    teacher_config = PrivateMeetingConfig.create!(cohort: other_cohort, instructor: s[:teacher], enabled: true, duration_minutes: 30)
+    PrivateMeetingConfig.where(id: teacher_config.id).update_all(school_id: s[:other].id)
+    other_slot = connection.select_value(<<~SQL)
+      INSERT INTO private_meeting_slots (private_meeting_config_id, instructor_id, starts_at, ends_at, school_id, cohort_id, created_at, updated_at)
+      VALUES (#{teacher_config.id}, #{s[:teacher].id}, now() + interval '5 days', now() + interval '5 days 30 minutes',
+        #{s[:other].id}, #{other_cohort.id}, now(), now()) RETURNING id
+    SQL
+    booking = connection.select_value(<<~SQL)
+      INSERT INTO private_meeting_bookings (cohort_id, enrollment_id, instructor_id, private_meeting_slot_id, student_id,
+        starts_at, ends_at, week_number, created_at, updated_at)
+      VALUES (#{s[:cohort].id}, #{s[:enrollment].id}, #{s[:teacher].id}, #{other_slot}, #{s[:student].id},
+        now() + interval '5 days', now() + interval '5 days 30 minutes', 1, now(), now()) RETURNING id
+    SQL
+    foreign_channel = Channel.find_by!(cohort_id: other_cohort.id)
+    connection.execute("UPDATE workspaces SET school_id = #{s[:other].id} WHERE cohort_id = #{other_cohort.id}")
+    connection.execute("UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_channel.id}")
+    other_message = connection.select_value(<<~SQL)
+      INSERT INTO messages (channel_id, author_id, body, school_id, created_at, updated_at)
+      VALUES (#{foreign_channel.id}, #{s[:outsider].id}, 'hi', #{s[:other].id}, now(), now()) RETURNING id
+    SQL
+    read_state = connection.select_value(<<~SQL)
+      INSERT INTO channel_read_states (channel_id, user_id, last_read_message_id, created_at, updated_at)
+      VALUES (#{s[:channel].id}, #{s[:student].id}, #{other_message}, now(), now()) RETURNING id
+    SQL
+    other_key = PendingS3Deletion.create!(key: "recordings/cohort_#{other_cohort.id}/20261129100000_abcd1234_x.mp4",
+      reason: "test", next_attempt_at: Time.current)
+    csg_key = PendingS3Deletion.create!(key: "recordings/cohort_#{s[:cohort].id}/20261129100000_abcd1234_y.mp4",
+      reason: "test", next_attempt_at: Time.current)
+
+    tables = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
+
+    assert_nil connection.select_value("SELECT school_id FROM private_meeting_bookings WHERE id = #{booking}")
+    assert_equal({ "foreign_parent:private_meeting_slots" => 1 }, tables.fetch("private_meeting_bookings")[:skipped])
+    assert_nil connection.select_value("SELECT school_id FROM channel_read_states WHERE id = #{read_state}")
+    assert_equal({ "foreign_parent:messages" => 1 }, tables.fetch("channel_read_states")[:skipped])
+    assert_nil other_key.reload.school_id
+    assert_equal School::CSG_ID, csg_key.reload.school_id
+    assert_equal({ "storage_owner_conflict" => 1 }, tables.fetch("pending_s3_deletions")[:skipped])
+  end
+
+  test "legacy content redirects get the typed target column MovedContent reads once activated" do
+    s = @seed
+    copy = CurriculumCopy.create!(cohort: s[:cohort], source_curriculum: s[:curriculum], copy_curriculum: s[:curriculum], created_by: s[:admin])
+    redirect = ContentRedirect.create!(curriculum_copy: copy, cohort: s[:cohort], record_type: "Lesson", old_id: s[:lesson].id + 1000,
+      new_id: s[:lesson].id)
+
+    stamp(apply: true).run
+
+    assert_equal [ 1, s[:curriculum].id, s[:lesson].id, nil, nil, nil ],
+      redirect.reload.slice(:school_id, :destination_curriculum_id, :new_lesson_id, :new_module_id, :new_content_block_id,
+        :new_knowledge_check_id).values
+    assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
+  end
+
+  test "a submission keeps the rubric it was graded on; mixed rubric history is reported" do
+    s = @seed
+    replacement = s[:curriculum].rubrics.create!(title: "Replacement", rubric_criteria_attributes: [ { title: "New", description: "New", position: 0 } ])
+    ContentBlock.where(id: s[:block].id).update_all(rubric_id: replacement.id)
+    mixed = Submission.create!(user: s[:student], enrollment: s[:enrollment], content_block: s[:block], text: "second")
+    SubmissionCriterionResult.insert_all!([
+      { submission_id: mixed.id, rubric_criterion_id: s[:rubric].rubric_criteria.sole.id, rating: 1, created_at: Time.current, updated_at: Time.current },
+      { submission_id: mixed.id, rubric_criterion_id: replacement.rubric_criteria.sole.id, rating: 1, created_at: Time.current, updated_at: Time.current }
+    ])
+
+    tables = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
+
+    assert_equal s[:rubric].id, s[:submission].reload.rubric_id, "the recorded criteria decide, not the block's current rubric"
+    assert_nil mixed.reload.school_id
+    assert_equal({ "ambiguous_rubric" => 1 }, tables.fetch("submissions")[:skipped])
+    assert_equal({ "parent_unstamped:submissions" => 2 }, tables.fetch("submission_criterion_results")[:skipped])
+  end
+
+  test "same-table parents settle in passes, and the dry run matches across batch boundaries" do
+    s = @seed
+    connection = ActiveRecord::Base.connection
+    other_cohort = Cohort.where(school_id: s[:other].id).first
+    # Children with lower IDs than their sources: one source stamps, one is under another school.
+    connection.execute(<<~SQL)
+      INSERT INTO cohort_files (id, cohort_id, title, created_at, updated_at) VALUES
+        (900010, #{s[:cohort].id}, 'source', now(), now()),
+        (900011, #{other_cohort.id}, 'foreign source', now(), now());
+      INSERT INTO cohort_files (id, cohort_id, title, source_cohort_file_id, created_at, updated_at) VALUES
+        (900001, #{s[:cohort].id}, 'copy', 900010, now(), now()),
+        (900002, #{s[:cohort].id}, 'copy of foreign', 900011, now(), now());
+    SQL
+
+    dry = stamp(batch_size: 1).run[:tables].index_by { |row| row[:table] }.fetch("cohort_files")
+    applied = stamp(apply: true, batch_size: 1).run[:tables].index_by { |row| row[:table] }.fetch("cohort_files")
+
+    assert_equal 2, dry[:stamped]
+    assert_equal dry.slice(:stamped, :skipped), applied.slice(:stamped, :skipped)
+    assert_equal [ [ 900001, 1 ], [ 900002, nil ], [ 900010, 1 ], [ 900011, nil ] ],
+      connection.select_rows("SELECT id, school_id FROM cohort_files WHERE id > 900000 ORDER BY id")
+  end
+
+  test "an unexpected constraint rejection rolls the batch back and retries its rows one at a time" do
+    connection = ActiveRecord::Base.connection
+    reply = Message.where.not(parent_message_id: nil).sole
+    connection.execute(<<~SQL)
+      CREATE FUNCTION stamp_test_reject() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.school_id IS NOT NULL AND NEW.id = #{reply.id} THEN
+          RAISE EXCEPTION 'rejected' USING ERRCODE = 'check_violation', CONSTRAINT = 'stamp_test_reject';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER stamp_test_reject BEFORE UPDATE ON messages FOR EACH ROW EXECUTE FUNCTION stamp_test_reject();
+    SQL
+
+    tables = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
+
+    assert_equal({ "update_rejected:stamp_test_reject" => 1 }, tables.fetch("messages")[:skipped])
+    assert_nil reply.reload.school_id
+    assert_equal 1, @seed[:message].reload.school_id
+  end
+
   test "an apply without memberships stamps nothing that needs one and reports why" do
     SchoolMembership.where(school_id: School::CSG_ID).delete_all
     result = stamp(apply: true).run
@@ -111,14 +240,14 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
   test "content_reports and course_purchases are stamped once their school_id columns exist" do
     connection = ActiveRecord::Base.connection
     s = @seed
-    foreign_message = Channel.find_by!(cohort_id: Cohort.where(school_id: s[:other].id).select(:id))
+    foreign_channel = Channel.find_by!(cohort_id: Cohort.where(school_id: s[:other].id).select(:id))
     connection.execute(<<~SQL)
       UPDATE workspaces SET school_id = #{s[:other].id} WHERE cohort_id IN (SELECT id FROM cohorts WHERE school_id = #{s[:other].id});
-      UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_message.id};
+      UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_channel.id};
     SQL
     other_message_id = connection.select_value(<<~SQL)
       INSERT INTO messages (channel_id, author_id, body, school_id, created_at, updated_at)
-      VALUES (#{foreign_message.id}, #{s[:outsider].id}, 'hi', #{s[:other].id}, now(), now()) RETURNING id
+      VALUES (#{foreign_channel.id}, #{s[:outsider].id}, 'hi', #{s[:other].id}, now(), now()) RETURNING id
     SQL
     reports = [ s[:message].id, other_message_id, nil ].map do |message_id|
       connection.select_value(<<~SQL)
@@ -165,11 +294,11 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
 
   test "small batches give the same result as one batch" do
     result = stamp(apply: true, batch_size: 1).run
-    assert_operator ledger_lines(result).count { |line| line["status"] == "committed" }, :>, 20
+    assert_operator result[:summary][:stamped], :>, 20
     assert_equal 0, stamp.run[:summary][:would_stamp]
   end
 
-  test "rollback restores exactly what the run stamped" do
+  test "rollback restores exactly what the run stamped, once" do
     stamped_by_other = Curriculum.create!(name: "Stamped elsewhere", status: :active)
     Curriculum.where(id: stamped_by_other.id).update_all(school_id: School::CSG_ID)
     before = snapshot
@@ -183,35 +312,36 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
 
     applied = unstamp(result, apply: true).run
     assert_equal result[:summary][:stamped], applied[:summary][:unstamped]
+    assert_equal 0, applied[:summary][:blocked]
     assert_equal before, snapshot
-    assert_equal School::CSG_ID, stamped_by_other.reload.school_id, "rows outside the ledger stay stamped"
+    assert_equal School::CSG_ID, stamped_by_other.reload.school_id, "rows outside the run stay stamped"
     assert_equal updated_before, updated_at_snapshot
-    assert_equal 0, unstamp(result, apply: true).run[:summary][:unstamped], "rollback is idempotent"
+
+    # A later run restamps the rows; replaying the first rollback must not undo it.
+    second = stamp(apply: true).run
+    assert_equal result[:summary][:stamped], second[:summary][:stamped]
+    assert_equal 0, unstamp(result, apply: true).run[:summary][:unstamped]
+    assert_equal stamped, snapshot
   end
 
-  test "rollback skips batches without a committed line" do
-    result = stamp(apply: true).run
-    path = result[:summary][:ledger]
-    lines = File.readlines(path)
-    curricula_seq = JSON.parse(lines.find { |line| line.include?('"table":"curricula"') })["seq"]
-    File.write(path, lines.reject { |line| line.include?("\"status\":\"committed\",\"run_id\":\"#{result[:summary][:run_id]}\",\"seq\":#{curricula_seq}}") }.join)
-
-    output = StringIO.new
-    LegacyOwnershipUnstamp.new(ledger_path: path, apply: true, confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: output).run
-
-    assert_equal 1, @seed[:curriculum].reload.school_id, "an unconfirmed batch is reported, never reversed"
-    assert_nil @seed[:cohort].reload.school_id
-    assert_includes output.string, "unconfirmed_batch"
-  end
-
-  test "apply refuses without confirmation, with activation on, or with an existing ledger" do
+  test "apply refuses without confirmation, inside a transaction, with activation on, or while another run is running" do
     assert_raises(LegacyOwnershipStamp::Refused) { LegacyOwnershipStamp.new(apply: true, output: StringIO.new).run }
-    existing = File.join(@dir, "existing.jsonl")
-    File.write(existing, "")
-    assert_raises(LegacyOwnershipStamp::Refused) { stamp(apply: true, ledger_path: existing).run }
+    error = assert_raises(LegacyOwnershipStamp::Refused) do
+      LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, output: StringIO.new).run
+    end
+    assert_match(/outside any transaction/, error.message)
+
+    OwnershipStampLedger.start!(ActiveRecord::Base.connection, run_id: "crashed-run", kind: "stamp")
+    error = assert_raises(OwnershipStampLedger::Refused) { stamp(apply: true).run }
+    assert_match(/TAKEOVER_RUN=crashed-run/, error.message)
+    assert_nil @seed[:curriculum].reload.school_id
+    LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, takeover: "crashed-run",
+      output: StringIO.new, allow_open_transaction: true).run
+    assert_equal 1, @seed[:curriculum].reload.school_id
+
+    assert_raises(LegacyOwnershipUnstamp::Refused) { LegacyOwnershipUnstamp.new(run_id: "no-such-run", output: StringIO.new).run }
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
     assert_raises(LegacyOwnershipStamp::Refused) { stamp.run }
-    assert_raises(LegacyOwnershipUnstamp::Refused) { LegacyOwnershipUnstamp.new(ledger_path: existing, output: StringIO.new).run }
   ensure
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
   end
@@ -238,17 +368,15 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
 
   private
 
-  def stamp(apply: false, batch_size: LegacyOwnershipStamp::BATCH_SIZE, ledger_path: nil)
+  def stamp(apply: false, batch_size: LegacyOwnershipStamp::BATCH_SIZE)
     LegacyOwnershipStamp.new(apply: apply, confirm: (LegacyOwnershipStamp::CONFIRMATION if apply), batch_size: batch_size,
-      ledger_path: ledger_path || File.join(@dir, "stamp-#{SecureRandom.hex(4)}.jsonl"), output: StringIO.new)
+      output: StringIO.new, allow_open_transaction: true)
   end
 
   def unstamp(result, apply: false)
-    LegacyOwnershipUnstamp.new(ledger_path: result[:summary][:ledger], apply: apply,
-      confirm: (LegacyOwnershipUnstamp::CONFIRMATION if apply), output: StringIO.new)
+    LegacyOwnershipUnstamp.new(run_id: result[:summary][:run_id], apply: apply,
+      confirm: (LegacyOwnershipUnstamp::CONFIRMATION if apply), output: StringIO.new, allow_open_transaction: true)
   end
-
-  def ledger_lines(result) = File.readlines(result[:summary][:ledger]).map { |line| JSON.parse(line) }
 
   def snapshot
     LegacyOwnershipStamp.present_specs.to_h do |spec|

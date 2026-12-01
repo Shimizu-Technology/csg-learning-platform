@@ -9,8 +9,8 @@
       "note": "Operator rake task only: the table name comes from LegacyOwnershipStamp::TABLES and is quoted with quote_table_name; CSG_ID is an Integer constant"
     },
     {
-      "fingerprint": "8671b2a1b6bfdc9342b5e67010f18a2ca1474ccb437dda6850ef681223e7bc8f",
-      "note": "Operator rake task only: ledger tables must be in LegacyOwnershipStamp::TABLES and are quoted with quote_table_name; ids pass through Integer()"
+      "fingerprint": "3cdd45798018c27a6277c32b5ff3a584a9f4d4752c4bd27de3ae1128d86ecc85",
+      "note": "Operator rake task only: table names come from the stamp ledger and must be in LegacyOwnershipStamp::TABLES; they are quoted with quote_table_name and ids pass through Integer()"
     }
   ],
   "updated": "2026-12-01",

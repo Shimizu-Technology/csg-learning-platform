@@ -5,7 +5,7 @@ module LegacyOwnershipSeed
   module_function
 
   def build(memberships: true)
-    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
     other = School.find_by(slug: "stamp-other") || School.create!(name: "Stamp other school", slug: "stamp-other", time_zone: "UTC")
     admin = user("admin", :admin)
     teacher = user("teacher", :instructor)
@@ -75,6 +75,44 @@ module LegacyOwnershipSeed
       announcement: announcement, foreign_module: foreign_module, foreign_announcement: foreign_announcement,
       outsider_notification: outsider_notification
     }
+  end
+
+  # For non-transactional tests sharing a database with others: record each
+  # table's highest id, then undo this test's stamp runs and delete only rows
+  # created after the baseline.
+  def baseline!
+    connection = ActiveRecord::Base.connection
+    tables = connection.select_values(<<~SQL)
+      SELECT c.table_name FROM information_schema.columns c
+      WHERE c.table_schema = 'public' AND c.column_name = 'id'
+        AND c.table_name NOT IN ('schema_migrations', 'ar_internal_metadata')
+    SQL
+    {
+      ids: tables.to_h { |table| [ table, connection.select_value("SELECT max(id) FROM #{connection.quote_table_name(table)}").to_i ] },
+      runs: OwnershipStampRun.pluck(:run_id)
+    }
+  end
+
+  def restore!(baseline)
+    connection = ActiveRecord::Base.connection
+    OwnershipStampRun.where(status: "running").where.not(run_id: baseline[:runs]).update_all(status: "abandoned")
+    OwnershipStampRun.where(kind: "stamp").where.not(run_id: baseline[:runs]).order(id: :desc).pluck(:run_id).each do |run_id|
+      LegacyOwnershipUnstamp.new(run_id: run_id, apply: true, confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: StringIO.new).run
+    end
+    pending = baseline[:ids].select do |table, max_id|
+      connection.select_value("SELECT 1 FROM #{connection.quote_table_name(table)} WHERE id > #{Integer(max_id)} LIMIT 1")
+    end
+    10.times do
+      break if pending.empty?
+
+      pending.reject! do |table, max_id|
+        connection.execute("DELETE FROM #{connection.quote_table_name(table)} WHERE id > #{Integer(max_id)}")
+        true
+      rescue ActiveRecord::InvalidForeignKey
+        false
+      end
+    end
+    raise "Could not clean up rows in #{pending.keys.join(', ')}" if pending.any?
   end
 
   def user(name, role)

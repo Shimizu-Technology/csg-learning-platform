@@ -2,21 +2,24 @@ require "test_helper"
 require "rake"
 require_relative "../support/legacy_ownership_seed"
 
+# Non-transactional: an APPLY refuses to run inside an open transaction.
 class OwnershipStampTaskTest < ActiveSupport::TestCase
-  FLAGS = %w[APPLY DRY_RUN CONFIRM LEDGER BATCH_SIZE COUNTS ACTIVE_SCHOOL_SLUGS].freeze
+  self.use_transactional_tests = false
+
+  FLAGS = %w[APPLY DRY_RUN CONFIRM RUN_ID BATCH_SIZE COUNTS TAKEOVER_RUN ACTIVE_SCHOOL_SLUGS].freeze
 
   setup do
     Rails.application.load_tasks unless Rake::Task.task_defined?("schools:stamp_legacy_ownership")
     @env = ENV.to_h.slice(*FLAGS)
     FLAGS.each { |key| ENV.delete(key) }
-    @dir = Dir.mktmpdir("ownership-stamp-task")
+    @baseline = LegacyOwnershipSeed.baseline!
     @seed = LegacyOwnershipSeed.build
   end
 
   teardown do
     FLAGS.each { |key| ENV.delete(key) }
     @env.each { |key, value| ENV[key] = value }
-    FileUtils.remove_entry(@dir) if @dir
+    LegacyOwnershipSeed.restore!(@baseline) if @baseline
   end
 
   test "the stamp task is a dry run by default; DRY_RUN=1 wins; APPLY needs the confirmation" do
@@ -24,20 +27,22 @@ class OwnershipStampTaskTest < ActiveSupport::TestCase
     assert_includes output, '"mode":"dry_run"'
     assert_nil @seed[:curriculum].reload.school_id
 
-    ENV.update("APPLY" => "1", "LEDGER" => File.join(@dir, "a.jsonl"))
+    ENV["APPLY"] = "1"
     assert_raises(SystemExit) { run_task("schools:stamp_legacy_ownership") }
     ENV.update("CONFIRM" => LegacyOwnershipStamp::CONFIRMATION, "DRY_RUN" => "1")
     assert_includes run_task("schools:stamp_legacy_ownership"), '"mode":"dry_run"'
     ENV["APPLY"] = "yes"
     assert_raises(SystemExit) { run_task("schools:stamp_legacy_ownership") }
     assert_nil @seed[:curriculum].reload.school_id
-    assert_not File.exist?(ENV["LEDGER"])
+    assert_equal @baseline[:runs].size, OwnershipStampRun.count, "refused and dry runs record nothing"
 
     ENV.update("APPLY" => "1", "DRY_RUN" => "0")
-    assert_includes run_task("schools:stamp_legacy_ownership"), '"mode":"apply"'
+    applied = run_task("schools:stamp_legacy_ownership")
+    assert_includes applied, '"mode":"apply"'
     assert_equal School::CSG_ID, @seed[:curriculum].reload.school_id
+    run_id = JSON.parse(applied.lines.find { |line| line.include?('"event":"summary"') })["run_id"]
 
-    ENV.update("CONFIRM" => LegacyOwnershipUnstamp::CONFIRMATION)
+    ENV.update("CONFIRM" => LegacyOwnershipUnstamp::CONFIRMATION, "RUN_ID" => run_id)
     assert_includes run_task("schools:unstamp_legacy_ownership"), '"unstamped"'
     assert_nil @seed[:curriculum].reload.school_id
   end

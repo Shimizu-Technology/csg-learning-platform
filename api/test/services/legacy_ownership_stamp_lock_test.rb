@@ -8,20 +8,13 @@ class LegacyOwnershipStampLockTest < ActiveSupport::TestCase
 
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
-    @dir = Dir.mktmpdir("ownership-stamp-lock")
-    @empty_tables = ActiveRecord::Base.connection.select_values(<<~SQL)
-      SELECT c.relname FROM pg_class c WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
-        AND c.relname NOT IN ('schema_migrations', 'ar_internal_metadata')
-    SQL
-    nonempty = @empty_tables.select { |table| ActiveRecord::Base.connection.select_value("SELECT 1 FROM #{table} LIMIT 1") }
-    raise "Lock test needs an empty database; found rows in #{nonempty.join(', ')}" if nonempty.any?
+    @baseline = LegacyOwnershipSeed.baseline!
   end
 
   teardown do
     @locker&.close
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
-    FileUtils.remove_entry(@dir) if @dir
-    ActiveRecord::Base.connection.execute("TRUNCATE #{@empty_tables.map { |t| ActiveRecord::Base.connection.quote_table_name(t) }.join(', ')} RESTART IDENTITY CASCADE")
+    LegacyOwnershipSeed.restore!(@baseline) if @baseline
   end
 
   test "a lock timeout rolls back only the current batch and a rerun resumes" do
@@ -32,37 +25,47 @@ class LegacyOwnershipStampLockTest < ActiveSupport::TestCase
     @locker.exec("BEGIN")
     @locker.exec("SELECT id FROM modules WHERE id = #{Integer(seed[:module].id)} FOR UPDATE")
 
-    first_ledger = File.join(@dir, "first.jsonl")
     output = StringIO.new
-    error = assert_raises(LegacyOwnershipStamp::Refused) do
-      LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, ledger_path: first_ledger, output: output).run
-    end
+    first = LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, output: output)
+    error = assert_raises(LegacyOwnershipStamp::Refused) { first.run }
     assert_match(/LockWaitTimeout|QueryCanceled/, error.message)
     assert_includes output.string, '"event":"interrupted"'
     assert_equal School::CSG_ID, seed[:curriculum].reload.school_id, "earlier batches stay committed"
     assert_equal School::CSG_ID, seed[:cohort].reload.school_id
     assert_nil seed[:module].reload.school_id
-    assert_equal 0, CurriculumModule.where.not(school_id: nil).count, "the interrupted batch rolled back"
-    first_tables = File.readlines(first_ledger).map { |line| JSON.parse(line) }.filter_map { |line| line["table"] }
-    assert_equal %w[curricula cohorts], first_tables
+    assert_nil seed[:foreign_module].reload.school_id
+    connection = ActiveRecord::Base.connection
+    first_tables = connection.select_values(
+      "SELECT DISTINCT table_name FROM ownership_stamp_entries WHERE run_id = '#{first.run_id}'"
+    )
+    assert_includes first_tables, "curricula"
+    assert_includes first_tables, "cohorts"
+    assert_not_includes first_tables, "modules", "only committed batches are recorded"
+    assert_equal "interrupted", connection.select_value("SELECT status FROM ownership_stamp_runs WHERE run_id = '#{first.run_id}'")
 
     @locker.exec("ROLLBACK")
-    second = LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION,
-      ledger_path: File.join(@dir, "second.jsonl"), output: StringIO.new).run
+    second = LegacyOwnershipStamp.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, output: StringIO.new).run
     tables = second[:tables].index_by { |row| row[:table] }
     assert_equal 0, tables.fetch("curricula")[:stamped]
-    assert_equal 1, tables.fetch("modules")[:stamped]
+    assert_equal School::CSG_ID, seed[:module].reload.school_id
     assert_equal School::CSG_ID, seed[:submission].reload.school_id
     assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
 
-    # The first run's ledger names only curricula and cohorts. Their children
-    # are stamped now, so rollback reports them as blocked instead of
-    # orphaning the children.
-    rollback = LegacyOwnershipUnstamp.new(ledger_path: first_ledger, apply: true,
+    # The first run stamped only curricula and cohorts. Their children are
+    # stamped now, so rollback reports them as blocked instead of orphaning
+    # the children, and leaves their records in place.
+    rollback = LegacyOwnershipUnstamp.new(run_id: first.run_id, apply: true,
       confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: StringIO.new).run
-    assert_equal 0, rollback[:summary][:unstamped]
-    assert_equal 2, rollback[:summary][:blocked]
+    assert_operator rollback[:summary][:blocked], :>=, 2
     assert_equal School::CSG_ID, seed[:cohort].reload.school_id
-    assert_equal School::CSG_ID, seed[:module].reload.school_id
+    assert_equal School::CSG_ID, seed[:curriculum].reload.school_id
+
+    # Rolling back the second run first frees them.
+    LegacyOwnershipUnstamp.new(run_id: second[:summary][:run_id], apply: true,
+      confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: StringIO.new).run
+    LegacyOwnershipUnstamp.new(run_id: first.run_id, apply: true,
+      confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: StringIO.new).run
+    assert_nil seed[:curriculum].reload.school_id
+    assert_nil seed[:cohort].reload.school_id
   end
 end
