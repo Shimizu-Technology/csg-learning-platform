@@ -1230,7 +1230,11 @@ suppression, and it is already rate limited on its own path:
 
 - invite emails (`UserInviteEmailService`, school invitations). A suppressed
   address is skipped, and the roster shows the inviter why in
-  `invite_last_error`,
+  `invite_last_error`, as "Invite not sent" with the reason. The reason stays
+  until a send succeeds, even across a failed resend. **This is new behaviour
+  for flag-off CSG invites:** an invite to an address already suppressed for a
+  hard bounce or a spam complaint is now skipped, with the reason shown,
+  instead of sent,
 - sign-in and password email (sent by Clerk, outside this app),
 - grade, redo and feedback emails (`send_redo_notification`, and the grade
   intent's `send_scoped_redo_notification`, which therefore never records a

@@ -57,8 +57,10 @@ class SchoolInvitationDispatch
           # A fresh send replaces the previous grant, including one that has not expired.
           revision_time = [ now, @membership.updated_at + Rational(1, 1_000_000) ].max
           revision = revision_time.utc.iso8601(6)
+          # A suppression found by an earlier attempt stays visible to the
+          # inviter until a send succeeds (finish_dispatch clears the record).
           attempt = { "id" => SecureRandom.uuid, "revision" => revision, "issued_at" => revision,
-            "role" => @membership.role }
+            "role" => @membership.role }.merge(attempt.is_a?(Hash) ? attempt.slice("suppressed_at") : {})
         end
 
         attempt = attempt.merge("lease" => SecureRandom.uuid, "lease_until" => (now + LEASE).utc.iso8601(6))

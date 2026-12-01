@@ -870,6 +870,37 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a failed resend after the retry window keeps the suppression reason until a send succeeds" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    SchoolMailDelivery.record_acceptance(@actualize.id, @peer.email, "peer-bounce")
+    event = ResendMailEvent.create!(webhook_id: "peer-bounce", provider_id: "peer-bounce", kind: "email.bounced", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(@peer.email))
+    clerk_down = false
+    on_clerk = -> { raise Timeout::Error, "clerk unavailable" if clerk_down }
+
+    with_fake_invitation_delivery(on_clerk: on_clerk) do |_clerk_calls, mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      refute service.call
+      assert membership.reload.invitation_suppressed?
+
+      travel SchoolInvitationDispatch::SAFE_EMAIL_RETRY_WINDOW + 1.minute do
+        clerk_down = true
+        refute service.call, "link creation fails on the fresh attempt"
+        assert membership.reload.invitation_suppressed?, "the reason survives the replaced dispatch record"
+        get "/api/v1/users/#{@peer.id}", headers: auth(@foreign, "actualize")
+        assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, body.dig("user", "invite_last_error")
+
+        clerk_down = false
+        SchoolMailSuppressionReversal.create!(resend_mail_event: event, operator: "test", reason: "Address fixed")
+        assert service.call
+        assert_equal 1, mail.size
+        assert_not membership.reload.invitation_suppressed?
+        get "/api/v1/users/#{@peer.id}", headers: auth(@foreign, "actualize")
+        assert_nil body.dig("user", "invite_last_error")
+      end
+    end
+  end
+
   test "a resend supersedes a still-unexpired grant" do
     membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
     with_fake_invitation_delivery do |_clerk_calls, mail|

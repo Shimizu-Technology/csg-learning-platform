@@ -9,8 +9,8 @@ class UserInviteEmailService
   }.freeze
 
   # Shown to the inviter when an invite is skipped for a suppressed address.
-  SUPPRESSED_MESSAGE = "Not sent: this address bounced or marked an earlier email as spam, so email to it is " \
-    "suppressed for this school. Check the address with the person, then retry.".freeze
+  SUPPRESSED_MESSAGE = "This address bounced or reported an earlier email as spam, so this school no longer " \
+    "emails it. Check the address with the person, then try again.".freeze
 
   class << self
     # True when sent, false on failure, and :suppressed when the school's mail
