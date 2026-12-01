@@ -45,6 +45,17 @@ class NotificationDeliveryService
     new.admin_alert(record, push: push)
   end
 
+  # Background jobs resolve purchases from their stamped school or, for
+  # legacy rows, their cohort. Message reports inherit the message's school.
+  # Person-only reports need an explicit school until they have ownership.
+  def self.admin_alert_school_id(record)
+    school_id = record.try(:school_id) ||
+      (record.cohort.try(:school_id) if record.is_a?(CoursePurchase)) ||
+      (record.message.try(:school_id) if record.is_a?(ContentReport)) ||
+      SchoolContext.current&.school_id
+    SchoolContext.required(school_id, "NotificationDeliveryService.admin_alert_school_id")
+  end
+
   def self.help_request_canceled(help_request)
     new.help_request_canceled(help_request)
   end
@@ -367,11 +378,13 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    purchase_attention = SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
-    admins = if purchase_attention
+    admins = if SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
+      User.where(id: PlatformOwner.user&.id)
+    elsif SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
+      school_id = record.school_id
       record.fulfillment_alert_recipients
-    elsif SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-      school_id = record.try(:school_id) || SchoolContext.current&.school_id
+    elsif SchoolContext.enabled?
+      school_id = self.class.admin_alert_school_id(record)
       SchoolRecipients.admins(school: school_id)
     else
       LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
@@ -380,10 +393,7 @@ class NotificationDeliveryService
       # Its own savepoint, so a duplicate never aborts a surrounding transaction.
       Notification.transaction(requires_new: true) do
         attributes = alert.except(:actor)
-        if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-          sid = purchase_attention ? record.school_id : (record.try(:school_id) || SchoolContext.current&.school_id)
-          attributes = attributes.merge(school_id: sid) if sid
-        end
+        attributes = attributes.merge(school_id: school_id) if school_id
         Notification.create!(notifiable: record, user: admin, actor: alert[:actor], **attributes)
       end
     rescue ActiveRecord::RecordNotUnique

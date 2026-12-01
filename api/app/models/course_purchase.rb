@@ -130,8 +130,7 @@ class CoursePurchase < ApplicationRecord
   def fulfillment_alert_recipients
     return SchoolRecipients.admins(school: school_id) if school_id
 
-    owner = User.not_archived.find_by(id: ENV["PLATFORM_OWNER_USER_ID"])
-    User.where(id: PlatformOwner.granted_to?(owner) ? owner.id : nil)
+    User.where(id: PlatformOwner.user&.id)
   end
 
   def checkout_state

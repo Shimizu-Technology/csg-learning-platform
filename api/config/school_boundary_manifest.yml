@@ -1821,8 +1821,8 @@ api/v1/feature_settings#changes:
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_admin!; legacy CSG only."
+    - lookup: "cohort: Cohort.legacy_csg.find(params[:cohort_id])"
+      guard: "require_admin!; flag-off lookup starts from CSG and unowned cohorts."
     - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
       guard: "Verified admin; lookup starts from cohorts owned by the selected school."
     - *clerk_verified_email
@@ -1842,8 +1842,8 @@ api/v1/feature_settings#show:
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_admin!; legacy CSG only."
+    - lookup: "cohort: Cohort.legacy_csg.find(params[:cohort_id])"
+      guard: "require_admin!; flag-off lookup starts from CSG and unowned cohorts."
     - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
       guard: "Verified admin; lookup starts from cohorts owned by the selected school."
     - *clerk_verified_email
@@ -1864,8 +1864,8 @@ api/v1/feature_settings#update:
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
-    - lookup: "cohort: Cohort.find(params[:cohort_id])"
-      guard: "require_admin!; legacy CSG only."
+    - lookup: "cohort: Cohort.legacy_csg.find(params[:cohort_id])"
+      guard: "require_admin!; flag-off lookup starts from CSG and unowned cohorts."
     - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
       guard: "Verified admin; lookup starts from cohorts owned by the selected school."
     - *clerk_verified_email

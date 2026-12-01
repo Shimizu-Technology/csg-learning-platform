@@ -1,4 +1,6 @@
 class Cohort < ApplicationRecord
+  include LegacyCsgOwned
+
   has_many :github_app_installations, dependent: :destroy
   before_update :preserve_missing_paused_libraries
 
