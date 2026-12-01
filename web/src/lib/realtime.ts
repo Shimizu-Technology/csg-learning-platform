@@ -142,8 +142,15 @@ class CableConnection {
 
   async connect() {
     try {
-      const { data } = await api.createCableToken()
+      const response = await api.createCableToken()
       if (this.stopped) return
+      if (response.errorCode === 'maintenance') {
+        const delayMs = Math.max((response.retryAfter ?? 60) * 1000, 30_000)
+        this.scheduleReconnect(delayMs)
+        this.reportStatus('disconnected')
+        return
+      }
+      const { data } = response
       if (!data?.token) throw new Error('Missing Cable token')
 
       const socket = new WebSocket(cableUrl(data.token))
@@ -269,9 +276,9 @@ class CableConnection {
     this.reportStatus('disconnected')
   }
 
-  private scheduleReconnect() {
+  private scheduleReconnect(delayOverrideMs?: number) {
     if (this.stopped) return
-    const delay = RECONNECT_DELAYS[Math.min(this.reconnectAttempts++, RECONNECT_DELAYS.length - 1)]
+    const delay = delayOverrideMs ?? RECONNECT_DELAYS[Math.min(this.reconnectAttempts++, RECONNECT_DELAYS.length - 1)]
     this.reconnectTimer = window.setTimeout(() => void this.connect(), delay)
   }
 }

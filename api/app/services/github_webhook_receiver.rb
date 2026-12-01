@@ -125,6 +125,30 @@ class GithubWebhookReceiver
   end
 
   def process_delivery(delivery, duplicate:)
+    if MaintenanceMode.enabled?
+      # GitHub does not automatically retry failed webhooks. Persist and stage
+      # the verified delivery in the unscoped github_webhook_deliveries intake
+      # table without touching domain tables; hourly GithubReconciliationService
+      # replays staged rows once maintenance ends.
+      outcome = nil
+      GithubWebhookDelivery.transaction(requires_new: true) do
+        delivery.lock!
+        if delivery.settled?
+          outcome = delivery.processing_state
+        else
+          outcome = "staged"
+          delivery.update!(
+            processing_state: outcome,
+            attempts: delivery.attempts + 1,
+            last_error: nil,
+            processed_at: nil
+          )
+        end
+      end
+      Rails.logger.info("[MaintenanceMode] github_webhook_staged delivery_id=#{delivery.delivery_id} event=#{delivery.event} duplicate=#{duplicate}")
+      return Result.new(status: :ok, body: { status: outcome, delivery_id: delivery.delivery_id, event: delivery.event, duplicate: duplicate })
+    end
+
     outcome = nil
     GithubWebhookDelivery.transaction(requires_new: true) do
       delivery.lock!

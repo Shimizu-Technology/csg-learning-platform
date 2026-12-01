@@ -175,12 +175,23 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         res = await api.createSession({ forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}) })
       }
       if (signal.aborted) return false
+      if (res.status === 503 && res.errorCode === 'maintenance' && typeof api.getSession === 'function') {
+        // Writes are paused for maintenance: fall back to the read-only session
+        // endpoint so learners and staff can reload and keep reading lessons/messages
+        // without losing browser-saved drafts.
+        res = await api.getSession({ forceTokenRefresh, signal, ...(schoolSlug ? { schoolSlug } : {}) })
+        if (signal.aborted) return false
+      }
       if (!requestedSlug && schoolSlug && res.status === 403 && res.errorCode === 'school_access_required') {
         // A remembered membership may have been disabled or revoked.
         selectorRef.current = null
         rememberSchoolSelection(clerkUserId, null)
         res = await api.createSession({ forceTokenRefresh, schoolSlug: null, signal })
         if (signal.aborted) return false
+        if (res.status === 503 && res.errorCode === 'maintenance' && typeof api.getSession === 'function') {
+          res = await api.getSession({ forceTokenRefresh, schoolSlug: null, signal })
+          if (signal.aborted) return false
+        }
       }
       if (requestedSlug && !isAccessDeniedResponse(res) && (!res.data?.user || res.data.school?.slug !== requestedSlug)) {
         if (res.status === 403 && res.errorCode === 'school_access_required') {

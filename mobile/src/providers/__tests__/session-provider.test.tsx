@@ -69,6 +69,8 @@ const alumniEnrollment: SessionEnrollment = {
 type ObservedSession = {
   user: SessionUser | null;
   enrollments: SessionEnrollment[];
+  loading: boolean;
+  error: string | null;
   accessDenied: boolean;
   accessRefreshError: boolean;
   refresh: () => Promise<void>;
@@ -506,4 +508,23 @@ it('dismisses delivered notifications when Clerk expires the session', async () 
   mockAuthState.current = { ...mockAuthState.current, signedIn: false, subject: null };
   view.rerender(<SessionProvider><SessionObserver /></SessionProvider>);
   await waitFor(() => expect(dismiss).toHaveBeenCalled());
+});
+
+test('503 maintenance response keeps cached session, preserves conversation drafts and caches, and does not log the user out', async () => {
+  await AsyncStorage.setItem('csg.session.user.account-a', serializeCachedSession(userA, [], 'account-a'));
+  activateUserConversationStorage(userA.id);
+  await saveConversationDraft(userA.id, 'channel', 1, 'Unsaved message during maintenance');
+
+  const maintenanceMessage = "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.";
+  mockAuthState.current.loaded = true;
+  mockSession.mockRejectedValue(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+
+  render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+  await waitFor(() => expect(observedSession?.loading).toBe(false));
+  expect(observedSession?.user?.id).toBe(userA.id);
+  expect(observedSession?.accessDenied).toBe(false);
+  expect(observedSession?.error).toBe(maintenanceMessage);
+  expect(await AsyncStorage.getItem('csg.session.user.account-a')).not.toBeNull();
+  expect(await loadConversationDraft(userA.id, 'channel', 1)).toBe('Unsaved message during maintenance');
 });

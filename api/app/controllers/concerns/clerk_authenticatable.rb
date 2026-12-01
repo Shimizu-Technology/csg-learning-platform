@@ -50,6 +50,11 @@ module ClerkAuthenticatable
 
     @current_user = resolve_known_clerk_user(issuer: @current_clerk_issuer, clerk_id: clerk_id)
     if @current_user.nil? && @authentication_denial_reason.blank?
+      if MaintenanceMode.enabled?
+        render_maintenance_mode
+        return
+      end
+
       profile = ClerkUserProfileService.new.fetch(issuer: @current_clerk_issuer, clerk_user_id: clerk_id)
       @current_user = resolve_new_clerk_identity(
         issuer: @current_clerk_issuer,
@@ -60,12 +65,13 @@ module ClerkAuthenticatable
     end
 
     if @current_user
+      read_only_maintenance = maintenance_read_only_auth?(@current_user)
       # Invite dispatch and legacy acceptance lock the account before the membership.
-      @current_user.lock! if school_invite
+      @current_user.lock! if school_invite && !read_only_maintenance
       authorize_school_request! if SchoolContext.enabled?
       return if performed?
 
-      unless current_school_observer?
+      unless current_school_observer? || read_only_maintenance
         @current_clerk_identity&.touch_last_seen!
         update_authenticated_user(@current_user, decoded)
       end
@@ -108,12 +114,16 @@ module ClerkAuthenticatable
     render_forbidden("Student access required") unless @current_user && current_school_role == "student"
   end
 
+  def maintenance_read_only_auth?(user)
+    MaintenanceMode.enabled? && !PlatformOwner.maintenance_exempt?(user)
+  end
+
   def resolve_known_clerk_user(issuer:, clerk_id:)
     identity = ClerkIdentity.includes(:user).find_by(issuer: issuer, clerk_user_id: clerk_id)
     if identity
       if SchoolContext.enabled?
         @current_clerk_identity = identity
-      else
+      elsif !maintenance_read_only_auth?(identity.user)
         identity.touch_last_seen!
       end
       return authorized_user(identity.user)
@@ -127,6 +137,7 @@ module ClerkAuthenticatable
 
     legacy_user = User.find_by(clerk_id: clerk_id)
     return nil unless legacy_user
+    return authorized_user(legacy_user) if maintenance_read_only_auth?(legacy_user)
     return nil unless attach_clerk_identity(legacy_user, issuer: issuer, clerk_id: clerk_id)
 
     authorized_user(legacy_user)

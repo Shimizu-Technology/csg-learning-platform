@@ -7,6 +7,7 @@ import { Avatar } from '../../../components/ui/Avatar';
 import { Button } from '../../../components/ui/Button';
 import { RowButton } from '../../../components/ui/RowButton';
 import { useVoiceDraft } from '../../../hooks/useVoiceDraft';
+import { formatMaintenanceMessage, useMaintenanceMode } from '../../../lib/maintenance';
 import { MESSAGE_BODY_LIMIT, messageCharacterCount, readComposerDraft, safeLocalStorage, writeComposerDraft } from '../../../lib/messageComposerState';
 import { normalizeMessageMarkdown } from '../../../lib/messageFormat';
 import { matchingPeople, personContext } from '../../../lib/person-context';
@@ -318,17 +319,22 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     return false
   }, [selectMention])
 
+  const maintenance = useMaintenanceMode()
   const overLimit = characterCount > MESSAGE_BODY_LIMIT
   /**
    * Send looks like a button at all times (U-4.11): it's only unavailable when
-   * there's nothing to send or the message is too long, and it says why.
+   * there's nothing to send, the message is too long, or scheduled maintenance
+   * has paused writes, and it says why.
    */
-  const sendBlockedReason = overLimit
-    ? `Shorten your message to ${MESSAGE_BODY_LIMIT.toLocaleString()} characters or fewer to send it.`
-    : !hasContent && !hasAttachments ? 'Write a message or attach a file to send.' : null
+  const sendBlockedReason = maintenance.active
+    ? formatMaintenanceMessage(maintenance)
+    : overLimit
+      ? `Shorten your message to ${MESSAGE_BODY_LIMIT.toLocaleString()} characters or fewer to send it.`
+      : !hasContent && !hasAttachments ? 'Write a message or attach a file to send.' : null
   const sendReasonId = useId()
 
   const submit = useCallback(() => {
+    if (maintenance.active) return
     const editor = editorRef.current
     if (!editor) return
     const body = normalizeMessageMarkdown(editor.getMarkdown())
@@ -350,7 +356,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     onTypingRef.current(false)
     if (draftKeyRef.current) unsavedComposerDrafts.delete(draftKeyRef.current)
     if (draftKeyRef.current) writeComposerDraft(draftKeyRef.current, null, safeLocalStorage())
-  }, [hasAttachments, markVoiceSent, mentionableUsers, onSend, updateCounts])
+  }, [hasAttachments, maintenance.active, markVoiceSent, mentionableUsers, onSend, updateCounts])
 
   useImperativeHandle(ref, () => ({
     focus: () => editorRef.current?.focus(),

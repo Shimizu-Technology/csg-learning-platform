@@ -33,6 +33,8 @@ class UserMessagesChannel < ApplicationCable::Channel
   end
 
   def typing(data)
+    return if MaintenanceMode.enabled? && !PlatformOwner.maintenance_exempt?(current_user)
+
     now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     return if data["active"] == true && @last_typing_broadcast_at && now - @last_typing_broadcast_at < 0.75
 

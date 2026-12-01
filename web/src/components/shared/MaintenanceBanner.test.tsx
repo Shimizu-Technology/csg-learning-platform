@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MaintenanceBanner } from './MaintenanceBanner'
+import { api, setAuthTokenGetter } from '../../lib/api'
+import {
+  clearMaintenanceState,
+  formatMaintenanceMessage,
+  getMaintenanceState,
+  resetMaintenanceStateForTests,
+  setMaintenanceState,
+} from '../../lib/maintenance'
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({
+    user: { id: 4, role: 'student', time_zone: 'America/Los_Angeles' },
+    deviceZone: 'America/Los_Angeles',
+  }),
+}))
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root | null = null
+let container: HTMLDivElement | null = null
+
+beforeEach(() => {
+  resetMaintenanceStateForTests()
+  setAuthTokenGetter(async () => 'token')
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root?.unmount())
+  root = null
+  container?.remove()
+  container = null
+  resetMaintenanceStateForTests()
+  vi.restoreAllMocks()
+})
+
+describe('MaintenanceBanner and 503 maintenance handling', () => {
+  it('renders nothing when maintenance mode is off', async () => {
+    await act(async () => { root?.render(<MaintenanceBanner />) })
+    expect(container?.querySelector('[data-testid="maintenance-banner"]')).toBeNull()
+  })
+
+  it('shows the calm scheduled maintenance banner with formatted end time when active', async () => {
+    setMaintenanceState({
+      active: true,
+      message: "We're doing scheduled maintenance.",
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+
+    await act(async () => { root?.render(<MaintenanceBanner />) })
+
+    const banner = container?.querySelector('[data-testid="maintenance-banner"]')
+    expect(banner).not.toBeNull()
+    expect(banner?.getAttribute('role')).toBe('status')
+    expect(banner?.textContent).toContain("We're doing scheduled maintenance.")
+    expect(banner?.textContent).toContain("You can still read lessons and messages, but you can't make changes until about 2:30 PM PST.")
+  })
+
+  it('clears the banner automatically when maintenance turns off', async () => {
+    setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
+    await act(async () => { root?.render(<MaintenanceBanner />) })
+    expect(container?.querySelector('[data-testid="maintenance-banner"]')).not.toBeNull()
+
+    await act(async () => { clearMaintenanceState() })
+    expect(container?.querySelector('[data-testid="maintenance-banner"]')).toBeNull()
+  })
+
+  it('returns the human-readable maintenance message on 503 write failure and activates the banner without retrying', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: 'maintenance',
+          message: "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.",
+          retry_after: 300,
+          ends_at: '2026-12-02T22:30:00Z',
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '300' } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await act(async () => { root?.render(<MaintenanceBanner />) })
+    expect(container?.querySelector('[data-testid="maintenance-banner"]')).toBeNull()
+
+    const result = await api.updateProfile({ handle: 'sam' })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(result.status).toBe(503)
+    expect(result.errorCode).toBe('maintenance')
+    expect(result.retryAfter).toBe(300)
+    expect(result.error).toContain("We're doing scheduled maintenance.")
+    expect(result.error).not.toBe('maintenance')
+    expect(getMaintenanceState().active).toBe(true)
+
+    await act(async () => { root?.render(<MaintenanceBanner />) })
+    expect(container?.querySelector('[data-testid="maintenance-banner"]')).not.toBeNull()
+  })
+
+  it('clears active maintenance state once a normal API GET succeeds without X-Maintenance-Mode', async () => {
+    setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ user: { id: 4 } }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await api.getProfile()
+    expect(result.error).toBeNull()
+    expect(getMaintenanceState().active).toBe(false)
+  })
+
+  it('formats a fallback message when endsAt is absent or invalid', () => {
+    expect(formatMaintenanceMessage({ message: null, endsAt: null })).toBe(
+      "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.",
+    )
+    expect(formatMaintenanceMessage({ message: null, endsAt: 'not-a-date' })).toBe(
+      "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.",
+    )
+  })
+})

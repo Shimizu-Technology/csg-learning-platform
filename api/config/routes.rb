@@ -19,6 +19,7 @@ Rails.application.routes.draw do
       end
       get "my_schools", to: "my_schools#index"
       get "ready", to: "/readiness#show", as: :readiness_check
+      get "maintenance", to: "maintenance#show"
 
       namespace :home_base do
         resource :digest, only: :show, controller: :digests
@@ -33,6 +34,7 @@ Rails.application.routes.draw do
       end
 
       # Auth
+      get "session", to: "sessions#show"
       post "sessions", to: "sessions#create"
       get "course_offerings/:slug", to: "course_offerings#show"
       get "course_offerings", to: "course_offerings#index"

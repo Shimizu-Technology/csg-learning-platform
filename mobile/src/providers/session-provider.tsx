@@ -9,6 +9,7 @@ import { createContext, type PropsWithChildren, useCallback, useContext, useEffe
 import { Alert } from 'react-native';
 
 import { ApiError, CsgApi } from '@/lib/api';
+import { getMaintenanceState } from '@/lib/maintenance-mode';
 import { clearSchoolInvitation, loadSchoolInvitation, peekSchoolInvitation, subscribeSchoolInvitation, type SchoolInvitation } from '@/lib/school-invitation';
 import { demoUser } from '@/lib/demo-data';
 import { PUSH_TOKEN_KEY, registerPushNotifications } from '@/lib/push-notifications';
@@ -311,7 +312,22 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (inviteRequestRef.current === request) inviteRequestRef.current = null;
         }
       } else {
-        result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+        try {
+          result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+        } catch (sessionError) {
+          if (
+            sessionError instanceof ApiError
+            && sessionError.status === 503
+            && sessionError.code === 'maintenance'
+            && typeof api.readSession === 'function'
+          ) {
+            // Writes are paused for maintenance: try the read-only session endpoint
+            // so the user stays signed in with fresh read data and intact caches.
+            result = await api.readSession(switchingSchool && sentHeaderSlug ? sentHeaderSlug : undefined);
+          } else {
+            throw sessionError;
+          }
+        }
       }
       if (!isCurrentRefresh()) {
         if (switchingSchool) throw new Error('The session changed. Choose a school again.');
@@ -381,7 +397,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       sessionCacheWriteRef.current = cacheWrite.catch(() => undefined);
 
       const pushRegistration = pushRegistrationRef.current.catch(() => undefined).then(async () => {
-        if (!isCurrentRefresh() || result.user.role === 'observer') return;
+        if (!isCurrentRefresh() || result.user.role === 'observer' || getMaintenanceState().active) return;
         await registerPushNotifications(api, isCurrentRefresh);
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);

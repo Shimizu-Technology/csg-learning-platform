@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '../../lib/api'
+import { formatMaintenanceMessage, useMaintenanceMode } from '../../lib/maintenance'
 import { trimBlankLines } from '../../lib/messageFormat'
 import { lessonEditorPath, submissionPath } from '../../lib/routes'
 import { listLinkState } from '../../lib/navigationContext'
@@ -169,6 +170,7 @@ export function SubmissionReviewPanel({
 }: Props) {
   const navigate = useNavigate()
   const location = useLocation()
+  const maintenance = useMaintenanceMode()
   const review = useSubmissionReview(
     submissionId,
     onSaved,
@@ -458,6 +460,10 @@ export function SubmissionReviewPanel({
   ].filter((item): item is [string, string] => Boolean(item))
   function saveSelected() {
     if (locked) return
+    if (maintenance.active) {
+      review.setError(formatMaintenanceMessage(maintenance))
+      return
+    }
     if (!selectedGrade) {
       review.setError(chooseGradeFirstMessage(submission?.grading_scale))
       return
@@ -1136,7 +1142,8 @@ export function SubmissionReviewPanel({
               variant="primary"
               size="md"
               className={unratedCount ? 'flex-1 sm:flex-none' : 'w-full sm:w-auto'}
-              disabled={!selectedGrade || locked}
+              disabled={!selectedGrade || locked || maintenance.active}
+              title={maintenance.active ? formatMaintenanceMessage(maintenance) : undefined}
               aria-keyshortcuts="Meta+Enter Control+Enter"
               onClick={saveSelected}
             >

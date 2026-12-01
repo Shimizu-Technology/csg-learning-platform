@@ -35,6 +35,7 @@ import {
   duplicateBlock, insertBlock, moveBlock, newBlock, previewBlock, rekeyNewBlocks, removeBlock, type BlockDraft, type BlockType, type LessonDraft,
 } from './lessonEditor/blockDraft'
 import { clearLocalDraft, localDraftGeneration, localDraftKey, localDraftText, readLocalDraft, writeLocalDraft, type LocalDraftBackup } from './lessonEditor/localDraft'
+import { formatMaintenanceMessage, useMaintenanceMode } from '../../lib/maintenance'
 
 type SaveStatus = 'idle' | 'saving' | 'error' | 'conflict'
 /** How long typing pauses before the local crash backup is written. */
@@ -119,6 +120,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
     setStatusState(next)
   }, [])
   const [saveError, setSaveError] = useState<string | null>(null)
+  const maintenance = useMaintenanceMode()
   /** Saves run one at a time, in the order asked for. */
   const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve())
   const [restorable, setRestorable] = useState<LocalDraftBackup | null>(null)
@@ -710,7 +712,8 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
             size="sm"
             variant="secondary"
             className="shrink-0"
-            disabled={saving || publishing || status === 'conflict' || problems.size > 0}
+            disabled={saving || publishing || status === 'conflict' || problems.size > 0 || maintenance.active}
+            title={maintenance.active ? formatMaintenanceMessage(maintenance) : undefined}
             onClick={() => void togglePublish(true)}
           >
             <Send className="h-4 w-4" aria-hidden="true" />
@@ -721,9 +724,9 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
           size="sm"
           className="min-w-11 shrink-0"
           onClick={() => void save()}
-          disabled={!dirty || saving || status === 'conflict' || problems.size > 0}
+          disabled={!dirty || saving || status === 'conflict' || problems.size > 0 || maintenance.active}
           aria-keyshortcuts="Meta+S Control+S"
-          title="Save (⌘S / Ctrl+S)"
+          title={maintenance.active ? formatMaintenanceMessage(maintenance) : 'Save (⌘S / Ctrl+S)'}
         >
           <Save className="h-4 w-4" aria-hidden="true" /><span className="max-sm:sr-only">Save</span>
         </Button>

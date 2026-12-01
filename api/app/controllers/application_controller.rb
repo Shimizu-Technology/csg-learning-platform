@@ -4,6 +4,8 @@ class ApplicationController < ActionController::API
   # Controllers opt in once their boundary is reviewed. During activation an
   # authenticated action without a reviewed policy fails closed.
   class_attribute :school_access, instance_writer: false, default: :unmigrated
+  # Webhook controllers handle maintenance explicitly based on provider retry semantics.
+  class_attribute :maintenance_webhook, instance_writer: false, default: false
 
   # Before authentication: bound bootstrap and public catalog abuse. All other
   # authenticated traffic shares allowances by user, never by campus/NAT IP.
@@ -15,6 +17,7 @@ class ApplicationController < ActionController::API
   end
 
   around_action :cache_school_settings
+  before_action :enforce_maintenance_mode!
   before_action :capture_learning_request_started_at
 
   rescue_from Enrollment::StaleLearningWrite do |error|
@@ -109,7 +112,7 @@ class ApplicationController < ActionController::API
   def authorize_observer_request!
     # Session bootstrap establishes the role for clients and redeems a bound
     # invitation. It is separate from school data writes.
-    return if controller_path == "api/v1/sessions" && action_name == "create"
+    return if controller_path == "api/v1/sessions" && %w[create show].include?(action_name)
 
     response.headers["Cache-Control"] = "private, no-store"
     return if observer_read_action?
@@ -190,6 +193,37 @@ class ApplicationController < ActionController::API
     response.set_header("Retry-After", window.to_i.to_s)
     response.set_header("Cache-Control", "no-store")
     render json: { error: "Too many requests", retry_after: window.to_i }, status: :too_many_requests
+  end
+
+  def enforce_maintenance_mode!
+    state = MaintenanceMode.current
+    return unless state.enabled?
+
+    response.set_header("X-Maintenance-Mode", "true")
+    return if request.get? || request.head?
+    return if self.class.maintenance_webhook
+
+    if maintenance_bypass_request?
+      Rails.logger.info("[MaintenanceMode] bypass user_id=#{@maintenance_bypass_user.id} method=#{request.request_method} path=#{request.path}")
+      return
+    end
+
+    render_maintenance_mode(state)
+  end
+
+  def maintenance_bypass_request?
+    user = MaintenanceMode.bypass_user_for_authorization(request.headers["Authorization"])
+    return false unless user
+
+    @maintenance_bypass_user = user
+    true
+  end
+
+  def render_maintenance_mode(state = MaintenanceMode.current)
+    payload = state.response_payload
+    response.set_header("Retry-After", payload[:retry_after].to_s)
+    response.set_header("Cache-Control", "no-store")
+    render json: payload, status: :service_unavailable
   end
 
   def cache_school_settings(&block)

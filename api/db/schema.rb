@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_080000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1485,6 +1485,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_080000) do
     t.index ["provider_id"], name: "index_pending_school_mail_acceptances_on_provider_id", unique: true
   end
 
+  create_table "platform_maintenance_states", force: :cascade do |t|
+    t.boolean "enabled", default: false, null: false
+    t.text "reason"
+    t.datetime "ends_at"
+    t.integer "retry_after_seconds", default: 300, null: false
+    t.string "updated_by", limit: 120
+    t.datetime "enabled_at"
+    t.datetime "disabled_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.check_constraint "id = 1", name: "platform_maintenance_states_singleton"
+    t.check_constraint "retry_after_seconds > 0 AND retry_after_seconds <= 86400", name: "platform_maintenance_states_retry_after_valid"
+  end
+
   create_table "private_meeting_booking_events", force: :cascade do |t|
     t.string "action", null: false
     t.bigint "actor_id", null: false
@@ -1827,7 +1841,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_080000) do
     t.check_constraint "state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'paused'::character varying::text, 'revoked'::character varying::text])", name: "school_memberships_state_valid"
   end
 
-  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying, 'observer'::character varying]::text[])", name: "school_memberships_observer_role_valid", validate: false
+  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying::text, 'instructor'::character varying::text, 'admin'::character varying::text, 'observer'::character varying::text])", name: "school_memberships_observer_role_valid", validate: false
 
   create_table "school_settings", force: :cascade do |t|
     t.jsonb "features", default: {}, null: false
@@ -2045,7 +2059,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_080000) do
   end
 
   add_check_constraint "submission_grade_notification_intents", "attempts >= 0", name: "chk_grade_notification_intents_attempts_nonnegative", validate: false
-  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'superseded'::character varying, 'ineligible'::character varying, 'abandoned'::character varying]::text[])", name: "chk_grade_notification_intents_status", validate: false
+  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying::text, 'sent'::character varying::text, 'superseded'::character varying::text, 'ineligible'::character varying::text, 'abandoned'::character varying::text])", name: "chk_grade_notification_intents_status", validate: false
 
   create_table "submission_grade_suggestions", force: :cascade do |t|
     t.bigint "submission_id", null: false

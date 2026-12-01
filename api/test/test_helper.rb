@@ -9,8 +9,11 @@ require "rails/test_help"
 class ActiveSupport::TestCase
   parallelize(workers: :number_of_processors)
 
-  # Each example models an independent rate-limit window.
-  setup { ApiRateLimits::STORE.clear }
+  # Each example models an independent rate-limit window and fresh maintenance state cache.
+  setup do
+    ApiRateLimits::STORE.clear
+    MaintenanceMode.reset_cache!
+  end
 end
 
 require_relative "support/non_transactional_test_cleanup"
