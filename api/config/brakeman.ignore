@@ -25,7 +25,7 @@
       "note": "Operator rake task only: coupled child tables and columns come from pg_constraint, filtered to LegacyOwnershipStamp::TABLES, and are quoted; values are quoted or pass through Integer()"
     },
     {
-      "fingerprint": "722bfb38d70b3f6ee0276a90b7a5532e4b70407bab08ab01f28708fa7bd090f9",
+      "fingerprint": "f2c1850b89f2349137165db75a355ba5c8762f2630990b88ac524f5b68cb47e3",
       "note": "Operator rake task only: rollback preflight; table and column names come from pg_constraint and LegacyOwnershipStamp::TABLES owner edges and are quoted; values are quoted"
     },
     {

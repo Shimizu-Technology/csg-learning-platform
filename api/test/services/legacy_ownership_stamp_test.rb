@@ -424,6 +424,16 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal before, snapshot
   end
 
+  test "stamp and unstamp refuse a generated-key coupling that is not deferrable" do
+    result = stamp(apply: true).run
+    add_legacy_workspace_key!(deferrable: false)
+
+    error = assert_raises(LegacyOwnershipUnstamp::Refused) { unstamp(result, apply: true).run }
+    assert_match(/fk_channels_legacy_workspace is not DEFERRABLE/, error.message)
+    assert_raises(LegacyOwnershipStamp::Refused) { stamp(apply: true).run }
+    assert_equal School::CSG_ID, @seed[:channel].reload.school_id, "nothing reversed"
+  end
+
   test "with #466's key, a workspace whose channel cannot stamp stays NULL with it" do
     add_legacy_workspace_key!
     workspace = Workspace.find(@seed[:channel].workspace_id)
@@ -566,6 +576,17 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal "45s", connection.select_value("SHOW statement_timeout")
   end
 
+  test "APPLY refuses until #472's SchoolOwnership helper is deployed; the dry run still reports" do
+    without_helper = Class.new(LegacyOwnershipStamp) { define_method(:legacy_scope_ready?) { false } }
+
+    error = assert_raises(LegacyOwnershipStamp::Refused) do
+      without_helper.new(apply: true, confirm: LegacyOwnershipStamp::CONFIRMATION, output: StringIO.new, allow_open_transaction: true).run
+    end
+    assert_match(/#472/, error.message)
+    assert_nil @seed[:curriculum].reload.school_id
+    assert_operator without_helper.new(output: StringIO.new).run[:summary][:would_stamp], :>, 0
+  end
+
   test "the validate plan lists every NOT VALID constraint with a pre-check that finds violations" do
     plan = OwnershipValidatePlan.new.plan
     assert_equal ActiveRecord::Base.connection.select_value(
@@ -589,16 +610,21 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
   private
 
   # The key #466 (20261201110000) adds, unless that migration has merged.
-  def add_legacy_workspace_key!
+  def add_legacy_workspace_key!(deferrable: true)
     connection = ActiveRecord::Base.connection
-    return if connection.select_value("SELECT 1 FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'")
+    if connection.select_value("SELECT 1 FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'")
+      return if deferrable
+
+      connection.execute("ALTER TABLE channels ALTER CONSTRAINT fk_channels_legacy_workspace NOT DEFERRABLE")
+      return
+    end
 
     connection.execute(<<~SQL)
       ALTER TABLE workspaces ADD COLUMN legacy_school_key boolean GENERATED ALWAYS AS (school_id IS NULL) STORED;
       ALTER TABLE channels ADD COLUMN legacy_workspace_key boolean GENERATED ALWAYS AS (CASE WHEN school_id IS NULL THEN true END) STORED;
       CREATE UNIQUE INDEX idx_workspaces_id_legacy_school ON workspaces (id, legacy_school_key);
       ALTER TABLE channels ADD CONSTRAINT fk_channels_legacy_workspace FOREIGN KEY (workspace_id, legacy_workspace_key)
-        REFERENCES workspaces (id, legacy_school_key) DEFERRABLE INITIALLY IMMEDIATE NOT VALID;
+        REFERENCES workspaces (id, legacy_school_key) #{deferrable ? 'DEFERRABLE INITIALLY IMMEDIATE' : 'NOT DEFERRABLE'} NOT VALID;
     SQL
     [ Workspace, Channel ].each(&:reset_column_information)
   end

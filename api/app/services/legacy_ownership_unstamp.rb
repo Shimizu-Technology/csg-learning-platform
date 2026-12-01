@@ -107,6 +107,8 @@ class LegacyOwnershipUnstamp
     if @apply && connection.transaction_open? && !@allow_open_transaction
       raise Refused, "Run APPLY outside any transaction so each batch commits on its own"
     end
+    fixed = all_couplings.values.flatten.reject(&:deferrable)
+    raise Refused, "Cannot unstamp parent and child together: #{fixed.map(&:name).join(', ')} is not DEFERRABLE" if fixed.any?
     kind = OwnershipStampRun.where(run_id: @target).pick(:kind)
     raise Refused, "RUN_ID #{@target} is not a stamp run in this database" unless kind == "stamp"
   end
@@ -252,6 +254,22 @@ class LegacyOwnershipUnstamp
   # parents stamped, so a rollback is partial. Named up front instead of
   # surfacing as referenced_by and update_rejected failures mid-run.
   def out_of_ledger_blockers(tables)
+    read_only { find_out_of_ledger_blockers(tables) }
+  end
+
+  # Rolled back, not committed, so its SET LOCAL timeout never outlives it.
+  def read_only
+    result = nil
+    ActiveRecord::Base.transaction(requires_new: true) do
+      connection.execute("SET TRANSACTION READ ONLY") if connection.open_transactions == 1
+      connection.execute("SET LOCAL statement_timeout = '#{LegacyOwnershipStamp::STATEMENT_TIMEOUT}'")
+      result = yield
+      raise ActiveRecord::Rollback
+    end
+    result
+  end
+
+  def find_out_of_ledger_blockers(tables)
     tables.flat_map do |table|
       edges = all_foreign_keys.filter_map do |fk|
         next unless fk[:parent] == table && fk[:columns].include?("school_id")

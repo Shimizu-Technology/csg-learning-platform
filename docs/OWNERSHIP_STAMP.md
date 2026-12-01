@@ -1,7 +1,7 @@
 # Legacy ownership stamp (OK B)
 
-Wave 2 added nullable `school_id` columns and 205 NOT VALID ownership
-constraints. Rows written before activation have `school_id` NULL and are read
+Wave 2 added nullable `school_id` columns and NOT VALID ownership
+constraints (208 on main after #459 and #456). Rows written before activation have `school_id` NULL and are read
 as legacy CSG (`LegacyCsgOwned`). This task stamps those rows with school 1 so
 the constraints can be validated and later tightened.
 
@@ -29,10 +29,12 @@ break on that mix:
 - `Cohort#curriculum_belongs_to_school` (`cohort.rb:538`) rejects a new NULL
   curriculum on a stamped CSG cohort.
 
-A separate PR makes NULL and CSG one legacy scope everywhere with the flag
-off (a `SchoolOwnership` helper, `legacy_ids_for` / `same_school?`, and an
-audit of every flag-off `school_id` read). **The stamp must not run in
-production until that PR is merged.**
+PR #472 makes NULL and CSG one legacy scope everywhere with the flag off (a
+`SchoolOwnership` helper, `legacy_ids_for` / `same_school?`, and an audit of
+every flag-off `school_id` read). **The stamp must not run in production
+until #472 is merged and deployed.** APPLY enforces this: it refuses unless
+`SchoolOwnership` (with `legacy_ids_for` and `same_school?`) is loaded, naming
+#472. The dry run still reports.
 
 Second safeguard: run the stamp, VALIDATE and activation in one maintenance
 window with app writes paused, so the flag-off app never runs on mixed data.
@@ -120,8 +122,9 @@ run row `running`, the next apply refuses and names it; rerun with
   sources) run passes until nothing changes, so the dry run and the apply agree.
 - If a batch UPDATE is still rejected, the batch rolls back (releasing its
   locks) and its rows are retried one per transaction.
-- `content_reports` and `course_purchases` are stamped once #459 and #456 add
-  their columns; until then the run lists them under `tables_without_school_id`.
+- `content_reports` and `course_purchases` are stamped through the
+  `school_id` columns #459 and #456 added. Any table without the column (an
+  older database) is skipped and listed under `tables_without_school_id`.
 
 ## Ledger and rollback
 
@@ -154,6 +157,17 @@ sample IDs and likely source, including "stamped by later run(s)"). In both
 dry run and APPLY it runs before anything is written. APPLY refuses while
 any exist: roll back newer runs first, or pass `ALLOW_PARTIAL=1` to reverse
 the rest and keep those parents stamped.
+
+Rollback across #466: a run stamped before #466's migration may hold a
+workspace whose channel a later run stamped. With #466's key applied, rolling
+back the later run would leave that channel unowned under a stamped workspace,
+which the key rejects (`update_rejected:fk_channels_legacy_workspace`), while
+the earlier run stays blocked by the later one (`out_of_ledger_blocker`). So
+**roll back #466 first (`bin/rails db:migrate:down VERSION=20261201110000`)
+before rolling back any run stamped before #466 was applied**, then roll back
+the runs newest first. Rollback refuses outright if a generated-key coupling
+like #466's is not DEFERRABLE, and the preflight runs read-only under the
+30s statement timeout.
 
 Unstamp reverses one run's live entries: it sets `school_id` and the derived
 keys back to NULL on rows still at school 1, newest rows first, and marks the

@@ -166,7 +166,7 @@ class LegacyOwnershipStamp
     }),
     spec(:message_reactions),
     spec(:announcements, owners: { cohort_id: :cohorts }),
-    # Pending PRs add these columns (#459, #456). Skipped until they exist.
+    # #459 and #456 added these columns; a table is skipped wherever its column is absent.
     spec(:content_reports, owners: { message_id: :messages }),
     spec(:course_purchases, owners: { cohort_id: :cohorts }),
     spec(:feature_switch_changes, owners: { cohort_id: :cohorts }),
@@ -333,6 +333,17 @@ class LegacyOwnershipStamp
 
   def mode = @apply ? "apply" : "dry_run"
 
+  # Test-only: lets this PR's own tests apply before #472 is merged.
+  class << self
+    attr_accessor :skip_legacy_scope_gate_in_tests
+  end
+
+  def legacy_scope_ready?
+    return true if Rails.env.test? && self.class.skip_legacy_scope_gate_in_tests
+
+    "SchoolOwnership".safe_constantize.then { |helper| helper.respond_to?(:legacy_ids_for) && helper.respond_to?(:same_school?) }
+  end
+
   def connection = ActiveRecord::Base.connection
 
   def close_interrupted
@@ -353,6 +364,10 @@ class LegacyOwnershipStamp
       raise Refused, "Run APPLY outside any transaction so each batch commits on its own"
     end
     raise Refused, "Run the ledger migration (20261201130000) before applying" if @apply && !OwnershipStampLedger.ready?(connection)
+    if @apply && !legacy_scope_ready?
+      raise Refused, "APPLY needs PR #472 (SchoolOwnership: NULL and CSG as one legacy scope with the flag off). " \
+        "Without it the flag-off app breaks on stamped and NULL rows side by side; merge and deploy #472 first"
+    end
     fixed = all_couplings.values.flatten.reject(&:deferrable)
     raise Refused, "Cannot stamp parent and child together: #{fixed.map(&:name).join(', ')} is not DEFERRABLE" if fixed.any?
   end
@@ -525,6 +540,17 @@ class LegacyOwnershipStamp
 
   def coupled_children_of(table) = all_couplings.fetch(table, [])
 
+  # pg_constraint is read once per run, not once per batch.
+  def foreign_keys_of(table)
+    @foreign_keys ||= OwnershipValidatePlan.foreign_keys(connection).group_by { |fk| fk[:table_name] }
+    @foreign_keys.fetch(table, [])
+  end
+
+  def checks_of(table)
+    @checks ||= OwnershipValidatePlan.checks(connection).group_by { |check| check[:table_name] }
+    @checks.fetch(table, [])
+  end
+
   def all_couplings
     @all_couplings ||= self.class.couplings(connection)
   end
@@ -588,7 +614,7 @@ class LegacyOwnershipStamp
   # Every foreign key whose columns the stamp changes must still hold. A
   # MATCH SIMPLE key with a NULL column is not checked, as in Postgres.
   def foreign_key_reasons(spec, changed)
-    OwnershipValidatePlan.foreign_keys(connection, spec.table).filter_map do |fk|
+    foreign_keys_of(spec.table).filter_map do |fk|
       next if (fk[:columns] & changed).empty?
       next if fk[:parent] == "schools" && fk[:columns] == [ "school_id" ]
 
@@ -637,7 +663,7 @@ class LegacyOwnershipStamp
   end
 
   def check_reasons(spec)
-    OwnershipValidatePlan.checks(connection, spec.table).map do |check|
+    checks_of(spec.table).map do |check|
       "CASE WHEN NOT (#{check[:expression]}) THEN #{quote("check:#{check[:name]}")} END"
     end
   end
@@ -722,7 +748,7 @@ class LegacyOwnershipStamp
 
   def self_referencing?(spec)
     @current_table = spec.table
-    OwnershipValidatePlan.foreign_keys(connection, spec.table).any? { |fk| fk[:parent] == spec.table } ||
+    foreign_keys_of(spec.table).any? { |fk| fk[:parent] == spec.table } ||
       spec.owners.value?(spec.table)
   end
 

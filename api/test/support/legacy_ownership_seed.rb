@@ -1,6 +1,9 @@
 # A flag-off (all NULL school_id) CSG graph across the ownership families,
 # plus a few rows under another school. Used by the stamp tests and to print
 # the sample dry run in the PR: bin/rails runner 'require "./test/support/legacy_ownership_seed"; LegacyOwnershipSeed.build'
+# This PR's tests apply the stamp before #472 (SchoolOwnership) is merged.
+LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests = true
+
 module LegacyOwnershipSeed
   module_function
 
