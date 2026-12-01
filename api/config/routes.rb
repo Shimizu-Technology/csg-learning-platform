@@ -108,6 +108,7 @@ Rails.application.routes.draw do
       post "message_attachments/presign", to: "message_attachments#presign"
       post "transcriptions", to: "transcriptions#create"
       patch "message_preferences", to: "message_preferences#update"
+      patch "time_zone_preferences", to: "time_zone_preferences#update"
       patch "editor_preferences", to: "editor_preferences#update"
       get "nudge_preferences", to: "nudge_preferences#show"
       patch "nudge_preferences", to: "nudge_preferences#update"
@@ -246,6 +247,7 @@ Rails.application.routes.draw do
       post "github_identity/callback", to: "github_identities#callback"
       post "enrollments/:enrollment_id/github_identity/prepare", to: "github_identities#prepare"
       post "github_app/setup", to: "github_app_installations#callback"
+      post "webhooks/resend", to: ->(env) { ResendMailWebhookEndpoint.new.call(env) }
       post "webhooks/github", to: ->(env) { GithubWebhookEndpoint.new.call(env) }
 
       # Cohorts with nested enrollments

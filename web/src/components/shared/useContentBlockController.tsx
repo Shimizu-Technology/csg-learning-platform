@@ -21,7 +21,7 @@ import type { ContentBlock, ContentBlockRendererProps } from './contentBlockType
 import type { StarterLinkContext } from './HafaStarterLink'
 import { useKnowledgeCheckBlock } from './useKnowledgeCheckBlock'
 import { useVideoBlock } from './useVideoBlock'
-export function useContentBlockController({ block, cohortId, isStaff, requiresGithub, requiresSubmission = true, readOnly = false, submissionsLocked = false, submissionWeekNumber, analyticsContext, lessonReturn, starterOpensNewTab = false, onProgressUpdate }: ContentBlockRendererProps) {
+export function useContentBlockController({ block, cohortId, isStaff, requiresGithub, requiresSubmission = true, readOnly = false, submissionsLocked = false, submissionWeekNumber, analyticsContext, lessonReturn, starterOpensNewTab = false, onProgressUpdate, autoPlay, onVideoEnded }: ContentBlockRendererProps) {
   const toast = useToast()
   const { user, enrollments } = useAuthContext()
   const studentExperience = useStudentExperience()
@@ -75,7 +75,7 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   }, [analyticsContext, latestSubmission?.grade, latestSubmission?.graded_at, latestSubmission?.id])
 
   const { knowledgeCheck, selectedCheckOption, setSelectedCheckOption, checkingAnswer, checkError, setCheckError, handleKnowledgeCheck } = useKnowledgeCheckBlock({ block, cohortId, isStaff, readOnly, onProgressUpdate, setIsCompleted })
-  const video = useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsContext, onProgressUpdate, isCompleted, setIsCompleted })
+  const video = useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsContext, onProgressUpdate, autoPlay, onVideoEnded, isCompleted, setIsCompleted })
 
   const isExerciseType = block.block_type === 'exercise' || block.block_type === 'code_challenge'
   // Checkpoints with an explicit reviewed submission type (the Python pilot's

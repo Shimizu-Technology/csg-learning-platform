@@ -10,7 +10,8 @@ import type { UserEnrollment } from '../../types/api'
 
 // Safety reports can name staff or accounts without enrollments. Resolve the
 // current account before offering learner destinations; never guess a cohort.
-export function SafetyPersonLink({ person, returnTo, returnLabel }: { person: { id: number; full_name: string; role?: string }; returnTo: string; returnLabel?: string }) {
+// A null role (no role in this school) is looked up like a missing one.
+export function SafetyPersonLink({ person, returnTo, returnLabel }: { person: { id: number; full_name: string; role?: string | null }; returnTo: string; returnLabel?: string }) {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [choices, setChoices] = useState<UserEnrollment[]>([])

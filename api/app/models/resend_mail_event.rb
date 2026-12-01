@@ -1,0 +1,2 @@
+class ResendMailEvent < ApplicationRecord
+end

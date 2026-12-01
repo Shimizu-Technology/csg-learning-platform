@@ -109,7 +109,9 @@ module Api
           is_admin: current_school_admin?,
           is_staff: current_school_staff?,
           community_policy: session_community_policy(user),
-          editor_preferences: user.editor_preferences
+          editor_preferences: user.editor_preferences,
+          time_zone: user.time_zone,
+          time_zone_source: user.time_zone_source
         }
       end
     end

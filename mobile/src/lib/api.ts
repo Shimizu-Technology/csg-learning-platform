@@ -378,9 +378,9 @@ export class CsgApi {
   staffPrivateMeetings = (params?: { cohort_id?: number; student_id?: number }, signal?: AbortSignal) => this.request<components['schemas']['StaffPrivateMeetingsResponse']>(`/api/v1/staff/private_meetings${queryString(params || {})}`, { signal });
   updateStaffPrivateMeeting = (bookingId: number, input: { slot_id?: number; zoom_url?: string | null; status?: 'canceled' }) => this.request<{ booking: components['schemas']['StaffPrivateMeetingBooking'] }>(`/api/v1/staff/private_meetings/${bookingId}`, { method: 'PATCH', body: JSON.stringify(input) });
 
-  session = (schoolSlug?: string) => this.request<components['schemas']['SessionResponse'] & { available_schools?: SelectableSchool[] }>('/api/v1/sessions', {
+  session = (schoolSlug?: string, schoolInvite?: string) => this.request<components['schemas']['SessionResponse'] & { available_schools?: SelectableSchool[] }>('/api/v1/sessions', {
     method: 'POST',
-    headers: schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug } : undefined,
+    headers: schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug, ...(schoolInvite ? { 'X-School-Invite': schoolInvite } : {}) } : undefined,
   });
   schoolIdentity = () => this.request<components['schemas']['SchoolIdentityResponse']>('/api/v1/school_identity');
   mySchools = () => this.request<components['schemas']['MySchoolsResponse']>('/api/v1/my_schools');
@@ -406,6 +406,9 @@ export class CsgApi {
   profile = (signal?: AbortSignal) => this.request<ProfilePayload>('/api/v1/profile', { signal });
   getLearnerWorkExport = (signal?: AbortSignal) => this.request<components['schemas']['LearnerWorkExportStatus']>('/api/v1/learner_work_export', { signal });
   requestLearnerWorkExport = (signal?: AbortSignal) => this.request<components['schemas']['LearnerWorkExportQueued']>('/api/v1/learner_work_export', { method: 'POST', signal });
+  updateTimeZone = (preferences: { time_zone: string | null; time_zone_source: 'auto' | 'manual'; explicit?: boolean }, signal?: AbortSignal) =>
+    this.request<components['schemas']['TimeZonePreference']>('/api/v1/time_zone_preferences', { method: 'PATCH', body: JSON.stringify(preferences), signal });
+
   updateProfile = (data: { github_username?: string | null; handle?: string | null }) => this.request<components['schemas']['ProfileUpdateResponse']>('/api/v1/profile', { method: 'PATCH', body: JSON.stringify(data) });
   checkoutReceipt = (purchaseId: number) => this.request<operations['getCourseReceipt']['responses']['200']['content']['application/json']>(`/api/v1/course_checkouts/${purchaseId}/receipt`);
   gradeProgressCsv = (cohortId: number) => this.request<string>(

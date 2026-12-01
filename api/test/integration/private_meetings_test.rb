@@ -79,6 +79,19 @@ class PrivateMeetingsTest < ActionDispatch::IntegrationTest
     assert_equal [ @student.id ], Notification.where(notifiable: canceled).pluck(:user_id)
   end
 
+  test "learner slots identify the host clock and booking notices use the recipient clock" do
+    @instructor.update!(time_zone: "America/Chicago", time_zone_source: "manual")
+    @student.update!(time_zone: SchoolTime.configure.fetch(:time_zone), time_zone_source: "auto")
+    slot = publish_slot(@start_time)
+    as_user(@student) { get "/api/v1/private_meetings", headers: auth_headers }
+    assert_response :success
+    assert_equal "America/Chicago", response.parsed_body.dig("cohorts", 0, "slots", 0, "instructor_time_zone")
+
+    booking = PrivateMeetingScheduler.book!(student: @student, slot: slot)
+    notice = Notification.find_by!(user: @instructor, notifiable: booking.private_meeting_booking_events.last)
+    assert_match(/your time · .*class time \(ChST\)\z/, notice.body)
+  end
+
   test "hosts stay admin-assigned" do
     @cohort.cohort_instructor_assignments.create!(user: @other_instructor)
     unhosted = meeting_cohort("Unhosted", host: nil, teacher: @other_instructor)

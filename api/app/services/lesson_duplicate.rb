@@ -93,6 +93,7 @@ class LessonDuplicate
       copy = @lesson.curriculum_module.all_lessons.create!(
         title: copy_title,
         lesson_type: @lesson.lesson_type,
+        video_layout: @lesson.video_layout,
         release_day: @lesson.release_day,
         position: @lesson.position,
         required: @lesson.required,
@@ -124,6 +125,10 @@ class LessonDuplicate
         end
         block_ids[block.id] = new_block.id
       end
+      copy.content_blocks.each do |block|
+        body = LessonVideoMarkers.remap(block.body, block_ids)
+        block.update!(body: body) if body != block.body
+      end
       alignments = @scoped ? @context.scope(@lesson.objective_alignments) : @lesson.objective_alignments
       alignments.order(:position, :id).each do |alignment|
         copy.objective_alignments.create!(
@@ -132,6 +137,7 @@ class LessonDuplicate
           position: alignment.position
         )
       end
+      copy.ensure_required_teaching_content!
       copy
     end
   end

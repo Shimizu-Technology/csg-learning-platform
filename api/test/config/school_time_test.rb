@@ -45,6 +45,28 @@ class SchoolTimeTest < ActiveSupport::TestCase
     assert_match "Invalid SCHOOL_TIME_ZONE", output
   end
 
+  test "recipient time comes first across both 2027 Central time transitions" do
+    csg_zone = SchoolTime.configure.fetch(:time_zone)
+    recipient = User.new(time_zone: csg_zone, time_zone_source: "manual")
+    cases = {
+      Time.utc(2027, 3, 14, 7, 59) => "Sun 5:59 PM your time · Sun 1:59 AM class time (CT)",
+      Time.utc(2027, 3, 14, 8) => "Sun 6:00 PM your time · Sun 3:00 AM class time (CT)",
+      Time.utc(2027, 11, 7, 6, 59) => "Sun 4:59 PM your time · Sun 1:59 AM class time (CT)",
+      Time.utc(2027, 11, 7, 7) => "Sun 5:00 PM your time · Sun 1:00 AM class time (CT)"
+    }
+    cases.each do |instant, expected|
+      assert_equal expected, SchoolTime.format_for_viewer(instant, recipient: recipient, class_zone: "America/Chicago", pattern: "%a %-I:%M %p")
+    end
+
+    instant = Time.utc(2027, 11, 7, 22)
+    legacy = SchoolTime.format_for_viewer(instant, recipient: nil, class_zone: csg_zone, legacy_label: true)
+    assert_equal "Nov 8 at 8:00 AM ChST", legacy
+    assert_equal legacy, SchoolTime.format_for_viewer(instant, recipient: recipient, class_zone: csg_zone, legacy_label: true)
+    recipient.time_zone = "America/Chicago"
+    assert_equal "Nov 7 at 4:00 PM your time · Nov 8 at 8:00 AM class time (ChST)",
+      SchoolTime.format_for_viewer(instant, recipient: recipient, class_zone: csg_zone, legacy_label: true)
+  end
+
   test "recurring YAML evaluates the configured school zone" do
     config = YAML.safe_load(ERB.new(Rails.root.join("config/recurring.yml").read).result)
     cron = Fugit.parse(config.dig("production", "scheduled_tick", "schedule"))

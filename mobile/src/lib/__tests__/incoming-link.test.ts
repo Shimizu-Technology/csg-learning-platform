@@ -1,6 +1,8 @@
+import * as SecureStore from 'expo-secure-store';
 import { redirectSystemPath } from '../../app/+native-intent';
 import { incomingPath, peekIncomingTarget, queueIncomingLink, takeIncomingLink, subscribeIncomingLink } from '../incoming-link';
 import { requiresStaff, routeForViewer } from '../notification-path';
+import { clearSchoolInvitation, holdSchoolInvitation, loadSchoolInvitation } from '../school-invitation';
 it.each(['https://learn.codeschoolofguam.com/lessons/42?cohort_id=2#block-8', 'csglearn://lessons/42?cohort_id=2#block-8', 'csgconnect:///lessons/42?cohort_id=2#block-8', 'hafaclass://lessons/42?cohort_id=2#block-8'])('maps trusted incoming URL %s', path => {
   expect(incomingPath(path)).toBe('/lesson/42?cohort_id=2&block_id=8');
 });
@@ -59,4 +61,38 @@ it('preserves a held lesson through the dev-client OAuth callback', () => {
   queueIncomingLink('/lessons/42');
   expect(redirectSystemPath({ path: 'exp+csg-connect://oauth-callback?code=test', initial: false })).toBe('/');
   expect(takeIncomingLink()).toBe('/lesson/42');
+});
+
+it.each([
+  'https://learn.codeschoolofguam.com/school-invitation',
+  'csglearn://school-invitation',
+  'csgconnect:///sign-in',
+  'hafaclass://school-invitation',
+])('holds the school grant from %s through OAuth and clears it after redemption', async path => {
+  expect(redirectSystemPath({ path: path + '?school=actualize&invite=abc%2B%2F%3D--signature', initial: true })).toBe('/');
+  expect(redirectSystemPath({ path: 'csgconnect://oauth-callback?code=test', initial: false })).toBe('/');
+  const invite = (await loadSchoolInvitation())!;
+  expect(invite).toEqual({ slug: 'actualize', token: 'abc+/=--signature' });
+  expect(takeIncomingLink()).toBeNull();
+  clearSchoolInvitation(invite);
+  expect(await loadSchoolInvitation()).toBeNull();
+});
+
+
+it('ignores an invitation from a foreign origin', async () => {
+  expect(holdSchoolInvitation('https://other.example/school-invitation?school=actualize&invite=fake')).toBe(false);
+  expect(await loadSchoolInvitation()).toBeNull();
+});
+
+
+it('restores a securely stored grant in a new app process and removes it after success', async () => {
+  jest.mocked(SecureStore.getItemAsync).mockResolvedValueOnce('school=actualize&invite=synthetic%2B');
+  await jest.isolateModulesAsync(async () => {
+    const invites = jest.requireActual<typeof import('../school-invitation')>('../school-invitation');
+    const restored = (await invites.loadSchoolInvitation())!;
+    expect(restored).toEqual({ slug: 'actualize', token: 'synthetic+' });
+    invites.clearSchoolInvitation(restored);
+    expect(await invites.loadSchoolInvitation()).toBeNull();
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('csg-school-invitation');
+  });
 });

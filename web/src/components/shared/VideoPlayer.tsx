@@ -22,6 +22,9 @@ interface VideoPlayerProps {
   onPlaybackSample?: PlaybackSample
   onPlaybackStateChange?: (state: { currentTime: number; playing: boolean }) => void
   onUserSeek?: (seconds: number) => void
+  onEnded?: () => void
+  onSeeking?: () => void
+  autoPlay?: boolean
   trackProgress?: boolean
   anchorProgress?: boolean
   /** Bind page-level K/J/L/M/F playback shortcuts (use only when one primary player is on the page). */
@@ -48,7 +51,7 @@ type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null;
 type FullscreenContainer = HTMLDivElement & { webkitRequestFullscreen?: () => void }
 type FullscreenVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void }
 
-export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStreamUrl, onSaveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, onUserSeek, trackProgress = true, anchorProgress = false, enablePageShortcuts = false }, ref) {
+export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer({ title, initialPosition = 0, initialTotalWatched = 0, fetchStreamUrl, onSaveProgress, stopAtSeconds = null, onStopAtReached, onPlaybackSample, onPlaybackStateChange, onUserSeek, onEnded, onSeeking, autoPlay, trackProgress = true, anchorProgress = false, enablePageShortcuts = false }, ref) {
   const userId = useAuthContext().user?.id
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -169,6 +172,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
     return () => { clearInterval(refreshTimer); refreshCleanupRef.current?.() }
   }, [loadUrl])
+
+  const onEndedRef = useRef(onEnded)
+  useEffect(() => { onEndedRef.current = onEnded }, [onEnded])
 
   const sendProgress = useCallback((ended: boolean) => {
     if (!trackProgress) return
@@ -305,6 +311,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         }
         sendProgress(true)
       }
+      onEndedRef.current?.()
     }
     const handleProgress = () => {
       try {
@@ -624,6 +631,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           muted={muted}
           className="absolute inset-0 w-full h-full object-contain"
           onClick={togglePlay}
+          onSeeking={onSeeking}
+          autoPlay={autoPlay}
           playsInline
           preload="metadata"
           title={title}

@@ -1,5 +1,6 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { Text, useColorScheme } from 'react-native';
+import { resolveClassTimeZone } from '@/lib/school-time';
 
 const mockCapturedNavigationTheme: { current: unknown } = { current: null };
 const mockRouterPush = jest.fn();
@@ -268,6 +269,12 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     expect(signInTree.queryByText(/code school of guam/i)).toBeNull();
     expect(signInTree.toJSON()).toMatchSnapshot('csg-sign-in-screen');
 
+    mockSessionValue = {
+      ...mockSessionValue,
+      user: { ...baseUser, time_zone: resolveClassTimeZone(), time_zone_source: 'auto' },
+      deviceZone: resolveClassTimeZone(),
+      updateTimeZone: jest.fn(),
+    };
     const profileTree = render(<ThemeProvider><ProfileScreen /></ThemeProvider>);
     expect(profileTree.queryByTestId('profile-school-brand')).toBeNull();
     expect(profileTree.queryByTestId('profile-school-switcher')).toBeNull();
@@ -283,6 +290,21 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     // Resetting back to CSG restores the exact CSG profile tree.
     act(() => { resetSchoolBrand(); });
     expect(profileTree.toJSON()).toMatchSnapshot('csg-profile-screen');
+  });
+
+  it.each([
+    ['a Chicago device with activation off', false, 'America/Chicago'],
+    ['school activation with the matching clock', true, resolveClassTimeZone()],
+  ])('shows the time zone setting for %s', (_case, schoolActivationOn, deviceZone) => {
+    mockSessionValue = {
+      ...mockSessionValue,
+      user: { ...baseUser, time_zone: resolveClassTimeZone(), time_zone_source: 'auto' },
+      schoolActivationOn,
+      deviceZone,
+      updateTimeZone: jest.fn(),
+    };
+    const tree = render(<ThemeProvider><ProfileScreen /></ThemeProvider>);
+    expect(tree.getByText('Time zone')).toBeTruthy();
   });
 
   it('shows the Profile school switcher only for multiple schools and waits for a successful switch', async () => {
