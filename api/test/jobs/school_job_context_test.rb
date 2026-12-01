@@ -57,6 +57,39 @@ class SchoolJobContextTest < ActiveJob::TestCase
     end
   end
 
+  test "admin pushes for purchases and reports reach the record's school admins" do
+    pushed = []
+    capture = ->(_record, notifications) { pushed.concat(notifications.map { |notice| [ notice.notifiable_type, notice.school_id, notice.user_id ] }) }
+    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:admin_alert) ] }
+    originals.each_key { |service| service.define_singleton_method(:admin_alert, &capture) }
+
+    expected = []
+    @worlds.each do |key, w|
+      purchase = CoursePurchase.create!(user: w[:student], cohort: w[:cohort], stripe_price_id: "price_push_#{key}",
+        price_cents: 14_900, stripe_session_id: "cs_push_#{key}")
+      purchase.update_columns(status: "paid")
+      conversation = DirectConversation.find_or_create_for!(workspace: w[:workspace], users: [ w[:instructor], w[:student] ])
+      message = conversation.messages.create!(author: w[:instructor], body: "Reported", school_id: w[:school].id)
+      report = ContentReport.create!(reporter: w[:student], reported_user: w[:instructor], message: message, reason: :other)
+      perform_enqueued_jobs(only: PushNotificationJob) do
+        [ purchase, report ].each { |record| NotificationDeliveryService.admin_alert(record) }
+      end
+      expected.push([ "CoursePurchase", w[:school].id, w[:admin].id ], [ "ContentReport", w[:school].id, w[:admin].id ])
+    end
+
+    # Each provider pushes each alert once.
+    assert_equal (expected * 2).sort, pushed.sort
+  ensure
+    originals&.each { |service, original| service.define_singleton_method(:admin_alert, original) }
+  end
+
+  test "a report on a user alone has no school until content reports are school-owned" do
+    w = @worlds.fetch(:actualize)
+    report = ContentReport.create!(reporter: w[:student], reported_user: w[:instructor], reason: :other)
+    assert_raises(SchoolContext::MissingContext) { AdminAlertJob.perform_now("ContentReport", report.id) }
+    assert_empty Notification.where(notifiable: report)
+  end
+
   test "message delivery recovery delivers each school's message in that school" do
     messages = @worlds.transform_values do |w|
       conversation = DirectConversation.find_or_create_for!(workspace: w[:workspace], users: [ w[:instructor], w[:student] ])

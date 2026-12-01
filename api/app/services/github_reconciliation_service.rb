@@ -44,6 +44,8 @@ class GithubReconciliationService
 
   def self.enabled_for?(cohort, school: nil)
     return false unless cohort.present?
+    # `school` is the deployment's (CSG's) settings; see GithubWebhookReceiver.
+    return false if SchoolContext.enabled? && !cohort.legacy_csg?
 
     features = FeatureSwitches.for(cohort: cohort, school: school)
     features["github_app"] == true && features["github_reconciliation"] == true
@@ -88,7 +90,8 @@ class GithubReconciliationService
 
   def self.opted_in_active_cohort_ids(school:, now:)
     school_today = now.in_time_zone(Rails.application.config.x.school.time_zone).to_date
-    Cohort.active(on: school_today)
+    cohorts = SchoolContext.enabled? ? Cohort.legacy_csg : Cohort
+    cohorts.active(on: school_today)
       .where("settings->'features'->>'github_app' = 'true' AND settings->'features'->>'github_reconciliation' = 'true'")
       .select { |cohort| enabled_for?(cohort, school: school) }
       .map(&:id)
@@ -194,8 +197,6 @@ class GithubReconciliationService
     return false unless user.present? && !user.archived? && !user.invite_pending?
     return false unless binding.identity_current?
     return false unless cohort_active_on?(cohort, now) && enabled_for?(cohort, school: school)
-    # `school` is the deployment's (CSG's) settings; see GithubWebhookReceiver.
-    return false if SchoolContext.enabled? && !cohort.legacy_csg?
     return false if binding.curriculum_module && binding.curriculum_module.curriculum_id != cohort.curriculum_id
 
     true

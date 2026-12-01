@@ -45,6 +45,18 @@ class NotificationDeliveryService
     new.admin_alert(record, push: push)
   end
 
+  # Purchases and reports have no ownership column. The Stripe webhook,
+  # AdminAlertJob and PushNotificationJob run without a request school, so take
+  # it from the parent. A report on a user (no message) has no school until
+  # content_reports gains one (slice 10): it fails closed.
+  def self.admin_alert_school_id(record)
+    school_id = record.try(:school_id) ||
+      (record.cohort.try(:school_id) if record.is_a?(CoursePurchase)) ||
+      (record.message.try(:school_id) if record.is_a?(ContentReport)) ||
+      SchoolContext.current&.school_id
+    SchoolContext.required(school_id, "NotificationDeliveryService.admin_alert_school_id")
+  end
+
   def self.help_request_canceled(help_request)
     new.help_request_canceled(help_request)
   end
@@ -367,7 +379,7 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    school_id = admin_alert_school_id(record) if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+    school_id = self.class.admin_alert_school_id(record) if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
     admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
       SchoolRecipients.admins(school: school_id)
     else
@@ -412,16 +424,6 @@ class NotificationDeliveryService
   end
 
   private
-
-  # Purchases and reports have no ownership column. The Stripe webhook and
-  # AdminAlertJob run without a request school, so take it from the parent.
-  def admin_alert_school_id(record)
-    school_id = record.try(:school_id) ||
-      (record.cohort&.school_id if record.is_a?(CoursePurchase)) ||
-      (record.message&.school_id if record.is_a?(ContentReport)) ||
-      SchoolContext.current&.school_id
-    SchoolContext.required(school_id, "NotificationDeliveryService#admin_alert")
-  end
 
   def admin_alert_content(record)
     case record

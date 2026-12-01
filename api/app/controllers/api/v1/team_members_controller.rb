@@ -17,7 +17,7 @@ module Api
         else
           people = LegacyCsgMembership.csg_people(User.all)
           member = LegacyCsgMembership.with_role(people, %i[instructor admin]).includes(:csg_membership).find(params[:id])
-          assignment_scope = member.cohort_instructor_assignments
+          assignment_scope = member.cohort_instructor_assignments.where(cohort_id: Cohort.legacy_csg.select(:id))
         end
         assignments = assignment_scope.includes(:cohort, :edit_granted_by)
           .sort_by { |assignment| [ cohort_rank(assignment.cohort), -assignment.cohort.start_date.jd, assignment.cohort_id ] }
@@ -114,7 +114,7 @@ module Api
         return nil if context && !Workspace.column_names.include?("school_id")
 
         if (context ? member.school_role : LegacyCsgMembership.role_for(member)) == "admin"
-          live_cohorts(context ? context.cohorts : Cohort.all).order(start_date: :desc, id: :desc).pick(:id)
+          live_cohorts(context ? context.cohorts : Cohort.legacy_csg).order(start_date: :desc, id: :desc).pick(:id)
         else
           live = assignments.map(&:cohort).select { |cohort| %w[active upcoming].include?(cohort.status) && !cohort.self_paced? }
           live_cohorts(Cohort.where(id: live.map(&:id))).order(start_date: :desc, id: :desc).pick(:id)

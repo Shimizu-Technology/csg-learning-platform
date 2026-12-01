@@ -75,6 +75,18 @@ class SchoolContextExplicitScopeTest < ActiveSupport::TestCase
     assert_equal legacy_ids, Workspace.legacy_csg.where(id: Workspace.select(:id)).pluck(:id).sort
   end
 
+  test "before the ownership columns deploy, the legacy scope is everything and stamps nothing" do
+    without_school_column(Cohort, Workspace) do
+      assert_equal Cohort.all.to_sql, Cohort.legacy_csg.to_sql
+      assert @other_cohort.legacy_csg?
+      assert @other_community.legacy_csg?
+      cohort = Cohort.new(curriculum: @legacy_cohort.curriculum, name: "Pre-deploy", start_date: Date.current)
+      workspace = Workspace.new(cohort: cohort, name: "Pre-deploy", slug: "pre-deploy", workspace_type: :cohort)
+      workspace.define_singleton_method(:school_id) { raise NameError, "undefined local variable or method `school_id'" }
+      assert workspace.legacy_csg?
+    end
+  end
+
   test "a helper with no school outside a request raises under activation" do
     activate!
     helpers = {
@@ -135,6 +147,17 @@ class SchoolContextExplicitScopeTest < ActiveSupport::TestCase
 
   def activate!
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+  end
+
+  def without_school_column(*models)
+    originals = models.to_h { |model| [ model, model.method(:column_names) ] }
+    models.each do |model|
+      columns = model.column_names - [ "school_id" ]
+      model.define_singleton_method(:column_names) { columns }
+    end
+    yield
+  ensure
+    originals.each { |model, original| model.define_singleton_method(:column_names, original) }
   end
 
   def person(name, role)

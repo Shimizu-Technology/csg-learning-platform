@@ -163,7 +163,7 @@ class Workspace < ApplicationRecord
       end
 
     channels.find_or_create_by!(name: default_name) do |channel|
-      channel.school_id = school_id if school_id.present? && (SchoolContext.enabled? || !legacy_csg?)
+      channel.school_id = school_id if (SchoolContext.enabled? || !legacy_csg?) && school_id.present?
       channel.cohort_id = cohort_id
       channel.description = default_description
       channel.visibility = :cohort

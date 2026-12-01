@@ -9,11 +9,14 @@ module LegacyCsgOwned
 
   LEGACY_SCHOOL_IDS = [ nil, School::CSG_ID ].freeze
 
+  # Head code runs against the pre-deploy schema during a rollout or rollback.
+  # Without the ownership column every row is legacy CSG, as before.
   included do
-    scope :legacy_csg, -> { where(school_id: LEGACY_SCHOOL_IDS) }
+    scope :legacy_csg, -> { column_names.include?("school_id") ? where(school_id: LEGACY_SCHOOL_IDS) : all }
   end
 
   def legacy_csg?
+    return true unless self.class.column_names.include?("school_id")
     return self.class.legacy_csg.exists?(id) unless has_attribute?(:school_id)
 
     LEGACY_SCHOOL_IDS.include?(self[:school_id])

@@ -22,8 +22,9 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
   # pass one. Production reports it and fails closed instead.
   class MissingContext < StandardError; end
 
-  # `resolved` marks a request whose authentication already chose the school,
-  # possibly none. Outside one, a helper must be given the school explicitly.
+  # `resolved` marks a request whose school-scoped authorization already chose
+  # the school, possibly none (an optional action). Anywhere else (jobs,
+  # webhooks, public and account actions) a helper needs the school explicitly.
   class Request < ActiveSupport::CurrentAttributes
     attribute :context, :legacy_csg_cache, :resolved
   end
