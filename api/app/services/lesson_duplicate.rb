@@ -59,7 +59,7 @@ class LessonDuplicate
       # Sorted so two transactions verifying the same keys take their
       # advisory locks in the same order.
       verified = current_video_keys.to_h do |key|
-        S3ObjectCleanup.deny_school_video_attachment!(key)
+        S3ObjectCleanup.deny_school_video_copy!(key)
         problem = S3ObjectCleanup.verify_attachment(key)
         raise ActiveRecord::RecordInvalid.new(invalid_lesson("A hosted video in this lesson #{problem}")) if problem
 

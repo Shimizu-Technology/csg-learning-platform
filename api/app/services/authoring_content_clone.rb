@@ -25,7 +25,7 @@ class AuthoringContentClone
 
   def self.deny_managed_video_references!(blocks)
     blocks.each do |block|
-      S3ObjectCleanup.deny_school_video_attachment!(block.s3_video_key, *block.video_version_keys)
+      S3ObjectCleanup.deny_school_video_copy!(block.s3_video_key, *block.video_version_keys)
     end
   end
 

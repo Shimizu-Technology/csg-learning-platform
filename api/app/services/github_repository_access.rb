@@ -2,12 +2,20 @@ class GithubRepositoryAccess
   class BindingChanged < GithubAppClient::Error; end
 
   def self.enabled?(cohort, school: nil)
-    cohort.present? && FeatureSwitches.for(cohort: cohort, school: school)["github_app"] == true
+    return false unless cohort
+    return false if SchoolContext.enabled? && !GithubSchoolScope.active_cohort?(cohort)
+
+    FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort, legacy: school))["github_app"] == true
   end
 
   def self.binding_for(enrollment:, curriculum_module_id:)
     association = enrollment.association(:github_repository_bindings)
     rows = association.loaded? ? association.target : enrollment.github_repository_bindings.includes(:github_app_installation, :curriculum_module).to_a
+    if SchoolContext.enabled?
+      return unless GithubSchoolScope.owns_enrollment?(enrollment.cohort, enrollment)
+
+      rows = rows.select { |row| row.github_app_installation.cohort_id == enrollment.cohort_id }
+    end
     rows.each { |row| row.enrollment = enrollment }
     rows.find { |row| row.curriculum_module_id == curriculum_module_id } || rows.find { |row| row.curriculum_module_id.nil? }
   end

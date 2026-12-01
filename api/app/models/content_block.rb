@@ -382,11 +382,15 @@ class ContentBlock < ApplicationRecord
     end
   end
 
+  def video_cleanup_options
+    SchoolContext.enabled? ? { school_id: school_id } : {}
+  end
+
   def cleanup_removed_video_versions
     return unless previous_changes.key?("metadata")
 
     old = previous_changes["metadata"].first
-    (video_version_keys(old) - video_version_keys).each { |key| S3ObjectCleanup.delete_if_unreferenced(key) }
+    (video_version_keys(old) - video_version_keys).each { |key| S3ObjectCleanup.delete_if_unreferenced(key, **video_cleanup_options) }
   end
 
   def preserve_learner_evidence
@@ -408,7 +412,7 @@ class ContentBlock < ApplicationRecord
   end
 
   def delete_stored_video
-    ([ s3_video_key ] + video_version_keys).compact.uniq.each { |key| S3ObjectCleanup.delete_if_unreferenced(key) }
+    ([ s3_video_key ] + video_version_keys).compact.uniq.each { |key| S3ObjectCleanup.delete_if_unreferenced(key, **video_cleanup_options) }
   end
 
   def stored_video_object_is_attachable

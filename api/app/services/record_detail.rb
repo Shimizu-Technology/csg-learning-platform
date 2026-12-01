@@ -43,7 +43,9 @@ class RecordDetail
   # continues an offering's purchases before that purchase. Anything that
   # isn't a positive id starts from the beginning.
   def self.for(viewer:, type:, id:, watchers_after: nil, purchases_before: nil, now: Time.current)
-    return nil if viewer.nil? || viewer.archived? || !viewer.staff?
+    return nil if viewer.nil? || viewer.archived?
+    # Under activation the role is the one held in the request's school.
+    return nil unless %w[admin instructor].include?(SchoolContext.role_for(viewer))
 
     klass = PAGES[type.to_s]
     number = Integer(id.to_s, 10, exception: false)

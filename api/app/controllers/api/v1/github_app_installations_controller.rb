@@ -1,6 +1,9 @@
 module Api
   module V1
     class GithubAppInstallationsController < ApplicationController
+      # Installations are managed by admins of the cohort’s school.
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_admin_cohort!
@@ -17,7 +20,7 @@ module Api
       end
 
       def prepare
-        render json: GithubAppSetup.prepare(actor: current_user, cohort: @cohort)
+        render json: GithubAppSetup.prepare(actor: current_user, cohort: @cohort, context: current_school_context)
       end
 
       def create
@@ -37,7 +40,7 @@ module Api
       private
 
       def set_admin_cohort!
-        scope = StaffCohortScope.new(current_user)
+        scope = StaffCohortScope.new(current_user, context: current_school_context)
         raise ActiveRecord::RecordNotFound unless scope.admin?
 
         cohort_id = action_name == "callback" ? GithubAppSetup.context(state: params[:state], actor: current_user).fetch("cohort_id") : params[:cohort_id]

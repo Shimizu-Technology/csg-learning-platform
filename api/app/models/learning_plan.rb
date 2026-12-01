@@ -70,6 +70,7 @@ class LearningPlan < ApplicationRecord
       seen_lessons.concat(item["lesson_ids"])
     end
     errors.add(:milestones, "must list each lesson only once") if seen_lessons.uniq.size != seen_lessons.size
+    errors.add(:milestones, "can only list this school's lessons") if foreign_lessons?(seen_lessons)
     errors.add(:milestones, "must be in target-date order") unless dates == dates.sort
     errors.add(:target_date, "must be on or after the last milestone") if target_date && dates.any? { |date| date > target_date }
 
@@ -83,6 +84,17 @@ class LearningPlan < ApplicationRecord
       override_ids << item["lesson_id"]
     end
     errors.add(:lesson_overrides, "must list each lesson only once") if override_ids.uniq.size != override_ids.size
+    errors.add(:lesson_overrides, "can only list this school's lessons") if foreign_lessons?(override_ids)
+  end
+
+  # An inactive plan skips the assigned-lesson check. Under activation its
+  # lessons must still be the cohort's school's; flag off, unchanged.
+  def foreign_lessons?(lesson_ids)
+    return false if active? || lesson_ids.empty? || !SchoolContext.enabled?
+
+    school_id = enrollment.cohort&.school_id
+    ids = lesson_ids.grep(Integer).uniq
+    Lesson.where(id: ids, school_id: school_id).count != ids.size
   end
 
   def parse_date(value)

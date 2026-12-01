@@ -21,6 +21,8 @@ interface VideoUploadFieldProps {
   onS3VideoUploaded: (data: { s3_video_key: string; s3_video_content_type: string; s3_video_size: number }) => void
   onS3VideoRemoved: () => void
   onUploadStarted?: (uploadId: string) => void
+  onSelectFile?: (file: File) => void
+  pendingFile?: File | null
   deferPersistence?: boolean
   compact?: boolean
 }
@@ -37,6 +39,8 @@ export function VideoUploadField({
   onS3VideoUploaded,
   onS3VideoRemoved,
   onUploadStarted,
+  onSelectFile,
+  pendingFile,
   deferPersistence,
   compact,
 }: VideoUploadFieldProps) {
@@ -61,10 +65,10 @@ export function VideoUploadField({
   const isUploading = activeUpload && activeUpload.status !== 'done' && activeUpload.status !== 'error'
   const trimmedVideoUrl = videoUrl.trim()
   const activeSource = useMemo<'url' | 'upload' | null>(() => {
-    if (s3VideoKey || isUploading) return 'upload'
+    if (s3VideoKey || isUploading || pendingFile) return 'upload'
     if (trimmedVideoUrl) return 'url'
     return null
-  }, [isUploading, s3VideoKey, trimmedVideoUrl])
+  }, [isUploading, pendingFile, s3VideoKey, trimmedVideoUrl])
   const activeSourceLabel = activeSource === 'upload' ? 'Self-hosted upload' : activeSource === 'url' ? 'Video link' : 'No source selected'
 
   useEffect(() => {
@@ -111,6 +115,10 @@ export function VideoUploadField({
     setError(null)
     setWarning(videoCompatibilityWarning(file))
     setUploadedFileName(file.name)
+    if (onSelectFile) {
+      onSelectFile(file)
+      return
+    }
 
     const { uploadId: newId } = startVideoUpload(
       file,
@@ -120,7 +128,7 @@ export function VideoUploadField({
     )
     setUploadId(newId)
     onUploadStarted?.(newId)
-  }, [contentBlockId, lessonId, contextLabel, deferPersistence, uploadLinkTo, startVideoUpload, onUploadStarted])
+  }, [contentBlockId, lessonId, contextLabel, deferPersistence, uploadLinkTo, startVideoUpload, onUploadStarted, onSelectFile])
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -217,7 +225,7 @@ export function VideoUploadField({
               </div>
               <p className="mt-2 truncate text-xs text-ink-muted" title={activeSource === 'upload' ? uploadedFileName || undefined : activeSource === 'url' ? trimmedVideoUrl : undefined}>
                 {activeSource === 'upload'
-                  ? uploadedFileName || 'Uploaded video file'
+                  ? pendingFile ? `${pendingFile.name} · Uploads after creation` : uploadedFileName || 'Uploaded video file'
                   : activeSource === 'url'
                     ? trimmedVideoUrl
                     : 'No video source is attached yet.'}

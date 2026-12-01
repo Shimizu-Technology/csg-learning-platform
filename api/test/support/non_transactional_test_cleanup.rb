@@ -110,7 +110,7 @@ module NonTransactionalConnectionGuard
     end
     if errors.any?
       if teardown_error
-        warn errors.join("\n")
+        report_cleanup_error(errors.join("\n"))
       else
         flunk errors.join("\n")
       end
@@ -118,7 +118,15 @@ module NonTransactionalConnectionGuard
   rescue StandardError => error
     raise unless teardown_error
 
-    warn "Could not check test connection cleanup: #{error.class}: #{error.message}"
+    report_cleanup_error("Could not check test connection cleanup: #{error.class}: #{error.message}")
+  end
+
+  # Kernel#warn is a no-op while $VERBOSE is nil. Lazy first-use code in gems
+  # (for example `silence_warnings { require ... }`) saves and restores the
+  # process-global $VERBOSE, so two threads racing through it can leave it nil
+  # for the rest of the run. A cleanup failure report must never be silenced.
+  def report_cleanup_error(message)
+    $stderr.puts(message)
   end
 end
 
