@@ -435,4 +435,22 @@ describe('UX Wave D admin ops components', () => {
     expect(container.textContent).toContain('help@pacific.example')
     expect(container.textContent).toContain('Guam (ChST, UTC+10)')
   })
+  it('reports a school list outage and clears the warning when access is denied', async () => {
+    vi.spyOn(api, 'getSchoolIdentity').mockResolvedValue({ data: null, error: 'Identity unavailable' })
+    vi.spyOn(api, 'getSchools')
+      .mockResolvedValueOnce({ data: null, error: 'Unavailable', status: 503 })
+      .mockResolvedValueOnce({ data: null, error: 'Forbidden', status: 403 })
+
+    await act(async () => {
+      root.render(<MemoryRouter><SchoolIdentityPreview /></MemoryRouter>)
+    })
+    await flush()
+    expect(container.textContent).toContain('Could not load suppressed email counts.')
+    const refresh = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Refresh'))
+    await act(async () => refresh?.click())
+    await flush()
+    expect(container.textContent).not.toContain('Could not load suppressed email counts.')
+    expect(container.textContent).not.toContain('Forbidden')
+  })
+
 })

@@ -17,7 +17,7 @@ export interface ContentBlock {
   s3_video_key?: string | null
   learner_state?: string
   video_progress_sources?: components['schemas']['VideoProgressSources']
-  progress?: { status: string; completed_at: string | null; video_last_position?: number; video_total_watched?: number; completed_video_sections?: components['schemas']['CompletedVideoSections'] }
+  progress?: { status: string; completed_at: string | null; video_last_position?: number | null; video_total_watched?: number | null; completed_video_sections?: components['schemas']['CompletedVideoSections'] }
   submissions?: Array<{
     id: number
     submission_type?: string | null
@@ -57,6 +57,8 @@ export interface ContentBlockRendererProps {
   /** Always open Hafa Code starters in a new tab (editor preview keeps unsaved edits). */
   starterOpensNewTab?: boolean
   reviewerName?: string
+  autoPlay?: boolean
+  onVideoEnded?: () => void
   enableVideoPageShortcuts?: boolean
   completionInFooter?: boolean
   onProgressUpdate?: () => void

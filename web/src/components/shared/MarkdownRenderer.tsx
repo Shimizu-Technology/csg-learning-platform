@@ -1,3 +1,5 @@
+import { LessonVideoPlacement, LessonVideoPlacementContext } from './LessonVideoPlacement'
+import { remarkLessonVideoMarkers } from '../../lib/lessonVideoMarkdown'
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown, { type Components } from 'react-markdown'
@@ -78,6 +80,9 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the starter values reset the DOM on purpose
     [prepared, lessonReturnUrl, lessonReturnLabel, starterHint, sameTab],
   )
+  const [videoSlots, setVideoSlots] = useState<Array<{ element: Element; id: string }>>([])
+  const renderPlacement = useContext(LessonVideoPlacementContext)
+  const hasPlacements = Boolean(renderPlacement && html.includes('data-lesson-video'))
   const [slots, setSlots] = useState<Array<{ element: Element; index: number }>>([])
 
   useLayoutEffect(() => {
@@ -85,6 +90,16 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
     if (!el) return
     // Idempotent (StrictMode runs this twice): slots are found, never created, here.
     setSlots(Array.from(el.querySelectorAll(`[${CODE_SLOT}]`), (element) => ({ element, index: Number(element.getAttribute(CODE_SLOT)) })))
+
+    if (hasPlacements) {
+      const seen = new Set<string>()
+      setVideoSlots(Array.from(el.querySelectorAll('div[data-lesson-video]')).flatMap((element) => {
+        const id = element.getAttribute('data-lesson-video')
+        if (!id || !/^\d+$/.test(id) || seen.has(id) || element.hasChildNodes() || element.closest('pre')) return []
+        seen.add(id)
+        return [{ element, id }]
+      }))
+    }
 
     const inlineCodes = el.querySelectorAll('code')
     inlineCodes.forEach((code) => {
@@ -104,11 +119,12 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
         link.setAttribute('rel', 'noopener noreferrer')
       }
     })
-  }, [sanitizedHtml, lessonReturnUrl, lessonReturnLabel, starterHint, sameTab])
+  }, [hasPlacements, sanitizedHtml, lessonReturnUrl, lessonReturnLabel, starterHint, sameTab])
 
   return (
     <div className="exercise-content">
       <div ref={containerRef} dangerouslySetInnerHTML={sanitizedHtml} />
+      {hasPlacements && videoSlots.map(({ element, id }) => createPortal(<LessonVideoPlacement id={id} />, element, id))}
       {slots.map(({ element, index }) => {
         const block = prepared.blocks[index]
         return block ? createPortal(<CodeBlock code={block.code} language={block.language} />, element, `code-${index}`) : null
@@ -163,6 +179,8 @@ function hastText(node: HastNode | undefined): string {
  * including single-line and unlabeled fences.
  */
 export function MarkdownRenderer({ content, starterLinks, variant = 'lesson', onToggleTask }: MarkdownRendererProps) {
+  const renderPlacement = useContext(LessonVideoPlacementContext)
+  const hasPlacements = variant === 'lesson' && Boolean(renderPlacement && content.includes('data-lesson-video'))
   // Only lessons have legacy HTML bodies (the old rich-text editors). Written
   // text and docs are always Markdown, so "<div>…</div>" typed there shows as typed.
   if (variant === 'lesson' && isLessonHtml(content)) {
@@ -170,6 +188,9 @@ export function MarkdownRenderer({ content, starterLinks, variant = 'lesson', on
   }
 
   const components: Components = {
+    ...(hasPlacements ? {
+      'lesson-video-placement': ({ 'data-lesson-video': id }: { 'data-lesson-video': string }) => <LessonVideoPlacement id={id} />,
+    } : {}),
     pre({ node }) {
       const code = (node as HastNode | undefined)?.children?.find((child) => child.type === 'element' && child.tagName === 'code')
       const classes = code?.properties?.className
@@ -229,7 +250,7 @@ export function MarkdownRenderer({ content, starterLinks, variant = 'lesson', on
   return (
     <div className={variant === 'written' ? 'exercise-content written-content' : variant === 'doc' ? 'exercise-content doc-content' : 'exercise-content'}>
       <ReactMarkdown
-        remarkPlugins={variant === 'written' ? WRITTEN_PLUGINS : variant === 'doc' ? DOC_PLUGINS : LESSON_PLUGINS}
+        remarkPlugins={variant === 'written' ? WRITTEN_PLUGINS : variant === 'doc' ? DOC_PLUGINS : hasPlacements ? [...LESSON_PLUGINS, remarkLessonVideoMarkers] : LESSON_PLUGINS}
         components={components}
       >
         {content}

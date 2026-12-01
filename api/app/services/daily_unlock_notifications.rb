@@ -127,7 +127,7 @@ class DailyUnlockNotifications
           released.concat(lessons.map { |lesson| claim_key(enrollment, lesson) })
           released << digest_key(enrollment, today)
           released_lessons += lessons.size
-        else
+        elsif result != :suppressed
           metrics[result ? :sent : :failed] += 1
         end
       rescue NotificationEmailService::DailyUnlockNotAttempted, NotificationEmailService::DailyUnlockRejected

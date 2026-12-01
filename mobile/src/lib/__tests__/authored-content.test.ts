@@ -23,6 +23,15 @@ describe('authored content', () => {
     expect(result.html).not.toContain('<img src=x');
   });
 
+  it('renders Markdown after leading video placements in the stacked native lesson', () => {
+    const result = authoredContentSource('<div data-lesson-video="42"></div>\n\n<div data-lesson-video="43"></div>\n\n## Instructions\n\n**Build this.**');
+
+    expect(result.format).toBe('markdown');
+    expect(result.html).toContain('<h2>Instructions</h2>');
+    expect(result.html).toContain('<strong>Build this.</strong>');
+    expect(result.html).not.toContain('data-lesson-video');
+  });
+
   it('does not misclassify inline comparison text as stored HTML', () => {
     const result = authoredContentSource('Use value <strong> only as a literal example.');
 

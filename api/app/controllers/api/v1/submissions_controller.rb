@@ -514,6 +514,8 @@ module Api
       end
 
       def authorize_submission_read!
+        return authorize_scoped_submission_read! if current_school_context
+
         if current_school_observer?
           enrollment = @submission.enrollment
           raise ActiveRecord::RecordNotFound unless current_school_context.owns?(enrollment) &&
@@ -525,6 +527,17 @@ module Api
         end
         return if @submission.user_id == current_user.id
         return if current_school_staff? && @submission.enrollment && (!current_school_context || current_school_context.owns?(@submission.enrollment)) && current_user.can_teach_cohort?(@submission.enrollment.cohort, context: current_school_context)
+
+        render_forbidden("Cannot view this submission")
+      end
+
+      # The rule message source cards share (SourceRecordAccess): an observer
+      # who may not read it gets a 404, anyone else a 403, as before.
+      def authorize_scoped_submission_read!
+        context = current_school_context
+        cohorts = SourceRecordAccess.cohort_ids({ current_user.id => context }, [ @submission.enrollment&.cohort_id ]).fetch(current_user.id, Set.new)
+        return if SourceRecordAccess.submission?(@submission, user: current_user, context: context, cohorts: cohorts)
+        raise ActiveRecord::RecordNotFound if context.observer?
 
         render_forbidden("Cannot view this submission")
       end
@@ -556,7 +569,12 @@ module Api
         submission_type = submission.effective_submission_type
         enrollment = submission.enrollment || learning_enrollment_for(submission.user, submission.content_block)
         resolved_latest_id = latest_attempt_ids ? latest_attempt_ids[submission.attempt_key] : submission.latest_attempt&.id
+        if staff_view
+          class_zone = LearningCalendar.time_zone(school_id: current_school_context&.school_id)
+          zone = SchoolTime.staff_learner_zone(submission.user, staff: current_user, school_zone: class_zone)
+        end
         json = {
+          **(zone ? { user_time_zone: zone } : {}),
           id: submission.id,
           enrollment_id: submission.enrollment_id,
           latest_submission_id: resolved_latest_id,

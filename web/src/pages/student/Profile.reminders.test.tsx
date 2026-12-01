@@ -5,11 +5,19 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Profile } from './Profile'
 import { api } from '../../lib/api'
+import { resolveClassTimeZone } from '../../lib/schoolTime'
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference', 'getLearnerWorkExport', 'requestLearnerWorkExport'].map(key => [key, vi.fn()])) }))
 vi.mock('@clerk/clerk-react', () => ({ useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }) }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 3, role: 'student' } }) }))
+const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null, savedZone: undefined as string | undefined }))
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({
+    ...session,
+    user: { id: 3, role: 'student', time_zone: session.savedZone ?? resolveClassTimeZone(), time_zone_source: 'auto' },
+    updateTimeZone: vi.fn(),
+  }),
+}))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => toast }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => vi.fn() }))
 vi.mock('../../lib/studentExperience', () => ({ useStudentExperience: () => ({ v2: true }) }))
@@ -20,6 +28,9 @@ let container: HTMLDivElement, root: Root
 const enrollment = { id: 1, cohort_id: 1, cohort_name: 'Python pilot', curriculum_name: 'Python', status: 'active', enrolled_at: null, can_open: true }
 beforeEach(() => {
   vi.clearAllMocks()
+  session.deviceZone = undefined
+  session.schoolSlug = null
+  session.savedZone = undefined
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   vi.mocked(api.getBlockedUsers).mockResolvedValue({ data: { blocked_users: [] }, error: null })
   vi.mocked(api.getPushConfig).mockResolvedValue({ data: { notifications_enabled: true }, error: null } as never)
@@ -103,4 +114,25 @@ it('shows the export access denial without requesting an archive', async () => {
   await act(async () => archive.querySelector('button')!.click())
   expect(archive.querySelector('[role="alert"]')?.textContent).toBe('No course work is available to export.')
   expect(api.requestLearnerWorkExport).not.toHaveBeenCalled()
+})
+
+
+it.each([
+  ['matching clock with activation off', null, undefined, false],
+  ['Chicago device with activation off', null, 'America/Chicago', true],
+  ['matching clock with activation on', 'csg', undefined, true],
+])('sets Profile time zone visibility for %s', async (_case, schoolSlug, deviceZone, visible) => {
+  session.schoolSlug = schoolSlug
+  session.deviceZone = deviceZone ?? resolveClassTimeZone()
+  await mount([])
+  expect(Boolean(container.querySelector('section[aria-label="Time zone"]'))).toBe(visible)
+})
+
+
+it('shows the active automatic zone separately from the detected device zone', async () => {
+  session.savedZone = 'America/Chicago'
+  session.deviceZone = resolveClassTimeZone()
+  await mount([])
+  expect(container.textContent).toContain('Automatic (Central Time)')
+  expect(container.textContent).toContain('Detected device zone · Guam time')
 })

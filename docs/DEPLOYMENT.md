@@ -1028,6 +1028,36 @@ request, need staff reconciliation in Stripe before any replacement attempt.
 Never clear them based only on elapsed time or a network error. This deployment
 does not perform reconciliation or call Stripe.
 
+### Paid checkout needs attention
+
+When school activation is on, a paid checkout with a school or membership
+conflict keeps its paid status and records a reason in
+`course_purchases.terms_snapshot["fulfillment_attention"]`. Look for the
+**Paid checkout needs attention** alert and use the purchase ID in the message.
+The purchase school's admins receive the alert. If ownership cannot be resolved,
+the alert goes to the configured platform owner.
+
+The offering's **Purchases** panel (`/admin/offerings/:cohort_id`) displays
+**Needs attention** from `checkout_state` when the offering record is available.
+The offering record endpoint is still gated under activation in slice 9. Use
+the alert's purchase ID to have an authorized operator inspect the stored
+purchase and reason when the panel is unavailable.
+
+1. Verify the recorded payment, buyer, and intended school and cohort. Resolve
+   ownership or membership conflicts through the school admin process before
+   granting access.
+2. Enroll or restore the buyer in the correct cohort. Apply the access and
+   support terms recorded on the purchase and verify that the buyer can open
+   the course.
+3. Have an authorized operator remove only the `fulfillment_attention` key
+   from that purchase's `terms_snapshot`. Preserve the payment, Stripe IDs,
+   and other purchase terms. Check that the purchase now reports fulfilled
+   for the buyer.
+
+While the marker is present, the buyer cannot start another checkout for the
+same offering under activation. Replaying the Stripe webhook returns success
+without retrying enrollment.
+
 ### Shared Resend webhook provenance
 
 Invitations, lesson unlocks and redo notifications include the fixed, non-personal

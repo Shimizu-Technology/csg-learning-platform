@@ -21,6 +21,7 @@ const mockAuthState = {
   },
 };
 const mockSession = jest.fn();
+const mockUpdateTimeZone = jest.fn();
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('expo-notifications', () => ({ dismissAllNotificationsAsync: jest.fn().mockResolvedValue(undefined), clearLastNotificationResponseAsync: jest.fn().mockResolvedValue(undefined) }));
@@ -29,6 +30,7 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: mockSession,
+    updateTimeZone: mockUpdateTimeZone,
     unregisterDevice: mockUnregisterDevice,
   })),
 }));
@@ -70,6 +72,7 @@ type ObservedSession = {
   accessDenied: boolean;
   accessRefreshError: boolean;
   refresh: () => Promise<void>;
+  updateTimeZone?: (zone: string | null, source: 'auto' | 'manual') => Promise<void>;
   signOut: () => Promise<void>;
 };
 
@@ -101,6 +104,7 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   jest.restoreAllMocks();
   mockSession.mockReset();
+  mockUpdateTimeZone.mockReset();
   mockedRegisterPushNotifications.mockClear();
 });
 
@@ -314,6 +318,26 @@ it('restores cached enrollments during a transient outage', async () => {
 
   expect(observedSession!.user).toEqual(userA);
   expect(observedSession!.enrollments).toEqual([alumniEnrollment]);
+});
+
+it('restores a saved time zone on offline startup without a successful session refresh', async () => {
+  const previous: SessionUser = { ...userA, time_zone: 'America/Denver', time_zone_source: 'manual' };
+  const preference = { time_zone: 'America/Chicago', time_zone_source: 'manual' };
+  mockSession.mockResolvedValueOnce({ user: previous, enrollments: [alumniEnrollment] });
+  mockUpdateTimeZone.mockResolvedValueOnce(preference);
+  const online = render(<SessionProvider><SessionObserver /></SessionProvider>);
+  await act(async () => { await observedSession!.refresh(); });
+  await act(async () => { await observedSession!.updateTimeZone!('America/Chicago', 'manual'); });
+  expect(observedSession!.user).toMatchObject(preference);
+  online.unmount();
+
+  mockAuthState.current = { ...mockAuthState.current, loaded: true };
+  mockSession.mockRejectedValue(new ApiError('Offline'));
+  observedSession = null;
+  render(<SessionProvider><SessionObserver /></SessionProvider>);
+  await waitFor(() => expect(observedSession?.user).toMatchObject(preference));
+  expect(observedSession!.enrollments).toEqual([alumniEnrollment]);
+  expect(mockUpdateTimeZone).toHaveBeenCalledTimes(1);
 });
 
 it('restores a matching cached session with an explicitly null community policy', async () => {

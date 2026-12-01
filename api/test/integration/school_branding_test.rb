@@ -90,12 +90,16 @@ class SchoolBrandingIntegrationTest < ActionDispatch::IntegrationTest
   test "a platform owner edits a school's brand with validation; CSG is read-only" do
     owner_emails = ENV["OWNER_ADMIN_EMAILS"]
     ENV["OWNER_ADMIN_EMAILS"] = @csg_admin.email
+    SchoolMailDelivery.record_acceptance(@demo.id, "blocked@example.test", "accepted_demo")
+    ResendMailEvent.create!(webhook_id: "demo_complaint", provider_id: "accepted_demo",
+      recipient_digest: SchoolMailDelivery.recipient_digest("blocked@example.test"), kind: "email.complained", suppress: true)
     as_user(@csg_admin) do
       patch "/api/v1/schools/#{@demo.id}", params: { school: { short_name: "Demo", accent_color: "#1D4ED8", email_sender_name: "Demo via Hafa Class", slug: "renamed" } },
                                              headers: auth_headers, as: :json
     end
     assert_response :success
     assert_equal [ "Demo", "#1d4ed8", "Demo via Hafa Class", "synthetic-demo" ], @demo.reload.slice(:short_name, :accent_color, :email_sender_name, :slug).values
+    assert_equal 1, response.parsed_body.dig("school", "suppressed_email_count")
     assert_equal "Demo via Hafa Class", response.parsed_body.dig("school", "sender_display_name")
     assert_equal SchoolBranding::SCHOOL_FROM_MAILBOX, response.parsed_body.dig("school", "sender_mailbox")
 
