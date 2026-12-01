@@ -564,6 +564,8 @@ Solid Cache table. The school column describes the proposed ownership path.
 | `notifications` | `Notification` | Mixed | Recipient user, optional polymorphic notifiable and actor | Derive from typed targets where durable; tag school-generated notices with durable school context. |
 | `objective_alignments` | `ObjectiveAlignment` | Course | Lesson → module → curriculum, objective and optional block | Derive via lesson; enforce aligned records in same course. |
 | `office_hours` | `OfficeHour` | Cohort | Cohort and optional creator | Derive. |
+| `ownership_stamp_entries` | `OwnershipStampEntry` | Global | Operator ledger: one row per row the OK B stamp wrote (table name, row ID) | Stays global; the stamped row carries the school. |
+| `ownership_stamp_runs` | `OwnershipStampRun` | Global | Operator ledger: one row per stamp or unstamp apply | Stays global. |
 | `pending_s3_deletions` | `PendingS3Deletion` | Global | Object key and cleanup metadata; original row may be deleted | Persist storage routing context if buckets/accounts differ. Cleanup must use the correct object namespace. |
 | `private_meeting_booking_events` | `PrivateMeetingBookingEvent` | Cohort | Booking → cohort and acting user | Derive. |
 | `private_meeting_bookings` | `PrivateMeetingBooking` | Cohort | Cohort, enrollment, slot, instructor and student | Derive via cohort; validate references. |

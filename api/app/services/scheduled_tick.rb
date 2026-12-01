@@ -88,7 +88,11 @@ class ScheduledTick
     started = monotonic
     results = []
     success = true
-    locked_tasks, unlocked_tasks = @tasks.partition(&:hold_lock)
+    locked_tasks, unlocked_tasks = @tasks.partition do |task|
+      # Activated follow-ups own their claim transaction and send after it
+      # commits. The global tick transaction would delay that commit.
+      task.hold_lock && !(SchoolContext.enabled? && task.name == "intervention_follow_ups")
+    end
     ran_locked = false
 
     if locked_tasks.any?
@@ -116,9 +120,11 @@ class ScheduledTick
 
     if ran_locked
       unlocked_tasks.each do |task|
-        result = run(task)
-        results << result
-        success = false if result[:status] == "error"
+        schools_for(task).each do |school|
+          result = run(task, school)
+          results << result
+          success = false if result[:status] == "error"
+        end
       end
     end
 
@@ -196,6 +202,9 @@ class ScheduledTick
   end
 
   def record_result(name, state, result, school_date:, succeeded:)
+    if state.nil? && SchoolContext.enabled? && name.start_with?("intervention_follow_ups")
+      state = ScheduledTaskRun.create_or_find_by!(name: name)
+    end
     state ||= ScheduledTaskRun.new(name: name)
     attributes = { last_attempted_at: @now, last_result: result }
     attributes.merge!(last_succeeded_at: @now, last_school_date: school_date) if succeeded

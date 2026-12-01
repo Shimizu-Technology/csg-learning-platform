@@ -60,6 +60,8 @@ module ClerkAuthenticatable
     end
 
     if @current_user
+      # Before school resolution, which can redeem a school invitation.
+      SchoolAuditLedger::Current.actor = @current_user
       # Invite dispatch and legacy acceptance lock the account before the membership.
       @current_user.lock! if school_invite
       authorize_school_request! if SchoolContext.enabled?
@@ -221,15 +223,21 @@ module ClerkAuthenticatable
       # Preserve established Clerk IDs during the transition. Pending users
       # still graduate to their first real Clerk subject as they do today.
       if user.clerk_id.blank? || user.invite_pending?
-        if accepting_invite && !school_invitation_token && SchoolContext.active_slugs.include?(School::CSG_SLUG)
-          LegacyCsgMembership.accept_existing_invite!(user)
+        attributes = { clerk_id: clerk_id, last_sign_in_at: Time.current, invite_delivery_status: "accepted", invite_last_error: nil }
+        # A verified first sign-in accepts the legacy invitation; the ledger
+        # records invite.redeemed only inside this context.
+        if accepting_invite
+          was_pending = user.invite_pending?
+          SchoolAuditLedger.redeeming(user) do
+            if !school_invitation_token && SchoolContext.active_slugs.include?(School::CSG_SLUG)
+              LegacyCsgMembership.accept_existing_invite!(user)
+            end
+            user.update!(attributes)
+          end
+          SchoolAuditLedger.legacy_invite_redeemed(user) if was_pending
+        else
+          user.update!(attributes)
         end
-        user.update!(
-          clerk_id: clerk_id,
-          last_sign_in_at: Time.current,
-          invite_delivery_status: "accepted",
-          invite_last_error: nil
-        )
       end
 
       identity

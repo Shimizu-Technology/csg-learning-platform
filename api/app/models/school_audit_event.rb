@@ -1,0 +1,15 @@
+# One row in a school's audit ledger (W5-AUDIT): who changed what in which
+# school. SchoolAuditLedger writes rows with a single INSERT inside the
+# caller's transaction; the app never updates or deletes them.
+class SchoolAuditEvent < ApplicationRecord
+  ACTOR_KINDS = %w[user platform_owner system].freeze
+
+  ACTIONS = %w[
+    membership.added membership.removed membership.restored membership.state_changed membership.role_changed
+    invite.sent invite.resent invite.revoked invite.redeemed
+    school.created school.brand_updated school.policy_updated school.settings_updated
+    feature_switches.updated feature_switches.cohort_updated cohort.settings_updated
+  ].freeze
+
+  def readonly? = persisted?
+end

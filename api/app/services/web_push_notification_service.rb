@@ -241,7 +241,11 @@ class WebPushNotificationService
       batches.each do |batch|
         ActiveRecord::Associations::Preloader.new(records: batch, associations: :school).call
         @multi_school_notification_ids = SchoolBranding.multi_school_notification_user_ids(batch.map(&:user_id).uniq)
-        batch.each { |notification| with_current_notification(notification) { yield notification } }
+        batch.each do |notification|
+          next unless notification.push_delivery_allowed?
+
+          with_current_notification(notification) { yield notification }
+        end
       end
     elsif notifications.is_a?(ActiveRecord::Relation)
       notifications.find_each { |notification| with_current_notification(notification) { yield notification } }
