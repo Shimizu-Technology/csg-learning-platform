@@ -30,7 +30,7 @@ class SendUserInviteEmailJob < ApplicationJob
   def deliverable?(user)
     user.with_lock do
       user.reload
-      return false unless user.invite_pending?
+      return false unless awaiting_legacy_delivery?(user)
       return true if user.archived_at.blank?
 
       user.update!(
@@ -44,7 +44,11 @@ class SendUserInviteEmailJob < ApplicationJob
   def update_delivery_if_pending(user, **attributes)
     user.with_lock do
       user.reload
-      user.update!(attributes) if user.invite_pending?
+      user.update!(attributes) if awaiting_legacy_delivery?(user)
     end
+  end
+
+  def awaiting_legacy_delivery?(user)
+    user.invite_pending? && (!SchoolContext.enabled? || user.invite_delivery_status != "not_sent")
   end
 end

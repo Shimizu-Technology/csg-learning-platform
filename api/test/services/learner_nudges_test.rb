@@ -60,6 +60,15 @@ class LearnerNudgesTest < ActiveSupport::TestCase
     assert_equal 2, LearnerNudge.where(kind: "due_soon").count
   end
 
+  test "a CSG learner outside the class zone gets the same viewer-first deadline in email and push" do
+    @enrollment.user.update!(time_zone: "America/Chicago", time_zone_source: "auto")
+    at(2026, 12, 20, 8) { tick! }
+    deadline = "Mon 7:59 AM your time · Mon 11:59 PM class time (ChST)"
+    assert_includes LearnerNudge.sole.body, deadline
+    assert_includes Notification.sole.body, deadline
+    assert_includes @emails.sole[:html], deadline
+  end
+
   test "Chicago reminders use the local morning and the deadline's CST or CDT" do
     config = Rails.application.config.x.school
     previous_zone = config.time_zone
@@ -471,6 +480,30 @@ class LearnerNudgesTest < ActiveSupport::TestCase
     nudge = LearnerNudge.find_by!(kind: "support_ending")
     assert_equal [ "1d", "Your help period ends today" ], [ nudge.threshold, nudge.title ]
     assert_includes nudge.body, "Your lessons stay open through Dec 16, 2026."
+  end
+
+  test "support ending displays a saved Chicago clock before the class clock" do
+    @enrollment.user.update!(time_zone: "America/Chicago", time_zone_source: "manual")
+    @enrollment.update!(support_expires_at: GUAM.local(2026, 12, 3), access_expires_at: GUAM.local(2026, 12, 17))
+    active!(GUAM.local(2026, 12, 1, 10))
+    at(2026, 12, 2, 8) { tick! }
+    nudge = LearnerNudge.find_by!(kind: "support_ending")
+    deadline = "Support ends Wed 7:59 AM your time · Wed 11:59 PM class time (ChST)."
+    assert_includes nudge.body, deadline
+    assert_includes Notification.find_by!(notifiable: nudge).body, deadline
+    assert @emails.any? { |email| email[:html].include?(deadline) }
+  end
+
+  test "access ending displays a saved Chicago clock before the class clock" do
+    @enrollment.user.update!(time_zone: "America/Chicago", time_zone_source: "manual")
+    @enrollment.update!(access_expires_at: GUAM.local(2026, 12, 17))
+    active!(GUAM.local(2026, 12, 3, 8))
+    at(2026, 12, 3, 9) { tick! }
+    nudge = LearnerNudge.find_by!(kind: "access_ending")
+    deadline = "Access ends Wed 7:59 AM your time · Wed 11:59 PM class time (ChST)."
+    assert_includes nudge.body, deadline
+    assert_includes Notification.find_by!(notifiable: nudge).body, deadline
+    assert @emails.any? { |email| email[:html].include?(deadline) }
   end
 
   test "a completed cohort's learners still get the essential access notice, and only that" do

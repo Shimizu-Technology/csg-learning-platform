@@ -55,6 +55,30 @@ are omitted. Obvious email addresses and phone numbers are redacted from excerpt
 and labels. This does not classify arbitrary sensitive prose; message snippets remain
 private student information and should stay in Leon's private brief.
 
+### Multi-school activation (`ACTIVE_SCHOOL_SLUGS`)
+
+When `ACTIVE_SCHOOL_SLUGS` is unset or empty (flag off), authentication and response
+bytes stay unchanged on the legacy CSG path.
+
+Under school activation (`ACTIVE_SCHOOL_SLUGS` non-empty):
+
+- The token owner must have an active `admin` `SchoolMembership` in at least one
+  activated school (and CSG must exist). Tokens whose owners have no active admin
+  membership in an activated school receive the same `401 {"error":"Unauthorized"}`
+  response without updating `last_used_at`.
+- An optional `X-School-Slug` header scopes the digest to that single activated
+  school, returning `403 {"error":"School access required","code":"school_access_required"}`
+  if the token owner is not an active admin of that school (cross-school deny).
+- Without `X-School-Slug`, the endpoint resolves every activated school where the
+  token owner holds an active `admin` membership (ordered by `schools.id ASC`, so
+  CSG is always first when included) through `SchoolContext.resolve`:
+  - With one active admin school, the response keeps the exact eight top-level keys
+    scoped to that school.
+  - With multiple active admin schools, the top-level keys stay backward compatible
+    with existing consumers by holding the primary school (CSG for Leon), and an
+    optional `schools` array lists each active admin school (`school: { id, slug, name }`
+    plus the seven bounded lists). Every query is strictly scoped to its `SchoolContext`.
+
 Help requests are the support queue's explicit requests waiting on staff. Due owned
 interventions and recovery plans are included because they have a named owner and a
 scheduled action. Inferred inactivity, redo work waiting on the learner, invite state,

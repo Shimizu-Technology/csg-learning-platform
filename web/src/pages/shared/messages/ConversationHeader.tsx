@@ -1,3 +1,4 @@
+import { LearnerLocalTime } from '../../../components/shared/LearnerLocalTime'
 import { Bell, BellOff, BookOpen, ChevronLeft, Hash, Info, Link2, Lock, MonitorSmartphone, PanelLeftOpen, Pin, UserRound, Users } from 'lucide-react';
 import { type MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -120,6 +121,7 @@ export function ConversationHeader({ selectedTarget, selected, route, conversati
             {selectedTarget.type === 'channel' && selectedChannel?.visibility === 'staff_only' && ' · Staff only'}
             {isNavigationPending && ' · updating'}
           </p>
+          {isStaff && dmPeer?.role === 'student' && <LearnerLocalTime name={dmPeer.full_name} zone={dmPeer.time_zone} />}
         </div>
         {selectedPinnedMessages.length > 0 && (
           <button

@@ -554,8 +554,10 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
 
     post "/api/v1/sessions", headers: auth(@foreign, "actualize").merge("X-School-Invite" => token)
     assert_response :forbidden
+    assert_equal "school_invite_invalid", body["code"]
     post "/api/v1/sessions", headers: auth(@peer, "csg").merge("X-School-Invite" => token)
     assert_response :forbidden
+    assert_equal "school_invite_invalid", body["code"]
     post "/api/v1/sessions", headers: auth(@foreign, "csg").merge("X-School-Invite" => "invalid")
     assert_response :forbidden
     assert membership.reload.pending?
@@ -568,13 +570,354 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
 
     token = Time.use_zone("Pacific/Guam") { SchoolInvitation.issue(membership.reload) }
-    2.times do
-      post "/api/v1/sessions", headers: auth(@foreign, "csg").merge("X-School-Invite" => token)
-      assert_response :ok
-      assert_equal "instructor", body.dig("user", "role")
-    end
+    post "/api/v1/sessions", headers: auth(@foreign, "csg").merge("X-School-Invite" => token)
+    assert_response :ok
+    assert_equal "instructor", body.dig("user", "role")
+    post "/api/v1/sessions", headers: auth(@foreign, "csg").merge("X-School-Invite" => token)
+    assert_response :forbidden
+    assert_equal "school_invite_invalid", body["code"]
     assert membership.reload.active?
     assert @actualize.school_memberships.find_by!(user: @foreign).admin?
+  end
+
+  test "activated invite sends Clerk and school-branded mail then redeems exactly one new membership" do
+    @actualize.update!(support_email: "school-help@example.test", email_sender_name: "Actualize via Hafa Class")
+    email = "new-school-instructor@example.test"
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      post "/api/v1/users", params: { email: email, role: "instructor" }, headers: auth(@admin, "actualize"), as: :json
+      assert_response :forbidden
+      assert_empty clerk_calls
+      assert_empty mail
+      refute User.exists?(email: email)
+
+      post "/api/v1/users", params: { email: email, role: "instructor" }, headers: auth(@foreign, "csg"), as: :json
+      assert_response :forbidden
+      assert_empty clerk_calls
+      assert_empty mail
+      refute User.exists?(email: email)
+
+      post "/api/v1/users", params: { email: email, role: "instructor" }, headers: auth(@foreign, "actualize"), as: :json
+      assert_response :accepted
+      assert_equal %w[message], body.keys
+      invitee = User.find_by!(email: email)
+      membership = invitee.school_memberships.sole
+      assert_equal [ @actualize.id, "pending", "instructor" ], [ membership.school_id, membership.state, membership.role ]
+      assert_equal "student", invitee.role
+
+      message = mail.sole
+      assert_equal %("Actualize via Hafa Class" <noreply@shimizu-technology.com>), message[:from]
+      assert_equal "You're invited to Actualize", message[:subject]
+      assert_equal "school-help@example.test", message[:reply_to]
+      assert_equal [ { name: "school_slug", value: "actualize" } ], message[:tags]
+      assert_includes message[:html], "added you as an instructor at Actualize"
+      assert_not_includes message[:html], "with your instructor."
+      assert_includes message[:html], "https://clerk.example.test/invite"
+      assert_equal email, clerk_calls.sole[:email]
+      redirect = URI.parse(clerk_calls.sole.fetch(:redirect_url))
+      assert_equal "https://learn.example.test/sign-in", redirect.to_s.split("?").first
+      params = URI.decode_www_form(redirect.query).to_h
+      assert_equal "actualize", params.fetch("school")
+
+      @new_identities["verified-school-instructor"] = { email: email, email_verified: true }
+      headers = { "Authorization" => "Bearer verified-school-instructor",
+        "X-School-Slug" => "actualize", "X-School-Invite" => params.fetch("invite") }
+      assert_no_difference("SchoolMembership.count") do
+        post "/api/v1/sessions", headers: headers
+        assert_response :ok
+      end
+      assert_equal "actualize", body.dig("school", "slug")
+      assert_equal "instructor", body.dig("user", "role")
+      assert membership.reload.active?
+      assert_equal "verified-school-instructor", invitee.reload.clerk_id
+      post "/api/v1/sessions", headers: headers
+      assert_response :forbidden
+      assert_equal "school_invite_invalid", body["code"]
+    end
+  end
+
+  test "a pending legacy CSG delivery remains redeemable after activation" do
+    email = "legacy-before-activation@example.test"
+    with_fake_invitation_delivery do |clerk_calls, _mail|
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      post "/api/v1/users", params: { email: email, role: "student" }, headers: auth(@owner), as: :json
+      assert_response :accepted
+      assert_nil URI.parse(clerk_calls.sole.fetch(:redirect_url)).query
+      membership = User.find_by!(email: email).csg_membership
+      assert membership.pending?
+
+      ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+      post_verified_session("legacy-after-activation", email)
+      assert_response :ok
+      assert_equal "csg", body.dig("school", "slug")
+      assert membership.reload.active?
+    end
+  end
+
+  test "revoking and restoring a legacy CSG invite requires a new school token" do
+    user, membership = pending_legacy_csg_invite("restored-legacy", status: "queued")
+    delete "/api/v1/users/#{user.id}", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert membership.reload.revoked?
+    assert_equal "not_sent", user.reload.invite_delivery_status
+
+    # Model a revoked legacy row from before the invalidation was introduced.
+    user.update!(invite_delivery_status: "sent")
+    patch "/api/v1/users/#{user.id}/unarchive", headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_equal "not_sent", user.reload.invite_delivery_status
+
+    post_verified_session("restored-legacy-subject", user.email)
+    assert_response :forbidden
+    assert membership.reload.pending?
+  end
+
+  test "a school-bound CSG re-invite supersedes a legacy delivery even after expiry" do
+    user, membership = pending_legacy_csg_invite("legacy-school-resend", status: "sent")
+    with_fake_invitation_delivery do |clerk_calls, _mail|
+      post "/api/v1/users/#{user.id}/resend_invite", headers: auth(@admin, "csg")
+      assert_response :ok
+      assert_equal "not_sent", user.reload.invite_delivery_status
+      assert membership.reload.invitation_sent_at
+      # Even a historical delivery marker left by an older worker is insufficient.
+      user.update_columns(invite_delivery_status: "sent")
+      query = URI.decode_www_form(URI.parse(clerk_calls.sole.fetch(:redirect_url)).query).to_h
+
+      travel User::INVITE_LINK_LIFETIME + 1.minute do
+        @new_identities["expired-reinvite"] = { email: user.email, email_verified: true }
+        headers = { "Authorization" => "Bearer expired-reinvite" }
+        post "/api/v1/sessions", headers: headers.merge("X-School-Slug" => "csg", SchoolInvitation::HEADER => query.fetch("invite"))
+        assert_response :forbidden
+        assert_equal "school_invite_invalid", body["code"]
+        assert user.reload.invite_pending?
+
+        post "/api/v1/sessions", headers: headers
+        assert_response :forbidden
+        assert membership.reload.pending?
+      end
+    end
+  end
+
+  test "failed legacy delivery grants no CSG access on bare sign-in" do
+    user, membership = pending_legacy_csg_invite("failed-legacy", status: "failed")
+    post_verified_session("failed-legacy-subject", user.email)
+    assert_response :forbidden
+    assert membership.reload.pending?
+  end
+
+  test "wrong-school and expired grants leave a valid legacy invite redeemable" do
+    user, membership = pending_legacy_csg_invite("legacy-fallback", status: "sent")
+    expired = nil
+    travel -(User::INVITE_LINK_LIFETIME + 1.minute) do
+      expired = SchoolInvitation.issue(membership)
+    end
+    wrong_school = SchoolInvitation.issue(membership)
+    @new_identities["legacy-fallback-subject"] = { email: user.email, email_verified: true }
+    headers = { "Authorization" => "Bearer legacy-fallback-subject" }
+
+    [ [ "actualize", wrong_school ], [ "csg", expired ] ].each do |school, token|
+      post "/api/v1/sessions", headers: headers.merge("X-School-Slug" => school, SchoolInvitation::HEADER => token)
+      assert_response :forbidden
+      assert_equal "school_invite_invalid", body["code"]
+      assert user.reload.invite_pending?
+      assert_equal "sent", user.invite_delivery_status
+      assert_empty user.clerk_identities
+      assert membership.reload.pending?
+    end
+
+    post "/api/v1/sessions", headers: headers
+    assert_response :ok
+    assert_equal "csg", body.dig("school", "slug")
+    assert membership.reload.active?
+  end
+
+  test "a new activated CSG invite requires its token and uses CSG reply routing" do
+    email = "activated-csg@example.test"
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      post "/api/v1/users", params: { email: email, role: "student" }, headers: auth(@admin, "csg"), as: :json
+      assert_response :accepted
+      assert_equal SchoolBranding.for_school(@csg).support_email, mail.sole[:reply_to]
+      assert_equal [ { name: "school_slug", value: "csg" } ], mail.sole[:tags]
+      assert_includes mail.sole[:html], "added you as a student at Code School of Guam"
+      membership = User.find_by!(email: email).csg_membership
+
+      post_verified_session("activated-csg-invitee", email)
+      assert_response :forbidden
+      assert membership.reload.pending?
+
+      token = URI.decode_www_form(URI.parse(clerk_calls.sole.fetch(:redirect_url)).query).to_h.fetch("invite")
+      post "/api/v1/sessions", headers: auth(membership.user.reload, "csg").merge(SchoolInvitation::HEADER => token)
+      assert_response :ok
+      assert membership.reload.active?
+    end
+  end
+
+  test "platform owners send school-bound observer invites only during activation" do
+    email = "school-observer-invited@example.test"
+    path = "/api/v1/schools/#{@actualize.id}/observer_invitations"
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      post path, params: { email: email }, headers: auth(@owner), as: :json
+      assert_response :forbidden
+      assert_empty mail
+      refute User.exists?(email: email)
+
+      ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+      post path, params: { email: email }, headers: auth(@owner), as: :json
+      assert_response :accepted
+      assert_includes mail.sole[:html], "added you as a read-only observer for Actualize."
+      query = URI.decode_www_form(URI.parse(clerk_calls.sole.fetch(:redirect_url)).query).to_h
+      assert_equal "actualize", query.fetch("school")
+      @new_identities["invited-observer"] = { email: email, email_verified: true }
+      post "/api/v1/sessions", headers: { "Authorization" => "Bearer invited-observer",
+        SchoolContext::SELECTOR_HEADER => "actualize", SchoolInvitation::HEADER => query.fetch("invite") }
+      assert_response :ok
+      assert_equal "observer", body.dig("user", "role")
+      assert_empty body.fetch("enrollments")
+    end
+  end
+
+  test "existing account resends are deduplicated and a replacement link redeems in the invited school" do
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      headers = auth(@foreign, "actualize")
+      post "/api/v1/users", params: { email: @peer.email, role: "admin" }, headers: headers, as: :json
+      assert_response :accepted
+      membership = @peer.school_memberships.find_by!(school: @actualize)
+      original_token = school_token_from_email(mail.sole)
+      resend = "/api/v1/users/#{@peer.id}/resend_invite"
+      2.times do
+        post resend, headers: headers
+        assert_response :ok
+        assert_equal "sent", body.dig("invitation", "status")
+      end
+      assert_equal 1, mail.size
+      assert_equal 1, clerk_calls.size
+      assert_equal original_token, URI.decode_www_form(URI.parse(clerk_calls.sole.fetch(:redirect_url)).query).to_h.fetch("invite")
+      assert_includes mail.sole[:html], "added you as an administrator at Actualize"
+
+      travel User::INVITE_LINK_LIFETIME + 1.minute do
+        post "/api/v1/sessions", headers: auth(@peer, "actualize").merge("X-School-Invite" => original_token)
+        assert_response :forbidden
+        assert_equal "school_invite_invalid", body["code"]
+        assert membership.reload.pending?
+
+        post resend, headers: headers
+        assert_response :ok
+        replacement = school_token_from_email(mail.last)
+        assert_equal 2, mail.size
+        assert_equal 2, clerk_calls.size
+        refute_equal original_token, replacement
+        post "/api/v1/sessions", headers: auth(@peer, "actualize").merge("X-School-Invite" => replacement)
+        assert_response :ok
+        assert_equal "actualize", body.dig("school", "slug")
+        assert_equal "admin", body.dig("user", "role")
+        assert_equal %w[csg actualize], body.fetch("schools").pluck("slug")
+        assert membership.reload.active?
+        assert @peer.school_memberships.find_by!(school: @csg).instructor?
+      end
+    end
+  end
+
+  test "provider calls run outside the dispatch lock and retries reuse the email key" do
+    post "/api/v1/users", params: { email: @peer.email }, headers: auth(@foreign, "actualize"), as: :json
+    membership = @peer.school_memberships.find_by!(school: @actualize)
+    baseline = SchoolMembership.connection.open_transactions
+    attempts = []
+    on_clerk = -> { assert_equal baseline, SchoolMembership.connection.open_transactions }
+    on_mail = ->(payload, options) do
+      assert_equal baseline, SchoolMembership.connection.open_transactions
+      assert membership.reload.invitation_dispatch["lease"].present?
+      attempts << [ payload, options.fetch(:idempotency_key) ]
+      raise Timeout::Error, "provider response lost" if attempts.one?
+    end
+
+    with_fake_invitation_delivery(on_clerk: on_clerk, on_mail: on_mail) do |clerk_calls, _mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      refute service.call
+      assert_nil membership.reload.current_invitation_sent_at
+      assert service.call
+      assert service.call
+      assert_equal 1, clerk_calls.length
+      assert_equal 2, attempts.length
+      assert_equal attempts.first, attempts.last
+      assert_nil membership.reload.invitation_dispatch
+    end
+  end
+
+  test "a resend supersedes a still-unexpired grant" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    with_fake_invitation_delivery do |_clerk_calls, mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      assert service.call
+      original = school_token_from_email(mail.sole)
+      travel 11.minutes do
+        assert service.call
+        headers = auth(@peer, "actualize")
+        post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => original)
+        assert_response :forbidden
+        assert_equal "school_invite_invalid", body["code"]
+
+        membership.update_columns(invitation_dispatch: { "id" => "in-flight" })
+        post "/api/v1/sessions", headers: headers.merge(SchoolInvitation::HEADER => school_token_from_email(mail.last))
+        assert_response :ok
+        assert membership.reload.active?
+        assert_nil membership.invitation_dispatch
+      end
+    end
+  end
+
+  test "a lost email response can be retried after the safe window with a fresh attempt" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    attempts = []
+    on_mail = ->(_payload, options) do
+      attempts << options.fetch(:idempotency_key)
+      raise Timeout::Error, "response lost" if attempts.one?
+    end
+    with_fake_invitation_delivery(on_mail: on_mail) do |clerk_calls, mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      refute service.call
+      first_revision = membership.reload.updated_at
+      travel SchoolInvitationDispatch::SAFE_EMAIL_RETRY_WINDOW + 1.minute do
+        assert service.call
+        assert_equal 2, clerk_calls.size
+        assert_equal 2, attempts.uniq.size
+        assert_operator membership.reload.invitation_sent_at, :>, first_revision
+        assert_equal membership.updated_at, membership.invitation_sent_at
+        assert_equal 1, mail.size
+      end
+    end
+  end
+
+  test "an attempt that never reached email is recreated with a current issuance time" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+    with_fake_invitation_delivery(on_clerk: -> { raise Timeout::Error, "Clerk unavailable" }) do
+      refute service.call
+    end
+    previous = membership.reload.invitation_dispatch
+    assert_nil previous["email_started_at"]
+    travel User::INVITE_LINK_LIFETIME + 1.minute do
+      with_fake_invitation_delivery do |_clerk_calls, mail|
+        assert service.call
+        assert_operator membership.reload.invitation_sent_at, :>, Time.iso8601(previous.fetch("issued_at"))
+        post "/api/v1/sessions", headers: auth(@peer, "actualize").merge(SchoolInvitation::HEADER => school_token_from_email(mail.sole))
+        assert_response :ok
+      end
+    end
+  end
+
+  test "dispatch timestamps include a membership revision ahead of the current clock" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    freeze_time do
+      membership.update_columns(updated_at: Time.current + Rational(1, 1_000_000))
+      with_fake_invitation_delivery do |clerk_calls, mail|
+        service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+        assert service.call
+        assert_equal membership.updated_at, membership.reload.current_invitation_sent_at
+        assert service.call
+        assert_equal 1, clerk_calls.length
+        assert_equal 1, mail.length
+      end
+    end
   end
 
   test "a pending invite requires a verified new Clerk identity" do
@@ -1150,6 +1493,45 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def pending_legacy_csg_invite(name, status:)
+    account = User.create!(clerk_id: "pending_#{name}", email: "#{name}@example.test", invite_delivery_status: status)
+    [ account, @csg.school_memberships.create!(user: account, role: :student, state: :pending) ]
+  end
+
+  def with_fake_invitation_delivery(on_clerk: nil, on_mail: nil)
+    env = { "RESEND_API_KEY" => "re_fake", "RESEND_FROM_EMAIL" => "CSG Learn <noreply@shimizu-technology.com>",
+      "PUBLIC_FRONTEND_URL" => "https://learn.example.test" }
+    previous = env.keys.index_with { |key| ENV[key] }
+    ENV.update(env)
+    original_configured = ClerkInvitationService.instance_method(:configured?)
+    original_create = ClerkInvitationService.instance_method(:create_invitation)
+    original_send = Resend::Emails.method(:send)
+    clerk_calls = []
+    mail = []
+    ClerkInvitationService.define_method(:configured?) { true }
+    ClerkInvitationService.define_method(:create_invitation) do |**params|
+      on_clerk&.call
+      clerk_calls << params
+      { success: true, url: "https://clerk.example.test/invite" }
+    end
+    Resend::Emails.define_singleton_method(:send) do |params, options: {}|
+      on_mail&.call(params, options)
+      mail << params
+      { id: "fake-message" }
+    end
+    yield clerk_calls, mail
+  ensure
+    ENV.update(previous)
+    ClerkInvitationService.define_method(:configured?, original_configured)
+    ClerkInvitationService.define_method(:create_invitation, original_create)
+    Resend::Emails.define_singleton_method(:send, original_send)
+  end
+
+  def school_token_from_email(mail)
+    link = Nokogiri::HTML(mail.fetch(:html)).at_css('a[href*="/school-invitation?"]')["href"]
+    URI.decode_www_form(URI.parse(link).query).to_h.fetch("invite")
+  end
 
   def post_verified_session(subject, email)
     @new_identities[subject] = { email: email, email_verified: true }

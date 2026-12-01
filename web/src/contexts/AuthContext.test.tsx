@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, useEffect } from 'react'
+import { act, StrictMode, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setAuthTokenGetter } from '../lib/api'
@@ -8,6 +8,7 @@ import { AuthProvider, useAuthContext } from './AuthContext'
 import { setApiCacheScope, setApiSchoolSlug } from '../lib/api'
 import { localDraftGeneration, localDraftKey, writeLocalDraft } from '../pages/admin/lessonEditor/localDraft'
 import { GRADING_DRAFT_VIEWER_KEY, gradingDraftGeneration, gradingDraftKey, writeGradingDraft } from '../lib/gradingDrafts'
+import { captureSchoolInvitation, clearSchoolInvitation, readSchoolInvitation } from '../lib/schoolInvitation'
 import { brand } from '../lib/brand'
 import { applySchoolBrand, identityTag, isSchoolBrandPending, resetSchoolBrand, SCHOOL_BRAND_HINT_KEY, type SessionSchoolBrand } from '../lib/schoolBrand'
 import { resetRealtimeConnection, subscribeToUserMessages } from '../lib/realtime'
@@ -91,6 +92,8 @@ afterEach(() => {
   setApiCacheScope(null)
   setApiSchoolSlug(null)
   localStorage.clear()
+  clearSchoolInvitation()
+  window.history.replaceState(null, '', '/')
   createSession.mockReset()
   getMySchools.mockReset()
   setPostHogIdentity.mockReset()
@@ -781,6 +784,66 @@ describe('AuthProvider grading drafts', () => {
     expect(writeGradingDraft(42, draft(2))).toBe(true)
     expect(readPlaybackRate(41)).toBe(1)
     expect(readPlaybackRate(42)).toBe(0.9)
+  })
+
+  it('keeps an active viewer’s drafts after a stale link and falls back without the grant', async () => {
+    createSession.mockResolvedValue(session(41))
+    container = document.createElement('div')
+    root = createRoot(container)
+    let sync: ReturnType<typeof useAuthContext>['syncSession']
+    function Probe() {
+      const { syncSession } = useAuthContext()
+      useEffect(() => { sync = syncSession }, [syncSession])
+      return null
+    }
+    await act(async () => { root?.render(<AuthProvider><Probe /></AuthProvider>) })
+    expect(writeGradingDraft(41, draft(2))).toBe(true)
+    window.history.replaceState(null, '', '/sign-in?school=actualize&invite=stale')
+    captureSchoolInvitation()
+    createSession.mockResolvedValueOnce({ status: 403, errorCode: 'school_invite_invalid' })
+    await act(async () => { expect(await sync()).toBe(true) })
+    expect(gradingKeys()).toHaveLength(1)
+    expect(createSession.mock.calls.at(-2)?.[0]).toMatchObject({ schoolSlug: 'actualize', schoolInvite: 'stale' })
+    expect(createSession.mock.calls.at(-1)?.[0]).not.toHaveProperty('schoolInvite')
+    expect(readSchoolInvitation()).toBeNull()
+    expect(sessionStorage.getItem('csg-learn:school-invitation')).toBeNull()
+  })
+
+  it('shares the redemption through StrictMode and overlapping sync calls', async () => {
+    window.history.replaceState(null, '', '/sign-in?school=actualize&invite=fresh')
+    captureSchoolInvitation()
+    let finish!: (response: ReturnType<typeof session>) => void
+    createSession.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    container = document.createElement('div')
+    root = createRoot(container)
+    let sync: ReturnType<typeof useAuthContext>['syncSession']
+    function Probe() {
+      const { syncSession } = useAuthContext()
+      useEffect(() => { sync = syncSession }, [syncSession])
+      return null
+    }
+    await act(async () => { root?.render(<StrictMode><AuthProvider><Probe /></AuthProvider></StrictMode>) })
+    await act(async () => {
+      const refresh = sync()
+      finish(session(41))
+      expect(await refresh).toBe(true)
+    })
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(createSession.mock.calls[0][0]).not.toHaveProperty('signal')
+    expect(readSchoolInvitation()).toBeNull()
+  })
+
+  it('clears a pending invite before explicit Clerk sign-out', async () => {
+    createSession.mockResolvedValue(session(41))
+    authState.signOut = vi.fn(async () => { expect(readSchoolInvitation()).toBeNull() })
+    container = document.createElement('div')
+    root = createRoot(container)
+    await render()
+    window.history.replaceState(null, '', '/sign-in?school=actualize&invite=held')
+    captureSchoolInvitation()
+    await act(async () => { await signOutProbe?.() })
+    expect(authState.signOut).toHaveBeenCalledOnce()
+    expect(sessionStorage.getItem('csg-learn:school-invitation')).toBeNull()
   })
 
   it('removes every grading draft and saved speed when access is denied', async () => {

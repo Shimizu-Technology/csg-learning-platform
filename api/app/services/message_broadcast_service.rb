@@ -127,10 +127,14 @@ class MessageBroadcastService
         SchoolRecipients.roles_by_user_id(school: school_id, user_ids: (recipient_ids + author_ids + dm_user_ids).uniq)
       end
 
-      recipient_contexts = if school_id && message.source_type == "Intervention"
+      # Each recipient's source card is decided in their own membership of
+      # the message's school, never the sender's (see MessageSource).
+      membership_contexts = if school_id && message.source_type
         SchoolMembership.active.where(school_id: school_id, user_id: recipient_ids).includes(:school)
           .index_by(&:user_id).transform_values { |membership| SchoolContext.from_membership(membership) }
       end
+      recipient_contexts = membership_contexts if message.source_type == "Intervention"
+      sources = MessageSource.preload_recipients(message, recipients, contexts: membership_contexts) if membership_contexts
 
       if shared[:channel]
         channel = shared[:channel]
@@ -142,6 +146,7 @@ class MessageBroadcastService
           blocked_pairs: blocked_pairs,
           school_roles: school_roles,
           recipient_contexts: recipient_contexts,
+          sources: sources,
           read_states: read_states_scope.index_by(&:user_id),
           muted_user_ids: muted_scope.pluck(:user_id).to_set,
           unread_counts: channel_unread_counts(channel, recipient_ids, school_id: school_id)
@@ -162,7 +167,7 @@ class MessageBroadcastService
         end
         context
       else
-        { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts }
+        { blocked_pairs: blocked_pairs, school_roles: school_roles, recipient_contexts: recipient_contexts, sources: sources }
       end
     end
 
@@ -230,7 +235,8 @@ class MessageBroadcastService
           reply_count: shared[:reply_count],
           school_roles: batch[:school_roles],
           school_id: shared[:school_id],
-          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current
+          context: batch[:recipient_contexts] ? batch[:recipient_contexts][user.id] : SchoolContext.current,
+          sources: batch[:sources]&.[](user.id)
         ),
         channel: shared[:channel] && channel_json(shared[:channel], user, shared:, batch:),
         direct_conversation: message.direct_conversation && direct_conversation_json(message.direct_conversation, user, shared:, batch:)

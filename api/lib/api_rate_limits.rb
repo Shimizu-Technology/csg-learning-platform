@@ -20,7 +20,8 @@ module ApiRateLimits
     bootstrap: { to: 600, within: 1.minute },
     catalog: { to: 300, within: 1.minute },
     certificate: { to: 60, within: 1.minute },
-    github_webhooks: { to: 600, within: 1.minute }
+    github_webhooks: { to: 600, within: 1.minute },
+    resend_webhooks: { to: 600, within: 1.minute }
   }.freeze
 
   def self.rate_limit_exceeded?(name, key:)
