@@ -367,7 +367,10 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
+    purchase_attention = SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
+    admins = if purchase_attention
+      record.fulfillment_alert_recipients
+    elsif SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
       school_id = record.try(:school_id) || SchoolContext.current&.school_id
       SchoolRecipients.admins(school: school_id)
     else
@@ -378,7 +381,7 @@ class NotificationDeliveryService
       Notification.transaction(requires_new: true) do
         attributes = alert.except(:actor)
         if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-          sid = record.try(:school_id) || SchoolContext.current&.school_id
+          sid = purchase_attention ? record.school_id : (record.try(:school_id) || SchoolContext.current&.school_id)
           attributes = attributes.merge(school_id: sid) if sid
         end
         Notification.create!(notifiable: record, user: admin, actor: alert[:actor], **attributes)
@@ -437,6 +440,15 @@ class NotificationDeliveryService
       }
     when CoursePurchase
       return unless record.status == "paid"
+
+      if SchoolContext.enabled? && record.fulfillment_needs_attention?
+        return {
+          actor: nil, notification_type: :course_purchase,
+          title: "Paid checkout needs attention",
+          body: "Purchase ##{record.id} was paid but access could not be granted. Review its school and buyer membership.",
+          path: "/admin"
+        }
+      end
 
       sold = record.sold_terms
       price = record.price_cents && ActiveSupport::NumberHelper.number_to_currency(record.price_cents / 100.0)

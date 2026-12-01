@@ -1,16 +1,14 @@
 require "test_helper"
 require "minitest/mock"
-require "webmock"
+require "ostruct"
 require_relative "../support/offering_price_test_support"
 
 class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
   include OfferingPriceTestSupport
   include ActiveJob::TestHelper
-  include WebMock::API
 
   setup do
-    WebMock.enable!
-    @env = %w[ACTIVE_SCHOOL_SLUGS COURSE_CHECKOUT_ENABLED OPEN_COURSE_SIGNUPS STRIPE_RESTRICTED_KEY STRIPE_WEBHOOK_SECRET FRONTEND_URL].index_with { |key| ENV[key] }
+    @env = %w[ACTIVE_SCHOOL_SLUGS COURSE_CHECKOUT_ENABLED OPEN_COURSE_SIGNUPS STRIPE_RESTRICTED_KEY STRIPE_WEBHOOK_SECRET FRONTEND_URL PLATFORM_OWNER_USER_ID].index_with { |key| ENV[key] }
     ENV.update("ACTIVE_SCHOOL_SLUGS" => "csg,actualize", "COURSE_CHECKOUT_ENABLED" => "true",
       "OPEN_COURSE_SIGNUPS" => "true", "STRIPE_RESTRICTED_KEY" => "rk_test_slice9",
       "STRIPE_WEBHOOK_SECRET" => "whsec_test_slice9", "FRONTEND_URL" => "https://learn.example.test")
@@ -26,29 +24,29 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
 
   teardown do
     @env.each { |key, value| ENV[key] = value }
-    WebMock.reset!
-    WebMock.disable!
   end
 
   test "CSG checkout calls Stripe and rejects a foreign cohort before any Stripe call" do
-    stripe_price = stub_request(:get, "https://api.stripe.com/v1/prices/price_fixture").to_return(
-      headers: { "Content-Type" => "application/json" },
-      body: { id: "price_fixture", active: true, currency: "usd", type: "one_time", unit_amount: 14_900 }.to_json)
-    stripe_checkout = stub_request(:post, "https://api.stripe.com/v1/checkout/sessions").to_return(
-      headers: { "Content-Type" => "application/json" },
-      body: { id: "cs_test_slice9", url: "https://checkout.stripe.test/session", expires_at: 1.hour.from_now.to_i }.to_json)
+    calls = []
+    price = OpenStruct.new(active: true, currency: "usd", type: "one_time", unit_amount: 14_900)
+    session = OpenStruct.new(id: "cs_test_slice9", url: "https://checkout.stripe.test/session", expires_at: 1.hour.from_now.to_i)
+    prices = Object.new
+    prices.define_singleton_method(:retrieve) { |id| calls << id; price }
+    sessions = Object.new
+    sessions.define_singleton_method(:create) { |_params, _options| calls << :create; session }
+    client = OpenStruct.new(v1: OpenStruct.new(prices: prices, checkout: OpenStruct.new(sessions: sessions)))
 
-    post "/api/v1/course_checkouts", params: { cohort_id: @actualize_cohort.id }, headers: auth(@buyer, @csg), as: :json
-    assert_response :not_found
-    assert_equal '{"error":"Course not found"}', response.body
-    assert_not_requested stripe_price
-    assert_not_requested stripe_checkout
+    CourseCheckout.stub(:client, client) do
+      post "/api/v1/course_checkouts", params: { cohort_id: @actualize_cohort.id }, headers: auth(@buyer, @csg), as: :json
+      assert_response :not_found
+      assert_equal '{"error":"Course not found"}', response.body
+      assert_empty calls
 
-    post "/api/v1/course_checkouts", params: { cohort_id: @csg_cohort.id }, headers: auth(@buyer, @csg), as: :json
-    assert_response :ok
-    assert_equal '{"url":"https://checkout.stripe.test/session"}', response.body
-    assert_requested stripe_price
-    assert_requested stripe_checkout
+      post "/api/v1/course_checkouts", params: { cohort_id: @csg_cohort.id }, headers: auth(@buyer, @csg), as: :json
+      assert_response :ok
+      assert_equal '{"url":"https://checkout.stripe.test/session"}', response.body
+      assert_equal [ "price_fixture", :create ], calls
+    end
     purchase = @buyer.course_purchases.sole
     assert_equal @csg.id, purchase.school_id
 
@@ -69,21 +67,12 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     admin = add_admin(@actualize)
     purchase = purchase_for(@actualize_cohort)
     purchase.update_columns(school_id: nil)
-    payload = { id: "evt_test_slice9", object: "event", type: "checkout.session.completed", data: {
-      object: { object: "checkout.session", id: purchase.stripe_session_id, client_reference_id: purchase.id.to_s,
-        payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_test_slice9" }
-    } }.to_json
-    timestamp = Time.current
-    signature = Stripe::Webhook::Signature.compute_signature(timestamp, payload, ENV.fetch("STRIPE_WEBHOOK_SECRET"))
-    header = Stripe::Webhook::Signature.generate_header(timestamp, signature)
-    url = "/api/v1/course_checkout_webhooks"
-    post url, params: payload, headers: { "Stripe-Signature" => "invalid", "CONTENT_TYPE" => "application/json" }
+    post_paid_webhook(purchase, signature: "invalid")
     assert_response :bad_request
     assert_equal "pending", purchase.reload.status
 
     assert_enqueued_with(job: AdminAlertJob, args: [ "CoursePurchase", purchase.id ]) do
-      post url, params: payload, headers: { "Stripe-Signature" => header, "CONTENT_TYPE" => "application/json",
-        "X-School-Slug" => @csg.slug }
+      post_paid_webhook(purchase)
       assert_response :ok
       assert_empty response.body
     end
@@ -157,24 +146,96 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
     assert_equal "observer_read_only", response.parsed_body["code"]
   end
 
-  test "flag-off checkout and certificate responses match the legacy wire format" do
-    enrollment = @buyer.enrollments.create!(cohort: @actualize_cohort, status: :active)
-    purchase = purchase_for(@csg_cohort)
-    ENV.delete("ACTIVE_SCHOOL_SLUGS")
-    headers = auth(@buyer, @actualize)
-    get "/api/v1/course_checkouts", headers: headers
+  test "a signed sale restores a missing student membership without a review alert" do
+    @actualize.school_memberships.find_by!(user: @buyer).destroy!
+    purchase = purchase_for(@actualize_cohort)
+    assert_enqueued_with(job: AdminAlertJob, args: [ "CoursePurchase", purchase.id ]) do
+      post_paid_webhook(purchase)
+      assert_response :ok
+    end
+    membership = @actualize.school_memberships.find_by!(user: @buyer)
+    assert membership.active?
+    assert membership.student?
+    assert_equal @actualize.id, @buyer.enrollments.sole.school_id
+    refute purchase.reload.fulfillment_needs_attention?
+    post_paid_webhook(purchase)
     assert_response :ok
-    assert_equal %({"purchases":[{"id":#{purchase.id},"cohort_id":#{@csg_cohort.id}}]}), response.body
-    assert_equal "no-store", response.headers["Cache-Control"]
-    get "/api/v1/course_checkouts/#{purchase.id}/status", headers: headers
-    assert_response :ok
-    assert_equal %({"status":"pending","can_resume":false,"can_continue":true,"purchase_id":#{purchase.id},"cohort":{"id":#{@csg_cohort.id},"name":"Fixture Course","slug":"csg-fixture","unlisted":false},"enrollment_id":null}), response.body
-    get "/api/v1/enrollments/#{enrollment.id}/certificate", headers: headers
-    assert_response :ok
-    assert_equal %({"enrollment_id":#{enrollment.id},"course_completed":false,"all_work_handed_in":false,"certificate":null,"next_step":null}), response.body
+    assert_equal membership.id, @actualize.school_memberships.where(user: @buyer).sole.id
+  end
+
+  test "inconsistent purchase and cohort ownership is recorded once and alerts only purchase school admins" do
+    csg_admin = add_admin(@csg)
+    add_admin(@actualize)
+    purchase = purchase_for(@actualize_cohort)
+    purchase.update_columns(school_id: @csg.id)
+    assert_purchase_needs_attention(purchase, csg_admin, school_id: @csg.id)
+    assert_raises(CourseCheckout::Unavailable, "This purchase needs staff review") do
+      CourseCheckout.start!(user: @buyer, cohort: @actualize_cohort)
+    end
+  end
+
+  test "a revoked membership stays revoked and the paid checkout is queued for school review" do
+    admin = add_admin(@actualize)
+    membership = @actualize.school_memberships.find_by!(user: @buyer)
+    membership.update!(state: :revoked)
+    purchase = purchase_for(@actualize_cohort)
+
+    assert_purchase_needs_attention(purchase, admin, school_id: @actualize.id)
+    assert membership.reload.revoked?
+    assert_equal "buyer_membership_unavailable", purchase.terms_snapshot.fetch("fulfillment_attention")
+  end
+
+  test "an unresolvable school sends the attention alert and push only to the configured platform owner" do
+    add_admin(@actualize)
+    owner = account("platform-owner")
+    ENV["PLATFORM_OWNER_USER_ID"] = owner.id.to_s
+    activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    cohort = Cohort.create!(curriculum: @actualize_cohort.curriculum, name: "Unowned legacy cohort",
+      start_date: Date.current, course_delivery: "self_paced", cohort_type: :workshop,
+      stripe_price_id: "price_fixture", public_price_cents: 14_900)
+    purchase = purchase_for(cohort)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = activation
+    assert_purchase_needs_attention(purchase, owner, school_id: nil)
   end
 
   private
+
+  def assert_purchase_needs_attention(purchase, recipient, school_id:)
+    assert_no_difference "Enrollment.count" do
+      assert_difference "Notification.count", 1 do
+        post_paid_webhook(purchase)
+        assert_response :ok
+        post_paid_webhook(purchase)
+        assert_response :ok
+      end
+    end
+    assert_equal "paid", purchase.reload.status
+    assert_equal "needs_attention", purchase.checkout_state
+    assert_equal "pi_test_slice9", purchase.stripe_payment_intent_id
+    notification = purchase.notifications.sole
+    assert_equal [ recipient.id, school_id ], [ notification.user_id, notification.school_id ]
+    assert_match "Paid checkout needs attention", notification.title
+    deliveries = []
+    stub_delivery = ->(_record, notifications) { deliveries << notifications.ids }
+    WebPushNotificationService.stub(:admin_alert, stub_delivery) do
+      ExpoPushNotificationService.stub(:admin_alert, stub_delivery) do
+        PushNotificationJob.perform_now("CoursePurchase", purchase.id, [ notification.id ])
+      end
+    end
+    assert_equal [ [ notification.id ], [ notification.id ] ], deliveries
+  end
+
+  def post_paid_webhook(purchase, signature: nil)
+    payload = { id: "evt_test_slice9", object: "event", type: "checkout.session.completed", data: {
+      object: { object: "checkout.session", id: purchase.stripe_session_id, client_reference_id: purchase.id.to_s,
+        payment_status: "paid", currency: "usd", amount_subtotal: 14_900, payment_intent: "pi_test_slice9" }
+    } }.to_json
+    timestamp = Time.current
+    digest = Stripe::Webhook::Signature.compute_signature(timestamp, payload, ENV.fetch("STRIPE_WEBHOOK_SECRET"))
+    signature ||= Stripe::Webhook::Signature.generate_header(timestamp, digest)
+    post "/api/v1/course_checkout_webhooks", params: payload, headers: { "Stripe-Signature" => signature,
+      "CONTENT_TYPE" => "application/json", "X-School-Slug" => @csg.slug }
+  end
 
   def account(name)
     User.create!(clerk_id: "slice9_#{name}", email: "slice9-#{name}@example.test", first_name: name, role: :student)

@@ -11,7 +11,7 @@ class CoursePurchaseFulfillment
     purchase.with_lock do
       return if %w[refunded disputed].include?(purchase.status)
 
-      was_paid = purchase.status == "paid"
+      was_paid = purchase.status == "paid" && !purchase.fulfillment_needs_attention?
       purchase.stripe_payment_intent_id ||= payment_intent_id
       purchase.update!(status: status)
       if was_paid
@@ -41,9 +41,12 @@ class CoursePurchaseFulfillment
       return if %w[paid refunded disputed].include?(purchase.status)
 
       cohort = purchase.cohort
-      # Stripe authenticates the event, not a browser session. Resolve content
-      # ownership from the sale even if the buyer has since changed schools.
-      context = fulfillment_context(purchase) if SchoolContext.enabled?
+      # Membership writers lock the school before the user. Hold the FK's
+      # lock in that order when a paid sale may have to restore membership.
+      if SchoolContext.enabled? && (school_id = purchase.school_id || cohort.school_id)
+        school = School.lock("FOR KEY SHARE").find_by(id: school_id)
+      end
+      context = nil
       over_capacity = false
       fixed_window_elapsed = false
       fulfilled_at = Time.current
@@ -55,6 +58,21 @@ class CoursePurchaseFulfillment
           # The payer may use a different receipt email. Entitlement follows the verified Clerk account that
           # created this signed Checkout Session, not the payer's receipt address.
           raise "Checkout total changed" unless session.currency == "usd" && session.amount_subtotal == purchase.price_cents
+
+          if SchoolContext.enabled?
+            unless school && cohort.school_id == school.id && cohort.curriculum.school_id == school.id
+              return flag_for_attention!(purchase, session, "school_conflict")
+            end
+
+            membership = purchase.user.school_memberships.find_by(school_id: school_id)
+            if purchase.user.archived? || (membership && (!membership.active? || membership.observer?))
+              purchase.school_id ||= school_id
+              return flag_for_attention!(purchase, session, "buyer_membership_unavailable")
+            end
+
+            membership ||= purchase.user.school_memberships.create!(school: school, role: :student, state: :active)
+            context = SchoolContext.from_membership(membership)
+          end
 
           # Never refuse or drop a paid learner if a late/expired session or
           # concurrent enrollment fills the cap: enroll anyway and alert admins.
@@ -129,19 +147,18 @@ class CoursePurchaseFulfillment
     end
   end
 
-  def self.fulfillment_context(purchase)
-    cohort = purchase.cohort
-    school_id = purchase.school_id || cohort.school_id
-    unless school_id && cohort.school_id == school_id && cohort.curriculum.school_id == school_id
-      raise "Checkout purchase has inconsistent school ownership"
+  def self.flag_for_attention!(purchase, session, reason)
+    purchase.update!(
+      status: "paid", stripe_payment_intent_id: session.payment_intent,
+      terms_snapshot: purchase.terms_snapshot.to_h.merge("fulfillment_attention" => reason)
+    )
+    Rails.logger.warn("[CoursePurchaseFulfillment] needs_attention purchase_id=#{purchase.id} reason=#{reason}")
+    notifications = NotificationDeliveryService.admin_alert(purchase, push: false)
+    if notifications.any?
+      PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
     end
-
-    # The row is needed for the enrollment FK. Its current role/state is not
-    # used to authorize an already paid sale.
-    membership = SchoolMembership.find_by!(school_id: school_id, user_id: purchase.user_id)
-    SchoolContext.from_membership(membership)
   end
-  private_class_method :fulfillment_context
+  private_class_method :flag_for_attention!
 
   def self.payment_failed!(session)
     purchase = CoursePurchase.find_by(stripe_session_id: session.id)

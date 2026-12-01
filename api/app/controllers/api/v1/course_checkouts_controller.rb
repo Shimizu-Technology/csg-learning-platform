@@ -32,7 +32,7 @@ module Api
         state = case purchase.checkout_state
         when "paid" then enrollment ? "fulfilled" : "failed"
         when "refunded" then "refunded"
-        when "failed", "expired", "disputed" then "failed"
+        when "failed", "expired", "disputed", "needs_attention" then "failed"
         when "setup_failed", "starting" then purchase.checkout_state
         else "pending"
         end

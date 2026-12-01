@@ -7,7 +7,7 @@ class CoursePurchase < ApplicationRecord
   belongs_to :school, optional: true
 
   before_validation(on: :create) { self.school_id ||= cohort&.school_id }
-  validate :school_matches_cohort
+  validate :school_matches_cohort, if: -> { new_record? || will_save_change_to_school_id? || will_save_change_to_cohort_id? }
   # Admin alerts about this record (NotificationDeliveryService.admin_alert).
   has_many :notifications, as: :notifiable, dependent: :destroy
 
@@ -123,7 +123,20 @@ class CoursePurchase < ApplicationRecord
       Time.iso8601(checkout_attempt.fetch("requested_at")) > 23.hours.ago
   end
 
+  def fulfillment_needs_attention?
+    status == "paid" && terms_snapshot&.key?("fulfillment_attention")
+  end
+
+  def fulfillment_alert_recipients
+    return SchoolRecipients.admins(school: school_id) if school_id
+
+    owner = User.not_archived.find_by(id: ENV["PLATFORM_OWNER_USER_ID"])
+    User.where(id: PlatformOwner.granted_to?(owner) ? owner.id : nil)
+  end
+
   def checkout_state
+    return "needs_attention" if SchoolContext.enabled? && fulfillment_needs_attention?
+
     return "setup_failed" if status == "failed" && stripe_session_id.blank?
     return "starting" if status == "pending" && stripe_session_id.blank?
 

@@ -31509,7 +31509,8 @@
                     "failed",
                     "expired",
                     "starting",
-                    "setup_failed"
+                    "setup_failed",
+                    "needs_attention"
                   ]
                 },
                 "price_cents": {
