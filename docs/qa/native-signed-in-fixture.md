@@ -142,7 +142,7 @@ With `--schools off`:
 
 | Step | Persona | Expected |
 |---|---|---|
-| D1 Sign-in | learner | Email, code 424242, lands on Today for QA Program. Log: `POST "/api/v1/sessions"` then `Completed 200`. |
+| D1 Sign-in | learner | Email and this run's password (Reset password with code 424242 as the fallback), lands on Today for QA Program. Log: `POST "/api/v1/sessions"` then `Completed 200`. |
 | D2 Today | learner | QA Program work (QA Lab lessons) with no error banner. |
 | D3 Lesson | learner | Open a "QA Lab 1.x" lesson: Markdown, a code block, a video placeholder, exercises and the knowledge check render. |
 | D4 Submission | learner | The seeded submissions show (graded A, Redo, waiting). Submitting a text exercise logs `Completed 201` (or 200) and shows as waiting for review. |
@@ -174,7 +174,7 @@ presence streams are empty in that mode. Run the CSG parity steps with
 
 ```sh
 scripts/qa/native-fixture down                       # stop the API, drop the database
-scripts/qa/native-fixture down --delete-clerk-users  # also delete the four development Clerk users
+scripts/qa/native-fixture down --delete-clerk-users  # also delete the five development Clerk users
 ```
 
 Stop Metro with Ctrl-C and shut down only the simulator you booted.
