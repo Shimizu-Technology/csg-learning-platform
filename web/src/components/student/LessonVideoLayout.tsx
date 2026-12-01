@@ -62,9 +62,9 @@ export function LessonVideoLayout({ blocks, layout, render, staff }: {
     }))
   }
   const partAt = (block: ContentBlock) => (
-    <div key={block.id} id={`video-part-${block.id}`} tabIndex={-1} className="my-4 scroll-mt-24">
+    <section key={block.id} id={`video-part-${block.id}`} aria-label={title(block)} tabIndex={-1} className="my-4 scroll-mt-24">
       <FoldedVideo block={block} title={title(block)} render={render} initiallyOpen={!isWatched(block)} />
-    </div>
+    </section>
   )
   const active = parts.find((block) => block.id === selection?.id) ?? parts[0]
   const next = active && parts[parts.indexOf(active) + 1]
@@ -94,7 +94,13 @@ export function LessonVideoLayout({ blocks, layout, render, staff }: {
       {parts.length > 0 && <nav aria-label="Lesson video parts" className="rounded-xl border border-line px-3 py-2">
         <ol className="divide-y divide-line">
           {parts.map((block, index) => <li key={block.id}>
-            <a href={`#video-part-${block.id}`} className="flex min-h-11 items-center gap-3 py-2 text-sm font-medium hover:underline">
+            <a href={`#video-part-${block.id}`} className="flex min-h-11 items-center gap-3 py-2 text-sm font-medium hover:underline"
+              onClick={(event) => {
+                if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                const target = document.getElementById(`video-part-${block.id}`)
+                target?.focus({ preventScroll: true })
+                target?.scrollIntoView({ block: 'start' })
+              }}>
               <span className="tabular-nums text-ink-muted">{index + 1}</span>
               <PartLabel block={block} title={title(block)} />
             </a>

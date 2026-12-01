@@ -113,6 +113,11 @@ for (const width of [1280, 390]) {
     await link.focus()
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/#video-part-2$/)
+    const target = page.getByRole('region', { name: 'Add a task', exact: true })
+    await expect(target).toBeFocused()
+    await link.focus()
+    await link.click()
+    await expect(target).toBeFocused()
     await page.evaluate(() => {
       (document.activeElement as HTMLElement | null)?.blur()
       window.scrollTo({ top: 0, behavior: 'instant' })

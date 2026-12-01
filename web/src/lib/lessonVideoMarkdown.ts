@@ -8,7 +8,7 @@ import { lessonVideoMarkerId } from './lessonVideoMarkers'
 function visitMarkers(parent: { children: RootContent[] }, onMarker: (id: string, nodes: RootContent[], index: number) => void) {
   parent.children.forEach((node, index) => {
     const id = node.type === 'html' ? lessonVideoMarkerId(node.value) : undefined
-    if (id) onMarker(id, parent.children, index)
+    if (id && /^\d+$/.test(id)) onMarker(id, parent.children, index)
     else if ('children' in node) visitMarkers(node as { children: RootContent[] }, onMarker)
   })
 }
@@ -30,7 +30,8 @@ export function lessonVideoIds(body: string | null | undefined): string[] {
   if (isLessonHtml(body)) {
     const clean = DOMPurify.sanitize(body, { RETURN_DOM_FRAGMENT: true })
     clean.querySelectorAll('div[data-lesson-video]').forEach((element) => {
-      if (!element.closest('pre') && !element.hasChildNodes()) ids.push(element.getAttribute('data-lesson-video') || '')
+      const id = element.getAttribute('data-lesson-video')
+      if (id && /^\d+$/.test(id) && !element.closest('pre') && !element.hasChildNodes()) ids.push(id)
     })
   } else {
     visitMarkers(unified().use(remarkParse).parse(body), (id) => ids.push(id))
