@@ -1,0 +1,135 @@
+# Seed the legacy CSG mirror before any ownership backfill references it.
+class CsgMembershipBackfill
+  class Refused < StandardError; end
+
+  CONFIRMATION = "backfill-csg-memberships"
+  BATCH_SIZE = 100
+  ADVISORY_LOCK_KEY = 1_983_147_601
+
+  def initialize(apply: false, confirm: nil, output: $stdout)
+    @apply = apply
+    @confirm = confirm
+    @output = output
+    @counts = Hash.new(0)
+  end
+
+  def run
+    raise Refused, "APPLY requires CONFIRM=#{CONFIRMATION}" if @apply && @confirm != CONFIRMATION
+    raise Refused, "ACTIVE_SCHOOL_SLUGS must be empty" if SchoolContext.enabled?
+    raise Refused, "School 1 must have slug csg" unless School.csg&.slug == School::CSG_SLUG
+
+    owner_issues = check_owners
+    raise Refused, "Owner pre-check failed" if @apply && owner_issues
+
+    started_at = @run_marker = database_time
+    emit(event: "start", mode: @apply ? "apply" : "dry_run", watermark: started_at.iso8601(6),
+      release: ENV["RENDER_GIT_COMMIT"])
+    User.uncached do
+      User.where(id: ..User.maximum(:id)).in_batches(of: BATCH_SIZE) do |batch|
+        results = @apply ? apply_batch(batch) : inspect_batch(batch)
+        results.each { |result| report(result) }
+      end
+    end
+    finished_at = database_time
+    User.where(created_at: started_at..finished_at).or(User.where(updated_at: started_at..finished_at))
+      .in_batches(of: BATCH_SIZE) do |batch|
+        emit(event: "reconcile", user_ids: batch.order(:id).ids)
+      end
+    emit(event: "summary", counts: @counts, owner_precheck_passed: !owner_issues,
+      window_end: finished_at.iso8601(6))
+  rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled, ActiveRecord::Deadlocked
+    raise Refused, "Batch transaction interrupted. Keep the committed ledger and rerun."
+  end
+
+  private
+
+  def check_owners
+    emails = PlatformOwner.admin_emails
+    owners = User.where("LOWER(TRIM(email)) IN (?)", emails).pluck(:id, :email, :role)
+    missing = emails - owners.map { |_, email, _| email.strip.downcase }
+    emit(event: "owner_issue", reason: "configured email has no account", count: missing.size) if missing.any?
+
+    owner_id = ENV["PLATFORM_OWNER_USER_ID"].presence
+    if owner_id
+      owner = User.find_by(id: owner_id) if owner_id.match?(/\A[1-9][0-9]{0,18}\z/)
+      if owner&.id.to_s == owner_id
+        owners << [ owner.id, nil, owner.role ]
+      else
+        emit(event: "owner_issue", reason: "configured platform owner ID has no account")
+        return true
+      end
+    end
+
+    invalid_ids = owners.reject { |_, _, role| role == "admin" }.map(&:first).uniq
+    invalid_ids.each { |id| emit(event: "owner_issue", user_id: id, reason: "stored role must be admin") }
+    missing.any? || invalid_ids.any?
+  end
+
+  def apply_batch(batch)
+    User.transaction(requires_new: true) do
+      connection = User.connection
+      connection.execute("SET LOCAL lock_timeout = '2s'")
+      connection.execute("SET LOCAL statement_timeout = '10s'")
+      unless connection.select_value("SELECT pg_try_advisory_xact_lock(#{ADVISORY_LOCK_KEY})")
+        raise Refused, "Another membership backfill batch is running. Rerun after it finishes."
+      end
+
+      # Match the legacy account writers: take user locks before reading or
+      # acquiring membership locks and read state from the locked rows.
+      inspect_batch(batch.lock)
+    end
+  end
+
+  def inspect_batch(batch)
+    users = batch.reorder(:id).to_a
+    memberships = SchoolMembership.where(user_id: users.map(&:id)).group_by(&:user_id)
+    users.map { |user| inspect_user(user, memberships.fetch(user.id, [])) }
+  end
+
+  def inspect_user(user, memberships)
+    role = user[:role]
+    state = LegacyCsgMembership.account_state(user)
+    result = { user_id: user.id, role: role, state: state }
+    existing = memberships.find { |membership| membership.school_id == School::CSG_ID }
+    return compare(result, existing) if existing
+    return result.merge(event: "skipped", reason: "other-school memberships only") if memberships.any?
+    unless User.roles.key?(role)
+      return result.merge(event: "skipped", reason: "unsupported stored role")
+    end
+    return result.merge(event: "planned") unless @apply
+
+    inserted = SchoolMembership.insert(
+      { school_id: School::CSG_ID, user_id: user.id, role: role, state: state,
+        created_at: @run_marker, updated_at: @run_marker },
+      unique_by: %i[school_id user_id], returning: %w[id created_at]
+    ).first
+    if inserted
+      result.merge(event: "created", membership_id: inserted.fetch("id"),
+        created_at: inserted.fetch("created_at").iso8601(6))
+    else
+      compare(result, SchoolMembership.find_by!(school_id: School::CSG_ID, user_id: user.id))
+    end
+  end
+
+  def compare(result, existing)
+    if existing.role == result[:role] && existing.state == result[:state]
+      result.merge(event: "skipped", reason: "membership already matches")
+    else
+      result.merge(event: "conflict", existing_role: existing.role, existing_state: existing.state)
+    end
+  end
+
+  def report(result)
+    @counts[result.values_at(:event, :role, :state).join("/")] += 1
+    emit(**result)
+  end
+
+  def database_time
+    User.connection.select_value("SELECT clock_timestamp()").utc
+  end
+
+  def emit(**payload)
+    @output.puts(JSON.generate(payload))
+    @output.flush
+  end
+end
