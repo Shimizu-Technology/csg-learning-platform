@@ -133,7 +133,7 @@ export function SchoolSending() {
             {!sending.enforced && (
               <p className="mt-3 flex gap-2 text-xs leading-5 text-ink-secondary">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                Limits are not enforced for this school yet. Sends are counted, and nothing is paused.
+                Limits are not enforced for this school yet: sends are counted against them, but none are refused.
               </p>
             )}
           </div>

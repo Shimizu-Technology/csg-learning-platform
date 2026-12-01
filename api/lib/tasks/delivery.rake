@@ -22,7 +22,7 @@ namespace :delivery do
     abort "#{school.slug} has no active send hold" unless hold
     abort "#{school.slug}'s active hold is #{hold.id} (#{hold.reason}), not #{ENV.fetch('HOLD_ID')}" unless hold.id == ENV.fetch("HOLD_ID").to_i
 
-    hold.release!(user: nil, note: ENV.fetch("NOTE"))
+    abort "#{school.slug} send hold #{hold.id} was not released: it is no longer active" unless hold.release!(user: nil, note: ENV.fetch("NOTE"))
     puts "Released #{school.slug} send hold #{hold.id} (#{hold.reason})."
   end
 end

@@ -182,6 +182,39 @@ class SendBudgetTest < ActiveSupport::TestCase
     end
   end
 
+  test "a school override that is not an object falls back to the defaults" do
+    ENV["SCHOOL_SEND_BUDGETS"] = { "budget-a" => 7, "budget-b" => [ 1, 2 ], "csg" => "lots" }.to_json
+    assert_equal 5_000, SendBudget.limit_for("budget-a", "email")
+    assert_equal 50_000, SendBudget.limit_for("budget-b", "push")
+    assert_equal 100, SendBudget.limit_for("csg", "announcements")
+    assert SendBudget.consume(@school_a.id, :email).allowed?
+  end
+
+  test "a hold alert sent after its hold was released says so, not that deliveries failed" do
+    alert = SchoolDeliveryAlert.create!(school: @school_a, kind: "hold:email_budget", count: 5_001, threshold: 5_000,
+      window_start: Time.current, dedupe_key: "hold:test", created_at: Time.current)
+    body = DeliveryAlerts.body(alert, hold: nil)
+    assert_equal "Sending was paused because the school reached its daily email limit, and an admin has already resumed it.", body
+    assert_not_includes body, "failures"
+    assert_equal "Sending paused", DeliveryAlerts.title(alert)
+  end
+
+  test "platform push notices are never charged to or held by a school once the flag is on" do
+    activate
+    SchoolSendHold.trip!(@csg.id, "push_budget", { "count" => 1 })
+    admin = User.create!(clerk_id: "budget-platform-admin", email: "budget-platform-admin@example.test", role: :admin)
+    request = DataDeletionRequest.create!(user: admin)
+    notice = admin.notifications.create!(notifiable: request, notification_type: :data_deletion_request, title: "Deletion request", path: "/admin/safety")
+    assert_nil notice.school_id
+
+    assert_equal [ notice.id ], PushSendGate.new.filter(Notification.where(id: notice.id)).pluck(:id)
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("push")
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    PushSendGate.new.filter(Notification.where(id: notice.id))
+    assert_equal 1, SendBudget.usage(@csg.id).fetch("push"), "with the flag off, a school-less notice is CSG's"
+  end
+
   test "documented defaults and overrides" do
     assert_equal({ "email" => 5_000, "push" => 50_000, "announcements" => 100 }, SendBudget::DEFAULT_LIMITS)
     ENV["SCHOOL_SEND_BUDGETS"] = { "budget-a" => { "push" => 10, "email" => -1 } }.to_json

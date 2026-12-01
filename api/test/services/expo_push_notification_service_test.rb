@@ -31,6 +31,39 @@ class ExpoPushNotificationServiceTest < ActiveSupport::TestCase
     ExpoPushReceiptJob.define_singleton_method(:track, original_track) if original_track
   end
 
+  test "an HTTP error or an unfinished request counts one push failure per school for the attempt" do
+    schools = %w[expo-signal-a expo-signal-b].map { |slug| School.create!(slug: slug, name: slug, time_zone: "UTC") }
+    record = Curriculum.create!(name: "Expo failure signal")
+    notifications = schools.flat_map do |school|
+      2.times.map do |index|
+        user = User.create!(clerk_id: "#{school.slug}-#{index}", email: "#{school.slug}-#{index}@example.test", role: :student)
+        user.mobile_push_tokens.create!(token: "ExpoPushToken[#{school.slug}-#{index}]", platform: "ios", last_seen_at: Time.current)
+        school.school_memberships.create!(user: user, role: :student, state: :active)
+        user.notifications.create!(notifiable: record, notification_type: :system, title: "Added", path: "/", school_id: school.id)
+      end
+    end
+    unavailable = Net::HTTPServiceUnavailable.new("1.1", "503", "Service Unavailable")
+    unavailable.instance_variable_set(:@read, true)
+    unavailable.body = ""
+
+    with_http_response(unavailable) do
+      assert ExpoPushNotificationService.system_notice(record, notifications), "an error response is not retried"
+    end
+    assert_equal [ 1, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+
+    with_http_response(nil) do |connection|
+      connection.define_singleton_method(:request) { |_request| raise Net::ReadTimeout, "slow" }
+      assert_nothing_raised { ExpoPushNotificationService.system_notice(record, notifications.first(2)) }
+    end
+    assert_equal [ 2, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+
+    ok = Net::HTTPOK.new("1.1", "200", "OK")
+    ok.instance_variable_set(:@read, true)
+    ok.body = { data: notifications.map { { status: "ok" } } }.to_json
+    with_http_response(ok) { ExpoPushNotificationService.system_notice(record, notifications) }
+    assert_equal [ 2, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }, "a successful attempt counts nothing"
+  end
+
   test "recordings without an id never emit an empty recording route" do
     assert_equal "/recordings?cohort_id=2", ExpoPushNotificationService.mobile_learning_path("/recordings?cohort_id=2")
   end

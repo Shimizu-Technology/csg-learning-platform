@@ -50,6 +50,16 @@ module DeliverySignals
       log_error(error, school_id, channel)
     end
 
+    # One push failure for each school a failed provider attempt reached.
+    # A notification with no school counts for CSG while the flag is off, and
+    # for the platform once it is on.
+    def push_attempt_failed!(school_ids, provider:, reason:)
+      school_ids = [ nil ] if school_ids.empty?
+      school_ids.map { |school_id| school_id || (School::CSG_ID unless SchoolContext.enabled?) }.uniq.each do |school_id|
+        failure!(school_id, :push, detail: "#{provider} #{reason}")
+      end
+    end
+
     # This hour's failures for one school (or the platform): { channel => count }.
     def current(school_id, now: Time.current)
       keys = CHANNELS.index_by { |channel| key_for(school_id, channel) }

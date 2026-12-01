@@ -190,15 +190,20 @@ class ExpoPushNotificationService
     end
 
     batches = entries.each_slice(BATCH_SIZE).to_a
+    @attempt_failure = nil
     not_started = deliver_batches(batches)
+    # An error response, an unfinished request or an unreadable reply is one
+    # failure of this attempt for each school it reached (W5-SIGNALS). Retry
+    # rules are unchanged.
+    if @attempt_failure
+      DeliverySignals.push_attempt_failed!(notification_list.map(&:school_id), provider: "ExpoPushNotificationService", reason: @attempt_failure)
+    end
     ExpoPushReceiptJob.drain_due_inline if drain_receipts
     raise_not_started(batches, not_started) if not_started.any?
     true
   rescue OpenSSL::SSL::SSLError, SocketError, SystemCallError, Timeout::Error => e
     Rails.logger.warn("[ExpoPush] delivery failed: #{e.class} #{e.message}")
-    Array(notification_list).map { |notification| notification.school_id || (School::CSG_ID unless SchoolContext.enabled?) }.uniq.each do |school_id|
-      DeliverySignals.failure!(school_id, :push, detail: "ExpoPushNotificationService network")
-    end
+    DeliverySignals.push_attempt_failed!(Array(notification_list).map(&:school_id), provider: "ExpoPushNotificationService", reason: "network")
     true
   end
 
@@ -226,6 +231,7 @@ class ExpoPushNotificationService
         begin
           deliver_batch(batch, http, remaining)
         rescue Timeout::Error => e
+          @attempt_failure ||= "timeout"
           Rails.logger.warn("[ExpoPush] batch unfinished: #{e.class} #{e.message} tokens=#{batch.size}")
           not_started = batches.drop(index + 1)
           break
@@ -251,6 +257,7 @@ class ExpoPushNotificationService
     body = entries.map { |entry| entry[1] }.to_json
     response = Timeout.timeout(time_limit) { post(body, connection) }
     unless response.is_a?(Net::HTTPSuccess)
+      @attempt_failure ||= "http_#{response.code}"
       Rails.logger.warn("[ExpoPush] request failed with HTTP #{response.code}")
       return
     end
@@ -275,6 +282,7 @@ class ExpoPushNotificationService
     MobilePushToken.where(id: seen_ids - failed_ids).update_all(last_seen_at: now, failed_at: nil, updated_at: now) if seen_ids.any?
     ExpoPushReceiptJob.track(receipt_requests)
   rescue JSON::ParserError => e
+    @attempt_failure ||= "unreadable_response"
     Rails.logger.warn("[ExpoPush] delivery failed: #{e.class} #{e.message}")
   end
 

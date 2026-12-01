@@ -195,7 +195,8 @@ module SendBudget
     end
 
     def limit_for(slug, channel)
-      override = overrides.dig(slug.to_s, channel)
+      entry = overrides[slug.to_s]
+      override = entry[channel] if entry.is_a?(Hash)
       override.is_a?(Integer) && override.positive? ? override : DEFAULT_LIMITS.fetch(channel)
     end
 

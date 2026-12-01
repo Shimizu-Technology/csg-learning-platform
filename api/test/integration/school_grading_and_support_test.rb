@@ -612,6 +612,22 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
   end
 
+  test "a submission push is an academic action: a school's send hold neither drops nor charges it" do
+    SchoolSendHold.trip!(@csg.id, "push_budget", { "count" => 50_001 })
+    notice = @instructor.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+      title: "New submission", path: "/admin/grading")
+    delivered = []
+    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:submission_changed) ] }
+    originals.each_key { |service| service.define_singleton_method(:submission_changed) { |_record, notices| delivered << notices.to_a.map(&:id) } }
+
+    PushNotificationJob.perform_now("Submission", @submission.id, [ notice.id ])
+
+    assert_equal [ [ notice.id ], [ notice.id ] ], delivered
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("push")
+  ensure
+    originals&.each { |service, original| service.define_singleton_method(:submission_changed, original) }
+  end
+
   test "a school's send hold never blocks or fails the grade intent's redo email" do
     SchoolSendHold.trip!(@csg.id, "email_budget", { "count" => 5_001, "limit" => 5_000 })
     with_redo_transport do |requests, responses|

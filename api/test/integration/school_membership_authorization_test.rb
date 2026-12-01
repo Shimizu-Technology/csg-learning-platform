@@ -870,6 +870,21 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a school resend to a suppressed address returns the reason" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    SchoolMailDelivery.record_acceptance(@actualize.id, @peer.email, "resend-bounce")
+    ResendMailEvent.create!(webhook_id: "resend-bounce", provider_id: "resend-bounce", kind: "email.bounced", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(@peer.email))
+    with_fake_invitation_delivery do |_clerk_calls, mail|
+      post "/api/v1/users/#{@peer.id}/resend_invite", headers: auth(@foreign, "actualize"), as: :json
+      assert_response :service_unavailable
+      assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, body.fetch("error")
+      assert_equal [ "not_sent", UserInviteEmailService::SUPPRESSED_MESSAGE ], body.fetch("invitation").values_at("status", "error")
+      assert_empty mail
+    end
+    assert membership.reload.invitation_suppressed?
+  end
+
   test "a failed resend after the retry window keeps the suppression reason until a send succeeds" do
     membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
     SchoolMailDelivery.record_acceptance(@actualize.id, @peer.email, "peer-bounce")

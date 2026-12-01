@@ -1195,7 +1195,7 @@ admins and an email to `OPS_ALERT_EMAILS`. Each send hold alerts once.
 | Channel | Counted when | Alert at (per hour) |
 | --- | --- | --- |
 | `email` | A Resend send raises, or a scoped redo email is rejected or transient | 10 |
-| `push` | A provider attempt fails in `PushNotificationJob`, or Expo's network call fails | 5 |
+| `push` | A provider attempt fails: it raises in `PushNotificationJob`, Expo answers with an error or an unreadable body, a request times out, the network fails, or a web push request fails or never finishes. One per affected school per attempt; retries are unchanged | 5 |
 | `message_fanout` | A message's notification or broadcast stage fails (lease contention and push deadlines excluded) | 3 |
 | `scheduled_task` | A tick task ends in error (per school for school tasks, otherwise the platform) | 1 |
 | `github` | A GitHub issue delivery fails or is rescheduled | 5 |
@@ -1240,8 +1240,12 @@ suppression, and it is already rate limited on its own path:
   intent's `send_scoped_redo_notification`, which therefore never records a
   failure because of a hold).
 
-Grade-intent and intervention follow-up pushes go to the providers directly
-and are not counted either.
+Grade feedback pushes are academic actions too: submission pushes (through
+the grade intent or `PushNotificationJob`) are never held or charged.
+Intervention follow-up pushes go to the providers directly and are not
+counted either. Once the flag is on, a platform notice with no school (a data
+deletion request to platform admins) is not any school's push: it is never
+held or charged. While the flag is off, school-less rows are CSG's.
 
 A school's sending is held (`school_send_holds`, at most one active hold) when:
 

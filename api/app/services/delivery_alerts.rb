@@ -48,7 +48,13 @@ module DeliveryAlerts
   end
 
   def self.body(alert, hold: nil)
-    return hold.staff_message if alert.hold? && hold
+    if alert.hold?
+      return hold.staff_message if hold
+
+      # The pause was released before this alert went out.
+      label = SchoolSendHold::REASON_LABELS[alert.channel]
+      return "Sending was paused#{" because #{label}" if label}, and an admin has already resumed it."
+    end
 
     "#{alert.count} #{channel_label(alert.channel)} failures in the last hour (alert threshold #{alert.threshold}). " \
       "Sending continues; check the provider status and the API logs."

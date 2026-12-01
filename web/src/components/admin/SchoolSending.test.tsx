@@ -64,6 +64,15 @@ it('shows normal sending with today\'s usage and flags a channel over its failur
 it('explains shadow mode for a school whose limits are not enforced', async () => {
   await render(state({ enforced: false }))
   expect(container.textContent).toContain('Limits are not enforced for this school yet')
+  expect(container.textContent).toContain('Sending normally')
+})
+
+it('shows a retained pause and the limits note without contradicting each other', async () => {
+  await render(state({ enforced: false, hold: hold() }))
+  expect(container.textContent).toContain('Sending is paused')
+  expect(container.textContent).toContain('sends are counted against them, but none are refused')
+  expect(container.textContent).not.toContain('nothing is paused')
+  expect(container.textContent).not.toContain('Sending normally')
 })
 
 it('shows the pause reason and resumes sending with a note after confirming', async () => {

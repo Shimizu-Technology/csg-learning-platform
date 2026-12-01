@@ -88,8 +88,11 @@ class PushNotificationJob < ApplicationJob
       else
         notifications = eligible_school_notifications(notifiable, notifications)
       end
-      deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
-      deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
+      # Grade feedback is an academic action addressed to one person: like
+      # the grade intent's push and redo email, it is exempt from the
+      # school's send hold and push budget (SendBudget, "exempt mail").
+      deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids, gate: false)
+      deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids, gate: false)
     when HelpRequest
       notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
@@ -285,8 +288,8 @@ class PushNotificationJob < ApplicationJob
     )
   end
 
-  def deliver(service, method, notifiable, notifications, notification_ids)
-    notifications = push_gate.filter(notifications)
+  def deliver(service, method, notifiable, notifications, notification_ids, gate: true)
+    notifications = push_gate.filter(notifications) if gate
     service.public_send(method, notifiable, notifications) if notifications
   rescue StandardError => e
     # Other notifiables have no per-provider claim to release, so requests a

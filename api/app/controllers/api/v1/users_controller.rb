@@ -148,8 +148,9 @@ module Api
           return render json: { error: "User has no pending school invitation" }, status: :unprocessable_entity unless @membership.pending?
 
           unless dispatch_school_invitation(@membership)
-            return render json: { error: "The school invitation could not be sent. Try again.", code: "school_invite_delivery_failed" },
-              status: :service_unavailable
+            invitation = school_invitation_json(@membership.reload)
+            return render json: { error: invitation[:error] || "The school invitation could not be sent. Try again.",
+              code: "school_invite_delivery_failed", invitation: invitation }, status: :service_unavailable
           end
 
           return render json: { message: "School invitation sent", invitation: school_invitation_json(@membership) }

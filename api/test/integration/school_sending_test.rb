@@ -340,6 +340,23 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
     Resend::Emails.define_singleton_method(:send, original) if original
   end
 
+  test "an email whose sender or payload fails preflight never uses the school's budget" do
+    configure_mail
+    ENV["RESEND_FROM_EMAIL"] = "CSG Learn <notifications@codeschoolofguam.com>"
+    message = direct_message(@school_a, @admin_a, @teacher_a)
+    sent = []
+    original = Resend::Emails.method(:send)
+    Resend::Emails.define_singleton_method(:send) { |params, *_args, **_options| sent << params; { id: "unexpected" } }
+
+    assert_equal false, NotificationEmailService.send_message_mention(user: @teacher_a, message: message), "no safe school sender"
+    assert_equal false, NotificationEmailService.send_learner_nudge(user: @teacher_a, cohort: nudge_cohort(@school_a),
+      title: "Reminder", body: "Keep going", path: "/", essential: false)
+    assert_empty sent
+    assert_equal 0, SendBudget.usage(@school_a.id).fetch("email")
+  ensure
+    Resend::Emails.define_singleton_method(:send, original) if original
+  end
+
   test "a failed message fan-out is counted for its school even though its delivery transaction rolls back" do
     message = direct_message(@school_a, @admin_a, @teacher_a)
     NotificationDeliveryService.stub(:message_created, ->(*, **) { raise "fan-out failed" }) do

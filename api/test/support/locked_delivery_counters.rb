@@ -14,16 +14,25 @@ module LockedDeliveryCounters
 
     params = ActiveRecord::Base.connection.raw_connection.conninfo_hash.compact.reject { |_, value| value.to_s.empty? }
     locker = PG.connect(**params.slice(:host, :port, :dbname, :user, :password))
-    locker.exec("BEGIN")
-    # The test transaction must not already hold a lock on the table (for
-    # example from a delete in setup), or this would wait on it forever.
-    locker.exec("SET LOCAL lock_timeout = '5s'")
-    locker.exec("LOCK TABLE #{table} IN ACCESS EXCLUSIVE MODE")
-    ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = '#{timeout}'")
-    yield
-  ensure
-    ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = 0") if locker
-    locker&.exec("ROLLBACK")
-    locker&.close
+    begin
+      locker.exec("BEGIN")
+      # The test transaction must not already hold a lock on the table (for
+      # example from a delete in setup), or this would wait on it forever.
+      locker.exec("SET LOCAL lock_timeout = '5s'")
+      locker.exec("LOCK TABLE #{table} IN ACCESS EXCLUSIVE MODE")
+      ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = '#{timeout}'")
+      yield
+    ensure
+      # Each cleanup step runs even if the one before it raises.
+      begin
+        ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = 0")
+      ensure
+        begin
+          locker.exec("ROLLBACK")
+        ensure
+          locker.close
+        end
+      end
+    end
   end
 end

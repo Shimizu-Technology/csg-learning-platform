@@ -18,8 +18,10 @@ class PushSendGate
     pairs = relation ? delivery.pluck(:id, :school_id) : Array(delivery).map { |notification| [ notification.id, notification.school_id ] }
     return nil if pairs.empty?
 
-    pairs.reject { |id, _| @decisions.key?(id) }.group_by { |_, school_id| school_id || School::CSG_ID }.each do |school_id, rows|
-      allowed = SendBudget.consume(school_id, :push, by: rows.size).allowed?
+    pairs.reject { |id, _| @decisions.key?(id) }.group_by { |_, school_id| budget_school_id(school_id) }.each do |school_id, rows|
+      # A platform notice (no school once the flag is on, such as a data
+      # deletion request) is not any school's send.
+      allowed = school_id.nil? || SendBudget.consume(school_id, :push, by: rows.size).allowed?
       rows.each { |id, _| @decisions[id] = allowed }
     end
     blocked_ids = pairs.filter_map { |id, _| id unless @decisions[id] }
@@ -29,5 +31,12 @@ class PushSendGate
     return nil if blocked_ids.size == pairs.size
 
     relation ? delivery.where.not(id: blocked_ids) : delivery.reject { |notification| blocked_ids.include?(notification.id) }
+  end
+
+  private
+
+  # Legacy rows without a school are CSG's while the flag is off.
+  def budget_school_id(school_id)
+    school_id || (School::CSG_ID unless SchoolContext.enabled?)
   end
 end

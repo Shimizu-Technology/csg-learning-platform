@@ -41,6 +41,33 @@ class SendUserInviteEmailJobTest < ActiveJob::TestCase
     %w[RESEND_API_KEY RESEND_FROM_EMAIL ACTIVE_SCHOOL_SLUGS].each { |key| env&.key?(key) ? ENV[key] = env[key] : ENV.delete(key) }
   end
 
+  test "a school-less invite uses CSG's suppression list even when another school brands the account" do
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+    other = School.create!(slug: "invite-other", name: "Invite Other", time_zone: "UTC")
+    user = User.create!(clerk_id: "pending_#{SecureRandom.uuid}", email: "dual-invite@example.com", role: :student)
+    suppress = lambda do |school, provider_id|
+      SchoolMailDelivery.record_acceptance(school.id, user.email, provider_id)
+      ResendMailEvent.create!(webhook_id: provider_id, provider_id: provider_id, kind: "email.complained", suppress: true,
+        recipient_digest: SchoolMailDelivery.recipient_digest(user.email))
+    end
+    env = ENV.to_h.slice("RESEND_API_KEY", "RESEND_FROM_EMAIL")
+    ENV.update("RESEND_API_KEY" => "re_test", "RESEND_FROM_EMAIL" => "CSG Learn <noreply@shimizu-technology.com>")
+    sent = []
+    original = Resend::Emails.method(:send)
+    Resend::Emails.define_singleton_method(:send) { |params, *_args, **_options| sent << params; { id: "dual-#{sent.size}" } }
+
+    SchoolBranding.stub(:school_for, other) do
+      suppress.call(other, "other-only")
+      assert_equal true, UserInviteEmailService.send_invite(user: user, invited_by: nil), "the other school's list does not apply"
+      suppress.call(csg, "csg-too")
+      assert_equal :suppressed, UserInviteEmailService.send_invite(user: user, invited_by: nil)
+    end
+    assert_equal 1, sent.size
+  ensure
+    Resend::Emails.define_singleton_method(:send, original) if original
+    %w[RESEND_API_KEY RESEND_FROM_EMAIL].each { |key| env&.key?(key) ? ENV[key] = env[key] : ENV.delete(key) } if env
+  end
+
   test "records an unavailable invitation provider as a retryable failure" do
     user = User.create!(
       clerk_id: "pending_#{SecureRandom.uuid}",

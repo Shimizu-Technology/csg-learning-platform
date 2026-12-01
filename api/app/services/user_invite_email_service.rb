@@ -22,7 +22,9 @@ class UserInviteEmailService
 
       button_link = invitation_url.presence || frontend_url
       brand = SchoolBranding.for_school(school || SchoolBranding.school_for(user))
-      suppression_school_id = school&.id || brand.school_id || School::CSG_ID
+      # A school-less invite is a legacy CSG invite, whatever school brands a
+      # dual-membership account: it uses CSG's suppression list.
+      suppression_school_id = school&.id || School::CSG_ID
       if SchoolMailDelivery.suppressed?(suppression_school_id, user.email)
         Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: suppressed for school_id=#{suppression_school_id}")
         return :suppressed
