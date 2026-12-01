@@ -18,6 +18,11 @@ class SchoolMembership < ApplicationRecord
 
   validate :observer_school_is_active, if: -> { observer? && (new_record? || will_save_change_to_role? || will_save_change_to_school_id?) }
 
+  # School audit ledger rows join this save's transaction (W5-AUDIT).
+  after_create { SchoolAuditLedger.membership_created(self) }
+  after_update { SchoolAuditLedger.membership_updated(self) }
+  after_destroy { SchoolAuditLedger.membership_destroyed(self) }
+
   after_update :reset_cable_connections_on_commit, if: -> { saved_change_to_role? || saved_change_to_state? }
   after_destroy_commit :reset_cable_connections
 
