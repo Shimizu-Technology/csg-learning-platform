@@ -48,7 +48,7 @@ test('retains the learner’s manual zone on a different device and can return t
   await waitFor(() => expect(reopened.queryByText('Close')).toBeNull());
 
   fireEvent.press(reopened.getByText('Change time zone'));
-  fireEvent.press(reopened.getByText('Use Automatic'));
+  fireEvent.press(reopened.getByText('Use automatic'));
   expect(mockSave).toHaveBeenLastCalledWith(mockGuam, 'auto');
   await waitFor(() => expect(reopened.queryByText('Close')).toBeNull());
 });

@@ -1,10 +1,10 @@
 import { useId, useMemo, useState } from 'react'
 import { useAuthContext } from '../../contexts/AuthContext'
-import { matchingTimeZones, preservesLegacyViewerTime, resolveViewerZone, timeZoneName, timeZoneOptionsLabel } from '../../lib/schoolTime'
+import { matchingTimeZones, preservesLegacyViewerTime, resolveViewerZone, showsTimeZoneSettings, timeZoneName, timeZoneOptionsLabel } from '../../lib/schoolTime'
 import { Button } from '../ui/Button'
 
 export function TimeZoneSettings() {
-  const { user, deviceZone, updateTimeZone } = useAuthContext()
+  const { user, deviceZone, updateTimeZone, schoolSlug } = useAuthContext()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
@@ -12,7 +12,7 @@ export function TimeZoneSettings() {
   const [dismissed, setDismissed] = useState<string | null>(null)
   const searchId = useId()
   const zones = useMemo(() => open ? matchingTimeZones(search) : [], [open, search])
-  if (!user || !updateTimeZone) return null
+  if (!user || !updateTimeZone || !showsTimeZoneSettings(Boolean(schoolSlug), user.time_zone, deviceZone)) return null
 
   const manual = user.time_zone_source === 'manual'
   const zone = resolveViewerZone(user)
@@ -53,7 +53,7 @@ export function TimeZoneSettings() {
       <Button variant="secondary" onClick={acknowledge}>Dismiss</Button>
     </div>}
     {open && <div className="space-y-3">
-      <Button variant="secondary" disabled={saving} onClick={() => void save(deviceZone ?? null, 'auto')}>Use Automatic</Button>
+      <Button variant="secondary" disabled={saving} onClick={() => void save(deviceZone ?? null, 'auto')}>Use automatic</Button>
       <div>
         <label htmlFor={searchId} className="text-sm font-medium text-ink">Search time zones</label>
         <input id={searchId} type="search" value={search} onChange={(event) => setSearch(event.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-line bg-surface-raised px-3 text-ink" />

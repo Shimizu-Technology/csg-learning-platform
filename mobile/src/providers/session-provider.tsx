@@ -50,6 +50,7 @@ import { useCsgAuth } from './auth-provider';
 
 interface SessionValue {
   deviceZone?: string;
+  schoolActivationOn?: boolean;
   updateTimeZone?: (zone: string | null, source: 'auto' | 'manual') => Promise<void>;
   api: CsgApi;
   user: SessionUser | null;
@@ -113,6 +114,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const api = useMemo(() => new CsgApi(auth.getToken), [auth.getToken]);
   const [user, setUser] = useState<SessionUser | null>(auth.demo ? demoUser : null);
   const [enrollments, setEnrollments] = useState<SessionEnrollment[]>([]);
+  const [schoolActivationOn, setSchoolActivationOn] = useState(false);
   const [school, setSchool] = useState<ActiveSchool | null>(null);
   const [schoolScope, setSchoolScope] = useState<SchoolScope>(IMPLICIT_CSG_SCHOOL_SLUG);
   const [availableSchools, setAvailableSchools] = useState<SelectableSchool[]>([]);
@@ -316,6 +318,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       });
       activateUserConversationStorage(result.user.id);
       configureSchoolTime(result.school);
+      setSchoolActivationOn(Boolean(result.school?.id && result.school.slug));
       applySchoolBrand(result.school?.brand);
       confirmedBrandRef.current = true;
       void api.pruneExpiredCohortFilesZips?.();
@@ -493,6 +496,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           setActiveSchoolScope(fallbackSelection ?? expectedScope);
           activateUserConversationStorage(cachedUser.id);
           configureSchoolTime(cachedSession?.school);
+          setSchoolActivationOn(Boolean(cachedSession?.school?.id && cachedSession.school.slug));
           if (!confirmedBrandRef.current) resetSchoolBrand();
           setSchool(fallbackSelection);
           setSchoolScope(expectedScope);
@@ -645,6 +649,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const value = useMemo(() => ({
     api,
     deviceZone,
+    schoolActivationOn,
     updateTimeZone,
     user: visibleUser,
     enrollments: visibleUser ? enrollments : [],
@@ -664,6 +669,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }), [
     api,
     deviceZone,
+    schoolActivationOn,
     updateTimeZone,
     visibleUser,
     enrollments,

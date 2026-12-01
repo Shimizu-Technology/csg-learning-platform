@@ -73,7 +73,7 @@ for (const width of [1280, 390]) {
         await expect(settings.getByText(/Your device is on/)).toHaveCount(0)
 
         await settings.getByRole('button', { name: 'Change' }).click()
-        await settings.getByRole('button', { name: 'Use Automatic' }).click()
+        await settings.getByRole('button', { name: 'Use automatic' }).click()
         await expect(settings.getByText('Automatic (Central Time)')).toBeVisible()
         await expect.poll(() => changes.at(-1)).toEqual({ time_zone: chicago, time_zone_source: 'auto' })
 

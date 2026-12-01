@@ -71,7 +71,7 @@ export function TimeZoneSettings() {
       <Button label="Dismiss" variant="quiet" onPress={acknowledge} />
     </View>}
     {open && <View style={styles.group}>
-      <Button label="Use Automatic" variant="secondary" disabled={saving} onPress={() => void save(deviceZone ?? null, 'auto')} />
+      <Button label="Use automatic" variant="secondary" disabled={saving} onPress={() => void save(deviceZone ?? null, 'auto')} />
       <TextInput accessibilityLabel="Search time zones" placeholder="Search time zones" value={search} onChangeText={setSearch} style={styles.input} autoCapitalize="none" />
       <ScrollView style={styles.results} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
         {zones.map((option) => <Button key={option} label={timeZoneOptionsLabel(option)} variant={manual && option === zone ? 'primary' : 'quiet'} disabled={saving} onPress={() => void save(option, 'manual')} />)}

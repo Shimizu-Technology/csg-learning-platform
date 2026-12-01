@@ -159,6 +159,12 @@ export function resolveViewerZone(user = currentViewer, classZone = schoolTimeZo
   return isValidTimeZone(user?.time_zone) ? user.time_zone : deviceTimeZone() ?? resolveClassTimeZone(classZone)
 }
 
+export function showsTimeZoneSettings(activationOn: boolean, savedZone?: string | null, deviceZone?: string) {
+  return activationOn || [savedZone, deviceZone].some((zone) =>
+    isValidTimeZone(zone) && !preservesLegacyViewerTime(schoolTimeZone, zone),
+  )
+}
+
 export function learnerLocalTime(name: string, zone?: string | null, now = new Date()) {
   if (!isValidTimeZone(zone)) return null
   const clock = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(now)
