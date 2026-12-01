@@ -16,12 +16,6 @@ module MessageCreation
 
   def create_message_for(destination)
     attachments = Array(message_params[:attachments])
-    if SchoolContext.enabled? && attachments.any?
-      # TODO(#411): Verify (StorageGrant.verify!(..., purposes:)) and consume
-      # (StorageGrant.consume!(..., purposes:)) upload grants once PR #411 merges.
-      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
-    end
-
     mention_user_ids = sanitized_mention_user_ids_for(destination)
     return if performed?
 
@@ -44,6 +38,13 @@ module MessageCreation
 
     begin
       attachments.each { |attachment| validate_uploaded_attachment!(attachment, destination: destination) }
+    rescue StorageGrant::Denied
+      # A concurrent retry may have published the message and consumed its
+      # grants since the first idempotency lookup.
+      existing = existing_message_for_client_id
+      raise unless existing
+
+      return render_existing_message(existing, destination, attachments, mention_user_ids)
     rescue ActiveRecord::RecordInvalid => e
       render json: { errors: e.record.errors.full_messages }, status: :unprocessable_entity
       return
@@ -184,6 +185,12 @@ module MessageCreation
   end
 
   def persist_files!(message, attachments)
+    if SchoolContext.enabled?
+      attachments.sort_by { |attachment| attachment[:s3_key].to_s }.each do |attachment|
+        StorageGrant.consume!(context: current_school_context, actor: current_user, s3_key: attachment[:s3_key],
+          purposes: "message_attachment_upload", parent: message.destination)
+      end
+    end
     attachments.each do |attachment|
       attributes = {
         uploaded_by: current_user,
@@ -199,6 +206,13 @@ module MessageCreation
 
   def validate_uploaded_attachment!(attachment, destination: nil)
     key = attachment[:s3_key].to_s
+    if SchoolContext.enabled?
+      grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: key,
+        purposes: "message_attachment_upload", parent: destination)
+      unless grant.content_type == attachment[:content_type].to_s.downcase && attachment[:byte_size].to_i.between?(1, grant.max_size.to_i)
+        raise StorageGrant::Denied.new("Attachment metadata does not match upload grant")
+      end
+    end
     unless key.start_with?(message_attachment_prefix)
       raise ActiveRecord::RecordInvalid.new(@message || Message.new.tap { |record| record.errors.add(:base, "Attachment path is not allowed") })
     end
