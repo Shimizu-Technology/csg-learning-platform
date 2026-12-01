@@ -78,7 +78,9 @@ class SchoolDirectory
       raise SchoolContext::Denied
     end
 
-    @school.with_lock do
+    # NO KEY UPDATE serializes school writers without blocking the KEY SHARE
+    # locks that foreign-key inserts (memberships, ledger rows) take.
+    @school.with_lock("FOR NO KEY UPDATE") do
       raise SchoolContext::Denied unless SchoolContext.active_slugs.include?(@school.slug)
 
       yield @school.id, @platform_owner.id
@@ -124,7 +126,7 @@ class SchoolDirectory
   end
 
   def with_admin
-    School.find(@context.school_id).with_lock do
+    School.find(@context.school_id).with_lock("FOR NO KEY UPDATE") do
       actor = @context.memberships.active.admin.joins(:user).merge(User.not_archived)
       raise SchoolContext::Denied unless actor.exists?(id: @context.membership_id, user_id: @context.user_id)
 

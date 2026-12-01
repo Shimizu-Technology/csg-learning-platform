@@ -123,6 +123,8 @@ class CoursePurchase < ApplicationRecord
       Time.iso8601(checkout_attempt.fetch("requested_at")) > 23.hours.ago
   end
 
+  scope :needs_fulfillment_attention, -> { where(status: "paid").where("terms_snapshot ? 'fulfillment_attention'") }
+
   def fulfillment_needs_attention?
     status == "paid" && terms_snapshot&.key?("fulfillment_attention")
   end

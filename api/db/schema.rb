@@ -1412,6 +1412,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
     t.bigint "school_id"
+    t.string "legacy_push_retirement_reason"
+    t.jsonb "legacy_push_retirement_audit"
     t.index ["actor_id"], name: "index_notifications_on_actor_id"
     t.index ["notifiable_type", "notifiable_id", "user_id"], name: "index_notifications_unique_source_per_user", unique: true
     t.index ["notifiable_type", "notifiable_id"], name: "index_notifications_on_notifiable"
@@ -1810,6 +1812,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.index ["cohort_reference_id"], name: "index_school_access_audits_on_cohort_reference_id"
     t.index ["school_id"], name: "index_school_access_audits_on_school_id"
     t.check_constraint "row_count >= 0", name: "school_access_audits_nonnegative_row_count"
+  end
+
+  create_table "school_audit_events", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "actor_id"
+    t.string "actor_kind", null: false
+    t.string "actor_label"
+    t.string "action", null: false
+    t.string "subject_type", null: false
+    t.bigint "subject_id"
+    t.jsonb "changeset", default: {}, null: false
+    t.jsonb "details", default: {}, null: false
+    t.string "request_id"
+    t.datetime "created_at", null: false
+    t.index ["school_id", "action"], name: "idx_school_audit_events_school_action"
+    t.index ["school_id", "created_at", "id"], name: "idx_school_audit_events_school_created"
+    t.check_constraint "actor_kind::text = 'system'::text OR actor_id IS NOT NULL", name: "school_audit_events_actor_present"
+    t.check_constraint "actor_kind::text = ANY (ARRAY['user'::character varying, 'platform_owner'::character varying, 'system'::character varying]::text[])", name: "school_audit_events_actor_kind_valid"
   end
 
   create_table "school_community_policies", force: :cascade do |t|
@@ -2594,6 +2614,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   add_foreign_key "school_access_audits", "cohorts", column: "cohort_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_access_audits", "schools", validate: false
   add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
+  add_foreign_key "school_audit_events", "schools", validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
   add_foreign_key "school_mail_deliveries", "schools", name: "fk_school_mail_deliveries_school"
   add_foreign_key "school_mail_suppression_reversals", "resend_mail_events"
