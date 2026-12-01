@@ -957,7 +957,8 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_empty csg.scope(SchoolMembership).where(user: @foreign)
     assert_equal [ @foreign.id ], actualize.scope(SchoolMembership).where(user: @foreign).pluck(:user_id)
     assert_equal false, @admin.can_access_cohort?(cohort, context: csg)
-    assert_equal false, @admin.can_teach_cohort?(cohort, context: nil)
+    SchoolContext::Request.set(resolved: true) { assert_equal false, @admin.can_teach_cohort?(cohort, context: nil) }
+    assert_raises(SchoolContext::MissingContext) { @admin.can_teach_cohort?(cohort, context: nil) }
     assert_empty @admin.accessible_cohorts(context: csg)
     refute StaffCohortScope.new(@admin, context: csg).visible?(cohort.id)
     refute LessonEditAccess.for(@admin, cohort.curriculum, context: csg).can_edit?
@@ -1158,9 +1159,13 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   end
 
   test "unreviewed authenticated action fails closed during activation" do
+    # Every routed controller may be migrated, so un-review one for this check.
+    Api::V1::DashboardController.school_access = :unmigrated
     get "/api/v1/dashboard", headers: auth(@admin, "csg")
     assert_response :forbidden
     assert_equal "school_action_unavailable", body["code"]
+  ensure
+    Api::V1::DashboardController.school_access = :required
   end
 
   test "flag off keeps legacy response bytes for accounts without memberships and equivalent CSG memberships" do

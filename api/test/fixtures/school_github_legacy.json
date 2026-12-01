@@ -1,0 +1,46 @@
+{
+  "installations.index": [
+    200,
+    "{\"installations\":[{\"id\":<id>,\"cohort_id\":<cohort_id>,\"app_id\":12345,\"installation_id\":123,\"account_id\":24680,\"account_login\":\"app-learner\",\"account_type\":\"User\",\"repository_selection\":\"selected\",\"permissions\":{},\"connection_state\":\"connected\",\"failure_reason\":null,\"connected_at\":\"2026-11-30T10:00:00.000Z\",\"checked_at\":\"2026-11-30T10:00:00.000Z\"}],\"configured\":true}"
+  ],
+  "installations.prepare": [
+    422,
+    "{\"error\":\"GitHub App credentials are not configured\"}"
+  ],
+  "installations.create": [
+    404,
+    "{\"error\":\"Not found\"}"
+  ],
+  "installations.callback": [
+    404,
+    "{\"error\":\"Not found\"}"
+  ],
+  "identity.prepare": [
+    422,
+    "{\"error\":\"GitHub user authorization is not configured\"}"
+  ],
+  "bindings.index": [
+    200,
+    "{\"bindings\":[{\"id\":<binding_id>,\"enrollment_id\":<enrollment_id>,\"curriculum_module_id\":null,\"github_app_installation_id\":<github_app_installation_id>,\"repository_id\":null,\"full_name\":\"app-learner/prework-exercises\",\"github_user_id\":null,\"github_username\":null,\"verification_state\":\"pending\",\"failure_reason\":null,\"verified_at\":null,\"checked_at\":null}],\"github_identity\":{\"id\":\"24680\",\"login\":\"app-learner\",\"verified_at\":\"2026-11-30T10:00:00.000Z\"},\"can_connect_github\":false,\"installations\":[{\"id\":<installation_id>,\"account_login\":\"app-learner\",\"connection_state\":\"connected\"}],\"modules\":[{\"id\":<module_id>,\"name\":\"App module\"}]}"
+  ],
+  "identity.callback": [
+    404,
+    "{\"error\":\"Not found\"}"
+  ],
+  "bindings.create": [
+    404,
+    "{\"error\":\"Not found\"}"
+  ],
+  "bindings.verify": [
+    200,
+    "{\"binding\":{\"id\":<id>,\"enrollment_id\":<enrollment_id>,\"curriculum_module_id\":null,\"github_app_installation_id\":<github_app_installation_id>,\"repository_id\":98765,\"full_name\":\"app-learner/prework-exercises\",\"github_user_id\":\"24680\",\"github_username\":\"app-learner\",\"verification_state\":\"verified\",\"failure_reason\":null,\"verified_at\":\"2026-11-30T10:00:00.000Z\",\"checked_at\":\"2026-11-30T10:00:00.000Z\"}}"
+  ],
+  "checks.show": [
+    200,
+    "{\"github_checks\":{\"head_sha\":\"1111111111111111111111111111111111111111\",\"fetched_at\":null,\"summary\":{\"total\":0,\"passed\":0,\"failed\":0,\"pending\":0,\"neutral\":0},\"runs\":[]}}"
+  ],
+  "checks.create": [
+    403,
+    "{\"error\":\"Staff access required\"}"
+  ]
+}

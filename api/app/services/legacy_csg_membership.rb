@@ -147,5 +147,5 @@ module LegacyCsgMembership
     user.invite_pending? ? "pending" : "active"
   end
   def self.csg_memberships = SchoolMembership.where(school_id: School::CSG_ID)
-  private_class_method :account_state, :backfilled?, :csg_memberships
+  private_class_method :backfilled?, :csg_memberships
 end

@@ -17,7 +17,7 @@ class RecordDetail
     private
 
     def authorized?
-      cohort_id, workspace_id = Channel.where(id: @id).pick(:cohort_id, :workspace_id)
+      cohort_id, workspace_id = school_rows(Channel).where(id: @id).pick(:cohort_id, :workspace_id)
       return false unless workspace_id
       return false if cohort_id && !scope.visible?(cohort_id)
 
@@ -29,7 +29,7 @@ class RecordDetail
       channel = @channel
       cohort = channel.cohort
       members = channel.recipients
-      staff_count = members.where(role: [ User.roles[:instructor], User.roles[:admin] ]).count
+      staff_count = members.merge(users_with_school_role(:instructor, :admin)).count
       messages = channel.messages.visible
       recent = messages.where(parent_message_id: nil).includes(:author, :message_attachments).order(created_at: :desc, id: :desc).limit(RECENT).to_a
 
@@ -46,7 +46,7 @@ class RecordDetail
         members: {
           count: members.count,
           staff_count: staff_count,
-          list: admin? ? members.limit(MEMBERS_SHOWN).map { |user| person(user).merge(role: user.role) } : nil
+          list: admin? ? member_list(members) : nil
         },
         activity: {
           messages_count: messages.count,
@@ -59,6 +59,12 @@ class RecordDetail
           end
         }
       }
+    end
+
+    def member_list(members)
+      shown = members.limit(MEMBERS_SHOWN).to_a
+      roles = school_roles_for(shown)
+      shown.map { |user| person(user).merge(role: roles[user.id]) }
     end
   end
 end

@@ -157,7 +157,7 @@ class GithubWebhookReceiver
   end
 
   def apply_local_event(delivery)
-    school = FeatureSwitches.school(read_only: true)
+    school = FeatureSwitches.school(read_only: true) unless SchoolContext.enabled?
     case delivery.event
     when "check_run" then process_check_run(delivery, school: school)
     when "push" then process_push(delivery, school: school)
@@ -179,7 +179,7 @@ class GithubWebhookReceiver
     return "ignored" if external_id.nil? || name.blank? || head_sha.blank? || !GithubCheckRun::STATUSES.include?(status)
     return "ignored" if conclusion.present? && !GithubCheckRun::CONCLUSIONS.include?(conclusion)
 
-    bindings = eligible_bindings(installation_id: delivery.installation_id, repository_id: delivery.repository_id, school: school)
+    bindings = eligible_bindings(delivery, school: school)
     return "ignored" if bindings.empty?
 
     payload_repo_full_name = delivery.payload.dig("repository", "full_name")
@@ -208,14 +208,14 @@ class GithubWebhookReceiver
   def process_push(delivery, school:)
     return "ignored" if delivery.payload["deleted"] == true || delivery.head_sha.blank?
 
-    bindings = eligible_bindings(installation_id: delivery.installation_id, repository_id: delivery.repository_id, school: school)
+    bindings = eligible_bindings(delivery, school: school)
     bindings.any? ? "staged" : "ignored"
   end
 
   def process_installation(delivery, school:)
     return "ignored" unless %w[deleted suspend].include?(delivery.action) && delivery.installation_id.present?
 
-    installations = opted_in_installations(delivery.installation_id, school: school)
+    installations = opted_in_installations(delivery, school: school)
     return "ignored" if installations.empty?
 
     inst_payload = delivery.payload["installation"].is_a?(Hash) ? delivery.payload["installation"] : {}
@@ -265,7 +265,7 @@ class GithubWebhookReceiver
     removed_ids = Array(delivery.payload["repositories_removed_ids"]).filter_map { |id| positive_integer(id) }.uniq
     return "ignored" if removed_ids.empty?
 
-    installations = opted_in_installations(delivery.installation_id, school: school)
+    installations = opted_in_installations(delivery, school: school)
     return "ignored" if installations.empty?
 
     event_time = parse_time(delivery.payload.dig("installation", "updated_at"))
@@ -325,40 +325,42 @@ class GithubWebhookReceiver
     false
   end
 
-  def opted_in_installations(external_installation_id, school:)
+  def opted_in_installations(delivery, school:)
     GithubAppInstallation.includes(:cohort)
-      .where(installation_id: external_installation_id)
+      .where(installation_id: delivery.installation_id)
       .order(:id)
-      .select { |installation| webhooks_enabled_for?(installation.cohort, school: school) }
+      .select { |installation| webhooks_enabled_for?(installation.cohort, delivery: delivery, school: school) }
   end
 
-  def eligible_bindings(installation_id:, repository_id:, school:)
-    return [] if installation_id.nil? || repository_id.nil?
+  def eligible_bindings(delivery, school:)
+    return [] if delivery.installation_id.nil? || delivery.repository_id.nil?
 
     GithubRepositoryBinding
       .joins(:github_app_installation)
       .includes(:github_app_installation, enrollment: [ :cohort, :user ])
       .where(
-        repository_id: repository_id,
+        repository_id: delivery.repository_id,
         verification_state: "verified",
-        github_app_installations: { installation_id: installation_id, connection_state: "connected" }
+        github_app_installations: { installation_id: delivery.installation_id, connection_state: "connected" }
       )
       .order(:id)
-      .select { |binding| binding_eligible?(binding, installation_id: installation_id, repository_id: repository_id, school: school) }
+      .select { |binding| binding_eligible?(binding, delivery: delivery, school: school) }
   end
 
-  def binding_eligible?(binding, installation_id:, repository_id:, school:)
+  def binding_eligible?(binding, delivery:, school:)
     installation = binding.github_app_installation
     enrollment = binding.enrollment
     user = enrollment&.user
     binding.verification_state == "verified" &&
-      binding.repository_id == repository_id &&
-      installation&.installation_id == installation_id &&
+      binding.repository_id == delivery.repository_id &&
+      installation&.installation_id == delivery.installation_id &&
       installation.connection_state == "connected" &&
+      (!SchoolContext.enabled? || (installation.cohort_id == enrollment&.cohort_id &&
+        GithubSchoolScope.owns_enrollment?(enrollment.cohort, enrollment))) &&
       enrollment&.active? &&
       user.present? && !user.archived? && !user.invite_pending? &&
       binding.identity_current? &&
-      webhooks_enabled_for?(enrollment.cohort, school: school)
+      webhooks_enabled_for?(enrollment.cohort, delivery: delivery, school: school)
   end
 
   def matching_submission_pairs(bindings:, head_sha:, payload_repo_full_name:)
@@ -405,8 +407,7 @@ class GithubWebhookReceiver
           .find_by(id: binding.id)
         return false unless current_binding && binding_eligible?(
           current_binding,
-          installation_id: delivery.installation_id,
-          repository_id: delivery.repository_id,
+          delivery: delivery,
           school: school
         )
         if current_binding.curriculum_module_id.nil?
@@ -445,11 +446,22 @@ class GithubWebhookReceiver
     end
   end
 
-  def webhooks_enabled_for?(cohort, school:)
+  def webhooks_enabled_for?(cohort, delivery:, school:)
     return false unless cohort
 
-    features = FeatureSwitches.for(cohort: cohort, school: school)
-    features["github_app"] == true && features["github_webhooks"] == true
+    if SchoolContext.enabled? && !GithubSchoolScope.active_cohort?(cohort)
+      log_school_skip(delivery, cohort, reason: :school_unavailable)
+      return false
+    end
+
+    features = FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort, legacy: school, read_only: true))
+    enabled = features["github_app"] == true && features["github_webhooks"] == true
+    log_school_skip(delivery, cohort, reason: :feature_disabled) if SchoolContext.enabled? && !enabled
+    enabled
+  end
+
+  def log_school_skip(delivery, cohort, reason:)
+    Rails.logger.info("[GithubWebhooks] school_skipped delivery_id=#{delivery.id} installation_id=#{delivery.installation_id} repository_id=#{delivery.repository_id} cohort_id=#{cohort.id} school_id=#{cohort.school_id} reason=#{reason}")
   end
 
   def normalize_attributes(delivery_id:, event:, parsed:)

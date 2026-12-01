@@ -170,7 +170,7 @@ function PersonRow({ role, person, safety, returnTo }: { role: string; person: C
     <div className="flex min-w-0 items-center gap-2">
       <UserRound className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
       <span className="text-xs font-semibold text-ink-muted">{role}</span>
-      <span className="min-w-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]"><SafetyPersonLink person={{ id: person.id, full_name: person.name, role: person.role }} returnTo={returnTo} returnLabel="Report" /></span>
+      <span className="min-w-0 text-sm font-semibold text-ink [overflow-wrap:anywhere]"><SafetyPersonLink person={{ id: person.id, full_name: person.name, role: person.role ?? undefined }} returnTo={returnTo} returnLabel="Report" /></span>
       {person.archived && <Badge>Archived</Badge>}
     </div>
     <p className="text-xs tabular-nums text-ink-muted">
