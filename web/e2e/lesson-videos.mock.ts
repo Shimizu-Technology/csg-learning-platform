@@ -193,7 +193,7 @@ test('staff can insert, move and delete a placement chip', async ({ page, baseUR
   await first.click()
   await page.keyboard.press('End')
   await text.getByRole('button', { name: 'Insert video' }).click()
-  await expect(text.getByRole('button', { name: /Previous cohort/ })).toHaveCount(0)
+  await expect(text.getByRole('button', { name: fixture.extra.title })).toHaveCount(0)
   await text.getByRole('button', { name: /Lesson video 1 of 4/ }).click()
   const chip = text.locator('[data-video-placement="1"]')
   await expect(chip).toHaveText(/Lesson video 1 of 4: Create a task list/)
@@ -215,7 +215,14 @@ test('staff can insert, move and delete a placement chip', async ({ page, baseUR
   await expect(preview.getByRole('navigation', { name: 'Lesson video parts' })).toBeVisible()
   await expect(preview.getByRole('region', { name: 'Create a task list', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await page.getByRole('radio', { name: /Playlist/ }).check()
+  const insertVideo = text.getByRole('button', { name: 'Insert video' })
+  for (const layout of ['One after another', 'Playlist']) {
+    await page.getByRole('radio', { name: new RegExp(layout) }).check()
+    await insertVideo.click()
+    await expect(text.getByRole('button', { name: /Lesson video 4 of 4/ })).toBeVisible()
+    await expect(text.getByRole('button', { name: fixture.extra.title })).toHaveCount(0)
+    await insertVideo.click()
+  }
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(preview.getByRole('navigation', { name: 'Lesson video playlist' })).toBeVisible()
 

@@ -878,7 +878,6 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
                 <Fragment key={block.key}>
                   <BlockCard
                     block={block}
-                    videoLayout={draft.video_layout}
                     lessonVideos={blocks.filter((item) => item.block_type === 'video' || item.block_type === 'recording')}
                     solutionRevision={solutionRevision}
                     index={index}
