@@ -227,10 +227,10 @@ class Cohort < ApplicationRecord
 
   # A complete snapshot makes an empty selection durable, including when no
   # learners are enrolled. New library modules are opt-in for existing cohorts.
-  def initialize_content_defaults!
+  def initialize_content_defaults!(context: SchoolContext.current)
     return if content_defaults.present? || content_defaults == {}
 
-    update!(content_defaults: teaching_modules(context: SchoolContext.current).to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] })
+    update!(content_defaults: teaching_modules(context: context).to_h { |mod| [ mod.id.to_s, { assigned: true, unlocked: false, unlock_date_override: nil } ] })
   end
 
   def teaching_schedules(context:)

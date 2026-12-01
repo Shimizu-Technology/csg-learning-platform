@@ -21,7 +21,9 @@ class SchoolDirectory
     memberships = @context.memberships.where(role: roles, state: states).merge(self.class.visible_memberships)
     User.joins(:school_memberships).merge(memberships)
       .select("users.*", "school_memberships.role AS school_role", "school_memberships.state AS school_state",
-        "school_memberships.updated_at AS school_membership_updated_at")
+        "school_memberships.updated_at AS school_membership_updated_at",
+        "CASE WHEN school_memberships.state = 'pending' AND school_memberships.invitation_sent_at >= school_memberships.updated_at
+          THEN school_memberships.invitation_sent_at END AS school_invitation_sent_at")
   end
 
   def invite(email:, role:)
@@ -49,7 +51,10 @@ class SchoolDirectory
       raise InvalidChange, "You cannot archive yourself" if membership.user_id == @context.user_id
 
       preserve_admin!(membership)
-      membership.update!(state: :revoked, updated_at: next_revision(membership)) unless membership.revoked?
+      unless membership.revoked?
+        LegacyCsgMembership.supersede_invite!(membership.user, school_id: membership.school_id)
+        membership.update!(state: :revoked, updated_at: next_revision(membership), invitation_dispatch: nil)
+      end
     end
   end
 
@@ -57,7 +62,10 @@ class SchoolDirectory
     change(user_id) do |membership|
       # A revoked invite must be redeemed again. Restoration alone cannot
       # restore access or revive any earlier invitation token.
-      membership.update!(state: :pending, updated_at: next_revision(membership)) if membership.revoked?
+      if membership.revoked?
+        LegacyCsgMembership.supersede_invite!(membership.user, school_id: membership.school_id)
+        membership.update!(state: :pending, updated_at: next_revision(membership), invitation_dispatch: nil)
+      end
     end
   end
 
@@ -92,7 +100,8 @@ class SchoolDirectory
     if membership.new_record?
       membership.update!(role: role, state: :pending)
     elsif membership.revoked? || (user.archived? && membership.active?)
-      membership.update!(role: role, state: :pending, updated_at: next_revision(membership))
+      LegacyCsgMembership.supersede_invite!(user, school_id: school_id)
+      membership.update!(role: role, state: :pending, updated_at: next_revision(membership), invitation_dispatch: nil)
     elsif membership.role != role
       raise RoleConflict, "This school membership already exists. Change its role explicitly in Team."
     end
@@ -108,11 +117,9 @@ class SchoolDirectory
 
   def change(user_id)
     with_admin do
-      # Lock order: school (FOR NO KEY UPDATE, above), then membership. A
-      # concurrent redemption locks the membership and then only takes KEY
-      # SHARE on the school, so the two never deadlock, and this write sees the
-      # state that redemption committed rather than a stale read.
-      membership = @context.memberships.lock.find_by!(user_id: user_id)
+      membership = @context.memberships.find_by!(user_id: user_id)
+      membership.user.lock!
+      membership.lock!
       yield membership
       membership
     end

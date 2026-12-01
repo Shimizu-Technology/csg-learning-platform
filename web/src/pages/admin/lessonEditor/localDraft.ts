@@ -1,4 +1,5 @@
-import { BLOCK_LABELS, type LessonDraft } from './blockDraft'
+import { BLOCK_LABELS } from './blockLabels'
+import type { LessonDraft } from './blockDraft'
 
 /*
  * A crash backup of unsaved lesson edits, in this browser only. It is never

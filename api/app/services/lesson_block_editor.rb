@@ -108,6 +108,10 @@ class LessonBlockEditor
         require_reopen_confirmation!
         remove_blocks!
         save_blocks!
+        lesson_blocks.where("body LIKE ?", '%data-lesson-video="draft-%').each do |block|
+          body = LessonVideoMarkers.resolve_drafts(block.body, @client_ids)
+          block.update!(body: body) if body != block.body
+        end
         save_lesson!
         replace_alignments! if @params.key?(:alignments)
       end
@@ -363,7 +367,7 @@ class LessonBlockEditor
         section_input = payload[:metadata] unless payload.key?(:video_segments)
         block.metadata = payload[:metadata].reject { |key, _| key.start_with?("video_segments") }
       end
-      editable = payload[:metadata].slice(:video_versions, :video_versions_duration_seconds, :final_project)
+      editable = payload[:metadata].slice(:video_versions, :video_versions_duration_seconds, :final_project, :optional_extra)
       block.metadata = block.metadata.to_h.merge(editable.stringify_keys) if editable.present?
     end
     assign_video_key(block, payload) if payload.key?(:s3_video_key)
@@ -454,7 +458,7 @@ class LessonBlockEditor
   end
 
   def save_lesson!
-    attributes = @params.slice(:title, :required, :release_day)
+    attributes = @params.slice(:title, :required, :release_day, :video_layout)
     attributes[:required] = ActiveModel::Type::Boolean.new.cast(attributes[:required]) if attributes.key?(:required)
     @lesson.content_blocks.reload
     attributes[:requires_submission] = self.class.derived_requires_submission(@lesson)

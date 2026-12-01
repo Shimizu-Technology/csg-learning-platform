@@ -496,12 +496,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
     t.integer "status", default: 0, null: false
     t.datetime "updated_at", null: false
     t.text "resolution_note"
+    t.bigint "school_id"
     t.index ["message_id"], name: "index_content_reports_on_message_id"
     t.index ["reported_user_id"], name: "index_content_reports_on_reported_user_id"
     t.index ["reporter_id", "message_id"], name: "index_unique_message_reports", unique: true, where: "(message_id IS NOT NULL)"
     t.index ["reporter_id", "reported_user_id"], name: "index_one_open_user_report", unique: true, where: "((message_id IS NULL) AND (status = ANY (ARRAY[0, 1])))"
     t.index ["reporter_id"], name: "index_content_reports_on_reporter_id"
     t.index ["reviewed_by_id"], name: "index_content_reports_on_reviewed_by_id"
+    t.index ["school_id", "status", "created_at"], name: "idx_content_reports_school_id_status_created_at"
     t.index ["status", "created_at"], name: "index_content_reports_on_status_and_created_at"
   end
 
@@ -523,7 +525,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
     t.bigint "user_id", null: false
     t.boolean "over_capacity", default: false, null: false
     t.jsonb "terms_snapshot", default: {}
+    t.bigint "school_id"
     t.index ["cohort_id"], name: "index_course_purchases_on_cohort_id"
+    t.index ["school_id"], name: "index_course_purchases_on_school_id"
     t.index ["stripe_payment_intent_id"], name: "index_course_purchases_on_stripe_payment_intent_id", unique: true
     t.index ["stripe_session_id"], name: "index_course_purchases_on_stripe_session_id", unique: true
     t.index ["user_id", "cohort_id"], name: "index_course_purchases_on_user_id_and_cohort_id_lookup"
@@ -1226,6 +1230,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
     t.boolean "published", default: true, null: false
     t.bigint "school_id"
     t.bigint "curriculum_id"
+    t.string "video_layout", default: "stacked", null: false
     t.index "to_tsvector('simple'::regconfig, (COALESCE(title, ''::character varying))::text)", name: "index_lessons_search_document", using: :gin
     t.index ["module_id", "archived_at", "release_day", "position"], name: "idx_lessons_module_archive_release_position"
     t.index ["module_id", "position"], name: "index_lessons_on_module_id_and_position"
@@ -1832,6 +1837,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
     t.string "state", default: "pending", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "invitation_sent_at"
+    t.jsonb "invitation_dispatch"
     t.index ["school_id", "state", "role"], name: "index_school_memberships_on_school_id_and_state_and_role"
     t.index ["school_id", "user_id"], name: "index_school_memberships_on_school_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_school_memberships_on_user_id"
@@ -2179,6 +2186,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
     t.string "github_authorization_nonce_digest"
     t.string "github_authorization_generation"
     t.boolean "learner_nudges_enabled", default: true, null: false
+    t.string "time_zone"
+    t.string "time_zone_source"
     t.index "lower((github_user_id)::text)", name: "index_users_on_verified_github_user_id", unique: true, where: "(github_user_id IS NOT NULL)"
     t.index "to_tsvector('simple'::regconfig, (((((COALESCE(first_name, ''::character varying))::text || ' '::text) || (COALESCE(last_name, ''::character varying))::text) || ' '::text) || (COALESCE(handle, ''::character varying))::text))", name: "index_users_search_document", using: :gin
     t.index ["archived_at"], name: "index_users_on_archived_at"
@@ -2343,10 +2352,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_100000) do
   add_foreign_key "content_redirects", "lessons", column: ["school_id", "destination_curriculum_id", "new_lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_lesson_school", validate: false
   add_foreign_key "content_redirects", "modules", column: ["school_id", "destination_curriculum_id", "new_module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_content_redirects_new_module_school", validate: false
   add_foreign_key "content_reports", "messages"
+  add_foreign_key "content_reports", "messages", column: ["school_id", "message_id"], primary_key: ["school_id", "id"], name: "fk_content_reports_message_school", validate: false
+  add_foreign_key "content_reports", "schools", name: "fk_content_reports_school", validate: false
   add_foreign_key "content_reports", "users", column: "reported_user_id"
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
   add_foreign_key "course_purchases", "cohorts"
+  add_foreign_key "course_purchases", "schools", name: "fk_course_purchases_school", validate: false
   add_foreign_key "course_purchases", "users"
   add_foreign_key "curricula", "schools", name: "fk_curricula_school", validate: false
   add_foreign_key "curriculum_copies", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_cohort_school", on_delete: :cascade, validate: false

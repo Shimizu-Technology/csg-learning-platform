@@ -1,3 +1,4 @@
+import { LearnerLocalTime } from '../../components/shared/LearnerLocalTime'
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
@@ -703,6 +704,7 @@ export function Grading() {
                   {/* Phones reach the module grid from Related; the context line stays short there. */}
                   {reviewModuleLabel && current.module_id && reviewCohortId && <span className="hidden items-center gap-1.5 sm:inline-flex"><Link to={cohortModuleGradingPath(reviewCohortId, current.module_id)} state={inboxOrigin} onClick={(event) => guardLeave(event, cohortModuleGradingPath(reviewCohortId, current.module_id), inboxOrigin)} className="inline-flex items-center gap-1 font-semibold text-ink-secondary hover:text-ink hover:underline"><Table2 className="h-3.5 w-3.5" aria-hidden="true" />{reviewModuleLabel} grid</Link><span aria-hidden="true">·</span></span>}
                   <span className="tabular-nums">submitted {formatShortDateTime(current.created_at)}</span>
+                  {reviewStudentLabel && <LearnerLocalTime name={reviewStudentLabel} zone={'user_time_zone' in current ? current.user_time_zone : undefined} inline />}
                 </>}
                 copyPath={`/admin/submissions/${current.id}`}
                 queue={queuePosition ? {

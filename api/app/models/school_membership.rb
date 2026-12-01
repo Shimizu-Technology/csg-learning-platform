@@ -26,6 +26,10 @@ class SchoolMembership < ApplicationRecord
   after_update :reset_cable_connections_on_commit, if: -> { saved_change_to_role? || saved_change_to_state? }
   after_destroy_commit :reset_cable_connections
 
+  def current_invitation_sent_at
+    invitation_sent_at if pending? && invitation_sent_at && invitation_sent_at >= updated_at
+  end
+
   private
 
   def observer_school_is_active

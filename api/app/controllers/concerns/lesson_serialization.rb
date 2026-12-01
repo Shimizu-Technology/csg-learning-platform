@@ -59,6 +59,7 @@ module LessonSerialization
     json[:submission_type] = lesson.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
 
     if include_content
+      json[:video_layout] = lesson.video_layout unless lesson.video_layout == "stacked"
       if student_viewer && @lesson_enrollment && FeatureSwitches.for(cohort: @lesson_enrollment.cohort, school: feature_school)["recordings"] == true
         recordings = attached_recordings_json(lesson, @lesson_enrollment)
         json[:attached_recordings] = recordings if recordings.any?
@@ -96,7 +97,7 @@ module LessonSerialization
 
         if context&.observer?
           block[:submission_config] = {}
-          block[:metadata] = {}
+          block[:metadata] = cb.optional_extra? ? { optional_extra: true } : {}
           block[:s3_video_key] = nil
         end
 
@@ -106,6 +107,8 @@ module LessonSerialization
           block[:s3_video_duration_seconds] = cb.s3_video_duration_seconds
           block[:s3_video_uploaded_at] = cb.s3_video_uploaded_at
           block[:s3_video_uploaded_by] = cb.s3_video_uploaded_by&.full_name
+        elsif cb.s3_video_duration_seconds && (lesson.video_layout != "stacked" || cb.optional_extra?)
+          block[:s3_video_duration_seconds] = cb.s3_video_duration_seconds
         end
 
         # Include solution only for staff in the current school

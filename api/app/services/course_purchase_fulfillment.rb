@@ -11,7 +11,7 @@ class CoursePurchaseFulfillment
     purchase.with_lock do
       return if %w[refunded disputed].include?(purchase.status)
 
-      was_paid = purchase.status == "paid"
+      was_paid = purchase.status == "paid" && !purchase.fulfillment_needs_attention?
       purchase.stripe_payment_intent_id ||= payment_intent_id
       purchase.update!(status: status)
       if was_paid
@@ -41,6 +41,12 @@ class CoursePurchaseFulfillment
       return if %w[paid refunded disputed].include?(purchase.status)
 
       cohort = purchase.cohort
+      # Membership writers lock the school before the user. Hold the FK's
+      # lock in that order when a paid sale may have to restore membership.
+      if SchoolContext.enabled? && (school_id = purchase.school_id || cohort.school_id)
+        school = School.lock("FOR KEY SHARE").find_by(id: school_id)
+      end
+      context = nil
       over_capacity = false
       fixed_window_elapsed = false
       fulfilled_at = Time.current
@@ -53,6 +59,21 @@ class CoursePurchaseFulfillment
           # created this signed Checkout Session, not the payer's receipt address.
           raise "Checkout total changed" unless session.currency == "usd" && session.amount_subtotal == purchase.price_cents
 
+          if SchoolContext.enabled?
+            unless school && cohort.school_id == school.id && cohort.curriculum.school_id == school.id
+              return flag_for_attention!(purchase, session, "school_conflict")
+            end
+
+            membership = purchase.user.school_memberships.find_by(school_id: school_id)
+            if purchase.user.archived? || (membership && (!membership.active? || membership.observer?))
+              purchase.school_id ||= school_id
+              return flag_for_attention!(purchase, session, "buyer_membership_unavailable")
+            end
+
+            membership ||= purchase.user.school_memberships.create!(school: school, role: :student, state: :active)
+            context = SchoolContext.from_membership(membership)
+          end
+
           # Never refuse or drop a paid learner if a late/expired session or
           # concurrent enrollment fills the cap: enroll anyway and alert admins.
           over_capacity = cohort.seat_limit.present? &&
@@ -60,6 +81,10 @@ class CoursePurchaseFulfillment
 
           sold = purchase.sold_terms
           enrollment = Enrollment.find_or_initialize_by(user: purchase.user, cohort: cohort)
+          if context
+            enrollment.school_id = context.school_id
+            enrollment.curriculum_id = cohort.curriculum_id
+          end
           enrollment.status = :active
           if sold[:course_delivery] == "guided"
             # Guided terms (fixed dates or relative months/weeks) apply from the
@@ -81,12 +106,13 @@ class CoursePurchaseFulfillment
             enrollment.support_expires_at = nil
           end
           enrollment.save!
-          enrollment.assign_cohort_content_defaults!
+          enrollment.assign_cohort_content_defaults!(context: context)
         end
       end
 
       snapshot = (purchase.terms_snapshot || {}).dup
       snapshot["fulfilled_after_access_end"] = true if fixed_window_elapsed
+      purchase.school_id ||= context.school_id if context
       purchase.update!(
         status: "paid",
         stripe_payment_intent_id: session.payment_intent,
@@ -120,6 +146,19 @@ class CoursePurchaseFulfillment
       end
     end
   end
+
+  def self.flag_for_attention!(purchase, session, reason)
+    purchase.update!(
+      status: "paid", stripe_payment_intent_id: session.payment_intent,
+      terms_snapshot: purchase.terms_snapshot.to_h.merge("fulfillment_attention" => reason)
+    )
+    Rails.logger.warn("[CoursePurchaseFulfillment] needs_attention purchase_id=#{purchase.id} reason=#{reason}")
+    notifications = NotificationDeliveryService.admin_alert(purchase, push: false)
+    if notifications.any?
+      PushNotificationJob.perform_later("CoursePurchase", purchase.id, notifications.map(&:id))
+    end
+  end
+  private_class_method :flag_for_attention!
 
   def self.payment_failed!(session)
     purchase = CoursePurchase.find_by(stripe_session_id: session.id)

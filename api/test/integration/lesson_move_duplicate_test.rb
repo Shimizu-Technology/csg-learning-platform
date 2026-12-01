@@ -293,6 +293,20 @@ class LessonMoveDuplicateTest < ActionDispatch::IntegrationTest
     S3Service.define_singleton_method(:object_exists?, original_exists) if original_exists
   end
 
+  test "duplicates a required lesson whose optional video precedes its reading" do
+    video = @first.content_blocks.create!(block_type: :video, position: 0, title: "Optional first", metadata: { optional_extra: true })
+    @first.content_blocks.create!(block_type: :text, position: 1, body: "Required reading.")
+
+    as_user(@admin) { post "/api/v1/lessons/#{@first.id}/duplicate", headers: auth_headers, as: :json }
+
+    assert_response :created
+    copy = Lesson.find(response.parsed_body.dig("lesson", "id"))
+    extra, reading = copy.content_blocks.to_a
+    assert extra.optional_extra?
+    refute_equal video.id, extra.id
+    assert_equal [ reading.id ], copy.completion_block_ids
+  end
+
   test "a duplicated hosted video shares the stored object" do
     video = @first.content_blocks.create!(block_type: :video, position: 0, title: "Walkthrough", s3_video_key: "content_videos/11111111-1111-4111-8111-111111111111/walkthrough.mp4",
                                           s3_video_content_type: "video/mp4", s3_video_size: 20, s3_video_duration_seconds: 300)
