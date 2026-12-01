@@ -37,6 +37,7 @@ class SchoolRecipients
         legacy_for(audience:, cohort:, roles: requested_roles, user:, users:, include_paused:)
       end
 
+      relation = AppReviewIsolation.exclude_reviewer(relation) if audience == :school_wide
       apply_exclusions(relation, exclude)
     end
 

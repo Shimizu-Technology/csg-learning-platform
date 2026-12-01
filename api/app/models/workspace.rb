@@ -88,7 +88,11 @@ class Workspace < ApplicationRecord
   end
 
   def available_users_for(current_user, context: SchoolContext.current)
-    scope = available_users_scope(current_user, context: context).where.not(id: current_user.id)
+    scope = if AppReviewIsolation.cohort?(cohort) && AppReviewIsolation.staff.exists?(id: current_user.id)
+      User.not_archived.where(clerk_id: AppReviewIsolation::REVIEWER_LOCAL_ID, id: cohort.enrollments.active.select(:user_id))
+    else
+      available_users_scope(current_user, context: context).where.not(id: current_user.id)
+    end
     return scope unless paused_for?(current_user, context: context)
 
     if SchoolContext.enabled?
@@ -132,6 +136,8 @@ class Workspace < ApplicationRecord
   end
 
   def ensure_default_channels!
+    return if AppReviewIsolation.cohort?(cohort)
+
     brand_name = if SchoolContext.enabled? && school_id.present? && school_id != School::CSG_ID
       SchoolBranding.for_school(School.find_by(id: school_id)).name
     else
@@ -239,6 +245,8 @@ class Workspace < ApplicationRecord
   end
 
   def available_users_scope(current_user, context: SchoolContext.current)
+    return AppReviewIsolation.staff if AppReviewIsolation.cohort?(cohort)
+
     return scoped_available_users_scope(current_user, context) if SchoolContext.enabled?
 
     scope =
