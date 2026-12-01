@@ -1,6 +1,9 @@
 require "test_helper"
+require "minitest/mock"
+require "webmock"
 
 class NotificationEmailServiceTest < ActiveSupport::TestCase
+  include WebMock::API
   setup do
     @original_provenance_enabled = ENV["EMAIL_APPLICATION_PROVENANCE_ENABLED"]
     ENV["EMAIL_APPLICATION_PROVENANCE_ENABLED"] = "true"
@@ -223,6 +226,34 @@ class NotificationEmailServiceTest < ActiveSupport::TestCase
     Resend::Emails.define_singleton_method(:send, original_send) if original_send
     ENV["RESEND_API_KEY"] = original_key
     ENV["RESEND_FROM_EMAIL"] = original_from
+  end
+
+  test "scoped grading mail stays sent when Resend accepts it and tracking fails" do
+    keys = %w[RESEND_API_KEY RESEND_FROM_EMAIL]
+    originals = ENV.to_h.slice(*keys)
+    ENV.update("RESEND_API_KEY" => "re_test", "RESEND_FROM_EMAIL" => "CSG <notifications@example.test>")
+    WebMock.enable!
+    user, _cohort, (lesson, *) = daily_unlock_records(cohort_name: "Scoped grading", titles: [ "Lesson" ])
+    block = Struct.new(:lesson, :lesson_id, :display_title).new(lesson, lesson.id, "Exercise")
+    submission = Struct.new(:content_block, :content_block_id, :enrollment, :feedback).new(block, 13, nil, "Please retry")
+    school = School.csg || School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: "UTC")
+    request = stub_request(:post, "https://api.resend.com/emails")
+      .with(headers: { "Idempotency-Key" => "grade-test" })
+      .to_return(status: 200, body: '{"id":"accepted-grade"}', headers: { "Content-Type" => "application/json" })
+
+    SchoolMailDelivery.stub(:record_acceptance, ->(*) { raise ActiveRecord::ConnectionNotEstablished }) do
+      assert_equal :sent, NotificationEmailService.send_scoped_redo_notification(
+        user: user, submission: submission, school: school, idempotency_key: "grade-test")
+    end
+    assert_requested request, times: 1
+    assert_equal "accepted-grade", PendingSchoolMailAcceptance.sole.provider_id
+    PendingSchoolMailAcceptance.drain!(metrics: {})
+    assert SchoolMailDelivery.exists?(provider_id: "accepted-grade", school_id: school.id)
+    assert_requested request, times: 1
+  ensure
+    keys&.each { |key| ENV[key] = originals[key] }
+    WebMock.reset!
+    WebMock.disable!
   end
 
   test "legacy message sends keep their original untagged payload and keys on retry" do

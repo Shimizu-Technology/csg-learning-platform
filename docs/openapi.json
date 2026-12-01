@@ -34962,6 +34962,11 @@
           "sender_display_name": {
             "type": "string"
           },
+          "suppressed_email_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Distinct school email addresses suppressed for a hard bounce or complaint."
+          },
           "sender_mailbox": {
             "type": [
               "string",

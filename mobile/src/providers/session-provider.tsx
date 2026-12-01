@@ -5,7 +5,10 @@ import { configureSchoolTime } from '../lib/school-time';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { Alert } from 'react-native';
+
 import { ApiError, CsgApi } from '@/lib/api';
+import { clearSchoolInvitation, loadSchoolInvitation, peekSchoolInvitation, subscribeSchoolInvitation, type SchoolInvitation } from '@/lib/school-invitation';
 import { demoUser } from '@/lib/demo-data';
 import { PUSH_TOKEN_KEY, registerPushNotifications } from '@/lib/push-notifications';
 import { clearLearningCache } from '@/lib/learning-cache';
@@ -127,6 +130,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const storedSchoolPromiseRef = useRef<{ subject: string; promise: Promise<ActiveSchool | null> } | null>(null);
   const confirmedBrandRef = useRef(false);
   const refreshGenerationRef = useRef(0);
+  const inviteRequestRef = useRef<{ subject: string; invitation: SchoolInvitation; result: ReturnType<CsgApi['session']> } | null>(null);
   const sessionCacheWriteRef = useRef<Promise<void>>(Promise.resolve());
   const pushRegistrationRef = useRef<Promise<void>>(Promise.resolve());
   const authSubjectRef = useRef(auth.subject);
@@ -278,17 +282,37 @@ export function SessionProvider({ children }: PropsWithChildren) {
       ? overrideSelection
       : activeSchoolRef.current;
 
+    const storedInvitation = switchingSchool ? null : peekSchoolInvitation();
+    const invitation = storedInvitation === undefined ? await loadSchoolInvitation() : storedInvitation;
+    if (!isCurrentRefresh()) return;
     const sentHeaderSlug = headerSlugForActiveSchool(selection);
     if (!switchingSchool) api.setSchoolSlug?.(sentHeaderSlug);
 
     try {
       // Validate a Profile switch with a request-local selector. Existing
       // screens keep their session, header and offline state until it succeeds.
-      const result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+      let result;
+      if (invitation) {
+        // Foreground and auth refreshes can overlap. Share redemption so a
+        // refresh cannot replay a grant that the previous request just used.
+        let request = inviteRequestRef.current;
+        if (request?.subject !== refreshSubject || request.invitation !== invitation) {
+          request = { subject: refreshSubject, invitation, result: api.session(invitation.slug, invitation.token) };
+          inviteRequestRef.current = request;
+        }
+        try {
+          result = await request.result;
+        } finally {
+          if (inviteRequestRef.current === request) inviteRequestRef.current = null;
+        }
+      } else {
+        result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+      }
       if (!isCurrentRefresh()) {
         if (switchingSchool) throw new Error('The session changed. Choose a school again.');
         return;
       }
+      if (invitation) clearSchoolInvitation(invitation);
       if (switchingSchool) {
         if (result.school?.slug !== sentHeaderSlug) throw new Error('This school is no longer available.');
         void api.clearCohortFilesZips?.();
@@ -303,7 +327,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         && result.school?.id == null
         && !normalizeSchoolSlug(result.school?.slug ?? result.school?.brand?.slug ?? null)
         && result.school?.brand?.school_id == null;
-      const resolvedSchool = activeSchoolFromSession(result.school, Boolean(selection?.explicit) && !isLegacyFlagOffSession);
+      const resolvedSchool = activeSchoolFromSession(result.school, Boolean(invitation || selection?.explicit) && !isLegacyFlagOffSession);
       const resolvedScope = normalizeSchoolScope(resolvedSchool);
       const resolvedHeaderSlug = headerSlugForActiveSchool(resolvedSchool);
       activeSchoolRef.current = resolvedSchool;
@@ -358,11 +382,18 @@ export function SessionProvider({ children }: PropsWithChildren) {
     } catch (requestError) {
       if (switchingSchool) throw requestError;
       if (!isCurrentRefresh()) return;
+      if (invitation && requestError instanceof ApiError && requestError.code === 'school_invite_invalid') {
+        void clearSchoolInvitation(invitation);
+        Alert.alert('This invite link has expired or was already used');
+        await executeRefresh(selection, retryFlags);
+        return;
+      }
+      if (invitation && isSessionAccessDenied(requestError)) void clearSchoolInvitation(invitation);
 
       // If a stored/explicit school selector is stale (e.g. membership revoked),
       // drop it and retry once without the header so single-school users recover
       // automatically and multi-school users see the picker.
-      if (sentHeaderSlug && !retryFlags.retriedWithoutHeader && isSchoolAccessDenied(requestError)) {
+      if (!invitation && sentHeaderSlug && !retryFlags.retriedWithoutHeader && isSchoolAccessDenied(requestError)) {
         activeSchoolRef.current = null;
         api.setSchoolSlug?.(null);
         resetActiveSchoolScope();
@@ -531,6 +562,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
     await runRefresh();
   }, [runRefresh]);
 
+  useEffect(() => {
+    if (!auth.loaded || !auth.signedIn) return;
+    return subscribeSchoolInvitation(() => void refresh());
+  }, [auth.loaded, auth.signedIn, refresh]);
+
   const requestSchoolSelection = useCallback(() => {
     setSchoolActionUnavailable(false);
     setSchoolSelectionRequired(true);
@@ -588,6 +624,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     clearIncomingLink();
     refreshGenerationRef.current += 1;
     try {
+      await clearSchoolInvitation();
       await clearHeldNotifications();
       await api.clearCohortFilesZips?.();
       const pushToken = await AsyncStorage.getItem(PUSH_TOKEN_KEY).catch(() => null);

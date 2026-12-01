@@ -14784,6 +14784,8 @@ export interface components {
             editable: boolean;
             brand: components["schemas"]["SchoolBrand"];
             sender_display_name: string;
+            /** @description Distinct school email addresses suppressed for a hard bounce or complaint. */
+            suppressed_email_count?: number;
             /** @description The From mailbox: noreply@shimizu-technology.com for schools, the configured deployment mailbox for CSG. */
             sender_mailbox: string | null;
         };
