@@ -17,6 +17,26 @@ class DeliveryCounter < ApplicationRecord
     transaction(requires_new: true, &block)
   end
 
+  # Runs the block once no transaction is open: right away, or after the
+  # outermost transaction commits (on: :commit) or ends either way (on: :any).
+  # Counter writes therefore never hold a counter row lock for the length of
+  # someone else's transaction, such as a message delivery that is calling
+  # Resend. The block never raises.
+  def self.after_transaction(on: :any, &block)
+    transaction = current_transaction
+    return run_guarded(&block) unless transaction.open?
+
+    transaction.after_commit { after_transaction(on: on, &block) }
+    transaction.after_rollback { after_transaction(on: on, &block) } if on == :any
+  end
+
+  def self.run_guarded
+    yield
+  rescue StandardError => error
+    Rails.logger.error("[DeliveryCounter] deferred_write_failed error_class=#{error.class.name}")
+  end
+  private_class_method :run_guarded
+
   # Returns the count after adding `by` to the key's current window.
   def self.increment!(key, window:, now: Time.current, by: 1)
     window_start = window_start(now, window)
@@ -30,13 +50,13 @@ class DeliveryCounter < ApplicationRecord
     write(sql).first.first.to_i
   end
 
-  # Runs a counting upsert. select_* calls go through the query cache, which
-  # would replay a cached RETURNING value instead of incrementing, so the
-  # write uses exec_query and then clears the connection's cache.
-  def self.write(sql)
+  # Runs counting SQL in its own savepoint. select_* calls go through the
+  # query cache, which would replay a cached count or RETURNING value, so
+  # this uses exec_query and then clears the connection's cache.
+  def self.write(sql, name = "DeliveryCounter Upsert")
     isolated do
       with_connection do |connection|
-        connection.exec_query(sql, "DeliveryCounter Upsert").rows
+        connection.exec_query(sql, name).rows
       ensure
         connection.clear_query_cache
       end

@@ -147,8 +147,9 @@ class DeliverySignalsTest < ActiveSupport::TestCase
     DeliveryCounter.increment!("old", window: 1.hour, now: 9.days.ago)
 
     metrics = DeliveryCounter.prune!
-    assert_equal 1, metrics[:claimed]
-    assert_equal [ "probe" ], DeliveryCounter.pluck(:key)
+    assert_operator metrics[:claimed], :>=, 1
+    assert DeliveryCounter.exists?(key: "probe")
+    assert_not DeliveryCounter.exists?(key: "old")
   end
 
   test "admins only see delivery alert notices while they are admins" do

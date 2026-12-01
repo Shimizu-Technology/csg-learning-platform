@@ -49,56 +49,48 @@ module SendBudget
   end
 
   class << self
-    # Counts `by` sends and decides whether they may go out. One round trip
-    # reads the school's slug and active hold and increments the counter.
+    # Decides whether `by` sends may go out, and counts them.
     #
-    # Everything it writes (the count, a new hold and its alert) shares one
-    # savepoint. A failure rolls back only that savepoint and fails open, so
-    # the caller's own transaction is never left aborted.
-    def consume(school_id, channel, by: 1, now: Time.current)
+    # The decision is one read (the school's slug, its active hold and
+    # today's count) in its own savepoint, so it takes no row lock and a
+    # failure never aborts the caller's transaction; it fails open. The
+    # increment, and a hold this send trips, are written once the caller's
+    # transaction ends (DeliveryCounter.after_transaction): `charge_on:
+    # :commit` charges only work that committed (a posted update); `:any`
+    # also charges a send whose transaction rolled back after it went out
+    # (email, push).
+    def consume(school_id, channel, by: 1, now: Time.current, charge_on: :any)
       channel = channel.to_s
       school_id ||= School::CSG_ID
-      DeliveryCounter.isolated { charge(school_id, channel, by, now) }
+      key = key_for(school_id, channel)
+      window_start = DeliveryCounter.window_start(now, WINDOW)
+      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { school_id: school_id, key: key, window_start: window_start } ])
+        SELECT (SELECT slug FROM schools WHERE id = :school_id),
+          (SELECT id FROM school_send_holds WHERE school_id = :school_id AND released_at IS NULL LIMIT 1),
+          (SELECT count FROM delivery_counters WHERE key = :key AND window_start = :window_start)
+      SQL
+      slug, hold_id, current = DeliveryCounter.write(sql, "SendBudget Check").first
+      count = current.to_i + by
+      limit = limit_for(slug, channel)
+
+      if !enforced_slug?(slug)
+        Rails.logger.warn("[SendBudget] would_hold school_id=#{school_id} channel=#{channel} count=#{count} limit=#{limit}") if count > limit && count - by <= limit
+      elsif hold_id
+        return decision(:held, school_id, channel, current.to_i, limit, SchoolSendHold.find_by(id: hold_id))
+      elsif count > limit
+        reason = HOLD_REASONS.fetch(channel)
+        detail = { "channel" => channel, "count" => count, "limit" => limit, "window_start" => window_start.iso8601 }
+        DeliveryCounter.after_transaction { trip!(school_id, reason, detail, now: now) }
+        return decision(:held, school_id, channel, current.to_i, limit, SchoolSendHold.new(school_id: school_id, reason: reason))
+      end
+
+      DeliveryCounter.after_transaction(on: charge_on) { DeliveryCounter.increment!(key, window: WINDOW, now: now, by: by) }
+      decision(:allowed, school_id, channel, count, limit)
     rescue ActiveRecord::ActiveRecordError => error
       # Counting must never stop a send: fail open and say so in the logs.
       Rails.logger.error("[SendBudget] check_failed school_id=#{school_id} channel=#{channel} error_class=#{error.class.name}")
       decision(:allowed, school_id, channel, 0, nil)
     end
-
-    def charge(school_id, channel, by, now)
-      key = key_for(school_id, channel)
-      window_start = DeliveryCounter.window_start(now, WINDOW)
-      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { school_id: school_id, key: key, window_start: window_start, by: by, now: now } ])
-        WITH hold AS (
-          SELECT id FROM school_send_holds WHERE school_id = :school_id AND released_at IS NULL LIMIT 1
-        ), bump AS (
-          INSERT INTO delivery_counters (key, window_start, count, updated_at)
-          SELECT :key, :window_start, :by, :now WHERE NOT EXISTS (SELECT 1 FROM hold)
-          ON CONFLICT (key, window_start)
-          DO UPDATE SET count = delivery_counters.count + EXCLUDED.count, updated_at = EXCLUDED.updated_at
-          RETURNING count
-        )
-        SELECT (SELECT slug FROM schools WHERE id = :school_id), (SELECT id FROM hold), (SELECT count FROM bump)
-      SQL
-      slug, hold_id, count = DeliveryCounter.write(sql).first
-      count = count.to_i
-      limit = limit_for(slug, channel)
-      enforced = enforced_slug?(slug)
-
-      unless enforced
-        if count > limit && count - by <= limit
-          Rails.logger.warn("[SendBudget] would_hold school_id=#{school_id} channel=#{channel} count=#{count} limit=#{limit}")
-        end
-        return decision(:allowed, school_id, channel, count, limit)
-      end
-      return decision(:held, school_id, channel, count, limit, SchoolSendHold.find_by(id: hold_id)) if hold_id
-      return decision(:allowed, school_id, channel, count, limit) if count <= limit
-
-      hold = trip!(school_id, HOLD_REASONS.fetch(channel), { "channel" => channel, "count" => count, "limit" => limit,
-        "window_start" => window_start.iso8601 }, now: now)
-      decision(:held, school_id, channel, count, limit, hold)
-    end
-    private :charge
 
     # Records the school's hold (if it has none) and alerts once per hold.
     def trip!(school_id, reason, detail, now: Time.current)

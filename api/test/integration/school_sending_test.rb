@@ -263,7 +263,7 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
       small = capture_queries { PushNotificationJob.perform_now("Enrollment", *small_job) }
       large = capture_queries { PushNotificationJob.perform_now("Enrollment", *large_job) }
       gate = ->(queries) { queries.count { |query| query.include?("delivery_counters") || query.include?("school_send_holds") } }
-      assert_equal 1, gate.call(small)
+      assert_equal 2, gate.call(small), "one budget read and one increment for the school"
       assert_equal gate.call(small), gate.call(large)
       assert_equal small.size, large.size, "1 school, 2 vs 8 recipients\n#{large.join("\n")}"
     end

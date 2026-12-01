@@ -158,7 +158,7 @@ class ScheduledAnnouncementPublisher
       end
 
       # The school's daily announcement budget and spam hold (W5-SEND-BUDGET).
-      budget = SendBudget.consume(announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?), :announcements, now: now)
+      budget = SendBudget.consume(announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?), :announcements, now: now, charge_on: :commit)
       next refuse(announcement, "Not sent: sending is paused for this school.", "sending paused (#{budget.hold&.reason})") unless budget.allowed?
 
       # The push intent commits in the same UPDATE as the post (the outbox).

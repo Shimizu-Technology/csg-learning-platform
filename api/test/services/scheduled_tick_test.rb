@@ -159,6 +159,7 @@ end
 class ScheduledTickOverlapTest < ActiveSupport::TestCase
   include NonTransactionalTestCleanup
   self.use_transactional_tests = false
+  teardown { NonTransactionalTestCleanup.clean_delivery_signals! }
 
   test "overlapping ticks skip tasks and release their transaction lock" do
     calls = []

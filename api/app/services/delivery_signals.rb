@@ -34,7 +34,7 @@ module DeliverySignals
     def failure!(school_id, channel, by: 1, detail: nil, now: Time.current)
       channel = channel.to_s
       threshold = THRESHOLDS.fetch(channel)
-      after_transaction do
+      DeliveryCounter.after_transaction do
         DeliveryCounter.isolated do
           key = key_for(school_id, channel)
           count = DeliveryCounter.increment!(key, window: WINDOW, now: now, by: by)
@@ -61,22 +61,7 @@ module DeliverySignals
       "fail:#{school_id ? "s#{school_id}" : 'platform'}:#{channel}"
     end
 
-    # Runs the block now, or once the open transaction commits or rolls back.
-    def after_transaction(&block)
-      transaction = ActiveRecord::Base.current_transaction
-      return guarded(&block) unless transaction.open?
-
-      transaction.after_commit { guarded(&block) }
-      transaction.after_rollback { guarded(&block) }
-    end
-
     private
-
-    def guarded
-      yield
-    rescue StandardError => error
-      Rails.logger.error("[DeliverySignal] record_failed error_class=#{error.class.name}")
-    end
 
     def log_error(error, school_id, channel)
       Rails.logger.error("[DeliverySignal] record_failed school_id=#{school_id || 'platform'} channel=#{channel} error_class=#{error.class.name}")

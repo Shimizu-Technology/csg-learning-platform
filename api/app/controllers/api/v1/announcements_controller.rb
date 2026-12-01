@@ -311,12 +311,12 @@ module Api
       end
 
       # The school's daily announcement budget and spam hold (W5-SEND-BUDGET).
-      # Returns the refusal, or nil when the update may be posted. The charge
-      # runs in its own savepoint and fails open, so a counter failure never
-      # aborts this request's publish transaction.
+      # Returns the refusal, or nil when the update may be posted. The check
+      # runs in its own savepoint and fails open, and the charge is written
+      # only after this request's publish transaction commits.
       def paused_send(announcement)
         school_id = announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?)
-        decision = SendBudget.consume(school_id, :announcements)
+        decision = SendBudget.consume(school_id, :announcements, charge_on: :commit)
         decision unless decision.allowed?
       end
 
