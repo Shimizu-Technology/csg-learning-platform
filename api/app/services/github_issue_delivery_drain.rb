@@ -19,17 +19,7 @@ class GithubIssueDeliveryDrain
   class ClaimAborted < StandardError
     attr_reader :outcome
 
-    def self.due_deliveries(now)
-    rows = GithubIssueDelivery.due(now)
-    return rows unless SchoolContext.enabled?
-
-    cohorts = GithubSchoolScope.active_cohorts
-      .where("settings->'features'->>'github_app' = 'true' AND settings->'features'->>'github_issue_delivery_v2' = 'true'")
-      .select { |cohort| GithubIssueDeliveryPlanner.enabled_for?(cohort) }
-    rows.where(enrollment_id: Enrollment.where(cohort_id: cohorts.map(&:id)).select(:id))
-  end
-
-  def initialize(outcome)
+    def initialize(outcome)
       @outcome = outcome
       super("Delivery claim aborted: #{outcome}")
     end

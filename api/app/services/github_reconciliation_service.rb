@@ -112,7 +112,7 @@ class GithubReconciliationService
     active = if SchoolContext.enabled?
       cohort_active_on?(cohort, now)
     else
-      Cohort.active(on: now.in_time_zone(Rails.application.config.x.school.time_zone)).where(id: cohort.id).exists?
+      Cohort.active(on: now.in_time_zone(Rails.application.config.x.school.time_zone).to_date).where(id: cohort.id).exists?
     end
     return false unless active
 
@@ -327,16 +327,16 @@ class GithubReconciliationService
     binding = GithubRepositoryBinding
       .includes(:github_app_installation, :curriculum_module, enrollment: [ :cohort, :user ])
       .find_by(id: binding_id)
-    return :skipped unless binding && self.class.binding_eligible?(binding, school: school, now: claim_time)
+    return log_skipped_binding(binding_id, binding, reason: binding ? :ineligible : :missing) unless binding && self.class.binding_eligible?(binding, school: school, now: claim_time)
 
     state = find_or_initialize_state!(binding, claim_time: claim_time)
-    return :skipped unless state
+    return log_skipped_binding(binding_id, binding, reason: :state_unavailable) unless state
 
     state.with_lock do
       binding = GithubRepositoryBinding
         .includes(:github_app_installation, :curriculum_module, enrollment: [ :cohort, :user ])
         .find_by(id: binding_id)
-      return :skipped unless binding && self.class.binding_eligible?(binding, school: school, now: claim_time)
+      return log_skipped_binding(binding_id, binding, reason: binding ? :ineligible : :missing) unless binding && self.class.binding_eligible?(binding, school: school, now: claim_time)
       return :in_flight if state.claimed?(claim_time)
       return :not_due if state.next_reconcile_at.present? && state.next_reconcile_at > claim_time
 
@@ -356,6 +356,11 @@ class GithubReconciliationService
     end
   rescue ActiveRecord::RecordNotFound
     :stale_claim
+  end
+
+  def log_skipped_binding(binding_id, binding, reason:)
+    Rails.logger.info("[GithubReconciliation] binding_skipped binding_id=#{binding_id} installation_id=#{binding&.github_app_installation&.installation_id} repository_id=#{binding&.repository_id} reason=#{reason}")
+    :skipped
   end
 
   def find_or_initialize_state!(binding, claim_time:)
