@@ -122,7 +122,7 @@ module Api
       end
 
       def live_cohorts(scope)
-        workspaces = current_school_context ? current_school_context.scope(Workspace) : Workspace
+        workspaces = current_school_context ? current_school_context.scope(Workspace) : Workspace.legacy_csg
         scope.where(status: %i[active upcoming]).where.not(course_delivery: "self_paced")
           .where.not(id: workspaces.archived.where.not(cohort_id: nil).select(:cohort_id))
       end

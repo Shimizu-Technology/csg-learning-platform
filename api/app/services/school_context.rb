@@ -17,11 +17,43 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
     end
   end
 
+  # Raised in development and test when a school-scoped helper runs under
+  # activation with no school: a job, webhook or console call that forgot to
+  # pass one. Production reports it and fails closed instead.
+  class MissingContext < StandardError; end
+
+  # `resolved` marks a request whose authentication already chose the school,
+  # possibly none. Outside one, a helper must be given the school explicitly.
   class Request < ActiveSupport::CurrentAttributes
-    attribute :context, :legacy_csg_cache
+    attribute :context, :legacy_csg_cache, :resolved
   end
 
   def self.current = Request.context
+
+  # Under activation, returns the context a school-scoped helper should use,
+  # or nil to fail closed. A request that resolved no school is a real answer
+  # (nil). Anywhere else, a missing context is a caller bug: derive the school
+  # from the record being processed and pass it, or wrap the work in
+  # SchoolContext::Request.set(context: ...).
+  def self.required(context, helper)
+    return context if context || Request.resolved
+
+    error = MissingContext.new("#{helper} needs an explicit school context under activation")
+    raise error if Rails.env.local?
+
+    Rails.logger.error("[SchoolContext] #{error.message}")
+    Rails.error.report(error, handled: true, source: "school_context", context: { helper: helper })
+    nil
+  end
+
+  # A context for a user acting in a school outside a request: the user's
+  # active membership there, or nil.
+  def self.for_school(user, school_id)
+    return unless user && school_id
+
+    membership = user.school_memberships.active.includes(:school).find_by(school_id: school_id)
+    from_membership(membership) if membership
+  end
 
   def self.active_slugs
     ENV.fetch("ACTIVE_SCHOOL_SLUGS", "").split(",").map(&:strip).reject(&:empty?)

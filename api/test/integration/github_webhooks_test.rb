@@ -601,6 +601,31 @@ class GithubWebhooksTest < ActionDispatch::IntegrationTest
     assert_not @submission.github_check_runs.exists?(external_id: 6100)
   end
 
+  test "under activation deliveries match only CSG cohorts because the receiver reads CSG settings" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
+
+    csg_body = check_run_payload(external_id: 8101).to_json
+    assert_difference "GithubCheckRun.count", 1 do
+      post WEBHOOK_PATH, params: csg_body, headers: signed_headers(csg_body, event: "check_run", delivery_id: "del-activation-csg")
+    end
+    assert_response :ok
+
+    Curriculum.where(id: @curriculum.id).update_all(school_id: actualize.id)
+    Cohort.where(id: @cohort.id).update_all(school_id: actualize.id)
+    actualize_body = check_run_payload(external_id: 8102, check_suite_id: 901).to_json
+    assert_no_difference "GithubCheckRun.count" do
+      post WEBHOOK_PATH, params: actualize_body, headers: signed_headers(actualize_body, event: "check_run", delivery_id: "del-activation-actualize")
+    end
+    assert_response :ok
+    assert_equal "ignored", response.parsed_body.fetch("status")
+    refute GithubReconciliationService.binding_eligible?(@binding.reload, school: FeatureSwitches.school(read_only: true), now: Time.current)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+  end
+
   test "unknown repository and Off cohorts including Cohort 3 are ignored with zero writes" do
     # Unknown repository
     unknown_body = check_run_payload(repository_id: 999_999, external_id: 8001).to_json

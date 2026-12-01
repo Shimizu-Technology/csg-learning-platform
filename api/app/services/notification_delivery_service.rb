@@ -367,8 +367,8 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
+    school_id = admin_alert_school_id(record) if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
     admins = if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-      school_id = record.try(:school_id) || SchoolContext.current&.school_id
       SchoolRecipients.admins(school: school_id)
     else
       LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
@@ -377,10 +377,7 @@ class NotificationDeliveryService
       # Its own savepoint, so a duplicate never aborts a surrounding transaction.
       Notification.transaction(requires_new: true) do
         attributes = alert.except(:actor)
-        if SchoolContext.enabled? && !record.is_a?(DataDeletionRequest)
-          sid = record.try(:school_id) || SchoolContext.current&.school_id
-          attributes = attributes.merge(school_id: sid) if sid
-        end
+        attributes = attributes.merge(school_id: school_id) if school_id
         Notification.create!(notifiable: record, user: admin, actor: alert[:actor], **attributes)
       end
     rescue ActiveRecord::RecordNotUnique
@@ -415,6 +412,16 @@ class NotificationDeliveryService
   end
 
   private
+
+  # Purchases and reports have no ownership column. The Stripe webhook and
+  # AdminAlertJob run without a request school, so take it from the parent.
+  def admin_alert_school_id(record)
+    school_id = record.try(:school_id) ||
+      (record.cohort&.school_id if record.is_a?(CoursePurchase)) ||
+      (record.message&.school_id if record.is_a?(ContentReport)) ||
+      SchoolContext.current&.school_id
+    SchoolContext.required(school_id, "NotificationDeliveryService#admin_alert")
+  end
 
   def admin_alert_content(record)
     case record

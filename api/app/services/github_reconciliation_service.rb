@@ -194,6 +194,8 @@ class GithubReconciliationService
     return false unless user.present? && !user.archived? && !user.invite_pending?
     return false unless binding.identity_current?
     return false unless cohort_active_on?(cohort, now) && enabled_for?(cohort, school: school)
+    # `school` is the deployment's (CSG's) settings; see GithubWebhookReceiver.
+    return false if SchoolContext.enabled? && !cohort.legacy_csg?
     return false if binding.curriculum_module && binding.curriculum_module.curriculum_id != cohort.curriculum_id
 
     true

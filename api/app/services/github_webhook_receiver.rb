@@ -358,7 +358,15 @@ class GithubWebhookReceiver
       enrollment&.active? &&
       user.present? && !user.archived? && !user.invite_pending? &&
       binding.identity_current? &&
+      deployment_school_cohort?(enrollment.cohort) &&
       webhooks_enabled_for?(enrollment.cohort, school: school)
+  end
+
+  # Deliveries carry no school, and `school` is the deployment's (CSG's)
+  # settings. Provider bindings are refused for every school under activation
+  # until school-aware routing lands, so only CSG and unowned cohorts qualify.
+  def deployment_school_cohort?(cohort)
+    !SchoolContext.enabled? || cohort&.legacy_csg? == true
   end
 
   def matching_submission_pairs(bindings:, head_sha:, payload_repo_full_name:)
