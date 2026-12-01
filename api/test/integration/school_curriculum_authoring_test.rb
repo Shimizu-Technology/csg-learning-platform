@@ -818,8 +818,8 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
 
     block_id = @video_block.id
     original_lock = Lesson.instance_method(:with_authoring_lock)
-    Lesson.define_method(:with_authoring_lock) do |&action|
-      original_lock.bind_call(self) do
+    Lesson.define_method(:with_authoring_lock) do |**options, &action|
+      original_lock.bind_call(self, **options) do
         # Simulate a replacement committing after the request's initial lookup.
         ContentBlock.where(id: block_id).update_all(s3_video_key: nil)
         action.call

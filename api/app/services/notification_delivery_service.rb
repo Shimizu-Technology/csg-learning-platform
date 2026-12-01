@@ -45,11 +45,9 @@ class NotificationDeliveryService
     new.admin_alert(record, push: push)
   end
 
-  # The Stripe webhook, AdminAlertJob and PushNotificationJob run without a
-  # request school. A content report carries its school (stamped on create
-  # under activation); an unstamped one falls back to its message's school,
-  # and a person report filed before activation has none until the ownership
-  # backfill, so it fails closed. Purchases take the cohort's school.
+  # Use stamped ownership first. Legacy purchases fall back to their cohort
+  # and legacy message reports fall back to their message. Person-only reports
+  # without a school fail closed in background jobs until backfill.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
       (record.cohort.try(:school_id) if record.is_a?(CoursePurchase)) ||
@@ -380,14 +378,13 @@ class NotificationDeliveryService
     alert = admin_alert_content(record)
     return [] unless alert
 
-    # Under activation account deletion is platform work: only the platform
-    # owner hears about it, never a school's admins. The alert keeps no school
-    # (notifications_scope_shape).
-    platform_alert = SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
-    school_id = self.class.admin_alert_school_id(record) if SchoolContext.enabled? && !platform_alert
-    admins = if platform_alert
+    admins = if SchoolContext.enabled? && record.is_a?(DataDeletionRequest)
       User.where(id: PlatformOwner.user&.id)
+    elsif SchoolContext.enabled? && record.is_a?(CoursePurchase) && record.fulfillment_needs_attention?
+      school_id = record.school_id
+      record.fulfillment_alert_recipients
     elsif SchoolContext.enabled?
+      school_id = self.class.admin_alert_school_id(record)
       SchoolRecipients.admins(school: school_id)
     else
       LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin)
@@ -453,6 +450,15 @@ class NotificationDeliveryService
       }
     when CoursePurchase
       return unless record.status == "paid"
+
+      if SchoolContext.enabled? && record.fulfillment_needs_attention?
+        return {
+          actor: nil, notification_type: :course_purchase,
+          title: "Paid checkout needs attention",
+          body: "Purchase ##{record.id} was paid but access could not be granted. Review its school and buyer membership.",
+          path: "/admin"
+        }
+      end
 
       sold = record.sold_terms
       price = record.price_cents && ActiveSupport::NumberHelper.number_to_currency(record.price_cents / 100.0)

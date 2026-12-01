@@ -9956,6 +9956,14 @@
           "module_id": {
             "type": "number"
           },
+          "video_layout": {
+            "type": "string",
+            "enum": [
+              "stacked",
+              "playlist",
+              "steps"
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -17416,6 +17424,14 @@
               "base_updated_at": {
                 "type": "string",
                 "description": "The lesson's updated_at from the last read. A different value returns 409 stale_editor."
+              },
+              "video_layout": {
+                "type": "string",
+                "enum": [
+                  "stacked",
+                  "playlist",
+                  "steps"
+                ]
               },
               "title": {
                 "type": "string",
@@ -31945,7 +31961,8 @@
                     "failed",
                     "expired",
                     "starting",
-                    "setup_failed"
+                    "setup_failed",
+                    "needs_attention"
                   ]
                 },
                 "price_cents": {

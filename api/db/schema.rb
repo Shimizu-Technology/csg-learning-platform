@@ -525,7 +525,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.bigint "user_id", null: false
     t.boolean "over_capacity", default: false, null: false
     t.jsonb "terms_snapshot", default: {}
+    t.bigint "school_id"
     t.index ["cohort_id"], name: "index_course_purchases_on_cohort_id"
+    t.index ["school_id"], name: "index_course_purchases_on_school_id"
     t.index ["stripe_payment_intent_id"], name: "index_course_purchases_on_stripe_payment_intent_id", unique: true
     t.index ["stripe_session_id"], name: "index_course_purchases_on_stripe_session_id", unique: true
     t.index ["user_id", "cohort_id"], name: "index_course_purchases_on_user_id_and_cohort_id_lookup"
@@ -1237,6 +1239,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.boolean "published", default: true, null: false
     t.bigint "school_id"
     t.bigint "curriculum_id"
+    t.string "video_layout", default: "stacked", null: false
     t.index "to_tsvector('simple'::regconfig, (COALESCE(title, ''::character varying))::text)", name: "index_lessons_search_document", using: :gin
     t.index ["module_id", "archived_at", "release_day", "position"], name: "idx_lessons_module_archive_release_position"
     t.index ["module_id", "position"], name: "index_lessons_on_module_id_and_position"
@@ -2373,6 +2376,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
   add_foreign_key "content_reports", "users", column: "reporter_id"
   add_foreign_key "content_reports", "users", column: "reviewed_by_id"
   add_foreign_key "course_purchases", "cohorts"
+  add_foreign_key "course_purchases", "schools", name: "fk_course_purchases_school", validate: false
   add_foreign_key "course_purchases", "users"
   add_foreign_key "curricula", "schools", name: "fk_curricula_school", validate: false
   add_foreign_key "curriculum_copies", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_curriculum_copies_cohort_school", on_delete: :cascade, validate: false
