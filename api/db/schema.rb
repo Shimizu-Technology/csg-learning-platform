@@ -1230,6 +1230,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_080000) do
     t.boolean "published", default: true, null: false
     t.bigint "school_id"
     t.bigint "curriculum_id"
+    t.string "video_layout", default: "stacked", null: false
     t.index "to_tsvector('simple'::regconfig, (COALESCE(title, ''::character varying))::text)", name: "index_lessons_search_document", using: :gin
     t.index ["module_id", "archived_at", "release_day", "position"], name: "idx_lessons_module_archive_release_position"
     t.index ["module_id", "position"], name: "index_lessons_on_module_id_and_position"

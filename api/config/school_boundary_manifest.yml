@@ -2144,12 +2144,14 @@ api/v1/help_requests#update:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/home_base/digests#show:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "HomeBaseToken.authenticate + deny during school activation; otherwise HomeBaseDigest"
-  reason: "Activation denies digest reads until the digest queries are school-scoped."
+  scope: school_scoped
+  school_path: membership
+  policy: "HomeBaseToken.authenticate (active admin in an activated school) + SchoolContext.resolve (explicit X-School-Slug or active admin schools) + school-scoped HomeBaseDigest"
   routes:
     - "GET /api/v1/home_base/digest(.:format)"
+  tests:
+    - test/integration/home_base_digest_test.rb
+    - test/integration/home_base_digest_legacy_parity_test.rb
   reviewed_lookups: []
 api/v1/intervention_notes#create:
   observer: deny
@@ -2492,6 +2494,7 @@ api/v1/lesson_block_editors#update:
     - "PATCH /api/v1/lessons/:lesson_id/block_editor(.:format)"
     - "PUT /api/v1/lessons/:lesson_id/block_editor(.:format)"
   tests:
+    - test/integration/lesson_block_editor_test.rb
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
@@ -2690,6 +2693,7 @@ api/v1/lessons#show:
   routes:
     - "GET /api/v1/lessons/:id(.:format)"
   tests:
+    - test/integration/lesson_block_editor_test.rb
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups:

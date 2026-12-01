@@ -538,6 +538,7 @@ class CurriculumRepair20261119
     git = Lesson.create!(attrs)
     attrs = @shared.fetch("ContentBlock").find { |row| row["id"] == -1 }.except("id", "lesson_id")
     git.content_blocks.create!(attrs)
+    Lesson.ensure_required_teaching_content!(Lesson.where(id: [ git.id, *@shared.fetch("Lesson").pluck("id").reject { |id| id == -1 } ]))
     # Only new assignment, to the new lesson. Existing assignment rows untouched.
     LessonAssignment.create!(enrollment_id: LANCE_ENROLLMENT_ID, lesson: git, unlocked: true)
     git
@@ -575,6 +576,7 @@ class CurriculumRepair20261119
       row["school_id"] = copy.school_id
       row["curriculum_id"] = copy.school_id ? copy.id : nil
     end
+    Lesson.ensure_required_teaching_content!(Lesson.where(id: lesson_map.values))
     # No learner or assignment data is copied; new curriculum stays unassigned.
     ContentBlock.where(id: block_map.values).find_each do |block|
       body = block.body&.gsub(%r{/(lessons|modules)/(\d+)(#block-(\d+))?}) do |match|

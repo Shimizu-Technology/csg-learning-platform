@@ -157,6 +157,8 @@ module Api
             )
           end
 
+          @lesson.ensure_required_teaching_content!
+
           # The upload coordinator needs the reserved video's id immediately;
           # omitting content_blocks leaves a completed S3 object waiting with
           # no database target and keeps the unload warning active forever.
@@ -222,7 +224,7 @@ module Api
           # Storage is checked before the lesson or any block is locked.
           @editor_verified_video_key = verify_editor_video_key!
           recheck_lesson_edit_access!(@lesson.curriculum_module.curriculum)
-          @lesson.with_authoring_lock do
+          @lesson.with_authoring_lock(check_teaching_content: true) do
             require_current_editor_version!
             lock_editor_blocks!
             preserves_flag = requires_submission_change_blocked?

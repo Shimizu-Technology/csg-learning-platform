@@ -14,6 +14,8 @@ class Lesson < ApplicationRecord
     Enrollment.capture_missing_paused_libraries!(enrollments)
   end
 
+  validates :video_layout, inclusion: { in: %w[stacked playlist steps] }
+
   enum :lesson_type, { video: 0, exercise: 1, reading: 2, project: 3, checkpoint: 4 }
 
   belongs_to :curriculum_module, foreign_key: :module_id
@@ -40,6 +42,7 @@ class Lesson < ApplicationRecord
   validates :title, presence: true
   validates :position, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validates :release_day, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
+  validate :required_teaching_content, unless: :building_teaching_content
   validate :release_day_matches_module_schedule
 
   scope :published, -> { where(published: true) }
@@ -54,10 +57,10 @@ class Lesson < ApplicationRecord
   # block endpoints, mobile's PATCH /lessons/:id/editor, alignments). FOR NO
   # KEY UPDATE still serializes authors but doesn't block learner rows whose
   # foreign keys point at the lesson.
-  def with_authoring_lock
+  def with_authoring_lock(check_teaching_content: false, &block)
     transaction do
       lock!("FOR NO KEY UPDATE")
-      result = yield
+      result = check_teaching_content ? with_teaching_content_changes(&block) : block.call
       touch unless destroyed?
       result
     end
@@ -90,8 +93,36 @@ class Lesson < ApplicationRecord
     blocks.find(&:exercise_like?) || blocks.find(&:submission_checkpoint?)
   end
 
+  REQUIRED_TEACHING_CONTENT_MESSAGE = "Mark at least one block as required, or make the lesson optional.".freeze
+
+  # The caller owns the transaction. Intermediate states may have only extras
+  # while the editor or importer is still writing the rest of the lesson.
+  def with_teaching_content_changes
+    previous = @building_teaching_content
+    @building_teaching_content = true
+    result = yield
+    content_blocks.reload
+    ensure_required_teaching_content!
+    result
+  ensure
+    @building_teaching_content = previous
+  end
+
+  def self.ensure_required_teaching_content!(lessons)
+    extras = ContentBlock.where(block_type: %i[video recording])
+      .where("metadata @> ?", { optional_extra: true }.to_json).select(:lesson_id)
+    lessons.where(required: true, id: extras).includes(:content_blocks).find_each(&:ensure_required_teaching_content!)
+  end
+
+  def ensure_required_teaching_content!
+    return unless required_content_missing?
+
+    errors.add(:base, REQUIRED_TEACHING_CONTENT_MESSAGE)
+    raise ActiveRecord::RecordInvalid, self
+  end
+
   def completion_blocks
-    blocks = teaching_content_blocks
+    blocks = teaching_content_blocks.reject(&:optional_extra?)
     actionable_blocks = blocks.select { |block| block.exercise_like? || block.checkpoint? }
     actionable_blocks.presence || blocks.to_a
   end
@@ -149,6 +180,19 @@ class Lesson < ApplicationRecord
   end
 
   private
+
+  def building_teaching_content = @building_teaching_content
+
+  def required_teaching_content
+    errors.add(:base, REQUIRED_TEACHING_CONTENT_MESSAGE) if required_content_missing?
+  end
+
+  def required_content_missing?
+    return false unless required?
+
+    blocks = teaching_content_blocks
+    blocks.any? && blocks.all?(&:optional_extra?)
+  end
 
   def detach_content_redirects
     ContentRedirect.where(new_lesson_id: id).update_all(new_lesson_id: nil)

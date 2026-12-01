@@ -79,51 +79,55 @@ namespace :curriculum do
         :reading
       end
 
-      lesson = Lesson.find_or_initialize_by(
-        curriculum_module: prework,
-        title: title,
-        release_day: release_day
-      )
-      new_lesson = lesson.new_record?
-      lesson.assign_attributes(
-        lesson_type: lesson_type,
-        position: lesson_position,
-        required: true
-      )
-      lesson.save!
-      lessons_created += 1 if new_lesson
-
-      block_position = 0
-
-      if video_url.present?
-        block_position += 1
-        cb = ContentBlock.find_or_initialize_by(
-          lesson: lesson,
-          block_type: :video,
-          position: block_position
-        )
-        new_block = cb.new_record?
-        cb.assign_attributes(video_url: video_url, title: title)
-        cb.save!
-        blocks_created += 1 if new_block
-      end
-
-      if body.present?
-        block_position += 1
-        cb = ContentBlock.find_or_initialize_by(
-          lesson: lesson,
-          block_type: :exercise,
-          position: block_position
-        )
-        new_block = cb.new_record?
-        cb.assign_attributes(
+      Lesson.transaction do
+        lesson = Lesson.find_or_initialize_by(
+          curriculum_module: prework,
           title: title,
-          body: body,
-          solution: solution,
-          filename: filename
+          release_day: release_day
         )
-        cb.save!
-        blocks_created += 1 if new_block
+        lesson.with_teaching_content_changes do
+          new_lesson = lesson.new_record?
+          lesson.assign_attributes(
+            lesson_type: lesson_type,
+            position: lesson_position,
+            required: true
+          )
+          lesson.save!
+          lessons_created += 1 if new_lesson
+
+          block_position = 0
+
+          if video_url.present?
+            block_position += 1
+            cb = ContentBlock.find_or_initialize_by(
+              lesson: lesson,
+              block_type: :video,
+              position: block_position
+            )
+            new_block = cb.new_record?
+            cb.assign_attributes(video_url: video_url, title: title)
+            cb.save!
+            blocks_created += 1 if new_block
+          end
+
+          if body.present?
+            block_position += 1
+            cb = ContentBlock.find_or_initialize_by(
+              lesson: lesson,
+              block_type: :exercise,
+              position: block_position
+            )
+            new_block = cb.new_record?
+            cb.assign_attributes(
+              title: title,
+              body: body,
+              solution: solution,
+              filename: filename
+            )
+            cb.save!
+            blocks_created += 1 if new_block
+          end
+        end
       end
     end
 
@@ -188,42 +192,46 @@ namespace :curriculum do
         :reading
       end
 
-      lesson = Lesson.find_or_create_by!(
-        curriculum_module: prework,
-        title: title,
-        release_day: release_day
-      ) do |l|
-        l.lesson_type = lesson_type
-        l.position = lesson_position
-        l.required = true
-      end
-
-      block_position = 0
-
-      if video_url.present?
-        block_position += 1
-        ContentBlock.find_or_create_by!(
-          lesson: lesson,
-          block_type: :video,
-          video_url: video_url
-        ) do |cb|
-          cb.position = block_position
-          cb.title = title
+      Lesson.transaction do
+        lesson = Lesson.find_or_create_by!(
+          curriculum_module: prework,
+          title: title,
+          release_day: release_day
+        ) do |l|
+          l.lesson_type = lesson_type
+          l.position = lesson_position
+          l.required = true
         end
-      end
 
-      if instructions.present?
-        block_position += 1
-        ContentBlock.find_or_create_by!(
-          lesson: lesson,
-          block_type: :exercise,
-          position: block_position
-        ) do |cb|
-          cb.title = title
-          cb.body = instructions
-          cb.solution = solution
-          cb.filename = filename
+        block_position = 0
+
+        if video_url.present?
+          block_position += 1
+          ContentBlock.find_or_create_by!(
+            lesson: lesson,
+            block_type: :video,
+            video_url: video_url
+          ) do |cb|
+            cb.position = block_position
+            cb.title = title
+          end
         end
+
+        if instructions.present?
+          block_position += 1
+          ContentBlock.find_or_create_by!(
+            lesson: lesson,
+            block_type: :exercise,
+            position: block_position
+          ) do |cb|
+            cb.title = title
+            cb.body = instructions
+            cb.solution = solution
+            cb.filename = filename
+          end
+        end
+        lesson.content_blocks.reload
+        lesson.ensure_required_teaching_content!
       end
     end
 

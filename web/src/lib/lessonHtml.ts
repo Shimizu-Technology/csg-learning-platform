@@ -6,5 +6,6 @@
  */
 export function isLessonHtml(text: string): boolean {
   if (!text) return false
-  return /^\s*<(p|div|h[1-6]|ul|ol|li|pre|blockquote|table|br|hr|!DOCTYPE)[\s>]/i.test(text)
+  const body = text.replace(/^\s*(?:<div data-lesson-video="(?:\d+|draft-[\w-]+)"><\/div>\s*)+/, "")
+  return /^\s*<(p|div|h[1-6]|ul|ol|li|pre|blockquote|table|br|hr|!DOCTYPE)[\s>]/i.test(body)
 }
