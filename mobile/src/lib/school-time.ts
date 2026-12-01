@@ -195,7 +195,7 @@ export function matchingTimeZones(search: string) {
     const supported = (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf?.('timeZone') ?? []
     searchableTimeZones = [...new Set([...commonTimeZones, ...supported])]
   }
-  const exact = searchableTimeZones.find((zone) => zone.toLowerCase() === query) ?? canonicalZone(term)
+  const exact = searchableTimeZones.find((zone) => zone.toLowerCase() === query) ?? (/^[A-Za-z]/.test(term) ? canonicalZone(term) : null)
   if (exact) return [exact]
 
   const matches: string[] = []

@@ -137,6 +137,20 @@ it('links cohort activity from the staff cohort home', async () => {
   expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/activity', params: { feed: 'cohort', cohort_id: '2', name: 'Python' } });
 });
 
+it('includes a roster learner clock in the button accessibility value only when it differs', async () => {
+  mockParams = { id: '2' };
+  mockApi.cohortHome.mockResolvedValue({ home: {
+    ...home,
+    students: [{ ...home.students[0], time_zone: 'America/Chicago' }, home.students[1]],
+  } });
+  const screen = render(<CohortHomeScreen />, { wrapper: Wrapper });
+  const learner = await screen.findByRole('button', { name: 'Open Ari' });
+  expect(learner.props.accessibilityValue?.text).toMatch(/^It's .* for Ari$/);
+  expect(screen.getByRole('button', { name: 'Open Bea' }).props.accessibilityValue?.text).toBeUndefined();
+  fireEvent.press(learner);
+  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/staff/student/[id]', params: { id: '20', cohort_id: '2' } });
+});
+
 it('opens the combined cohort schedule and hides administrative controls from instructors', async () => {
   mockParams = { id: '2' };
   const screen = render(<CohortHomeScreen />, { wrapper: Wrapper });

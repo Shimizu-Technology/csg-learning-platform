@@ -1,3 +1,4 @@
+import { showsTimeZoneSettings } from '../../lib/schoolTime'
 import { TimeZoneSettings } from '../../components/shared/TimeZoneSettings'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -45,7 +46,8 @@ function externalLink(value: string | undefined) {
 }
 
 export function ObserverWorkspace() {
-  const { schoolSlug, schools, selectSchool, signOut } = useAuthContext()
+  const { schoolSlug, schools, selectSchool, signOut, user, deviceZone, updateTimeZone } = useAuthContext()
+  const showProfile = Boolean(user && updateTimeZone && showsTimeZoneSettings(Boolean(schoolSlug), user.time_zone, deviceZone))
   const [failedSchoolSlug, setFailedSchoolSlug] = useState<string | null>(null)
   const [switchingSchool, setSwitchingSchool] = useState(false)
   const brand = useSchoolBrand()
@@ -92,7 +94,7 @@ export function ObserverWorkspace() {
                 {schools.map((school) => <option value={school.slug} key={school.slug}>{school.name}</option>)}
               </select>
             )}
-            <Link to="/profile" className={linkStyle}>Profile</Link>
+            {showProfile && <Link to="/profile" className={linkStyle}>Profile</Link>}
             <button type="button" className={linkStyle} onClick={() => void signOut?.()}>Sign out</button>
           </div>
         </div>
@@ -102,8 +104,8 @@ export function ObserverWorkspace() {
           <p>Couldn’t switch schools.</p>
           <button type="button" className={linkStyle} onClick={() => void switchSchool(failedSchoolSlug)}>Try again</button>
         </div>}
-        {view === '/profile' && <TimeZoneSettings />}
-        {view !== '/profile' && <ObserverPage key={`${schoolSlug}:${view}:${cohortId ?? ''}`} path={view} back={back} cohortId={cohortId} />}
+        {view === '/profile' && showProfile && <TimeZoneSettings />}
+        {(view !== '/profile' || !showProfile) && <ObserverPage key={`${schoolSlug}:${view}:${cohortId ?? ''}`} path={view} back={back} cohortId={cohortId} />}
       </main>
     </div>
   )

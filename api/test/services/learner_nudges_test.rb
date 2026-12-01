@@ -482,6 +482,30 @@ class LearnerNudgesTest < ActiveSupport::TestCase
     assert_includes nudge.body, "Your lessons stay open through Dec 16, 2026."
   end
 
+  test "support ending displays a saved Chicago clock before the class clock" do
+    @enrollment.user.update!(time_zone: "America/Chicago", time_zone_source: "manual")
+    @enrollment.update!(support_expires_at: GUAM.local(2026, 12, 3), access_expires_at: GUAM.local(2026, 12, 17))
+    active!(GUAM.local(2026, 12, 1, 10))
+    at(2026, 12, 2, 8) { tick! }
+    nudge = LearnerNudge.find_by!(kind: "support_ending")
+    deadline = "Support ends Wed 7:59 AM your time · Wed 11:59 PM class time (ChST)."
+    assert_includes nudge.body, deadline
+    assert_includes Notification.find_by!(notifiable: nudge).body, deadline
+    assert @emails.any? { |email| email[:html].include?(deadline) }
+  end
+
+  test "access ending displays a saved Chicago clock before the class clock" do
+    @enrollment.user.update!(time_zone: "America/Chicago", time_zone_source: "manual")
+    @enrollment.update!(access_expires_at: GUAM.local(2026, 12, 17))
+    active!(GUAM.local(2026, 12, 3, 8))
+    at(2026, 12, 3, 9) { tick! }
+    nudge = LearnerNudge.find_by!(kind: "access_ending")
+    deadline = "Access ends Wed 7:59 AM your time · Wed 11:59 PM class time (ChST)."
+    assert_includes nudge.body, deadline
+    assert_includes Notification.find_by!(notifiable: nudge).body, deadline
+    assert @emails.any? { |email| email[:html].include?(deadline) }
+  end
+
   test "a completed cohort's learners still get the essential access notice, and only that" do
     @enrollment.update!(access_expires_at: GUAM.local(2026, 12, 30, 12), support_expires_at: GUAM.local(2026, 12, 22, 12))
     @cohort.update_columns(status: Cohort.statuses.fetch("completed"))

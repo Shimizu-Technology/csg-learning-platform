@@ -60,6 +60,7 @@ describe('school time with viewer-local time', () => {
 
 test('limits broad time-zone searches and keeps exact IANA IDs accessible', () => {
   expect(matchingTimeZones('a')).toHaveLength(30)
+  expect(matchingTimeZones('+01:00')).toEqual([])
   expect(matchingTimeZones('america/denver')).toEqual(['America/Denver'])
   expect(matchingTimeZones('Mountain Time')).toContain('America/Denver')
 })

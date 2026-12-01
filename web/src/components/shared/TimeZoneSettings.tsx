@@ -44,7 +44,8 @@ export function TimeZoneSettings() {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 className="font-semibold text-ink">Time zone</h2>
-        <p className="text-sm text-ink-secondary">{manual ? timeZoneName(zone) : `Automatic (${timeZoneName(deviceZone ?? zone)})`}</p>
+        <p className="text-sm text-ink-secondary">{manual ? timeZoneName(zone) : `Automatic (${timeZoneName(zone)})`}</p>
+        {!manual && deviceZone && !preservesLegacyViewerTime(zone, deviceZone) && <p className="text-sm text-ink-secondary">Detected device zone · {timeZoneName(deviceZone)}</p>}
       </div>
       <Button aria-expanded={open} variant="secondary" disabled={saving} onClick={() => { acknowledge(); setOpen(!open) }}>{open ? 'Close' : 'Change'}</Button>
     </div>

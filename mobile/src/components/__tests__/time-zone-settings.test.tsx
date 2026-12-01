@@ -53,6 +53,13 @@ test('retains the learner’s manual zone on a different device and can return t
   await waitFor(() => expect(reopened.queryByText('Close')).toBeNull());
 });
 
+test('shows the active automatic zone and the different detected device zone', () => {
+  mockPreference = { ...mockPreference, time_zone_source: 'auto' };
+  const profile = render(<TimeZoneSettings />);
+  expect(profile.getByText('Automatic (Central Time)')).toBeTruthy();
+  expect(profile.getByText('Detected device zone · Guam time')).toBeTruthy();
+});
+
 test('detects a changed device clock on foreground and preserves manual on later foregrounds', () => {
   jest.useFakeTimers();
   let foreground: ((status: AppStateStatus) => void) | undefined;

@@ -64,7 +64,8 @@ export function TimeZoneSettings() {
 
   return <View style={styles.card}>
     <Text accessibilityRole="header" style={styles.title}>Time zone</Text>
-    <Text style={styles.copy}>{manual ? timeZoneName(zone) : `Automatic (${timeZoneName(deviceZone ?? zone)})`}</Text>
+    <Text style={styles.copy}>{manual ? timeZoneName(zone) : `Automatic (${timeZoneName(zone)})`}</Text>
+    {!manual && deviceZone && !preservesLegacyViewerTime(zone, deviceZone) && <Text style={styles.copy}>Detected device zone · {timeZoneName(deviceZone)}</Text>}
     <Button label={open ? 'Close' : 'Change time zone'} variant="secondary" disabled={saving} onPress={() => { acknowledge(); setOpen(!open); }} />
     {showHint && <View style={styles.group}>
       <Text style={styles.copy}>Your device is on {timeZoneName(deviceZone)}. Times are shown in {timeZoneName(zone)}.</Text>

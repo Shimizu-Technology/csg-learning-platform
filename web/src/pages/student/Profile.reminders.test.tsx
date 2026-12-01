@@ -10,11 +10,11 @@ import { resolveClassTimeZone } from '../../lib/schoolTime'
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference', 'getLearnerWorkExport', 'requestLearnerWorkExport'].map(key => [key, vi.fn()])) }))
 vi.mock('@clerk/clerk-react', () => ({ useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }) }))
-const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null }))
+const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null, savedZone: undefined as string | undefined }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuthContext: () => ({
     ...session,
-    user: { id: 3, role: 'student', time_zone: resolveClassTimeZone(), time_zone_source: 'auto' },
+    user: { id: 3, role: 'student', time_zone: session.savedZone ?? resolveClassTimeZone(), time_zone_source: 'auto' },
     updateTimeZone: vi.fn(),
   }),
 }))
@@ -30,6 +30,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   session.deviceZone = undefined
   session.schoolSlug = null
+  session.savedZone = undefined
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   vi.mocked(api.getBlockedUsers).mockResolvedValue({ data: { blocked_users: [] }, error: null })
   vi.mocked(api.getPushConfig).mockResolvedValue({ data: { notifications_enabled: true }, error: null } as never)
@@ -125,4 +126,13 @@ it.each([
   session.deviceZone = deviceZone ?? resolveClassTimeZone()
   await mount([])
   expect(Boolean(container.querySelector('section[aria-label="Time zone"]'))).toBe(visible)
+})
+
+
+it('shows the active automatic zone separately from the detected device zone', async () => {
+  session.savedZone = 'America/Chicago'
+  session.deviceZone = resolveClassTimeZone()
+  await mount([])
+  expect(container.textContent).toContain('Automatic (Central Time)')
+  expect(container.textContent).toContain('Detected device zone · Guam time')
 })

@@ -1,4 +1,4 @@
-import { LearnerLocalTime } from '@/components/learner-local-time';
+import { LearnerLocalTimeText, useLearnerLocalTime } from '@/components/learner-local-time';
 import { BackButton } from '@/components/back-button';
 import { brand } from '../../../../lib/brand'
 import { refreshUnreadCaches } from '@/lib/updates-cache';
@@ -198,6 +198,8 @@ export default function ConversationScreen() {
   const channelSummary = kind === 'channel' && summary && 'name' in summary ? summary : null;
   const dmSummary = kind === 'dm' && summary && 'users' in summary ? summary : null;
   const dmPeer = useMemo(() => directConversationPeer(dmSummary, userId), [dmSummary, userId]);
+  const learnerPeer = user?.is_staff && dmPeer?.role === 'student' ? dmPeer : null;
+  const learnerClock = useLearnerLocalTime(learnerPeer?.full_name, learnerPeer?.time_zone);
   const presenceScopeKey = !auth.demo && user?.is_staff && userId && dmPeer ? `${userId}:staff` : '';
   const [presenceState, setPresenceState] = useState<{ scopeKey: string; entries: Record<number, string> }>({ scopeKey: presenceScopeKey, entries: {} });
   if (presenceState.scopeKey !== presenceScopeKey) {
@@ -898,7 +900,7 @@ export default function ConversationScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open pinned messages"
-            accessibilityValue={{ text: `${title}${dmPeerOnline ? ', Active now' : ''}` }}
+            accessibilityValue={{ text: `${title}${dmPeerOnline ? ', Active now' : ''}${learnerClock ? `, ${learnerClock}` : ''}` }}
             onPress={() => setShowPins(true)}
             style={styles.headerCopy}
           >
@@ -913,7 +915,7 @@ export default function ConversationScreen() {
                 {status === 'connected' && kind === 'channel' && channelSummary?.visibility === 'staff_only' ? ' · Staff only' : ''}
               </Text>
             </View>
-            {user?.is_staff && dmPeer?.role === 'student' && <LearnerLocalTime name={dmPeer.full_name} zone={dmPeer.time_zone} />}
+            <LearnerLocalTimeText text={learnerClock} />
           </Pressable>
           {pinnedMessages.length > 0 && (
             <Pressable

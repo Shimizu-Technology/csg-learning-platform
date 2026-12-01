@@ -479,7 +479,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
           ].map((operation) => operation.catch(() => undefined)));
         }
         if (!isCurrentRefresh()) return;
-        await AsyncStorage.multiRemove(keys).catch(() => undefined);
+        await sessionCacheWriteRef.current;
+      await AsyncStorage.multiRemove(keys).catch(() => undefined);
         if (!isCurrentRefresh()) return;
         setUser(null);
         setEnrollments([]);
@@ -641,8 +642,30 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   const visibleUser = auth.demo || (auth.subject !== null && sessionSubject === auth.subject) ? user : null;
   const saveTimeZone = useCallback(async (zone: string | null, source: 'auto' | 'manual', explicit: boolean, signal: AbortSignal) => {
-    const preference = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal);
-    if (!signal.aborted) setUser((current) => current && { ...current, ...preference });
+    const subject = authSubjectRef.current;
+    const userId = userIdRef.current;
+    const scope = normalizeSchoolScope(activeSchoolRef.current);
+    const generation = refreshGenerationRef.current;
+    if (!subject || !userId) return;
+
+    const isCurrent = () => !signal.aborted && authSubjectRef.current === subject &&
+      userIdRef.current === userId && normalizeSchoolScope(activeSchoolRef.current) === scope &&
+      refreshGenerationRef.current === generation;
+
+    const response = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal);
+    if (!isCurrent()) return;
+    const preference = { time_zone: response.time_zone, time_zone_source: response.time_zone_source };
+    setUser((current) => current?.id === userId ? { ...current, ...preference } : current);
+
+    const key = sessionCacheKey(subject, scope);
+    sessionCacheWriteRef.current = sessionCacheWriteRef.current.then(async () => {
+      if (!isCurrent()) return;
+      const stored = await AsyncStorage.getItem(key);
+      const cached = stored ? parseCachedSession(stored, subject, scope) : null;
+      if (!isCurrent() || cached?.user.id !== userId) return;
+      await AsyncStorage.setItem(key, serializeCachedSession({ ...cached.user, ...preference }, cached.enrollments, subject, cached.school));
+    }).catch(() => undefined);
+    await sessionCacheWriteRef.current;
   }, [api]);
   const { deviceZone, updateTimeZone } = useViewerTimeZone(visibleUser, auth.demo ? null : auth.subject, saveTimeZone);
   configureViewerTime(visibleUser);
