@@ -7,7 +7,10 @@ class Lesson < ApplicationRecord
     return unless will_save_change_to_release_day? || will_save_change_to_module_id?
 
     enrollments = Enrollment.joins(:cohort).where(cohorts: { curriculum_id: curriculum_module.curriculum_id })
-    enrollments = enrollments.where(school_id: school_id, cohorts: { school_id: school_id }) if school_id
+    if school_id
+      owners = SchoolOwnership.legacy_ids_for(school_id)
+      enrollments = enrollments.where(school_id: owners, cohorts: { school_id: owners })
+    end
     Enrollment.capture_missing_paused_libraries!(enrollments)
   end
 
