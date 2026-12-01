@@ -352,6 +352,13 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
     patch "/api/v1/submissions/#{@submission.id}/grade",
       params: { grade: "B", base_submission_updated_at: @submission.updated_at.iso8601(6), suggestion_decision: "accepted" },
+      headers: auth(@foreign_admin, "csg"), as: :json
+    assert_response :forbidden
+    assert_nil suggestion.reload.decided_by_id
+    assert_nil @submission.reload.graded_by_id
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "B", base_submission_updated_at: @submission.updated_at.iso8601(6), suggestion_decision: "accepted" },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
     assert_equal [ @csg.id, "accepted", @instructor.id ], suggestion.reload.values_at(:school_id, :decision, :decided_by_id)
@@ -881,9 +888,16 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     digest = blocks.find { |b| b["id"] == @audit_block.id }.fetch("content_digest")
     patch "/api/v1/submission_audits/#{@audit_block.id}",
       params: { content_digest: digest },
+      headers: auth(@foreign_admin, "csg"), as: :json
+    assert_response :forbidden
+    refute SubmissionAuditReview.exists?(content_block_id: @audit_block.id)
+
+    patch "/api/v1/submission_audits/#{@audit_block.id}",
+      params: { content_digest: digest },
       headers: auth(@admin, "csg"), as: :json
     assert_response :ok
     review = SubmissionAuditReview.find_by!(content_block_id: @audit_block.id)
+    assert_equal @admin.id, review.reviewed_by_id
     assert_equal @csg.id, review.school_id
     assert_equal @curriculum.id, review.curriculum_id
 

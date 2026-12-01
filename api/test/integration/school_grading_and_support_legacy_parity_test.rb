@@ -411,6 +411,46 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     assert tagged_sub.submission_criterion_results.sole.valid?
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
 
+    require Rails.root.join("db/migrate/20261201140000_constrain_mutable_staff_attribution").to_s
+    features = { "github_app" => true, "github_grade_suggestions" => true }
+    SchoolSetting.current.update!(features: features)
+    cohort.update!(settings: { "features" => features })
+    suggestion = SubmissionGradeSuggestion.create!(
+      school_id: csg.id, curriculum_id: curriculum.id,
+      submission: tagged_sub, enrollment: enrollment, content_block: block,
+      outcome: "suggest_b", suggested_grade: "B", reason_code: "all_required_checks_passed",
+      reason_summary: "Checks passed", evaluated_at: Time.current
+    )
+    requests = [
+      [ :patch, "/api/v1/submissions/#{tagged_sub.id}/grade", unaffiliated_admin, {
+        grade: "B", base_submission_updated_at: tagged_sub.reload.updated_at.iso8601(6), suggestion_decision: "accepted"
+      }, :ok, -> {
+        assert_equal unaffiliated_admin.id, tagged_sub.reload.graded_by_id
+        assert_equal unaffiliated_admin.id, suggestion.reload.decided_by_id
+      } ],
+      [ :put, "/api/v1/submission_audits/#{audit_block.id}", unaffiliated_admin, {
+        content_digest: SubmissionAudit.digest(audit_block)
+      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_audit.reload.reviewed_by_id } ],
+      [ :patch, "/api/v1/help_requests/#{tagged_hr.id}", unaffiliated_admin, {
+        help_request: { status: "acknowledged", owner_id: unaffiliated_admin.id }
+      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_hr.reload.owner_id } ],
+      [ :patch, "/api/v1/interventions/#{tagged_int.id}", unaffiliated_admin, {
+        intervention: { owner_id: unaffiliated_admin.id }
+      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_int.reload.owner_id } ],
+      [ :patch, "/api/v1/recovery_plans/#{tagged_rp.id}", unaffiliated_admin, {
+        recovery_plan: { owner_id: unaffiliated_admin.id }
+      }, :ok, -> { assert_equal unaffiliated_admin.id, tagged_rp.reload.owner_id } ]
+    ]
+    travel_to Time.current do
+      before_migration = nil
+      ActiveRecord::Base.transaction(requires_new: true) do
+        ConstrainMutableStaffAttribution.new.migrate(:down)
+        before_migration = legacy_responses(requests)
+        raise ActiveRecord::Rollback
+      end
+      assert_equal before_migration, legacy_responses(requests)
+    end
+
     # 1. Regrading the pre-tagged submission with Rubric B succeeds for unaffiliated global admin
     patch "/api/v1/submissions/#{tagged_sub.id}/grade",
       params: {

@@ -79,13 +79,52 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   MAIL_RECOVERY_VERSION = "20261201011000"
   INVITATION_VERSIONS = %w[20261201040000 20261201040100].freeze
 
+  MUTABLE_ATTRIBUTION_VERSION = "20261201140000"
+
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
     20261129230000 20261129230100 20261129230200
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ MUTABLE_ATTRIBUTION_VERSION ]).freeze
+
+  test "mutable staff user keys round trip with explicit version and preserve delete actions" do
+    assert_migration_succeeds("db:schema:load")
+    version = MUTABLE_ATTRIBUTION_VERSION
+    with_probe_database do |db|
+      read_edges = -> {
+        db.exec(<<~SQL).values
+          SELECT conrelid::regclass::text, a.attname, conname, confdeltype,
+                 convalidated, condeferrable, condeferred
+          FROM pg_constraint c
+          JOIN pg_attribute a ON a.attrelid = c.conrelid AND ARRAY[a.attnum] = c.conkey
+          WHERE contype = 'f' AND confrelid = 'users'::regclass
+            AND (conrelid, a.attname) IN (
+              ('submissions'::regclass, 'graded_by_id'),
+              ('submission_audit_reviews'::regclass, 'reviewed_by_id'),
+              ('submission_grade_suggestions'::regclass, 'decided_by_id'),
+              ('help_requests'::regclass, 'owner_id'),
+              ('interventions'::regclass, 'owner_id'),
+              ('recovery_plans'::regclass, 'owner_id'),
+              ('learner_extensions'::regclass, 'granted_by_id'),
+              ('private_meeting_configs'::regclass, 'instructor_id')
+            )
+          ORDER BY 1, 2
+        SQL
+      }
+      applied = read_edges.call
+      assert_equal 8, applied.size
+      assert_equal %w[f t f], applied.map { |row| row.last(3) }.uniq.sole
+      assert_equal %w[a n], applied.map { |row| row[3] }.uniq.sort
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_equal applied.map { |row| row.first(4) + %w[t f f] }, read_edges.call
+
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+      assert_equal applied, read_edges.call
+    end
+  end
 
   test "observer migration explicitly rolls back and restores the role and audit boundary" do
     assert_migration_succeeds("db:schema:load")
