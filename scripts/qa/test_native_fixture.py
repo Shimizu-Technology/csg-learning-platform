@@ -1,0 +1,73 @@
+"""Unit tests for scripts/qa/native-fixture (no database or network).
+
+Run from the repository root: python3 -m unittest scripts/qa/test_native_fixture.py
+"""
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+_path = Path(__file__).resolve().parent / 'native-fixture'
+_loader = importlib.machinery.SourceFileLoader('native_fixture', str(_path))
+_spec = importlib.util.spec_from_loader('native_fixture', _loader)
+fixture = importlib.util.module_from_spec(_spec)
+_loader.exec_module(fixture)
+
+PLANTED = {'PGHOSTADDR': '203.0.113.7', 'PGSERVICE': 'remote', 'PGHOST': 'db.example.com', 'PGPORT': '6543',
+           'PGUSER': 'someone', 'PGDATABASE': 'api_development', 'PGSSLMODE': 'require', 'PGPASSFILE': '/tmp/x'}
+STATE = {'database': 'csg_qa_native_unit', 'issuer': 'https://native-qa.clerk.invalid', 'api_port': 3999}
+
+
+class LibpqEnvironmentTest(unittest.TestCase):
+    def test_rails_env_drops_planted_pg_variables(self):
+        with mock.patch.dict(os.environ, PLANTED):
+            for schools in ('off', 'on'):
+                env = fixture.rails_env(STATE, schools)
+                self.assertEqual([key for key in env if key.startswith('PG')], [])
+                self.assertEqual(env['DATABASE_URL'], 'postgresql://localhost/csg_qa_native_unit')
+                fixture.assert_database(env, STATE['database'])
+
+    def test_drop_environment_drops_planted_pg_variables(self):
+        url = 'postgresql://localhost/csg_qa_native_unit'
+        with mock.patch.dict(os.environ, PLANTED):
+            env = fixture.clean_env({'DATABASE_URL': url, 'PRIMARY_DATABASE_URL': url})
+        self.assertNotIn('PGHOSTADDR', env)
+        self.assertEqual([key for key in env if key.startswith('PG')], [])
+        fixture.assert_database(env, STATE['database'])
+
+    def test_assert_database_refuses_a_remaining_pg_variable(self):
+        url = 'postgresql://localhost/csg_qa_native_unit'
+        env = {'DATABASE_URL': url, 'PRIMARY_DATABASE_URL': url, 'PGHOSTADDR': '203.0.113.7'}
+        with self.assertRaisesRegex(RuntimeError, 'PGHOSTADDR'):
+            fixture.assert_database(env, STATE['database'])
+
+    def test_assert_database_refuses_api_development_and_mismatched_urls(self):
+        dev = 'postgresql://localhost/api_development'
+        with self.assertRaisesRegex(RuntimeError, 'api_development'):
+            fixture.assert_database({'DATABASE_URL': dev, 'PRIMARY_DATABASE_URL': dev}, 'api_development')
+        ok = 'postgresql://localhost/csg_qa_native_unit'
+        with self.assertRaisesRegex(RuntimeError, 'Both database URLs'):
+            fixture.assert_database({'DATABASE_URL': ok, 'PRIMARY_DATABASE_URL': dev}, STATE['database'])
+
+
+class StopProcessesTest(unittest.TestCase):
+    def test_reaps_its_own_child_instead_of_timing_out(self):
+        child = subprocess.Popen(['sleep', '30'], start_new_session=True)
+        try:
+            state = {'processes': [{'pid': child.pid, 'identity': fixture.qa_run.identity(child.pid), 'ready': True}]}
+            with tempfile.TemporaryDirectory() as directory, mock.patch.object(fixture, 'FILE', Path(directory) / 'state.json'):
+                fixture.stop_processes(state)  # raised "did not stop" while the child stayed <defunct>
+            self.assertEqual(state['processes'], [])
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+if __name__ == '__main__':
+    unittest.main()

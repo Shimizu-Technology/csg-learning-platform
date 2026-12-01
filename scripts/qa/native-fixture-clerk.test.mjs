@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPublicKey, createVerify } from 'node:crypto'
 import {
-  PERSONAS, checkKeys, clerkClient, deleteUsers, ensureUsers, issuerFromPublishableKey, offlineState, resolveKeys, signOfflineToken,
+  PERSONAS, assertInstance, checkKeys, clerkClient, deleteUsers, ensureUsers, issuerFromPublishableKey, offlineState, parseEnvFile,
+  resolveKeys, signOfflineToken, verify,
 } from './native-fixture-clerk.mjs'
 
 const pk = host => `pk_test_${Buffer.from(`${host}$`).toString('base64')}`
@@ -29,15 +30,33 @@ test('reads keys from env files without letting files override the environment',
   assert.equal(resolveKeys({ NATIVE_QA_CLERK_SECRET_KEY: DEV_SK }, ['a'], path => files[path]).secretKey, DEV_SK)
 })
 
-function fakeClerk({ environment = 'development', existing = {} } = {}) {
+test('the environment wins over a file even when the file uses a higher-priority name', () => {
+  const files = { a: `NATIVE_QA_CLERK_SECRET_KEY=sk_test_from_file\nNATIVE_QA_CLERK_PUBLISHABLE_KEY=${DEV_PK}`, b: 'CLERK_SECRET_KEY=sk_test_second_file' }
+  const keys = resolveKeys({ CLERK_SECRET_KEY: DEV_SK }, ['a', 'b'], path => files[path])
+  assert.equal(keys.secretKey, DEV_SK)
+  assert.equal(resolveKeys({}, ['b', 'a'], path => files[path]).secretKey, 'sk_test_second_file')
+})
+
+test('trailing whitespace does not defeat quote stripping', () => {
+  assert.deepEqual(parseEnvFile('A="sk_test_quoted"   \nB = \'pk_test_x\'\t\nC=plain  '), { A: 'sk_test_quoted', B: 'pk_test_x', C: 'plain' })
+})
+
+const PUBLIC_JWKS = { keys: [{ kid: 'ins_dev_key', kty: 'RSA' }] }
+
+function fakeClerk({ environment = 'development', existing = {}, backendKid = 'ins_dev_key' } = {}) {
   const calls = []
   const users = { ...existing }
-  const fetchImpl = async (url, init) => {
+  const fetchImpl = async (url, init = {}) => {
+    if (url === 'https://quiet-heron-12.clerk.accounts.dev/.well-known/jwks.json') {
+      calls.push('GET public jwks')
+      return { ok: true, status: 200, json: async () => PUBLIC_JWKS }
+    }
     const path = url.replace('https://api.clerk.com/v1', '')
     calls.push(`${init.method} ${path.split('?')[0]}`)
     assert.equal(init.headers.Authorization, `Bearer ${DEV_SK}`)
     let body = null
     if (path === '/instance') body = { environment_type: environment }
+    else if (path === '/jwks') body = { keys: [{ kid: backendKid, kty: 'RSA' }] }
     else if (init.method === 'GET' && path.startsWith('/users?')) {
       const email = decodeURIComponent(path.split('email_address=')[1])
       body = Object.values(users).filter(user => user.email === email)
@@ -56,7 +75,7 @@ function fakeClerk({ environment = 'development', existing = {} } = {}) {
     }
     return { ok: true, status: 200, text: async () => JSON.stringify(body) }
   }
-  return { calls, users, call: clerkClient(DEV_SK, fetchImpl) }
+  return { calls, users, fetchImpl, call: clerkClient(DEV_SK, fetchImpl) }
 }
 
 test('creates missing users once and reuses them on the next run', async () => {
@@ -101,4 +120,25 @@ test('offline tokens verify against the published offline JWKS', () => {
   assert.equal(claims.sub, 'user_nativeqa_learner')
   assert.equal(claims.exp, 1_300)
   assert.equal(JSON.parse(Buffer.from(header, 'base64url').toString()).kid, state.jwks.keys[0].kid)
+})
+
+test('accepts a secret key whose instance signs for the publishable key issuer', async () => {
+  const clerk = fakeClerk()
+  assert.deepEqual(await assertInstance(clerk.call, 'https://quiet-heron-12.clerk.accounts.dev', clerk.fetchImpl), PUBLIC_JWKS)
+})
+
+test('refuses a secret key from a different instance than the publishable key', async () => {
+  const clerk = fakeClerk({ backendKid: 'ins_other_key' })
+  await assert.rejects(assertInstance(clerk.call, 'https://quiet-heron-12.clerk.accounts.dev', clerk.fetchImpl), /different Clerk instances/)
+})
+
+test('verify checks the instance before minting any session', async () => {
+  const users = Object.fromEntries(PERSONAS.map(p => [p.key, { clerkUserId: `user_${p.key}`, email: p.email, railsId: p.railsId }]))
+  const state = { mode: 'clerk', issuer: 'https://quiet-heron-12.clerk.accounts.dev', users }
+  const production = fakeClerk({ environment: 'production' })
+  await assert.rejects(verify(state, 'http://127.0.0.1:9', 'off', production.call, production.fetchImpl), /environment_type=production/)
+  assert.deepEqual(production.calls, ['GET /instance'])
+  const other = fakeClerk({ backendKid: 'ins_other_key' })
+  await assert.rejects(verify(state, 'http://127.0.0.1:9', 'off', other.call, other.fetchImpl), /different Clerk instances/)
+  assert.ok(!other.calls.includes('POST /sessions'))
 })

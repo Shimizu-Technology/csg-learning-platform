@@ -32,18 +32,19 @@ const PUBLISHABLE_NAMES = ['NATIVE_QA_CLERK_PUBLISHABLE_KEY', 'EXPO_PUBLIC_CLERK
 export function parseEnvFile(text) {
   const values = {}
   for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
+    const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=(.*)$/)
     if (!match) continue
-    values[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2')
+    values[match[1]] = match[2].trim().replace(/^(['"])(.*)\1$/, '$2')
   }
   return values
 }
 
-// Environment wins over files; files are read in the order given.
+// Source first, then name: any accepted name in the environment wins over every
+// file; among files, the first file given wins; within one source, names are
+// tried in the order listed above.
 export function resolveKeys(env, files = [], read = path => readFileSync(path, 'utf8')) {
-  const merged = {}
-  for (const file of files) Object.assign(merged, Object.fromEntries(Object.entries(parseEnvFile(read(file))).filter(([k]) => !(k in merged))))
-  const pick = names => names.map(name => env[name] || merged[name]).find(Boolean)
+  const sources = [env, ...files.map(file => parseEnvFile(read(file)))]
+  const pick = names => sources.map(source => names.map(name => source[name]).find(Boolean)).find(Boolean)
   return checkKeys(pick(SECRET_NAMES), pick(PUBLISHABLE_NAMES))
 }
 
@@ -81,6 +82,22 @@ export function clerkClient(secretKey, fetchImpl = fetch) {
 export async function assertDevelopmentInstance(call) {
   const instance = await call('GET', '/instance')
   if (instance?.environment_type !== 'development') throw new Error(`Refusing Clerk instance with environment_type=${instance?.environment_type}`)
+}
+
+// The secret key and the publishable key must belong to the same instance.
+// GET /v1/instance does not report the instance's Frontend API host, so compare
+// signing keys instead: the Backend API's JWKS (authenticated with the secret
+// key) must share a key ID with the public JWKS of the publishable key's issuer.
+// Returns the public JWKS for the API server.
+export async function assertInstance(call, issuer, fetchImpl = fetch) {
+  await assertDevelopmentInstance(call)
+  const publicJwks = await fetchJwks(issuer, fetchImpl)
+  const backendJwks = await call('GET', '/jwks')
+  const backendKids = new Set((backendJwks?.keys || []).map(key => key.kid))
+  if (!publicJwks.keys.some(key => backendKids.has(key.kid))) {
+    throw new Error('The secret key and the publishable key belong to different Clerk instances')
+  }
+  return publicJwks
 }
 
 // Idempotent: find by email, create if missing, and keep external_id on the
@@ -189,7 +206,9 @@ async function cableSubscribe(base, cableToken, channel) {
 
 const schoolSlugs = body => (body.schools || body.available_schools || []).map(s => s.slug).sort()
 
-export async function verify(state, base, schools, call) {
+export async function verify(state, base, schools, call, fetchImpl = fetch) {
+  // Re-check the instance before minting any session (POST /sessions).
+  if (state.mode === 'clerk') await assertInstance(call, state.issuer, fetchImpl)
   const results = []
   const check = (persona, name, ok, detail) => results.push({ persona, check: name, ok: Boolean(ok), detail })
   const withToken = (user, use) => state.mode === 'offline'
@@ -251,12 +270,13 @@ async function main() {
   const keys = command === 'verify' && state?.mode === 'offline' ? null : resolveKeys(process.env, files)
   const call = keys && clerkClient(keys.secretKey)
   if (command === 'clerk') {
+    const jwks = await assertInstance(call, keys.issuer)
     const users = await ensureUsers(call)
-    const jwks = await fetchJwks(keys.issuer)
     writeFileSync(out, JSON.stringify({ mode: 'clerk', issuer: keys.issuer, publishableKey: keys.publishableKey, jwks, users }, null, 2), { mode: 0o600 })
     console.log(`Development Clerk users ready on ${keys.issuer}: ${Object.keys(users).join(', ')}`)
   } else if (command === 'delete-users') {
     if (keys.issuer !== state.issuer) throw new Error('Keys are for a different Clerk instance than the fixture state')
+    await assertInstance(call, keys.issuer)
     console.log(`Deleted development Clerk users: ${(await deleteUsers(call, state)).join(', ') || 'none'}`)
   } else if (command === 'verify') {
     if (keys && keys.issuer !== state.issuer) throw new Error('Keys are for a different Clerk instance than the fixture state')

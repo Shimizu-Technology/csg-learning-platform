@@ -23,8 +23,14 @@ config and dependencies stay unchanged, so the iOS fingerprint stays
 
 The script refuses `sk_live_`/`pk_live_` keys, a publishable key whose Frontend
 API is not `*.clerk.accounts.dev`, and any instance whose `GET /v1/instance`
-does not report `environment_type: development`. Before every database command
-it checks that `DATABASE_URL` and `PRIMARY_DATABASE_URL` both name the owned
+does not report `environment_type: development`. It also refuses a secret key
+from a different instance than the publishable key: `GET /v1/instance` does not
+report the Frontend API host, so it checks that the Backend API JWKS and the
+issuer's public JWKS share a signing key. `verify` repeats these checks before
+minting any session. Every subprocess runs without inherited libpq `PG*`
+variables (`PGHOSTADDR`, `PGSERVICE`, `PGHOST`, …), which could otherwise send a
+`localhost` URL to another server. Before every database command it checks that
+`DATABASE_URL` and `PRIMARY_DATABASE_URL` both name the owned
 `csg_qa_native_<tag>` database, and it refuses `api_development`.
 
 ## Personas

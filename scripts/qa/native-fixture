@@ -39,10 +39,25 @@ DB_PATTERN = r'csg_qa_native_[a-z0-9_]+'
 CLERK_HELPER = HERE / 'native-fixture-clerk.mjs'
 
 
+def clean_env(extra=None):
+    """The caller's environment minus every libpq PG* variable.
+
+    PGHOSTADDR, PGSERVICE, PGHOST, PGPORT and friends override `-h localhost`
+    and postgresql://localhost/<db>, so an inherited one could send createdb,
+    schema load, seeding or dropdb to another server before any Rails check.
+    """
+    env = {key: value for key, value in os.environ.items() if not key.startswith('PG')}
+    env.update(extra or {})
+    return env
+
+
 def assert_database(env, database):
-    """Checked before every database command: both URLs, exact owned name."""
+    """Checked before every database command: both URLs, exact owned name, no PG* overrides."""
     if database == 'api_development' or not re.fullmatch(DB_PATTERN, database):
         raise RuntimeError(f'Refusing database {database!r}; native QA only uses csg_qa_native_<tag>')
+    leftover = sorted(key for key in env if key.startswith('PG'))
+    if leftover:
+        raise RuntimeError(f'Refusing to run with libpq overrides: {", ".join(leftover)}')
     return qa_run.database_env(env, database)
 
 
@@ -63,7 +78,7 @@ def rails_env(state, schools):
     # Never hand Rails any provider key, URL or flag from the caller's shell.
     blocked = ('CLERK_', 'NATIVE_QA_CLERK_', 'STRIPE_', 'AWS_', 'RESEND_', 'GITHUB_', 'VITE_', 'EXPO_', 'DATABASE_',
                'PRIMARY_DATABASE_', 'RAILS_', 'ACTIVE_SCHOOL_SLUGS', 'QA_', 'DEMO_SCHOOL_')
-    env = {key: value for key, value in os.environ.items() if not key.startswith(blocked)}
+    env = {key: value for key, value in clean_env().items() if not key.startswith(blocked)}
     url = f'postgresql://localhost/{state["database"]}'
     env.update(RAILS_ENV='test', DATABASE_URL=url, PRIMARY_DATABASE_URL=url, PARALLEL_WORKERS='1',
                CLERK_PRIMARY_ENVIRONMENT='development', CLERK_DEVELOPMENT_ISSUER=state['issuer'],
@@ -95,6 +110,11 @@ def stop_processes(state):
             raise RuntimeError(f'PID {pid} identity changed; refusing cleanup')
         os.kill(pid, signal.SIGTERM)
         for _ in range(100):
+            # Our own child stays <defunct> (and visible to ps) until reaped.
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except ChildProcessError:
+                pass
             try:
                 qa_run.identity(pid)
             except subprocess.CalledProcessError:
@@ -229,7 +249,7 @@ def down(args):
     stop_processes(state)
     if state.get('created'):
         url = f'postgresql://localhost/{state["database"]}'
-        env = dict(os.environ, DATABASE_URL=url, PRIMARY_DATABASE_URL=url)
+        env = clean_env({'DATABASE_URL': url, 'PRIMARY_DATABASE_URL': url})
         qa_run.command(['dropdb', '--if-exists', '-h', 'localhost', state['database']], env=assert_database(env, state['database']))
     mode = json.loads(CLERK_STATE.read_text())['mode'] if CLERK_STATE.exists() else None
     if args.delete_clerk_users and mode == 'clerk':
