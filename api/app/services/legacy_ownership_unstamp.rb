@@ -275,17 +275,17 @@ class LegacyOwnershipUnstamp
         next unless fk[:parent] == table && fk[:columns].include?("school_id")
 
         column = fk[:columns].zip(fk[:parent_columns]).find { |_, parent| parent == "id" }&.first
-        [ fk[:table_name], column, nil, nil, fk[:name] ] if column
+        [ fk[:table_name], column, nil, nil, nil, fk[:name] ] if column
       end
-      edges += incoming_edges(table).map { |child, column, type_column, type| [ child, column, type_column, type, "owner_edge" ] }
-      edges.uniq.filter_map do |child, column, type_column, type, via|
+      edges += incoming_edges(table).map { |child, column, type_column, type, via_table| [ child, column, type_column, type, via_table, "owner_edge" ] }
+      edges.uniq.filter_map do |child, column, type_column, type, via_table, via|
         type_filter = type_column ? " AND child.#{quote_column(type_column)} = #{connection.quote(type)}" : ""
         rows = connection.select_rows(<<~SQL.squish)
           SELECT child.id, (SELECT other.run_id FROM ownership_stamp_entries other WHERE other.table_name = #{connection.quote(child)}
             AND other.row_id = child.id AND other.unstamped_at IS NULL ORDER BY other.id DESC LIMIT 1)
           FROM #{quote_table(child)} child
           JOIN ownership_stamp_entries parent_e ON parent_e.table_name = #{connection.quote(table)}
-            AND parent_e.row_id = child.#{quote_column(column)} AND parent_e.run_id = #{connection.quote(@target)}
+            AND parent_e.row_id = #{edge_parent_sql(column, via_table)} AND parent_e.run_id = #{connection.quote(@target)}
             AND parent_e.unstamped_at IS NULL
           WHERE child.school_id = #{CSG_ID}#{type_filter}
             AND NOT EXISTS (SELECT 1 FROM ownership_stamp_entries own WHERE own.table_name = #{connection.quote(child)}
@@ -296,7 +296,7 @@ class LegacyOwnershipUnstamp
 
         runs = rows.filter_map(&:last).uniq
         source = runs.any? ? "stamped by later run(s) #{runs.join(', ')}" : OUT_OF_LEDGER_SOURCES.fetch(child, "written with school 1 outside any stamp run")
-        { parent_table: table, child_table: child, column: column, via: via, rows: rows.size,
+        { parent_table: table, child_table: child, column: column, via: via_table ? "#{via}:#{via_table}.cohort_id" : via, rows: rows.size,
           capped: rows.size == PREFLIGHT_SAMPLE, sample_ids: rows.first(LegacyOwnershipStamp::SAMPLE_IDS).map { |id, _| id.to_i },
           source: source }
       end
@@ -325,28 +325,46 @@ class LegacyOwnershipUnstamp
   def owner_references(table, ids)
     return {} if ids.empty?
 
-    incoming_edges(table).each_with_object({}) do |(child, column, type_column, type), blocked|
-      scope = "SELECT DISTINCT #{quote_column(column)} FROM #{quote_table(child)} WHERE #{quote_column(column)} = ANY(#{int_array(ids)}) " \
-        "AND school_id IS NOT NULL"
-      scope += " AND #{quote_column(type_column)} = #{connection.quote(type)}" if type_column
+    incoming_edges(table).each_with_object({}) do |(child, column, type_column, type, via), blocked|
+      parent = edge_parent_sql(column, via)
+      scope = "SELECT DISTINCT #{parent} FROM #{quote_table(child)} child WHERE #{parent} = ANY(#{int_array(ids)}) " \
+        "AND child.school_id IS NOT NULL"
+      scope += " AND child.#{quote_column(type_column)} = #{connection.quote(type)}" if type_column
       unless @apply
         scope += " AND NOT EXISTS (SELECT 1 FROM ownership_stamp_entries stamp_e WHERE stamp_e.run_id = #{connection.quote(@target)} " \
-          "AND stamp_e.table_name = #{connection.quote(child)} AND stamp_e.row_id = #{quote_table(child)}.id AND stamp_e.unstamped_at IS NULL)"
+          "AND stamp_e.table_name = #{connection.quote(child)} AND stamp_e.row_id = child.id AND stamp_e.unstamped_at IS NULL)"
       end
-      connection.select_values(scope).each { |id| blocked[id.to_i] ||= "referenced_by:#{child}.#{column}" }
+      label = via ? "referenced_by:#{child}.#{column}(#{via}.cohort_id)" : "referenced_by:#{child}.#{column}"
+      connection.select_values(scope).each { |id| blocked[id.to_i] ||= label }
     end
   end
 
+  # The parent row an edge points at. A cohort-owned polymorphic target (a
+  # school-less model with a cohort_id, e.g. ActivityEvent) resolves through
+  # its cohort, the same way the stamp judged it.
+  def edge_parent_sql(column, via)
+    return "child.#{quote_column(column)}" unless via
+
+    "(SELECT stamp_via.cohort_id FROM #{quote_table(via)} stamp_via WHERE stamp_via.id = child.#{quote_column(column)})"
+  end
+
+  # [child table, id column, type column, type, via table]. Direct owner
+  # edges and polymorphic edges to school-owned types point at `table`
+  # itself; cohort-owned polymorphic types point at cohorts through `via`.
   def incoming_edges(table)
     @incoming_edges ||= {}
     @incoming_edges[table] ||= begin
       @present_specs ||= LegacyOwnershipStamp.present_specs(connection)
       @polymorphic_tables ||= LegacyOwnershipStamp.polymorphic_tables(connection)
-      types = @polymorphic_tables.select { |_, owner| owner == table }.map(&:first)
+      @cohort_owned_types ||= LegacyOwnershipStamp.cohort_owned_types(connection)
+      types = @polymorphic_tables.select { |_, owner| owner == table }.map { |type, _| [ type, nil ] }
+      types += @cohort_owned_types if table == "cohorts"
       @present_specs.flat_map do |spec|
         direct = spec.owners.select { |column, parent| parent == table && connection.column_exists?(spec.table, column) }
-          .map { |column, _| [ spec.table, column, nil, nil ] }
-        polymorphic = spec.polymorphic.flat_map { |id_column, type_column| types.map { |type| [ spec.table, id_column, type_column, type ] } }
+          .map { |column, _| [ spec.table, column, nil, nil, nil ] }
+        polymorphic = spec.polymorphic.flat_map do |id_column, type_column|
+          types.map { |type, via| [ spec.table, id_column, type_column, type, via ] }
+        end
         direct + polymorphic
       end
     end
@@ -354,13 +372,19 @@ class LegacyOwnershipUnstamp
 
   def quote_column(column) = connection.quote_column_name(column)
 
+  # Dry-run batches are rolled back, not committed, so their SET LOCAL
+  # timeouts never outlive them inside a caller's transaction. Apply batches
+  # commit.
   def with_batch_transaction(&block)
+    result = nil
     ActiveRecord::Base.transaction(requires_new: true) do
       connection.execute("SET TRANSACTION READ ONLY") if !@apply && connection.open_transactions == 1
       connection.execute("SET LOCAL lock_timeout = '#{LegacyOwnershipStamp::LOCK_TIMEOUT}'")
       connection.execute("SET LOCAL statement_timeout = '#{LegacyOwnershipStamp::STATEMENT_TIMEOUT}'")
-      block.call
+      result = block.call
+      raise ActiveRecord::Rollback unless @apply
     end
+    result
   end
 
   def update(table, keys, ids)

@@ -333,15 +333,29 @@ class LegacyOwnershipStamp
 
   def mode = @apply ? "apply" : "dry_run"
 
-  # Test-only: lets this PR's own tests apply before #472 is merged.
+  # #472's helper. APPLY needs it loaded with both methods.
+  LEGACY_SCOPE_HELPER = "SchoolOwnership".freeze
+  LEGACY_SCOPE_METHODS = %i[legacy_ids_for same_school?].freeze
+
   class << self
+    # Test-only: lets this PR's own tests apply before #472 is merged.
     attr_accessor :skip_legacy_scope_gate_in_tests
+
+    # Test-only: the gate test points the real lookup at probe modules.
+    attr_writer :legacy_scope_helper_name
+
+    def legacy_scope_helper_name = @legacy_scope_helper_name || LEGACY_SCOPE_HELPER
+
+    def legacy_scope_ready?
+      helper = legacy_scope_helper_name.safe_constantize
+      !helper.nil? && LEGACY_SCOPE_METHODS.all? { |method| helper.respond_to?(method) }
+    end
   end
 
   def legacy_scope_ready?
-    return true if Rails.env.test? && self.class.skip_legacy_scope_gate_in_tests
+    return true if Rails.env.test? && LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests
 
-    "SchoolOwnership".safe_constantize.then { |helper| helper.respond_to?(:legacy_ids_for) && helper.respond_to?(:same_school?) }
+    LegacyOwnershipStamp.legacy_scope_ready?
   end
 
   def connection = ActiveRecord::Base.connection
@@ -454,13 +468,19 @@ class LegacyOwnershipStamp
     { stamped: stamped, skipped_ids: skipped_ids, reasons: reasons, samples: samples }
   end
 
+  # A read-only batch is rolled back, not committed: inside a caller's
+  # transaction that undoes its SET LOCAL timeouts instead of leaving them on
+  # the caller's later statements. Write batches commit.
   def in_batch_transaction(read_only: !@apply, &block)
+    result = nil
     ActiveRecord::Base.transaction(requires_new: true) do
       connection.execute("SET TRANSACTION READ ONLY") if read_only && connection.open_transactions == 1
       connection.execute("SET LOCAL lock_timeout = '#{LOCK_TIMEOUT}'")
       connection.execute("SET LOCAL statement_timeout = '#{STATEMENT_TIMEOUT}'")
-      block.call
+      result = block.call
+      raise ActiveRecord::Rollback if read_only
     end
+    result
   end
 
   def process_batch(spec, after_id, limit)

@@ -540,6 +540,81 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_operator without_helper.new(output: StringIO.new).run[:summary][:would_stamp], :>, 0
   end
 
+  test "the #472 gate looks up the real helper: missing, partial and complete" do
+    assert_equal "SchoolOwnership", LegacyOwnershipStamp::LEGACY_SCOPE_HELPER
+    assert_equal %i[legacy_ids_for same_school?], LegacyOwnershipStamp::LEGACY_SCOPE_METHODS
+    skip_flag = LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests
+    LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests = false
+    Object.const_set(:LegacyScopeProbePartial, Module.new { def self.legacy_ids_for(_) = [] })
+    Object.const_set(:LegacyScopeProbeFull, Module.new do
+      def self.legacy_ids_for(_) = []
+      def self.same_school?(_, _) = true
+    end)
+
+    LegacyOwnershipStamp.legacy_scope_helper_name = "LegacyScopeProbeMissing"
+    assert_not LegacyOwnershipStamp.legacy_scope_ready?, "undefined helper"
+    error = assert_raises(LegacyOwnershipStamp::Refused) { stamp(apply: true).run }
+    assert_match(/#472/, error.message)
+
+    LegacyOwnershipStamp.legacy_scope_helper_name = "LegacyScopeProbePartial"
+    assert_not LegacyOwnershipStamp.legacy_scope_ready?, "helper without same_school?"
+    assert_raises(LegacyOwnershipStamp::Refused) { stamp(apply: true).run }
+    assert_nil @seed[:curriculum].reload.school_id
+
+    LegacyOwnershipStamp.legacy_scope_helper_name = "LegacyScopeProbeFull"
+    assert LegacyOwnershipStamp.legacy_scope_ready?, "helper with both methods"
+    stamp(apply: true).run
+    assert_equal School::CSG_ID, @seed[:curriculum].reload.school_id
+
+    # The default name is #472's module: ready exactly when it is loaded.
+    LegacyOwnershipStamp.legacy_scope_helper_name = nil
+    assert_equal !"SchoolOwnership".safe_constantize.nil?, LegacyOwnershipStamp.legacy_scope_ready?
+  ensure
+    LegacyOwnershipStamp.skip_legacy_scope_gate_in_tests = skip_flag
+    LegacyOwnershipStamp.legacy_scope_helper_name = nil
+    %i[LegacyScopeProbePartial LegacyScopeProbeFull].each { |name| Object.send(:remove_const, name) if Object.const_defined?(name, false) }
+  end
+
+  test "rollback keeps a cohort a later run's notification reaches through a cohort-owned target" do
+    s = @seed
+    assert_includes LegacyOwnershipStamp.cohort_owned_types.map(&:first), "ActivityEvent"
+    first = stamp(apply: true).run
+    now = Time.current
+    event_id = ActivityEvent.insert_all!([ { actor_id: s[:student].id, subject_user_id: s[:student].id, cohort_id: s[:cohort].id,
+      event_type: "lesson_completed", created_at: now } ], returning: :id).rows.flatten.first
+    notification_id = Notification.insert_all!([ { user_id: s[:admin].id, notifiable_type: "ActivityEvent", notifiable_id: event_id,
+      notification_type: 5, title: "Activity", body: "b", path: "/admin", created_at: now, updated_at: now } ], returning: :id).rows.flatten.first
+    second = stamp(apply: true).run
+    assert_equal School::CSG_ID, Notification.find(notification_id).school_id, "the cohort-owned target resolved to CSG"
+
+    output = StringIO.new
+    LegacyOwnershipUnstamp.new(run_id: first[:summary][:run_id], output: output, allow_open_transaction: true).run
+    blockers = output.string.lines.map { |line| JSON.parse(line) }.select { |line| line["event"] == "out_of_ledger_blocker" }
+    assert(blockers.any? { |b| b["child_table"] == "notifications" && b["parent_table"] == "cohorts" && b["via"].include?("activity_events") }, blockers.inspect)
+    assert_raises(LegacyOwnershipUnstamp::Refused) { unstamp(first, apply: true).run }
+
+    partial = unstamp(first, apply: true, allow_partial: true).run
+    cohorts = partial[:tables].find { |row| row[:table] == "cohorts" }
+    assert_equal "referenced_by:notifications.notifiable_id(activity_events.cohort_id)", cohorts[:blocked][s[:cohort].id]
+    assert_equal School::CSG_ID, s[:cohort].reload.school_id
+
+    unstamp(second, apply: true).run
+    unstamp(first, apply: true).run
+    assert_nil s[:cohort].reload.school_id
+  end
+
+  test "dry runs leave the caller's transaction timeouts alone" do
+    applied = stamp(apply: true).run
+    connection = ActiveRecord::Base.connection
+    connection.execute("SET LOCAL lock_timeout = '7s'")
+    connection.execute("SET LOCAL statement_timeout = '45s'")
+
+    stamp.run
+    unstamp(applied).run
+
+    assert_equal %w[7s 45s], [ connection.select_value("SHOW lock_timeout"), connection.select_value("SHOW statement_timeout") ]
+  end
+
   test "the validate plan lists every NOT VALID constraint with a pre-check that finds violations" do
     plan = OwnershipValidatePlan.new.plan
     assert_equal ActiveRecord::Base.connection.select_value(

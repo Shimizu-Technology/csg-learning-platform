@@ -9,7 +9,7 @@
       "note": "Operator rake task only: the table name comes from LegacyOwnershipStamp::TABLES and is quoted with quote_table_name; CSG_ID is an Integer constant"
     },
     {
-      "fingerprint": "7e96ceccac6f41be0d7d1593368568d5bab1b07505f99142866dcee149532255",
+      "fingerprint": "ccdf1ba097fb2a8de5cf85de21c9c115c2d362cf1062dd88ba4cdc3a9784928c",
       "note": "Operator rake task only: child tables and columns come from LegacyOwnershipStamp::TABLES owner and polymorphic edges and are quoted; values are quoted or pass through Integer()"
     },
     {
@@ -25,7 +25,7 @@
       "note": "Operator rake task only: coupled child tables and columns come from pg_constraint, filtered to LegacyOwnershipStamp::TABLES, and are quoted; values are quoted or pass through Integer()"
     },
     {
-      "fingerprint": "f2c1850b89f2349137165db75a355ba5c8762f2630990b88ac524f5b68cb47e3",
+      "fingerprint": "87731b4bfe2075ee0e8b2516e86b8d5abfe34619e733418b4530832c2cf0dc05",
       "note": "Operator rake task only: rollback preflight; table and column names come from pg_constraint and LegacyOwnershipStamp::TABLES owner edges and are quoted; values are quoted"
     },
     {
