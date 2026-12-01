@@ -43,19 +43,41 @@ class HomeBaseDigest
     ids = unread.group(:direct_conversation_id)
       .order(Arel.sql("MAX(messages.created_at) DESC, MAX(messages.id) DESC")).limit(LIMIT).pluck(:direct_conversation_id)
     counts = unread.where(direct_conversation_id: ids).group(:direct_conversation_id).count
-    index = conversations.where(id: ids).includes(:users).index_by(&:id)
+    titles = conversation_titles_for(conversations, ids)
     ids.filter_map do |id|
-      conversation = index[id]
-      next unless conversation && counts[id].to_i.positive?
+      next unless titles.key?(id) && counts[id].to_i.positive?
       latest = unread.where(direct_conversation_id: id).includes(:author).order(created_at: :desc, id: :desc).first
       # Reading/archiving/deleting in the app may change the queue between queries.
       next unless latest
 
       {
-        conversation_id: id, conversation: safe_text(conversation.title_for(@user)),
+        conversation_id: id, conversation: safe_text(titles.fetch(id)),
         unread_count: counts.fetch(id), latest_message_at: latest.created_at.iso8601,
         **message_fields(latest), age_seconds: age(latest.created_at)
       }
+    end
+  end
+
+  def conversation_titles_for(conversations, ids)
+    return {} if ids.empty?
+
+    if @context
+      visible_ids = conversations.where(id: ids).pluck(:id)
+      return {} if visible_ids.empty?
+
+      members_by_conversation = @context.scope(DirectConversationMember)
+        .where(direct_conversation_id: visible_ids)
+        .where.not(user_id: @user.id)
+        .includes(:user)
+        .order(:user_id)
+        .group_by(&:direct_conversation_id)
+      visible_ids.index_with do |id|
+        members_by_conversation.fetch(id, []).filter_map { |member| member.user&.full_name }.join(", ")
+      end
+    else
+      conversations.where(id: ids).includes(:users).each_with_object({}) do |conversation, titles|
+        titles[conversation.id] = conversation.title_for(@user)
+      end
     end
   end
 

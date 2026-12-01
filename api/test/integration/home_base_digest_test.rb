@@ -201,6 +201,70 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "flag-on DM titles ignore unowned membership rows in top-level and multi-school entries with flat queries" do
+    now = Time.current.change(usec: 0)
+    travel_to now do
+      csg = ensure_csg_school
+      actualize = School.create!(name: "Actualize", slug: "actualize", time_zone: "America/Chicago")
+      ghost_csg = User.create!(clerk_id: "digest_ghost_csg", email: "ghost-csg@example.test", first_name: "Ghost", last_name: "Unowned", role: :student)
+      ghost_act = User.create!(clerk_id: "digest_ghost_act", email: "ghost-act@example.test", first_name: "Phantom", last_name: "Outsider", role: :student)
+      second_csg_student = User.create!(clerk_id: "digest_csg_two", email: "csg-two@example.test", first_name: "Second", last_name: "Learner", role: :student)
+
+      with_activation("csg,actualize", owner_id: @admin.id) do
+        csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
+        actualize.school_memberships.create!(user: @admin, role: :admin, state: :active)
+        csg.school_memberships.create!(user: second_csg_student, role: :student, state: :active)
+
+        csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now, meeting_offset: 2.hours)
+        actualize_records = seed_school_digest_records(school: actualize, admin: @admin, prefix: "act", now: now, meeting_offset: 4.hours)
+
+        # Attach leftover school_id = NULL membership rows to both CSG and Actualize conversations.
+        csg_dm = DirectConversation.find(csg_records[:conversation_id])
+        csg_dm.direct_conversation_members.create!(user: ghost_csg, school_id: nil)
+
+        act_dm = DirectConversation.find(actualize_records[:conversation_id])
+        act_dm.direct_conversation_members.create!(user: ghost_act, school_id: nil)
+
+        # Add a second CSG DM whose only non-admin member row is unowned (school_id = NULL).
+        second_dm = DirectConversation.find_or_create_for!(workspace: csg_dm.workspace, users: [ @admin, second_csg_student ])
+        second_dm.messages.create!(author: second_csg_student, body: "Second CSG DM", school_id: csg.id)
+        second_dm.direct_conversation_members.where(user: second_csg_student).update_all(school_id: nil)
+
+        member_queries = []
+        listener = lambda do |*args|
+          sql = args.last[:sql]
+          member_queries << sql if sql.start_with?("SELECT \"direct_conversation_members\".*")
+        end
+
+        ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { get_digest }
+        assert_response :success
+
+        # Top-level (CSG) titles only include school-owned members and never expose Ghost Unowned or Second Learner's unowned row.
+        top_dms = data.fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
+        assert_equal "Csg_student", top_dms.fetch(csg_dm.id).fetch("conversation")
+        assert_equal "", top_dms.fetch(second_dm.id).fetch("conversation")
+
+        # Multi-school `schools: [...]` entries enforce the same scoped title rule for every school.
+        schools = data.fetch("schools").index_by { |entry| entry.dig("school", "slug") }
+        csg_school_dms = schools.fetch("csg").fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
+        assert_equal "Csg_student", csg_school_dms.fetch(csg_dm.id).fetch("conversation")
+        assert_equal "", csg_school_dms.fetch(second_dm.id).fetch("conversation")
+
+        act_school_dms = schools.fetch("actualize").fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
+        assert_equal "Act_student", act_school_dms.fetch(act_dm.id).fetch("conversation")
+
+        refute_includes response.body, "Ghost"
+        refute_includes response.body, "Unowned"
+        refute_includes response.body, "Phantom"
+        refute_includes response.body, "Outsider"
+        assert_equal 2, member_queries.size, "expected one flat title-member query per school, got #{member_queries.size}"
+        member_queries.each do |sql|
+          assert_includes sql, "\"direct_conversation_members\".\"school_id\"", "title query must scope by school_id: #{sql}"
+        end
+      end
+    end
+  end
+
   test "credential owner must remain an accepted active admin" do
     assert_raises(ActiveRecord::RecordInvalid) { HomeBaseToken.issue!(user: @student) }
     @admin.update!(role: :instructor)
