@@ -195,15 +195,21 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   const learner = path.match(/^\/cohorts\/\d+\/(?:roster|students)\/(\d+)$/)?.[1]
   const file = path.match(/^\/cohorts\/\d+\/files\/(\d+)$/)?.[1]
   if (lesson) {
-    return <Read<{ lesson: { title: string; content_blocks: { id: number; title?: string; body?: string; video_url?: string; has_s3_video?: boolean }[] } }> endpoint={`/lessons/${lesson}${query}`} back={back}>
+    return <Read<{ lesson: { title: string; content_blocks: { id: number; title?: string; body?: string; video_url?: string; has_s3_video?: boolean; knowledge_check?: { prompt: string; options: string[] } }[] } }> endpoint={`/lessons/${lesson}${query}`} back={back}>
       {({ lesson: detail }) => <Page title={detail.title} back={back}>
         {detail.content_blocks.map((block) => <section key={block.id} className={card}>
           {block.title && <h2 className="text-lg font-bold">{block.title}</h2>}
           {block.body && <MarkdownRenderer content={block.body} />}
+          {block.knowledge_check && <div className="space-y-2">
+            <p>{block.knowledge_check.prompt}</p>
+            <ul className="list-disc pl-5">
+              {block.knowledge_check.options.map((option, index) => <li key={index}>{option}</li>)}
+            </ul>
+          </div>}
           {block.has_s3_video ? <Download label="Watch video" back={back} load={async () => {
             const result = await api.getContentBlockVideoStream(block.id, cohortId ? Number(cohortId) : undefined)
             const url = externalLink(result.data?.stream_url)
-            if (url) window.open(url, '_blank', 'noopener,noreferrer')
+            if (url) window.location.assign(url)
             return result
           }} /> : block.video_url && <a className={linkStyle} href={externalLink(block.video_url)}>Watch video</a>}
         </section>)}
@@ -214,8 +220,8 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
     return <Read<{ submission: Submission }> endpoint={`/submissions/${submission}`} back={back}>
       {({ submission: item }) => <Page title={item.content_block_title} back={back}>
         <p>{item.user_name} · {item.grade || 'Awaiting grade'}</p>
-        {item.text && <section className={card}><MarkdownRenderer content={item.text} /></section>}
-        {item.feedback && <section className={card}><h2 className="font-bold">Feedback</h2><MarkdownRenderer content={item.feedback} /></section>}
+        {item.text && <section className={card}><MarkdownRenderer content={item.text} variant="written" /></section>}
+        {item.feedback && <section className={card}><h2 className="font-bold">Feedback</h2><MarkdownRenderer content={item.feedback} variant="written" /></section>}
         {item.rubric?.criteria.map((criterion) => <section key={criterion.id} className={card}>
           <h2 className="font-bold">{criterion.title}</h2>
           <p>{criterion.rating}</p><p>{criterion.feedback}</p>
