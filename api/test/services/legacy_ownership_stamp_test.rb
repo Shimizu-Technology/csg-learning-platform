@@ -12,6 +12,9 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
+    # DDL in a test rolls back with it; drop any column info cached meanwhile.
+    ActiveRecord::Base.connection.schema_cache.clear!
+    [ Workspace, Channel, ContentReport ].each(&:reset_column_information)
   end
 
   test "every nullable school_id table is covered and ownership edges point at earlier tables" do
@@ -329,8 +332,11 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_equal School::CSG_ID, cursor.reload.school_id
     assert_equal 1, second[:summary][:stamped]
 
-    dry = unstamp(first).run
-    applied = unstamp(first, apply: true).run
+    dry_output = StringIO.new
+    dry = LegacyOwnershipUnstamp.new(run_id: first[:summary][:run_id], output: dry_output, allow_open_transaction: true).run
+    assert_includes dry_output.string, '"child_table":"channel_read_states"'
+    assert_raises(LegacyOwnershipUnstamp::Refused) { unstamp(first, apply: true).run }
+    applied = unstamp(first, apply: true, allow_partial: true).run
 
     assert_equal 1, dry[:summary][:blocked], "the dry run predicts the owner-edge blocker"
     assert_equal({ s[:message].id => "referenced_by:channel_read_states.last_read_message_id" },
@@ -393,6 +399,96 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
 
     assert_nil duplicate.reload.school_id
     assert_equal({ "package_key_conflict" => 1 }, tables.fetch("curricula")[:skipped])
+  end
+
+  test "with #466's legacy-workspace key, workspaces and channels stamp and unstamp together" do
+    add_legacy_workspace_key!
+    before = snapshot
+
+    dry = stamp.run
+    applied = stamp(apply: true).run
+    reasons = applied[:tables].flat_map { |row| row[:skipped].keys }
+
+    assert_equal dry[:summary][:would_stamp], applied[:summary][:stamped]
+    assert_equal dry[:tables].map { |r| r.slice(:table, :stamped, :skipped) }, applied[:tables].map { |r| r.slice(:table, :stamped, :skipped) }
+    assert_not reasons.any? { |reason| reason.include?("fk_channels_legacy_workspace") }
+    assert_equal School::CSG_ID, @seed[:channel].reload.school_id
+    assert_equal School::CSG_ID, Workspace.find(@seed[:channel].workspace_id).school_id
+    channels = applied[:tables].find { |row| row[:table] == "channels" }
+    assert_operator channels[:coupled_with_parent], :>, 0, "channels stamped in their workspace's transaction"
+    assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
+
+    rollback = unstamp(applied, apply: true).run
+    assert_equal applied[:summary][:stamped], rollback[:summary][:unstamped]
+    assert_equal 0, rollback[:summary][:blocked]
+    assert_equal before, snapshot
+  end
+
+  test "with #466's key, a workspace whose channel cannot stamp stays NULL with it" do
+    add_legacy_workspace_key!
+    workspace = Workspace.find(@seed[:channel].workspace_id)
+    odd = workspace.channels.create!(name: "Outsider room", visibility: :cohort, position: 9)
+    # A channel whose cohort belongs to another school cannot become CSG.
+    Channel.where(id: odd.id).update_all(cohort_id: Cohort.where(school_id: @seed[:other].id).pick(:id))
+
+    dry = stamp.run[:tables].index_by { |row| row[:table] }
+    applied = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
+
+    assert_nil workspace.reload.school_id
+    assert_equal({ "coupled_child_blocked:channels" => 1 }, applied.fetch("workspaces")[:skipped].slice("coupled_child_blocked:channels"))
+    assert_equal dry.fetch("workspaces").slice(:stamped, :skipped), applied.fetch("workspaces").slice(:stamped, :skipped)
+    assert_equal dry.fetch("channels").slice(:stamped, :skipped), applied.fetch("channels").slice(:stamped, :skipped)
+  end
+
+  test "notifications about school-less records resolve their owner through the cohort or are reported" do
+    s = @seed
+    connection = ActiveRecord::Base.connection
+    other_cohort = Cohort.where(school_id: s[:other].id).first
+    purchase = connection.select_value(<<~SQL)
+      INSERT INTO course_purchases (cohort_id, user_id, stripe_price_id, created_at, updated_at)
+      VALUES (#{other_cohort.id}, #{s[:student].id}, 'price_other', now(), now()) RETURNING id
+    SQL
+    now = Time.current
+    about_purchase, unknown = Notification.insert_all!([
+      { user_id: s[:admin].id, notifiable_type: "CoursePurchase", notifiable_id: purchase, notification_type: 11,
+        title: "Purchase", body: "b", path: "/admin", created_at: now, updated_at: now },
+      { user_id: s[:admin].id, notifiable_type: "DataDeletionRequest", notifiable_id: 1, notification_type: 5,
+        title: "x", body: "y", path: "/admin", created_at: now, updated_at: now }
+    ], returning: :id).rows.flatten.map { |id| Notification.find(id) }
+
+    reasons = stamp(apply: true).run[:tables].find { |row| row[:table] == "notifications" }[:skipped].keys
+
+    assert_nil about_purchase.reload.school_id
+    assert(reasons.any? { |reason| reason.match?(/\A(foreign_parent:cohorts|parent_unstamped:course_purchases)\z/) }, reasons.inspect)
+    assert_nil unknown.reload.school_id
+    assert_includes reasons, "polymorphic_owner_unknown:DataDeletionRequest"
+  end
+
+  test "rollback preflight names rows the app stamped after the run" do
+    result = stamp(apply: true).run
+    later = @seed[:curriculum].reload.modules.create!(name: "Week two", position: 1)
+    assert_equal School::CSG_ID, later.reload.school_id, "CurriculumOwnership stamps it under the stamped curriculum"
+
+    output = StringIO.new
+    LegacyOwnershipUnstamp.new(run_id: result[:summary][:run_id], output: output, allow_open_transaction: true).run
+    blocker = output.string.lines.map { |line| JSON.parse(line) }.find { |line| line["event"] == "out_of_ledger_blocker" && line["child_table"] == "modules" }
+    assert_equal [ later.id ], blocker["sample_ids"]
+    assert_match(/CurriculumOwnership/, blocker["source"])
+    assert_raises(LegacyOwnershipUnstamp::Refused) { unstamp(result, apply: true).run }
+    assert_equal School::CSG_ID, @seed[:curriculum].reload.school_id, "nothing reversed after a refused preflight"
+  end
+
+  test "a content redirect whose target was deleted stamps without a typed target" do
+    s = @seed
+    copy = CurriculumCopy.create!(cohort: s[:cohort], source_curriculum: s[:curriculum], copy_curriculum: s[:curriculum], created_by: s[:admin])
+    redirect = ContentRedirect.create!(curriculum_copy: copy, cohort: s[:cohort], record_type: "Lesson", old_id: s[:lesson].id + 2000,
+      new_id: s[:lesson].id)
+    ContentRedirect.where(id: redirect.id).update_all(new_id: s[:lesson].id + 999_999)
+
+    tables = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
+
+    assert_equal [ 1, nil ], redirect.reload.slice(:school_id, :new_lesson_id).values
+    assert_equal({}, tables.fetch("content_redirects")[:skipped])
   end
 
   test "a rerun is idempotent and resumes only rows still NULL" do
@@ -492,13 +588,28 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
 
   private
 
+  # The key #466 (20261201110000) adds, unless that migration has merged.
+  def add_legacy_workspace_key!
+    connection = ActiveRecord::Base.connection
+    return if connection.select_value("SELECT 1 FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'")
+
+    connection.execute(<<~SQL)
+      ALTER TABLE workspaces ADD COLUMN legacy_school_key boolean GENERATED ALWAYS AS (school_id IS NULL) STORED;
+      ALTER TABLE channels ADD COLUMN legacy_workspace_key boolean GENERATED ALWAYS AS (CASE WHEN school_id IS NULL THEN true END) STORED;
+      CREATE UNIQUE INDEX idx_workspaces_id_legacy_school ON workspaces (id, legacy_school_key);
+      ALTER TABLE channels ADD CONSTRAINT fk_channels_legacy_workspace FOREIGN KEY (workspace_id, legacy_workspace_key)
+        REFERENCES workspaces (id, legacy_school_key) DEFERRABLE INITIALLY IMMEDIATE NOT VALID;
+    SQL
+    [ Workspace, Channel ].each(&:reset_column_information)
+  end
+
   def stamp(apply: false, batch_size: LegacyOwnershipStamp::BATCH_SIZE)
     LegacyOwnershipStamp.new(apply: apply, confirm: (LegacyOwnershipStamp::CONFIRMATION if apply), batch_size: batch_size,
       output: StringIO.new, allow_open_transaction: true)
   end
 
-  def unstamp(result, apply: false)
-    LegacyOwnershipUnstamp.new(run_id: result[:summary][:run_id], apply: apply,
+  def unstamp(result, apply: false, allow_partial: false)
+    LegacyOwnershipUnstamp.new(run_id: result[:summary][:run_id], apply: apply, allow_partial: allow_partial,
       confirm: (LegacyOwnershipUnstamp::CONFIRMATION if apply), output: StringIO.new, allow_open_transaction: true)
   end
 

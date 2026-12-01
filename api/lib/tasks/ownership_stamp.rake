@@ -20,11 +20,12 @@ namespace :schools do
     abort JSON.generate(event: "refused", reason: error.message)
   end
 
-  desc "Reverse one stamp run (dry run unless APPLY=1 CONFIRM=unstamp-legacy-ownership RUN_ID=<stamp run>)"
+  desc "Reverse one stamp run (dry run unless APPLY=1 CONFIRM=unstamp-legacy-ownership RUN_ID=<stamp run>; ALLOW_PARTIAL=1 accepts out-of-ledger blockers)"
   task unstamp_legacy_ownership: :environment do
-    apply = ownership_flags.call("APPLY", "DRY_RUN")
+    apply = ownership_flags.call("APPLY", "DRY_RUN", "ALLOW_PARTIAL")
     ActiveRecord::Base.logger.silence do
-      LegacyOwnershipUnstamp.new(run_id: ENV["RUN_ID"], apply: apply, confirm: ENV["CONFIRM"], takeover: ENV["TAKEOVER_RUN"]).run
+      LegacyOwnershipUnstamp.new(run_id: ENV["RUN_ID"], apply: apply, confirm: ENV["CONFIRM"], takeover: ENV["TAKEOVER_RUN"],
+        allow_partial: ENV["ALLOW_PARTIAL"] == "1").run
     end
   rescue LegacyOwnershipUnstamp::Refused, OwnershipStampLedger::Refused => error
     abort JSON.generate(event: "refused", reason: error.message)

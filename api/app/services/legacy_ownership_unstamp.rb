@@ -15,20 +15,37 @@ class LegacyOwnershipUnstamp
   BATCH_SIZE = LegacyOwnershipStamp::BATCH_SIZE
   CSG_ID = School::CSG_ID
 
-  def initialize(run_id:, apply: false, confirm: nil, takeover: nil, output: $stdout, allow_open_transaction: false)
+  # Sources of school-1 rows written outside a stamp run's ledger.
+  OUT_OF_LEDGER_SOURCES = {
+    "feature_switch_changes" => "FeatureSettingsController writes school 1 with the flag off",
+    "modules" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "learning_objectives" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "rubrics" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "lessons" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "content_blocks" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "rubric_criteria" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "objective_alignments" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "knowledge_checks" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "exercise_check_policies" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)",
+    "curriculum_copies" => "CurriculumOwnership stamps rows created under a stamped parent (flag off too)"
+  }.freeze
+  PREFLIGHT_SAMPLE = 1_000
+
+  def initialize(run_id:, apply: false, confirm: nil, takeover: nil, allow_partial: false, output: $stdout,
+    allow_open_transaction: false)
     @target = run_id.to_s
     @apply = apply
     @confirm = confirm
     @takeover = takeover
+    @allow_partial = allow_partial
     @output = output
     @allow_open_transaction = allow_open_transaction
     @run_id = OwnershipStampLedger.new_run_id
+    @coupled_unstamped = Hash.new(0)
   end
 
   def run
     refuse_unless_ready!
-    OwnershipStampLedger.start!(connection, run_id: @run_id, kind: "unstamp", target_run_id: @target, takeover: @takeover) if @apply
-    @started = true
     order = LegacyOwnershipStamp::TABLES.map(&:table)
     tables = OwnershipStampEntry.live.where(run_id: @target).distinct.pluck(:table_name)
       .sort_by { |table| -order.index(table).to_i }
@@ -36,6 +53,14 @@ class LegacyOwnershipUnstamp
     raise Refused, "Run #{@target} names tables the stamp never writes: #{unknown.join(', ')}" if unknown.any?
 
     emit(event: "start", mode: mode, run_id: @run_id, target_run_id: @target, tables: tables)
+    preflight = out_of_ledger_blockers(tables)
+    preflight.each { |blocker| emit(event: "out_of_ledger_blocker", **blocker) }
+    if @apply && preflight.any? && !@allow_partial
+      raise Refused, "#{preflight.sum { |b| b[:rows] }} school-1 row(s) written outside run #{@target} still point at rows it stamped " \
+        "(see out_of_ledger_blocker lines). Roll back newer runs first, or rerun with ALLOW_PARTIAL=1 to reverse the rest and keep those parents stamped"
+    end
+    OwnershipStampLedger.start!(connection, run_id: @run_id, kind: "unstamp", target_run_id: @target, takeover: @takeover) if @apply
+    @started = true
     results = tables.to_h { |table| [ table, { table: table, unstamped: 0, not_csg: 0, missing: 0, blocked: {} } ] }
     # Terminates: another pass runs only after one reversed at least one row.
     loop do
@@ -44,6 +69,7 @@ class LegacyOwnershipUnstamp
       break if !@apply || progress.zero?
     end
 
+    results.each { |table, result| result[:unstamped] += @coupled_unstamped[table] }
     results = results.values.map do |result|
       blocked = result.delete(:blocked)
       result.merge(blocked_count: blocked.size, blocked: blocked.first(LegacyOwnershipStamp::SAMPLE_IDS).to_h)
@@ -88,7 +114,8 @@ class LegacyOwnershipUnstamp
   def close_interrupted
     return unless @apply && @started && !connection.transaction_open?
 
-    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "interrupted", row_count: 0)
+    OwnershipStampLedger.finish!(connection, run_id: @run_id, status: "interrupted",
+      row_count: OwnershipStampEntry.where(unstamped_by_run_id: @run_id).count)
   rescue ActiveRecord::ActiveRecordError
     nil
   end
@@ -123,9 +150,13 @@ class LegacyOwnershipUnstamp
     return nil if entries.empty?
 
     ids = entries.map { |row_id, _| row_id.to_i }
+    last_id = ids.last
+    # A coupled child (e.g. a channel under #466's key) reverses together with
+    # its parent when the parent is in this run; leave it for that batch.
+    ids -= coupled_with_parent(table, ids)
     keys = entries.flat_map { |_, columns| decode_array(columns) }.uniq.select { |column| connection.column_exists?(table, column) }
     lock = @apply ? " FOR UPDATE" : ""
-    rows = connection.select_rows(
+    rows = ids.empty? ? {} : connection.select_rows(
       "SELECT id, school_id FROM #{quote_table(table)} WHERE id = ANY(#{int_array(ids)}) ORDER BY id DESC#{lock}"
     ).to_h { |id, school| [ id.to_i, school&.to_i ] }
     csg_ids = ids.select { |id| rows[id] == CSG_ID }
@@ -134,11 +165,18 @@ class LegacyOwnershipUnstamp
     referenced = owner_references(table, csg_ids)
     csg_ids -= referenced.keys
     result[:blocked].merge!(referenced)
-    last_id = ids.last
+    children = coupled_children_for(table, csg_ids, result)
 
     if @apply
       begin
-        ActiveRecord::Base.transaction(requires_new: true) { update(table, keys, csg_ids) } if csg_ids.any?
+        if csg_ids.any?
+          ActiveRecord::Base.transaction(requires_new: true) do
+            set_constraints(children.keys, "DEFERRED")
+            children.each { |coupling, child| update(coupling.child, child[:keys], child[:ids]) if child[:ids].any? }
+            update(table, keys, csg_ids)
+            set_constraints(children.keys, "IMMEDIATE")
+          end
+        end
       rescue *LegacyOwnershipStamp::ROW_REJECTIONS => error
         raise LegacyOwnershipStamp::BatchRejected, last_id if limit > 1
 
@@ -147,12 +185,119 @@ class LegacyOwnershipUnstamp
       end
       # Missing rows are settled too; rows no longer CSG stay recorded for review.
       settle(table, csg_ids + ids.reject { |id| rows.key?(id) })
+      children.each do |coupling, child|
+        settle(coupling.child, child[:ids])
+        @coupled_unstamped[coupling.child] += child[:ids].size
+      end
       csg_ids.each { |id| result[:blocked].delete(id) }
+    else
+      children.each_value { |child| @coupled_unstamped[child[:table]] += child[:ids].size }
     end
     result[:unstamped] += csg_ids.size
     result[:not_csg] += not_csg
     result[:missing] += missing
-    { last_id: last_id, done: @apply ? csg_ids.size : 0 }
+    { last_id: last_id, done: @apply ? csg_ids.size + children.values.sum { |child| child[:ids].size } : 0 }
+  end
+
+  # Children of this run's live parent rows under a generated-key coupling
+  # (LegacyOwnershipStamp.coupled_children). A parent whose child cannot be
+  # reversed stays stamped (coupled_child_blocked).
+  def coupled_children_for(table, csg_ids, result)
+    return {} if csg_ids.empty?
+
+    all_couplings.fetch(table, []).to_h do |coupling|
+      child_table = coupling.child
+      fk = quote_column(coupling.fk_column)
+      rows = connection.select_rows(<<~SQL.squish)
+        SELECT child.id, child.#{fk}, stamp_e.key_columns FROM #{quote_table(child_table)} child
+        JOIN ownership_stamp_entries stamp_e ON stamp_e.table_name = #{connection.quote(child_table)}
+          AND stamp_e.row_id = child.id AND stamp_e.run_id = #{connection.quote(@target)} AND stamp_e.unstamped_at IS NULL
+        WHERE child.#{fk} = ANY(#{int_array(csg_ids)}) AND child.school_id = #{CSG_ID}
+        ORDER BY child.id#{' FOR UPDATE OF child' if @apply}
+      SQL
+      ids = rows.map { |id, _, _| id.to_i }
+      blocked = owner_references(child_table, ids)
+      blocked_parents = rows.select { |id, _, _| blocked.key?(id.to_i) }.map { |_, parent, _| parent.to_i }.uniq
+      blocked_parents.each do |parent|
+        csg_ids.delete(parent)
+        result[:blocked][parent] = "coupled_child_blocked:#{child_table}"
+      end
+      kept = rows.reject { |_, parent, _| blocked_parents.include?(parent.to_i) }
+      keys = kept.flat_map { |_, _, columns| decode_array(columns) }.uniq.select { |column| connection.column_exists?(child_table, column) }
+      [ coupling, { table: child_table, ids: kept.map { |id, _, _| id.to_i }, keys: keys } ]
+    end
+  end
+
+  def coupled_with_parent(table, ids)
+    return [] if ids.empty?
+
+    @parent_couplings ||= {}
+    couplings = @parent_couplings[table] ||= all_couplings.flat_map do |parent_table, list|
+      list.select { |c| c.child == table }.map { |c| [ parent_table, c ] }
+    end
+    couplings.flat_map do |parent_table, coupling|
+      connection.select_values(<<~SQL.squish).map(&:to_i)
+        SELECT child.id FROM #{quote_table(table)} child
+        JOIN ownership_stamp_entries stamp_e ON stamp_e.table_name = #{connection.quote(parent_table)}
+          AND stamp_e.row_id = child.#{quote_column(coupling.fk_column)} AND stamp_e.run_id = #{connection.quote(@target)}
+          AND stamp_e.unstamped_at IS NULL
+        WHERE child.id = ANY(#{int_array(ids)})
+      SQL
+    end.uniq
+  end
+
+  # Rows with school 1 that this run did not stamp (later runs, or the app:
+  # CurriculumOwnership on new curriculum rows, FeatureSettingsController on
+  # feature_switch_changes) but that point at rows it did. They keep those
+  # parents stamped, so a rollback is partial. Named up front instead of
+  # surfacing as referenced_by and update_rejected failures mid-run.
+  def out_of_ledger_blockers(tables)
+    tables.flat_map do |table|
+      edges = all_foreign_keys.filter_map do |fk|
+        next unless fk[:parent] == table && fk[:columns].include?("school_id")
+
+        column = fk[:columns].zip(fk[:parent_columns]).find { |_, parent| parent == "id" }&.first
+        [ fk[:table_name], column, nil, nil, fk[:name] ] if column
+      end
+      edges += incoming_edges(table).map { |child, column, type_column, type| [ child, column, type_column, type, "owner_edge" ] }
+      edges.uniq.filter_map do |child, column, type_column, type, via|
+        type_filter = type_column ? " AND child.#{quote_column(type_column)} = #{connection.quote(type)}" : ""
+        rows = connection.select_rows(<<~SQL.squish)
+          SELECT child.id, (SELECT other.run_id FROM ownership_stamp_entries other WHERE other.table_name = #{connection.quote(child)}
+            AND other.row_id = child.id AND other.unstamped_at IS NULL ORDER BY other.id DESC LIMIT 1)
+          FROM #{quote_table(child)} child
+          JOIN ownership_stamp_entries parent_e ON parent_e.table_name = #{connection.quote(table)}
+            AND parent_e.row_id = child.#{quote_column(column)} AND parent_e.run_id = #{connection.quote(@target)}
+            AND parent_e.unstamped_at IS NULL
+          WHERE child.school_id = #{CSG_ID}#{type_filter}
+            AND NOT EXISTS (SELECT 1 FROM ownership_stamp_entries own WHERE own.table_name = #{connection.quote(child)}
+              AND own.row_id = child.id AND own.run_id = #{connection.quote(@target)} AND own.unstamped_at IS NULL)
+          ORDER BY child.id LIMIT #{PREFLIGHT_SAMPLE}
+        SQL
+        next if rows.empty?
+
+        runs = rows.filter_map(&:last).uniq
+        source = runs.any? ? "stamped by later run(s) #{runs.join(', ')}" : OUT_OF_LEDGER_SOURCES.fetch(child, "written with school 1 outside any stamp run")
+        { parent_table: table, child_table: child, column: column, via: via, rows: rows.size,
+          capped: rows.size == PREFLIGHT_SAMPLE, sample_ids: rows.first(LegacyOwnershipStamp::SAMPLE_IDS).map { |id, _| id.to_i },
+          source: source }
+      end
+    end
+  end
+
+  def all_couplings
+    @all_couplings ||= LegacyOwnershipStamp.couplings(connection)
+  end
+
+  def all_foreign_keys
+    @all_foreign_keys ||= OwnershipValidatePlan.foreign_keys(connection)
+  end
+
+  def set_constraints(couplings, mode)
+    return if couplings.empty?
+    raise ArgumentError, mode unless %w[DEFERRED IMMEDIATE].include?(mode)
+
+    connection.execute("SET CONSTRAINTS #{couplings.map { |c| quote_column(c.name) }.join(', ')} #{mode}")
   end
 
   # Owner edges without a composite key (read cursors, booking slots,
@@ -177,9 +322,10 @@ class LegacyOwnershipUnstamp
   def incoming_edges(table)
     @incoming_edges ||= {}
     @incoming_edges[table] ||= begin
-      specs = LegacyOwnershipStamp.present_specs(connection)
-      types = LegacyOwnershipStamp.polymorphic_tables(connection).select { |_, owner| owner == table }.map(&:first)
-      specs.flat_map do |spec|
+      @present_specs ||= LegacyOwnershipStamp.present_specs(connection)
+      @polymorphic_tables ||= LegacyOwnershipStamp.polymorphic_tables(connection)
+      types = @polymorphic_tables.select { |_, owner| owner == table }.map(&:first)
+      @present_specs.flat_map do |spec|
         direct = spec.owners.select { |column, parent| parent == table && connection.column_exists?(spec.table, column) }
           .map { |column, _| [ spec.table, column, nil, nil ] }
         polymorphic = spec.polymorphic.flat_map { |id_column, type_column| types.map { |type| [ spec.table, id_column, type_column, type ] } }

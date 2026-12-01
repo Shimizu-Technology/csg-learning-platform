@@ -10,6 +10,35 @@ Confirm `DATABASE_URL` and `PRIMARY_DATABASE_URL` point where you expect
 before every command. `ACTIVE_SCHOOL_SLUGS` must be empty. APPLY needs the
 ledger migration `20261201130000` (two additive tables); the dry run does not.
 
+## Gate: do not stamp until the flag-off equivalence PR is merged
+
+With the flag off, parts of the app still treat a NULL `school_id` and CSG's
+`school_id = 1` as different schools. Once the stamp runs, the flag-off app
+keeps writing new NULL rows next to stamped ones, and these known paths
+break on that mix:
+
+- `lib/tasks/curriculum.rake:12` (`Curriculum.where(school_id: nil)`): a
+  re-import creates a duplicate "CSG Full-Stack Bootcamp 2026".
+- `CurriculumCopyForCohort#incomplete_ownership?` (`curriculum_copy_for_cohort.rb:824`)
+  runs with the flag off and blocks a stamped cohort with new NULL
+  enrollments or schedules (`ownership_incomplete`).
+- `CurriculumModule` (`curriculum_module.rb:10/178`) and `Lesson` (`lesson.rb:10`)
+  scope enrollments by `school_id` with the flag off, so new NULL alumni
+  enrollments get no assignments and `preserve_missing_paused_libraries`
+  skips them.
+- `Cohort#curriculum_belongs_to_school` (`cohort.rb:538`) rejects a new NULL
+  curriculum on a stamped CSG cohort.
+
+A separate PR makes NULL and CSG one legacy scope everywhere with the flag
+off (a `SchoolOwnership` helper, `legacy_ids_for` / `same_school?`, and an
+audit of every flag-off `school_id` read). **The stamp must not run in
+production until that PR is merged.**
+
+Second safeguard: run the stamp, VALIDATE and activation in one maintenance
+window with app writes paused, so the flag-off app never runs on mixed data.
+A flag rollback after activation reintroduces flag-off writes on stamped data,
+which is why the equivalence PR is still required.
+
 ## Order
 
 1. `schools:backfill_csg_memberships` (#453). Rows whose person has no CSG
@@ -19,7 +48,18 @@ ledger migration `20261201130000` (two additive tables); the dry run does not.
 4. `schools:ownership_validate_plan COUNTS=1`. Run a VALIDATE statement only
    when its constraint reports 0 violations. Investigate any positive count,
    fix or stamp the rows, and rerun the pre-checks first.
-5. Activation.
+5. Apply #466's migration (`20261201110000`, `fk_channels_legacy_workspace`).
+6. Activation.
+
+The stamp works before and after #466's migration. Its key requires an
+unowned channel to sit in an unowned workspace, so with it applied the stamp
+writes each workspace batch together with its unowned channels in one
+transaction under `SET CONSTRAINTS fk_channels_legacy_workspace DEFERRED`
+(transaction-scoped, so pooler-safe), and the rollback reverses them together
+the same way. A workspace whose channel cannot stamp stays NULL with it
+(`coupled_child_blocked:channels`). The task finds such keys in
+`pg_constraint` (incoming foreign keys over stored generated columns), so a
+later flag-off rerun works too.
 
 Rerun the stamp (it is idempotent) right before VALIDATE and again right
 before activation: flag-off writes keep creating NULL rows until then.
@@ -36,6 +76,8 @@ bin/rails schools:stamp_legacy_ownership APPLY=1 CONFIRM=stamp-legacy-ownership 
 # Roll back exactly that run (dry run first).
 bin/rails schools:unstamp_legacy_ownership RUN_ID=<run_id>
 bin/rails schools:unstamp_legacy_ownership APPLY=1 CONFIRM=unstamp-legacy-ownership RUN_ID=<run_id>
+# ...after reading the out_of_ledger_blocker lines, to accept a partial rollback:
+bin/rails schools:unstamp_legacy_ownership APPLY=1 CONFIRM=unstamp-legacy-ownership RUN_ID=<run_id> ALLOW_PARTIAL=1
 
 # VALIDATE plan with pre-check counts (read-only).
 bin/rails schools:ownership_validate_plan COUNTS=1
@@ -57,18 +99,22 @@ run row `running`, the next apply refuses and names it; rerun with
   run inside an open transaction.
 - Only rows with `school_id IS NULL` are written, by plain `UPDATE`, so
   `updated_at` does not change. The checked keys (`curriculum_id`, `rubric_id`,
-  `cohort_id`, `destination_curriculum_id`, the typed redirect targets,
+  `cohort_id`, `destination_curriculum_id`, the typed redirect targets (only
+  while the target still exists),
   `channel_id`, `direct_conversation_id`) are derived from native parent
   columns the same way the app derives them. A submission's `rubric_id` is the
   rubric its recorded criteria belong to, not the block's current rubric.
 - A row is stamped only if, stamped, it satisfies every foreign key and CHECK
   on its table (read from `pg_constraint`) and its owner edges without a
   composite key (booking slot, read cursors, polymorphic parents, storage key
-  owner). Otherwise it stays NULL and is reported with a reason:
+  owner; a polymorphic target with no school of its own, such as a
+  `CoursePurchase` before #456, is checked through its cohort, and an
+  unknown target type is reported). Otherwise it stays NULL and is reported with a reason:
   `foreign_parent:<table>`, `parent_unstamped:<table>`,
   `missing_csg_membership:<column>`, `key_mismatch:<constraint>`,
   `check:<constraint>`, `partially_keyed`, `ambiguous_rubric`,
-  `storage_owner_conflict`, or `update_rejected:<constraint>`. Data-deletion
+  `storage_owner_conflict`, `storage_owner_unresolved`, `polymorphic_owner_unknown:<type>`,
+  `coupled_child_blocked:<table>`, `package_key_conflict`, or `update_rejected:<constraint>`. Data-deletion
   alerts (`check:notifications_scope_shape`) stay global by design.
 - Tables whose rows reference the same table (message threads, cohort file
   sources) run passes until nothing changes, so the dry run and the apply agree.
@@ -96,6 +142,18 @@ a composite key are checked when a row is reversed, but a flag-off write that
 points a stamped child at that row a moment later is not blocked by the
 database. The rollback dry run predicts direct owner-edge blockers, not
 blockers several links away; the apply reports those.
+
+Rollback means: reverse the rows this run stamped, and nothing else. Rows the
+app wrote with school 1 after the run are outside the ledger and stay as they
+are: CurriculumOwnership stamps new modules, lessons, blocks and other
+curriculum rows created under a stamped parent (also with the flag off), and
+FeatureSettingsController writes `feature_switch_changes.school_id = 1`. Such a
+row keeps the parent it points at stamped. The rollback preflight lists every
+one (`out_of_ledger_blocker`: parent table, child table, column, count,
+sample IDs and likely source, including "stamped by later run(s)"). In both
+dry run and APPLY it runs before anything is written. APPLY refuses while
+any exist: roll back newer runs first, or pass `ALLOW_PARTIAL=1` to reverse
+the rest and keep those parents stamped.
 
 Unstamp reverses one run's live entries: it sets `school_id` and the derived
 keys back to NULL on rows still at school 1, newest rows first, and marks the

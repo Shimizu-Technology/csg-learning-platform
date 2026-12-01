@@ -67,7 +67,18 @@ class LegacyOwnershipStamp
   AMBIGUOUS_RUBRIC = "(SELECT count(DISTINCT stamp_rc.rubric_id) FROM submission_criterion_results stamp_scr " \
     "JOIN rubric_criteria stamp_rc ON stamp_rc.id = stamp_scr.rubric_criterion_id WHERE stamp_scr.submission_id = %{t}.id) > 1".freeze
 
-  def self.typed_redirect(record_type) = "CASE WHEN %{t}.record_type = '#{record_type}' THEN %{t}.new_id END"
+  # Only when the target still exists: detach_content_redirects clears the
+  # typed column when a target is deleted, and a stale new_id would break the
+  # typed foreign key.
+  REDIRECT_TARGETS = {
+    "CurriculumModule" => "modules", "Lesson" => "lessons",
+    "ContentBlock" => "content_blocks", "KnowledgeCheck" => "knowledge_checks"
+  }.freeze
+
+  def self.typed_redirect(record_type)
+    "CASE WHEN %{t}.record_type = '#{record_type}' AND EXISTS (SELECT 1 FROM #{REDIRECT_TARGETS.fetch(record_type)} stamp_rt " \
+      "WHERE stamp_rt.id = %{t}.new_id) THEN %{t}.new_id END"
+  end
 
   # Parents before children. The order test checks every ownership foreign key
   # points at an earlier (or the same) table; owner edges are listed after
@@ -192,6 +203,67 @@ class LegacyOwnershipStamp
     end.uniq.sort
   end
 
+  Coupling = Data.define(:name, :child, :fk_column, :deferrable)
+
+  # Incoming foreign keys whose referenced columns include a stored generated
+  # column derived from school_id, e.g. #466's fk_channels_legacy_workspace:
+  # an unowned channel must reference a workspace whose school_id is still
+  # NULL. Stamping (or unstamping) the parent alone breaks such a key, so the
+  # parent and its children change together in one transaction with the key
+  # deferred. Read from pg_constraint, so nothing changes without the key.
+  def self.coupled_children(connection, table)
+    couplings(connection).fetch(table, [])
+  end
+
+  # {parent table => [Coupling]} from one catalog query.
+  def self.couplings(connection)
+    rows = connection.select_rows(<<~SQL.squish)
+      SELECT con.confrelid::regclass::text, con.conname, con.conrelid::regclass::text, con.condeferrable,
+        ARRAY(SELECT att.attname::text FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, position)
+          JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.attnum ORDER BY k.position),
+        ARRAY(SELECT att.attname::text FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, position)
+          JOIN pg_attribute att ON att.attrelid = con.confrelid AND att.attnum = k.attnum ORDER BY k.position)
+      FROM pg_constraint con
+      WHERE con.contype = 'f' AND con.connamespace = 'public'::regnamespace AND con.conrelid <> con.confrelid
+        AND EXISTS (
+          SELECT 1 FROM unnest(con.confkey) AS gk(attnum)
+          JOIN pg_attribute gatt ON gatt.attrelid = con.confrelid AND gatt.attnum = gk.attnum
+          WHERE gatt.attgenerated = 's'
+        )
+      ORDER BY con.conname
+    SQL
+    return {} if rows.empty?
+
+    decoder = PG::TextDecoder::Array.new
+    tables = present_specs(connection).map(&:table).to_set
+    rows.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |(parent, name, child, deferrable, columns, parent_columns), map|
+      next unless tables.include?(child) && tables.include?(parent)
+
+      pairs = decoder.decode(columns.to_s).zip(decoder.decode(parent_columns.to_s))
+      fk_column = pairs.find { |_, parent_column| parent_column == "id" }&.first
+      next unless fk_column
+
+      map[parent] << Coupling.new(name: name, child: child, fk_column: fk_column,
+        deferrable: ActiveModel::Type::Boolean.new.cast(deferrable))
+    end
+  end
+
+  # Polymorphic targets that carry no school: neither a school row nor a person
+  # makes a CSG stamp wrong.
+  NEUTRAL_POLYMORPHIC_TYPES = %w[School User].freeze
+
+  # [type name, table] for school-less models with a cohort_id, e.g.
+  # CoursePurchase before #456: their owner is their cohort's school.
+  def self.cohort_owned_types(connection = ActiveRecord::Base.connection)
+    Rails.application.eager_load!
+    ApplicationRecord.descendants.reject(&:abstract_class?).filter_map do |model|
+      next unless model == model.base_class && connection.table_exists?(model.table_name)
+      next if connection.column_exists?(model.table_name, :school_id) || !connection.column_exists?(model.table_name, :cohort_id)
+
+      [ model.name, model.table_name ]
+    end.uniq.sort
+  end
+
   def self.present_specs(connection = ActiveRecord::Base.connection)
     TABLES.select { |spec| connection.table_exists?(spec.table) && connection.column_exists?(spec.table, :school_id) }
   end
@@ -211,6 +283,7 @@ class LegacyOwnershipStamp
     @allow_open_transaction = allow_open_transaction
     @skipped = Hash.new { |hash, key| hash[key] = [] }
     @processed = Set.new
+    @coupled_stamped = Hash.new(0)
   end
 
   def run
@@ -280,6 +353,8 @@ class LegacyOwnershipStamp
       raise Refused, "Run APPLY outside any transaction so each batch commits on its own"
     end
     raise Refused, "Run the ledger migration (20261201130000) before applying" if @apply && !OwnershipStampLedger.ready?(connection)
+    fixed = all_couplings.values.flatten.reject(&:deferrable)
+    raise Refused, "Cannot stamp parent and child together: #{fixed.map(&:name).join(', ')} is not DEFERRABLE" if fixed.any?
   end
 
   # A table whose rows reference rows of the same table (message threads,
@@ -312,14 +387,18 @@ class LegacyOwnershipStamp
     @skipped[spec.table] = pass[:skipped_ids]
 
     after = @apply ? ownership_counts(spec.table) : before
+    # Rows an apply stamped earlier together with their parent (coupled keys).
+    coupled = @coupled_stamped[spec.table]
+    stamped += coupled
     {
       table: spec.table,
-      legacy_null: before[:null],
-      already_csg: before[:csg],
+      legacy_null: before[:null] + coupled,
+      already_csg: before[:csg] - coupled,
       other_school: before[:other],
       stamped: stamped,
       skipped_rows: pass[:skipped_ids].size,
       remaining_null: @apply ? after[:null] : before[:null] - stamped,
+      coupled_with_parent: coupled,
       keys: spec.keys.keys,
       skipped: pass[:reasons].sort.to_h,
       skipped_sample_ids: pass[:samples].sort.to_h
@@ -387,18 +466,81 @@ class LegacyOwnershipStamp
     end
 
     last_id = rows.last.first.to_i
+    children = couple_children(spec, stampable, skipped)
     if @apply && stampable.any?
       begin
-        ActiveRecord::Base.transaction(requires_new: true) { update_rows(spec, stampable) }
+        ActiveRecord::Base.transaction(requires_new: true) do
+          defer(children.keys)
+          update_rows(spec, stampable)
+          children.each { |coupling, ids| update_rows(self.class.specs_by_table.fetch(coupling.child), ids) if ids.any? }
+          check_now(children.keys)
+        end
       rescue *ROW_REJECTIONS => error
         raise BatchRejected, last_id if limit > 1
 
         stampable.each { |id| skipped[id] = [ "update_rejected:#{constraint_name(error) || error.class.name.demodulize}" ] }
         stampable = []
+        children = {}
       end
-      record_entries(spec, stampable) if stampable.any?
+      if stampable.any?
+        record_entries(spec, stampable)
+        children.each do |coupling, ids|
+          next if ids.empty?
+
+          record_entries(self.class.specs_by_table.fetch(coupling.child), ids)
+          @coupled_stamped[coupling.child] += ids.size
+        end
+      end
     end
     { last_id: last_id, stamped: stampable, skipped: skipped }
+  end
+
+  # For each coupled key, classify the parent batch's NULL children as if the
+  # stampable parents were already CSG. A parent with any child that could not
+  # stamp stays NULL with it (coupled_child_blocked). A dry run classifies the
+  # same way, so its parent counts match the apply; the children themselves
+  # are counted in their own table's pass.
+  def couple_children(spec, stampable, skipped)
+    couplings = coupled_children_of(spec.table)
+    return {} if couplings.empty? || stampable.empty?
+
+    couplings.to_h do |coupling|
+      child_spec = self.class.specs_by_table.fetch(coupling.child)
+      @assume = { spec.table => stampable.dup }
+      rows = begin
+        connection.select_rows(classify_sql(child_spec, nil, nil,
+          filter: "#{quote_column(coupling.fk_column)} = ANY(#{int_array(stampable)})", extra: coupling.fk_column))
+      ensure
+        @assume = nil
+      end
+      blocked = rows.reject { |_, reasons, _| decode_array(reasons).empty? }.map { |_, _, parent| parent.to_i }.uniq
+      blocked.each do |parent_id|
+        stampable.delete(parent_id)
+        skipped[parent_id] = [ "coupled_child_blocked:#{coupling.child}" ]
+      end
+      ids = rows.select { |_, reasons, parent| decode_array(reasons).empty? && stampable.include?(parent.to_i) }.map { |id, _, _| id.to_i }
+      [ coupling, ids ]
+    end
+  end
+
+  def coupled_children_of(table) = all_couplings.fetch(table, [])
+
+  def all_couplings
+    @all_couplings ||= self.class.couplings(connection)
+  end
+
+  # Transaction-scoped: pooler-safe, and released at the batch commit.
+  def defer(couplings) = set_constraints(couplings, "DEFERRED")
+
+  # Check the deferred keys before the savepoint closes, so a violation is a
+  # batch rejection here rather than a failed COMMIT later.
+  def check_now(couplings) = set_constraints(couplings, "IMMEDIATE")
+
+  def set_constraints(couplings, mode)
+    return if couplings.empty?
+    raise ArgumentError, mode unless %w[DEFERRED IMMEDIATE].include?(mode)
+
+    connection.execute("SET CONSTRAINTS #{couplings.map { |c| quote_column(c.name) }.join(', ')} #{mode}")
   end
 
   def update_rows(spec, ids)
@@ -418,7 +560,7 @@ class LegacyOwnershipStamp
     end)
   end
 
-  def classify_sql(spec, after_id, limit)
+  def classify_sql(spec, after_id, limit, filter: nil, extra: nil)
     columns = connection.columns(spec.table).map(&:name)
     overrides = { "school_id" => "#{CSG_ID}::bigint" }
     spec.keys.each { |column, expr| overrides[column] = bind(expr, "stamp_src") }
@@ -427,17 +569,18 @@ class LegacyOwnershipStamp
     reasons = [ "CASE WHEN stamp_prop.stamp__partial THEN 'partially_keyed' END" ] +
       spec.conditions.map { |reason, expr| "CASE WHEN #{bind(expr, 'stamp_prop')} THEN #{quote(reason)} END" } +
       foreign_key_reasons(spec, overrides.keys) + owner_reasons(spec) + check_reasons(spec)
+    range = filter || "id > #{Integer(after_id)} AND id <= #{Integer(@high_water)}"
 
     <<~SQL.squish
       WITH stamp_cand AS MATERIALIZED (
         SELECT * FROM #{quote_table(spec.table)}
-        WHERE school_id IS NULL AND id > #{Integer(after_id)} AND id <= #{Integer(@high_water)}
-        ORDER BY id LIMIT #{Integer(limit)}
+        WHERE school_id IS NULL AND #{range}
+        ORDER BY id #{"LIMIT #{Integer(limit)}" if limit}
         #{'FOR UPDATE' if @apply}
       ), stamp_prop AS MATERIALIZED (
         SELECT #{projection.join(', ')}, (#{partial}) AS stamp__partial FROM stamp_cand stamp_src
       )
-      SELECT stamp_prop.id, array_remove(ARRAY[#{reasons.join(', ')}]::text[], NULL)
+      SELECT stamp_prop.id, array_remove(ARRAY[#{reasons.join(', ')}]::text[], NULL)#{", stamp_prop.#{quote_column(extra)}" if extra}
       FROM stamp_prop ORDER BY stamp_prop.id
     SQL
   end
@@ -475,13 +618,20 @@ class LegacyOwnershipStamp
         "(#{parent_state_sql(parent, "stamp_prop.#{quote_column(column)}", nil)}) END"
     end
     polymorphic = spec.polymorphic.flat_map do |id_column, type_column|
-      school = "CASE WHEN stamp_prop.#{quote_column(type_column)} = 'School' AND stamp_prop.#{quote_column(id_column)} <> #{CSG_ID} " \
-        "THEN #{quote('foreign_parent:schools')} END"
+      type_sql = "stamp_prop.#{quote_column(type_column)}"
+      id_sql = "stamp_prop.#{quote_column(id_column)}"
+      school = "CASE WHEN #{type_sql} = 'School' AND #{id_sql} <> #{CSG_ID} THEN #{quote('foreign_parent:schools')} END"
       arms = polymorphic_tables.map do |type, parent|
-        "CASE WHEN stamp_prop.#{quote_column(type_column)} = #{quote(type)} AND stamp_prop.#{quote_column(id_column)} IS NOT NULL THEN " \
-          "(#{parent_state_sql(parent, "stamp_prop.#{quote_column(id_column)}", nil)}) END"
+        "CASE WHEN #{type_sql} = #{quote(type)} AND #{id_sql} IS NOT NULL THEN (#{parent_state_sql(parent, id_sql, nil)}) END"
       end
-      [ school, *arms ]
+      cohort_arms = cohort_owned_types.map do |type, table|
+        cohort_id = "(SELECT stamp_co.cohort_id FROM #{quote_table(table)} stamp_co WHERE stamp_co.id = #{id_sql})"
+        "CASE WHEN #{type_sql} = #{quote(type)} AND #{id_sql} IS NOT NULL THEN (#{parent_state_sql('cohorts', cohort_id, nil)}) END"
+      end
+      known = (polymorphic_tables.map(&:first) + cohort_owned_types.map(&:first) + NEUTRAL_POLYMORPHIC_TYPES).uniq
+      unknown = "CASE WHEN #{type_sql} IS NOT NULL AND #{type_sql} NOT IN (#{known.map { |type| quote(type) }.join(', ')}) " \
+        "THEN 'polymorphic_owner_unknown:' || #{type_sql} END"
+      [ school, *arms, *cohort_arms, unknown ]
     end
     direct + polymorphic
   end
@@ -553,7 +703,12 @@ class LegacyOwnershipStamp
   end
 
   def effective_school(parent)
-    return "stamp_par.school_id" if stored?(parent)
+    assumed = @assume&.dig(parent)
+    if stored?(parent)
+      return "stamp_par.school_id" unless assumed&.any?
+
+      return "COALESCE(stamp_par.school_id, CASE WHEN stamp_par.id = ANY(#{int_array(assumed)}) THEN #{CSG_ID} END)"
+    end
 
     skipped = @skipped[parent]
     skipped |= @pass_skipped if parent == @current_table && @pass_skipped
@@ -573,6 +728,10 @@ class LegacyOwnershipStamp
 
   def polymorphic_tables
     @polymorphic_tables ||= self.class.polymorphic_tables(connection)
+  end
+
+  def cohort_owned_types
+    @cohort_owned_types ||= self.class.cohort_owned_types(connection)
   end
 
   def school_owned?(table)

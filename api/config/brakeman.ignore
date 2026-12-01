@@ -9,16 +9,32 @@
       "note": "Operator rake task only: the table name comes from LegacyOwnershipStamp::TABLES and is quoted with quote_table_name; CSG_ID is an Integer constant"
     },
     {
-      "fingerprint": "3cdd45798018c27a6277c32b5ff3a584a9f4d4752c4bd27de3ae1128d86ecc85",
-      "note": "Operator rake task only: table names come from the stamp ledger and must be in LegacyOwnershipStamp::TABLES; they are quoted with quote_table_name and ids pass through Integer()"
-    },
-    {
       "fingerprint": "7e96ceccac6f41be0d7d1593368568d5bab1b07505f99142866dcee149532255",
       "note": "Operator rake task only: child tables and columns come from LegacyOwnershipStamp::TABLES owner and polymorphic edges and are quoted; values are quoted or pass through Integer()"
     },
     {
       "fingerprint": "5d0214487615df1f87c26a43ac4d4ce1da27c166120764839f857cf0cb34e20d",
       "note": "Operator rake task only: the table name comes from LegacyOwnershipStamp::TABLES and is quoted with quote_table_name"
+    },
+    {
+      "fingerprint": "aaaa59192b01cf7f2482b600b0a378a39448712082f9b305e393ecf1477f0fab",
+      "note": "Operator rake task only: table names come from the stamp ledger and must be in LegacyOwnershipStamp::TABLES; they are quoted with quote_table_name and ids pass through Integer()"
+    },
+    {
+      "fingerprint": "b73e5cb311ca7e1d0067e2a380afe850042d85c18cff1e0a6c6cc1278f284b03",
+      "note": "Operator rake task only: coupled child tables and columns come from pg_constraint, filtered to LegacyOwnershipStamp::TABLES, and are quoted; values are quoted or pass through Integer()"
+    },
+    {
+      "fingerprint": "722bfb38d70b3f6ee0276a90b7a5532e4b70407bab08ab01f28708fa7bd090f9",
+      "note": "Operator rake task only: rollback preflight; table and column names come from pg_constraint and LegacyOwnershipStamp::TABLES owner edges and are quoted; values are quoted"
+    },
+    {
+      "fingerprint": "31d51d33db10e141a86c22ddf61451cea11953d0258b1b00df695cde87b752ab",
+      "note": "Operator rake task only: SET CONSTRAINTS with constraint names from pg_constraint, quoted; the mode is checked against DEFERRED/IMMEDIATE"
+    },
+    {
+      "fingerprint": "de27ad038654cf5ae6ecc6e8220d09a64cc6c9552c8e054bf26157eb3f5c6cd5",
+      "note": "Operator rake task only: SET CONSTRAINTS with constraint names from pg_constraint, quoted; the mode is checked against DEFERRED/IMMEDIATE"
     }
   ],
   "updated": "2026-12-01",

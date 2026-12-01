@@ -51,10 +51,18 @@ class LegacyOwnershipStampLockTest < ActiveSupport::TestCase
     assert_equal School::CSG_ID, seed[:submission].reload.school_id
     assert_equal({}, OwnershipValidatePlan.new.blocker_counts)
 
-    # The first run stamped only curricula and cohorts. Their children are
-    # stamped now, so rollback reports them as blocked instead of orphaning
-    # the children, and leaves their records in place.
-    rollback = LegacyOwnershipUnstamp.new(run_id: first.run_id, apply: true,
+    # The first run stamped only curricula and cohorts. Their children were
+    # stamped by the second run, so the preflight names them and refuses...
+    preflight = StringIO.new
+    error = assert_raises(LegacyOwnershipUnstamp::Refused) do
+      LegacyOwnershipUnstamp.new(run_id: first.run_id, apply: true,
+        confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: preflight).run
+    end
+    assert_match(/ALLOW_PARTIAL=1/, error.message)
+    assert_includes preflight.string, "stamped by later run(s) #{second[:summary][:run_id]}"
+    # ...and a partial rollback reports them as blocked instead of orphaning
+    # the children, leaving their records in place.
+    rollback = LegacyOwnershipUnstamp.new(run_id: first.run_id, apply: true, allow_partial: true,
       confirm: LegacyOwnershipUnstamp::CONFIRMATION, output: StringIO.new).run
     assert_operator rollback[:summary][:blocked], :>=, 2
     assert_equal School::CSG_ID, seed[:cohort].reload.school_id

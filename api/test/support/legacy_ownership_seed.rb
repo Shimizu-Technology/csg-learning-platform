@@ -103,7 +103,7 @@ module LegacyOwnershipSeed
     activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
     OwnershipStampRun.where(status: "running").where.not(run_id: baseline[:runs]).update_all(status: "abandoned")
     OwnershipStampRun.where(kind: "stamp").where.not(run_id: baseline[:runs]).order(id: :desc).pluck(:run_id).each do |run_id|
-      result = LegacyOwnershipUnstamp.new(run_id: run_id, apply: true, confirm: LegacyOwnershipUnstamp::CONFIRMATION,
+      result = LegacyOwnershipUnstamp.new(run_id: run_id, apply: true, confirm: LegacyOwnershipUnstamp::CONFIRMATION, allow_partial: true,
         output: StringIO.new).run
       raise "Cleanup could not unstamp run #{run_id}: #{result[:summary].inspect}" if result[:summary][:blocked].positive?
     end
