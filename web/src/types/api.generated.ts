@@ -9210,7 +9210,8 @@ export interface components {
             subject_user: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             destination: null | components["schemas"]["ActivityDestination"];
             id: number;
@@ -9218,7 +9219,8 @@ export interface components {
             actor: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             subject_user_id: number;
             cohort_id: null | number;
@@ -10266,6 +10268,8 @@ export interface components {
             lesson_id: number | null;
             cohort_id: number | null;
             learner_path: string | null;
+            /** @description Present and true when the viewer can't open the record in their school: the card is a neutral placeholder with no title or link. */
+            unavailable?: boolean;
         };
         ChannelMessage: {
             id: number;
@@ -13327,7 +13331,8 @@ export interface components {
                 list: {
                     id: number;
                     name: string;
-                    role: string;
+                    /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                    role: string | null;
                 }[] | null;
             };
             activity: {
@@ -13403,12 +13408,14 @@ export interface components {
             actor: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             subject: {
                 id: number;
                 name: string;
-                role: string;
+                /** @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise. */
+                role: string | null;
             };
             /** @description Null when the event has no cohort or the viewer can't see it. */
             cohort: components["schemas"]["RecordDetailCohort"] | null;
@@ -13945,15 +13952,21 @@ export interface components {
             reporter: {
                 id: number;
                 name: string;
-                /** @enum {unknown} */
-                role: "student" | "instructor" | "admin";
+                /**
+                 * @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise.
+                 * @enum {unknown}
+                 */
+                role: "student" | "instructor" | "admin" | "observer" | null;
                 archived: boolean;
             };
             reported_user: {
                 id: number;
                 name: string;
-                /** @enum {unknown} */
-                role: "student" | "instructor" | "admin";
+                /**
+                 * @description The person's role in the selected school while schools are activated (null without a membership there); the account role otherwise.
+                 * @enum {unknown}
+                 */
+                role: "student" | "instructor" | "admin" | "observer" | null;
                 archived: boolean;
             };
             reviewed_by: components["schemas"]["RecordDetailPerson"] | null;

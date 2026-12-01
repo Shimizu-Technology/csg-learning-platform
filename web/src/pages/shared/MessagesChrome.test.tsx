@@ -426,6 +426,17 @@ describe('source chip (L-1.8)', () => {
     expect(line.textContent).toBe('About a lesson')
     expect(line.querySelector('a')).toBeNull()
   })
+
+  it.each([true, false])('shows a record the viewer can\'t open in their school as a neutral, unlinked line (staff %s)', async (staff) => {
+    fixture.staff = staff
+    const getDirectConversation = fixture.responses.getDirectConversation as { messages: ChannelMessage[] }
+    const source: MessageSourceSummary = { type: 'submission', id: null, title: 'Shared item unavailable', lesson_id: null, cohort_id: null, learner_path: null, unavailable: true }
+    getDirectConversation.messages = [message(10), message(11, { source })]
+    await open()
+    const line = container.querySelector('[data-message-source]')!
+    expect(line.textContent).toBe('Shared item unavailable')
+    expect(line.querySelector('a')).toBeNull()
+  })
 })
 
 describe('jump to latest (U-4.11)', () => {

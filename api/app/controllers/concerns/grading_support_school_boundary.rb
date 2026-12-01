@@ -19,7 +19,7 @@ module GradingSupportSchoolBoundary
   end
 
   def school_cohorts
-    current_school_context ? current_school_context.cohorts : Cohort.all
+    current_school_context ? current_school_context.cohorts : Cohort.legacy_csg
   end
 
   def school_enrollments
@@ -138,12 +138,6 @@ module GradingSupportSchoolBoundary
     memberships = current_school_context.memberships
     memberships = memberships.active if active_only
     User.where(id: memberships.select(:user_id)).find(user_id)
-  end
-
-  def require_school_github_integration!
-    return unless current_school_context
-
-    raise SchoolContext::Denied.new("School integration is unavailable", code: "school_integration_unavailable")
   end
 
   def scoped_moved_content_id(record_type, id, cohort_id: params[:cohort_id])

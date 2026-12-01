@@ -102,7 +102,9 @@ module Api
 
       def set_help_request
         # Replies and their authors in one query each, as the lists load them.
-        scope = if current_school_staff?
+        scope = if current_school_context
+          SourceRecordAccess.help_requests(context: current_school_context, user: current_user)
+        elsif current_school_staff?
           school_help_requests.where(cohort_id: school_staff_scope.visible_cohorts.select(:id))
         else
           school_help_requests.where(student_id: current_user.id)

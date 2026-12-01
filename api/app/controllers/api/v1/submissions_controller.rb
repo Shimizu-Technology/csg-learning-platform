@@ -119,7 +119,7 @@ module Api
           existing = submission.latest_attempt
           submission.num_submissions = existing.num_submissions + 1 if existing
           if submission.save
-            if !current_school_context && GithubIssueDeliveryPlanner.enabled_for?(submission.enrollment&.cohort, school: scoped_school_features)
+            if GithubIssueDeliveryPlanner.enabled_for?(submission.enrollment&.cohort, school: scoped_school_features)
               GithubIssueDeliveryPlanner.obsolete_pending!(
                 enrollment_id: submission.enrollment_id,
                 content_block_id: submission.content_block_id
@@ -300,22 +300,21 @@ module Api
         require_staff!
         return if performed?
         return unless authorize_submission_cohort!
-        # TODO(hafa-w2-pr8): delegate to slice 8's school-scoped GitHub issue service.
-        require_school_github_integration!
 
-        unless @submission.github_issue_url.present?
+        issue_url = GithubIssueService.submission_issue_url(@submission)
+        unless issue_url.present?
           render json: { error: "No GitHub issue linked to this submission" }, status: :not_found
           return
         end
 
         token = ENV["GITHUB_ORGANIZATION_ADMIN_TOKEN"]
-        unless token.present?
+        unless token.present? && GithubSchoolScope.legacy_token_allowed?(@submission.enrollment&.cohort)
           render json: { error: "GitHub token not configured" }, status: :service_unavailable
           return
         end
 
         issue_data = GithubIssueService.fetch_issue_with_comments(
-          issue_url: @submission.github_issue_url,
+          issue_url: issue_url,
           token: token
         )
 
@@ -336,8 +335,6 @@ module Api
           render_forbidden("Cannot access this submission")
           return
         end
-        # TODO(hafa-w2-pr8): delegate to slice 8's school-scoped GitHub issue delivery service.
-        require_school_github_integration!
 
         delivery = latest_github_issue_delivery(@submission)
         unless delivery
@@ -383,8 +380,6 @@ module Api
           render_forbidden("Cannot access this submission")
           return
         end
-        # TODO(hafa-w2-pr8): delegate to slice 8's school-scoped grade suggestion evaluator.
-        require_school_github_integration!
 
         unless GithubGradeSuggestionEvaluator.enabled_for?(enrollment.cohort)
           render_grade_suggestions_disabled
@@ -397,7 +392,8 @@ module Api
           return
         end
 
-        active_policy = ExerciseCheckPolicy.active.find_by(content_block_id: suggestion.content_block_id)
+        policies = current_school_context ? current_school_context.scope(ExerciseCheckPolicy) : ExerciseCheckPolicy
+        active_policy = policies.active.find_by(content_block_id: suggestion.content_block_id)
         render json: {
           grade_suggestion: suggestion.to_staff_json(
             active_policy: active_policy,
@@ -518,6 +514,8 @@ module Api
       end
 
       def authorize_submission_read!
+        return authorize_scoped_submission_read! if current_school_context
+
         if current_school_observer?
           enrollment = @submission.enrollment
           raise ActiveRecord::RecordNotFound unless current_school_context.owns?(enrollment) &&
@@ -529,6 +527,17 @@ module Api
         end
         return if @submission.user_id == current_user.id
         return if current_school_staff? && @submission.enrollment && (!current_school_context || current_school_context.owns?(@submission.enrollment)) && current_user.can_teach_cohort?(@submission.enrollment.cohort, context: current_school_context)
+
+        render_forbidden("Cannot view this submission")
+      end
+
+      # The rule message source cards share (SourceRecordAccess): an observer
+      # who may not read it gets a 404, anyone else a 403, as before.
+      def authorize_scoped_submission_read!
+        context = current_school_context
+        cohorts = SourceRecordAccess.cohort_ids({ current_user.id => context }, [ @submission.enrollment&.cohort_id ]).fetch(current_user.id, Set.new)
+        return if SourceRecordAccess.submission?(@submission, user: current_user, context: context, cohorts: cohorts)
+        raise ActiveRecord::RecordNotFound if context.observer?
 
         render_forbidden("Cannot view this submission")
       end
@@ -623,8 +632,7 @@ module Api
           delivery = latest_github_issue_delivery(submission)
           json[:github_issue_delivery] = delivery.to_staff_json if delivery
           # The review screen warns before a Redo publishes its feedback on GitHub.
-          # TODO(hafa-w2-pr8): delegate school-scoped Redo GitHub warning to slice 8's provider service.
-          json[:redo_posts_to_github] = current_school_context ? false : GithubIssueService.redo_issue_route(submission).present? if include_github_checks
+          json[:redo_posts_to_github] = GithubIssueService.redo_issue_route(submission).present? if include_github_checks
 
           if enrollment&.cohort && GithubGradeSuggestionEvaluator.enabled_for?(enrollment.cohort, school: school_features)
             suggestion = submission.submission_grade_suggestion
