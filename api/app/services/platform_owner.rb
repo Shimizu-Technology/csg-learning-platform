@@ -17,9 +17,14 @@ module PlatformOwner
 
   # The configured platform owner, when that account exists and is active.
   # Under activation this person alone processes account deletion requests.
+  # Only a canonical ID counts, so this always agrees with granted_to?:
+  # find_by would read "121-disabled" or " 121 " as 121.
   def user
-    granted_id = ENV["PLATFORM_OWNER_USER_ID"].presence
-    granted_id && User.not_archived.find_by(id: granted_id)
+    granted_id = ENV["PLATFORM_OWNER_USER_ID"].to_s
+    return unless granted_id.match?(/\A[1-9]\d*\z/)
+
+    owner = User.not_archived.find_by(id: granted_id)
+    owner if granted_to?(owner)
   end
 
   def owner?(user)

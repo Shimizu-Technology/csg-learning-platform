@@ -10,6 +10,9 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
   setup do
     @previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     @previous_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    # Production error bodies, so a 404's bytes can be compared.
+    @old_details = Rails.application.env_config["action_dispatch.show_detailed_exceptions"]
+    Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = false
     @verify = ClerkAuth.method(:verify)
     ClerkAuth.define_singleton_method(:verify) do |token|
       user = User.find_by!(clerk_id: token)
@@ -42,6 +45,7 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
     ENV["PLATFORM_OWNER_USER_ID"] = @previous_owner
+    Rails.application.env_config["action_dispatch.show_detailed_exceptions"] = @old_details
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
@@ -67,13 +71,19 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
     post "/api/v1/content_reports", headers: auth(@csg_student, "csg"), as: :json,
       params: { content_report: { message_id: @act_message.id, reason: "harassment" } }
     assert_response :not_found
-    post "/api/v1/content_reports", headers: auth(@csg_student, "csg"), as: :json,
-      params: { content_report: { reported_user_id: @act_student.id, reason: "spam" } }
-    assert_response :forbidden
-    # Staff discovery is the school's members, not every account.
-    post "/api/v1/content_reports", headers: auth(@csg_admin, "csg"), as: :json,
-      params: { content_report: { reported_user_id: @act_student.id, reason: "spam" } }
-    assert_response :forbidden
+    # Someone in another school answers exactly like an unknown or archived
+    # account, so create can't be used to probe other schools.
+    archived = person("archived", :student, @csg => :student)
+    archived.update!(archived_at: Time.current)
+    [ @csg_student, @csg_admin ].each do |reporter|
+      bodies = [ @act_student.id, archived.id, 999_999 ].map do |user_id|
+        post "/api/v1/content_reports", headers: auth(reporter, "csg"), as: :json,
+          params: { content_report: { reported_user_id: user_id, reason: "spam" } }
+        assert_response :not_found
+        response.body
+      end
+      assert_equal 1, bodies.uniq.size, bodies.inspect
+    end
   end
 
   test "an Actualize report reaches only Actualize admins, including the push" do
@@ -151,10 +161,16 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
   test "blocks are account-level, found in the selected school, and staff see same-school blocks" do
     post "/api/v1/user_blocks", headers: auth(@csg_student, "csg"), params: { blocked_user_id: @csg_peer.id }, as: :json
     assert_response :created
-    post "/api/v1/user_blocks", headers: auth(@csg_student, "csg"), params: { blocked_user_id: @act_student.id }, as: :json
-    assert_response :forbidden
-    post "/api/v1/user_blocks", headers: auth(@csg_admin, "csg"), params: { blocked_user_id: @act_student.id }, as: :json
-    assert_response :forbidden
+    archived = person("archived", :student, @csg => :student)
+    archived.update!(archived_at: Time.current)
+    [ @csg_student, @csg_admin ].each do |blocker|
+      bodies = [ @act_student.id, archived.id, 999_999 ].map do |user_id|
+        post "/api/v1/user_blocks", headers: auth(blocker, "csg"), params: { blocked_user_id: user_id }, as: :json
+        assert_response :not_found
+        response.body
+      end
+      assert_equal 1, bodies.uniq.size, bodies.inspect
+    end
 
     post "/api/v1/user_blocks", headers: auth(@dual, "actualize"), params: { blocked_user_id: @act_student.id }, as: :json
     assert_response :created
@@ -296,6 +312,59 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
     assert_equal 1, ContentReport.count
     assert_equal 1, DataDeletionRequest.count
     assert_equal 0, UserBlock.count
+  end
+
+  test "moderation payloads show each person's role in that school, not the global one" do
+    # A CSG admin who is a student at Actualize.
+    crossover = person("crossover", :admin, @csg => :admin, @act => :student)
+    report = ContentReport.create!(school: @act, reporter: @act_student, reported_user: crossover, reason: :spam, reviewed_by: @owner, status: :reviewing)
+    UserBlock.create!(blocker: @act_student, blocked_user: crossover)
+
+    get "/api/v1/content_reports", headers: auth(@act_admin, "actualize")
+    entry = json["content_reports"].sole
+    assert_equal [ "student", "student", nil ], [ entry.dig("reporter", "role"), entry.dig("reported_user", "role"), entry.dig("reviewed_by", "role") ]
+    get "/api/v1/content_reports/#{report.id}", headers: auth(@act_admin, "actualize")
+    assert_equal "student", json.dig("content_report", "reported_user", "role")
+    get "/api/v1/safety/user_blocks", headers: auth(@act_admin, "actualize")
+    assert_equal %w[student student], json["user_blocks"].sole.values_at("blocker", "blocked_user").map { |user| user["role"] }
+
+    # Across schools the owner sees each report's own-school roles.
+    csg_report = ContentReport.create!(school: @csg, reporter: @csg_student, reported_user: crossover, reason: :spam)
+    get "/api/v1/content_reports?all_schools=true", headers: auth(@owner, "csg")
+    roles = json["content_reports"].to_h { |row| [ row["id"], row.dig("reported_user", "role") ] }
+    assert_equal({ csg_report.id => "admin", report.id => "student" }, roles)
+  end
+
+  test "the platform owner's moderation access is logged and a school admin's is not" do
+    report = ContentReport.create!(school: @act, reporter: @act_student, reported_user: @dual, reason: :spam)
+    log = StringIO.new
+    logger = ActiveSupport::Logger.new(log)
+    Rails.logger.broadcast_to(logger)
+    get "/api/v1/content_reports/#{report.id}", headers: auth(@owner, "csg")
+    assert_response :ok
+    get "/api/v1/content_reports", headers: auth(@csg_admin, "csg")
+    assert_response :ok
+    lines = log.string.lines.grep(/\[PlatformOwner\]/)
+    assert_equal [ "[PlatformOwner] authorized user_id=#{@owner.id} action=api/v1/content_reports#show\n" ], lines
+  ensure
+    Rails.logger.stop_broadcasting_to(logger) if logger
+  end
+
+  test "a malformed platform owner ID names nobody for alerts, pushes or the queue" do
+    request = DataDeletionRequest.create!(user: @csg_student)
+    [ "#{@owner.id}-disabled", " #{@owner.id} ", "0#{@owner.id}", "#{@owner.id}.0", "+#{@owner.id}", "", "owner" ].each do |value|
+      ENV["PLATFORM_OWNER_USER_ID"] = value
+      assert_nil PlatformOwner.user, value.inspect
+      refute PlatformOwner.granted_to?(@owner), value.inspect
+      assert_empty NotificationDeliveryService.admin_alert(request, push: false), value.inspect
+      get "/api/v1/data_deletion_requests", headers: auth(@owner)
+      assert_response :forbidden, value.inspect
+    end
+
+    ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
+    assert_equal @owner, PlatformOwner.user
+    @owner.update!(archived_at: Time.current)
+    assert_nil PlatformOwner.user
   end
 
   private

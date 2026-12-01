@@ -18,6 +18,9 @@ module Api
       def create
         blocked_user = User.not_archived.find(params[:blocked_user_id])
         unless visible_to_current_user?(blocked_user)
+          # Activated, someone outside the school looks the same as no one.
+          raise ActiveRecord::RecordNotFound if SchoolContext.enabled?
+
           render_forbidden("User is not visible")
           return
         end

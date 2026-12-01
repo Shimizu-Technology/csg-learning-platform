@@ -19,6 +19,7 @@ require Rails.root.join("db/migrate/20261130060000_add_completion_claimed_at_to_
 require Rails.root.join("db/migrate/20261130110000_add_site_url_to_schools").to_s
 require Rails.root.join("db/migrate/20261130120000_scope_school_settings_to_schools").to_s
 require Rails.root.join("db/migrate/20261130150000_add_observer_membership_and_access_audits").to_s
+require Rails.root.join("db/migrate/20261201070000_add_school_to_content_reports").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -78,6 +79,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
     [
+      AddSchoolToContentReports,
       AddObserverMembershipAndAccessAudits,
       ScopeSchoolSettingsToSchools,
       AddSiteUrlToSchools,

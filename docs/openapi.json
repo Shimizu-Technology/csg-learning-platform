@@ -13961,7 +13961,15 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
               }
             },
             "required": [
@@ -13985,7 +13993,15 @@
                 "type": "string"
               },
               "role": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
               }
             },
             "required": [
@@ -14064,7 +14080,15 @@
                     "type": "string"
                   },
                   "role": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
                   }
                 },
                 "required": [
@@ -21278,7 +21302,15 @@
             "type": "string"
           },
           "role": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one."
           },
           "archived": {
             "type": "boolean"

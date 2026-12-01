@@ -10194,13 +10194,15 @@ export interface components {
                 id: number;
                 full_name: string;
                 email: string;
-                role: string;
+                /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+                role: string | null;
             };
             reported_user: {
                 id: number;
                 full_name: string;
                 email: string;
-                role: string;
+                /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+                role: string | null;
             };
             message: {
                 id: number;
@@ -10214,7 +10216,8 @@ export interface components {
                 id: number;
                 full_name: string;
                 email: string;
-                role: string;
+                /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+                role: string | null;
             } | null;
             resolution_note?: string | null;
         };
@@ -11772,7 +11775,8 @@ export interface components {
             id: number;
             full_name: string;
             email: string;
-            role: string;
+            /** @description With schools off, the global role. With schools on, the person's active role in the report's school (the selected school for blocks), or null without one. */
+            role: string | null;
             archived: boolean;
         };
         SafetyUserBlock: {

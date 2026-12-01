@@ -42,6 +42,7 @@ module Api
         page_reports = reports.includes(:reporter, :reported_user, :reviewed_by, message: { channel: :cohort, direct_conversation: :cohort })
           .offset((page - 1) * per_page).limit(per_page).to_a
         access = conversation_access(page_reports)
+        load_school_roles(page_reports)
         render json: {
           content_reports: page_reports.map { |report| report_json(report, access, include_resolution_note: true) },
           meta: pagination_json(total_count, page, per_page),
@@ -65,6 +66,9 @@ module Api
 
         reported_user = message&.author || User.not_archived.find(report_params[:reported_user_id])
         unless message || shares_visible_workspace?(reported_user)
+          # Activated, someone outside the school looks the same as no one.
+          raise ActiveRecord::RecordNotFound if SchoolContext.enabled?
+
           render_forbidden("User is not visible")
           return
         end
@@ -109,7 +113,9 @@ module Api
 
       def require_moderator!
         return require_admin! unless SchoolContext.enabled?
-        return if current_school_admin? || PlatformOwner.granted_to?(current_user)
+        # The owner reaches every school's reports, so each use is logged.
+        return require_platform_owner! if PlatformOwner.granted_to?(current_user)
+        return if current_school_admin?
 
         render_forbidden("Admin access required")
       end
@@ -192,6 +198,7 @@ module Api
 
       def report_json(report, access = nil, include_resolution_note: false)
         access ||= conversation_access([ report ])
+        load_school_roles([ report ]) if @school_roles.nil?
         payload = {
           id: report.id,
           reason: report.reason,
@@ -199,8 +206,8 @@ module Api
           status: report.status,
           created_at: report.created_at,
           resolved_at: report.resolved_at,
-          reporter: user_json(report.reporter),
-          reported_user: user_json(report.reported_user),
+          reporter: user_json(report.reporter, report.school_id),
+          reported_user: user_json(report.reported_user, report.school_id),
           message: report.message && {
             id: report.message.id,
             body: report.message.body.to_s.truncate(500),
@@ -209,14 +216,26 @@ module Api
             created_at: report.message.created_at,
             conversation: ContentReportConversation.json(report.message, access)
           },
-          reviewed_by: report.reviewed_by && user_json(report.reviewed_by)
+          reviewed_by: report.reviewed_by && user_json(report.reviewed_by, report.school_id)
         }
         payload[:resolution_note] = report.resolution_note if include_resolution_note
         payload
       end
 
-      def user_json(user)
-        { id: user.id, full_name: user.full_name, email: user.email, role: user.role }
+      def user_json(user, school_id = nil)
+        role = SchoolContext.enabled? ? @school_roles[[ school_id, user.id ]] : user.role
+        { id: user.id, full_name: user.full_name, email: user.email, role: role }
+      end
+
+      # Activated, a person's role is their active role in the report's school
+      # (nil without one). The global role is CSG's and would show one school's
+      # staff to another school's admins.
+      def load_school_roles(reports)
+        return @school_roles = {} unless SchoolContext.enabled?
+
+        user_ids = reports.flat_map { |report| [ report.reporter_id, report.reported_user_id, report.reviewed_by_id ] }.compact.uniq
+        @school_roles = SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)
+          .pluck(:school_id, :user_id, :role).to_h { |school_id, user_id, role| [ [ school_id, user_id ], role ] }
       end
     end
   end

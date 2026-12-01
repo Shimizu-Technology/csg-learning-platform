@@ -24,7 +24,12 @@ module Api
         scope = scope.none if person == false
         total_count = scope.count
         blocks = scope.includes(:blocker, :blocked_user).recent_first
-          .offset((page_param - 1) * per_page_param).limit(per_page_param)
+          .offset((page_param - 1) * per_page_param).limit(per_page_param).to_a
+        # Activated, show each person's role in this school, not the global (CSG) one.
+        if SchoolContext.enabled?
+          @school_roles = SchoolRecipients.roles_by_user_id(user_ids: blocks.flat_map { |block| [ block.blocker_id, block.blocked_user_id ] },
+            school: current_school_context)
+        end
         total_pages = (total_count.to_f / per_page_param).ceil
         render json: {
           user_blocks: blocks.map { |block| block_json(block) },
@@ -69,7 +74,8 @@ module Api
       end
 
       def person_json(user)
-        { id: user.id, full_name: user.full_name, email: user.email, role: user.role, archived: user.archived? }
+        role = SchoolContext.enabled? ? @school_roles[user.id] : user.role
+        { id: user.id, full_name: user.full_name, email: user.email, role: role, archived: user.archived? }
       end
     end
   end

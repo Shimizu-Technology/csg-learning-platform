@@ -1070,6 +1070,8 @@ api/v1/content_reports#create:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
+      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
 api/v1/content_reports#index:
   observer: deny
   scope: school_scoped
@@ -1080,7 +1082,16 @@ api/v1/content_reports#index:
   tests:
     - test/integration/school_safety_and_deletion_test.rb
     - test/integration/school_safety_and_deletion_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
+      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
 api/v1/content_reports#show:
   observer: deny
   scope: school_scoped
@@ -1091,7 +1102,16 @@ api/v1/content_reports#show:
   tests:
     - test/integration/school_safety_and_deletion_test.rb
     - test/integration/school_safety_and_deletion_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
+      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
 api/v1/content_reports#update:
   observer: deny
   scope: school_scoped
@@ -1103,7 +1123,16 @@ api/v1/content_reports#update:
   tests:
     - test/integration/school_safety_and_deletion_test.rb
     - test/integration/school_safety_and_deletion_legacy_parity_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "load_school_roles: SchoolMembership.active.where(school_id: reports.map(&:school_id).compact.uniq, user_id: user_ids)"
+      guard: "Activated only. Reads roles for the people already on the reports being rendered, in each report's own school."
 api/v1/course_checkout_webhooks#create:
   observer: deny
   scope: webhook
