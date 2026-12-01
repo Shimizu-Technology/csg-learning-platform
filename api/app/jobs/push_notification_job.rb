@@ -109,7 +109,7 @@ class PushNotificationJob < ApplicationJob
 
         notifications = notifications.where(user_id: platform_owner.id)
       elsif SchoolContext.enabled?
-        school_id = notifiable.try(:school_id)
+        school_id = NotificationDeliveryService.admin_alert_school_id(notifiable)
         return unless school_id
 
         admin_ids = SchoolRecipients.admins(school: school_id).select(:id)

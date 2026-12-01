@@ -13,7 +13,7 @@ class PersonSafety
   def self.for(viewer:, user_id:, context: SchoolContext.current)
     return nil unless viewer && !viewer.archived? && user_id
 
-    report_scope = ContentReport.all
+    report_scope = ContentReport.legacy_csg
     block_scope = UserBlock.all
     if SchoolContext.enabled?
       return nil unless context&.for_user?(viewer) && context.admin?

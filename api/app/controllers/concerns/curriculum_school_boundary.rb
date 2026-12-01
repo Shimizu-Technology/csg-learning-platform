@@ -49,7 +49,7 @@ module CurriculumSchoolBoundary
   end
 
   def school_cohorts
-    current_school_context ? current_school_context.cohorts : Cohort.all
+    current_school_context ? current_school_context.cohorts : Cohort.legacy_csg
   end
 
   def school_enrollments

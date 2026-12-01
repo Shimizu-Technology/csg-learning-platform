@@ -356,6 +356,22 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
     assert_equal [ @act.id, "reviewing" ], existing.reload.values_at(:school_id, :status)
   end
 
+  test "after a rollback to flag-off, CSG moderation never reaches another school's reports" do
+    csg_report = ContentReport.create!(school: @csg, reporter: @csg_student, reported_user: @dual, reason: :spam)
+    unowned = ContentReport.create!(reporter: @csg_peer, reported_user: @dual, reason: :other)
+    act_report = ContentReport.create!(school: @act, reporter: @act_student, reported_user: @dual, reason: :harassment)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+
+    get "/api/v1/content_reports", headers: auth(@csg_admin)
+    assert_response :ok
+    assert_equal [ unowned.id, csg_report.id ], json["content_reports"].pluck("id")
+    get "/api/v1/content_reports/#{act_report.id}", headers: auth(@csg_admin)
+    assert_response :not_found
+    patch "/api/v1/content_reports/#{act_report.id}", headers: auth(@csg_admin), as: :json, params: { content_report: { status: "dismissed", resolution_note: "x" } }
+    assert_response :not_found
+    assert_equal 2, PersonSafety.for(viewer: @csg_admin, user_id: @dual.id)[:reports_about]
+  end
+
   test "moderation payloads show each person's role in that school, not the global one" do
     # A CSG admin who is a student at Actualize.
     crossover = person("crossover", :admin, @csg => :admin, @act => :student)

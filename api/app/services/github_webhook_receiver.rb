@@ -447,9 +447,21 @@ class GithubWebhookReceiver
 
   def webhooks_enabled_for?(cohort, school:)
     return false unless cohort
+    return false unless deployment_school_cohort?(cohort)
 
     features = FeatureSwitches.for(cohort: cohort, school: school)
     features["github_app"] == true && features["github_webhooks"] == true
+  end
+
+  # Deliveries carry no school, and `school` is the deployment's (CSG's)
+  # settings. Provider bindings are refused for every school under activation
+  # until school-aware routing lands (slice 8), so only CSG and unowned
+  # cohorts qualify: no binding, installation or revocation for another school.
+  def deployment_school_cohort?(cohort)
+    return true if !SchoolContext.enabled? || cohort.legacy_csg?
+
+    Rails.logger.warn("[GithubWebhookReceiver] ignored delivery for non-CSG cohort_id=#{cohort.id} school_id=#{cohort.school_id}")
+    false
   end
 
   def normalize_attributes(delivery_id:, event:, parsed:)

@@ -1,4 +1,6 @@
 class ContentReport < ApplicationRecord
+  include LegacyCsgOwned
+
   enum :reason, { harassment: 0, spam: 1, inappropriate_content: 2, safety_concern: 3, other: 4 }, prefix: true
   enum :status, { pending: 0, reviewing: 1, actioned: 2, dismissed: 3 }, prefix: true
 

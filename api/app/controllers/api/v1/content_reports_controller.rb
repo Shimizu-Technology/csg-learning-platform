@@ -120,10 +120,11 @@ module Api
         render_forbidden("Admin access required")
       end
 
-      # Flag-off: every report (CSG). Activated: the selected school's, or for
-      # the platform owner any school's (in the list only when asked).
+      # Flag-off: CSG's and unowned reports, never another school's (after a
+      # rollback). Activated: the selected school's, or for the platform owner
+      # any school's (in the list only when asked).
       def moderated_reports(all_schools: true)
-        return ContentReport.all unless SchoolContext.enabled?
+        return ContentReport.legacy_csg unless SchoolContext.enabled?
         return ContentReport.all if all_schools && PlatformOwner.granted_to?(current_user)
 
         current_school_context.scope(ContentReport)
