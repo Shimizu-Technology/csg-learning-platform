@@ -1,6 +1,7 @@
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { GithubRepositorySettings } from '../../components/shared/GithubRepositorySettings'
 import { PurchaseReceipt } from '../../components/student/PurchaseReceipt'
+import { DownloadMyWork } from '../../components/student/DownloadMyWork'
 import { ReminderPreference } from '../../components/student/ReminderPreference'
 import { brand, HAFA_CLASS_DELETION_SUPPORT, isHafaClassHost } from '../../lib/brand'
 import { isNonCsgSchool, publishedPolicyUrl } from '../../lib/legalBrand'
@@ -112,11 +113,11 @@ export function Profile() {
   }, [])
 
   useEffect(() => { void loadProfile(); return () => { profileRequest.current += 1 } }, [loadProfile])
-  const githubSectionReady = Boolean(data)
+  const profileSectionReady = Boolean(data)
   useEffect(() => {
-    if (!githubSectionReady || !/^#github-repository-\d+$/.test(hash)) return
+    if (!profileSectionReady || !/^(#github-repository-\d+|#download-my-work)$/.test(hash)) return
     scrollToSection(hash.slice(1))
-  }, [githubSectionReady, hash])
+  }, [profileSectionReady, hash])
   useEffect(() => {
     loadNotificationPreference()
     api.getBlockedUsers().then((res) => { if (res.data) setBlockedUsers(res.data.blocked_users) })
@@ -423,6 +424,8 @@ export function Profile() {
           {!deletionRequested && <ChevronRight className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />}
         </button>
       </section>
+
+      {data.enrollments.length > 0 && <DownloadMyWork key={`${sessionUser?.id}:${schoolSlug}`} />}
 
       <section className="app-surface p-5 sm:p-6" aria-labelledby="profile-support-title">
         <h2 id="profile-support-title" className="text-lg font-bold tracking-tight text-ink">Help &amp; support</h2>

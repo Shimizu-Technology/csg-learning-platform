@@ -1195,6 +1195,40 @@
         }
       }
     },
+    "/api/v1/learner_work_export": {
+      "get": {
+        "summary": "Check for the current learner's work archive",
+        "description": "Uses the selected school and the caller's eligible enrollments. A ready archive has a private signed URL valid for at most five minutes.",
+        "responses": {
+          "200": {
+            "description": "Current export status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerWorkExportStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Request the current learner's work archive",
+        "description": "Queues one export per user and school at a time, subject to a per-user request limit.",
+        "responses": {
+          "202": {
+            "description": "Archive request accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerWorkExportQueued"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/profile": {
       "get": {
         "responses": {
@@ -15834,6 +15868,23 @@
           "role"
         ],
         "additionalProperties": false
+      },
+      "LearnerWorkExportStatus": {
+        "type": "object",
+        "required": ["download_url", "pending"],
+        "additionalProperties": false,
+        "properties": {
+          "download_url": { "type": ["string", "null"], "format": "uri" },
+          "pending": { "type": "boolean" }
+        }
+      },
+      "LearnerWorkExportQueued": {
+        "type": "object",
+        "required": ["status"],
+        "additionalProperties": false,
+        "properties": {
+          "status": { "type": "string", "enum": ["queued"] }
+        }
       },
       "ProfileResponse": {
         "type": "object",

@@ -457,7 +457,7 @@ class NotificationEmailService
                   <tr><td style="padding: 24px 32px 0;">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr><td style="border-radius: 6px; background-color: #9c292b;">
-                        <a href="#{h(notification_url(path, school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">Open Learn</a>
+                        <a href="#{h(notification_url(path, school_brand))}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">#{path == LearnerWorkExport::PROFILE_PATH ? "Download my work" : "Open Learn"}</a>
                       </td></tr>
                     </table>
                   </td></tr>

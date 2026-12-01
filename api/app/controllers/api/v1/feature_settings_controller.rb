@@ -43,7 +43,10 @@ module Api
             else
               record.school_id = context.school_id if context
               mode = params[:public_catalog_mode] || record.public_catalog_mode
-              record.update!(features: params.key?(:features) ? features.compact : record.features, public_catalog_mode: mode)
+              if params.key?(:features)
+                record.features = (record.features || {}).slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY).merge(features.compact)
+              end
+              record.update!(public_catalog_mode: mode)
             end
             after = payload(school)
             history = audit_scope(context)

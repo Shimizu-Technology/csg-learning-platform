@@ -1459,3 +1459,11 @@ GitHub connection and binding status bypass the offline response cache. A failed
 refresh shows an error and preserves the last confirmed state; a saved pending
 binding remains visible even if its follow-up refresh fails. Reconnect guidance
 appears only when an active enrollment actually offers that control.
+
+## Learner work downloads
+
+Learners can request a ZIP in Profile on web and native. Access-ending reminders for activated non-CSG schools link to the web Profile. The selected school's Notifications list shows when the archive is ready. The ZIP includes a JSON manifest, a completion CSV, and files the learner uploaded to their private cohort folder, including their published versions.
+
+Learners with active, paused, or completed enrollments can export until 14 days after the enrollment's access deadline by default. Set the integer `learner_work_export_window_days` in the school's `SchoolSetting.features` JSON to choose 0–30 days. Use the CSG singleton setting when school activation is off. A value of 0 ends export access at the enrollment deadline. This setting affects downloads only. Dropped enrollments and revoked school memberships lose access immediately.
+
+The private S3 prefix `learner-work-exports/` needs object read, write, and delete permissions, and the hourly tick needs permission to list that prefix. Keep the prefix private and expire objects under it via the bucket's lifecycle policy if the deployment uses a versioned bucket or can run without its hourly tick. The tick recovers at most one stranded request per run with a 30-second export deadline and deletes archives after 24 hours. The download endpoint checks current enrollment access before signing a link for up to five minutes. Each learner can request two archives per hour. The job uses Solid Queue when enabled and uses one background thread per web process on the inline deployment. Export jobs serialize per process. They load and authorize records in a short database checkout, release the connection before ZIP creation or S3 I/O, and check out again to publish the result. No schema migration is required.
