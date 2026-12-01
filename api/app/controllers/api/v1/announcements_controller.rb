@@ -52,7 +52,7 @@ module Api
 
         notification_scope = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
         notification = notification_scope.find_by(notifiable: @announcement)
-        notification&.mark_read!
+        notification&.mark_read! unless maintenance_read_only_request?
         render json: { announcement: announcement_json(@announcement, notification, read_summary: read_summary(@announcement)) }
       end
 

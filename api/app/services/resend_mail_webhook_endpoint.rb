@@ -38,6 +38,23 @@ class ResendMailWebhookEndpoint
 
     bounce = data["bounce"]
     suppress = kind == "email.complained" || (bounce.is_a?(Hash) && bounce["type"] == "Permanent")
+    if MaintenanceMode.enabled?
+      # Resend delivers through Svix, which automatically retries 503 responses
+      # on an exponential backoff schedule over ~10 hours (re-signing each retry).
+      state = MaintenanceMode.current
+      payload = state.response_payload
+      Rails.logger.info("[MaintenanceMode] resend_webhook_deferred kind=#{kind} status=503")
+      return [
+        503,
+        {
+          "content-type" => "application/json; charset=utf-8",
+          "cache-control" => "no-store",
+          "retry-after" => payload[:retry_after].to_s
+        },
+        [ JSON.generate(payload) ]
+      ]
+    end
+
     inserted = ResendMailEvent.insert_all([ {
       webhook_id: id, provider_id: provider_id, recipient_digest: SchoolMailDelivery.recipient_digest(recipients.first),
       kind: kind, suppress: suppress

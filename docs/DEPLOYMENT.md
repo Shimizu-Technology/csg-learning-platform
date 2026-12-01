@@ -1723,3 +1723,54 @@ Learners can request a ZIP in Profile on web and native. Access-ending reminders
 Learners with active, paused, or completed enrollments can export until 14 days after the enrollment's access deadline by default. Set the integer `learner_work_export_window_days` in the school's `SchoolSetting.features` JSON to choose 0–30 days. Use the CSG singleton setting when school activation is off. A value of 0 ends export access at the enrollment deadline. This setting affects downloads only. Dropped enrollments and revoked school memberships lose access immediately.
 
 The private S3 prefix `learner-work-exports/` needs object read, write, and delete permissions, and the hourly tick needs permission to list that prefix. Keep the prefix private and expire objects under it via the bucket's lifecycle policy if the deployment uses a versioned bucket or can run without its hourly tick. The tick recovers at most one stranded request per run with a 30-second export deadline and deletes archives after 24 hours. The download endpoint checks current enrollment access before signing a link for up to five minutes. Each learner can request two archives per hour. The job uses Solid Queue when enabled and uses one background thread per web process on the inline deployment. Export jobs serialize per process. They load and authorize records in a short database checkout, release the connection before ZIP creation or S3 I/O, and check out again to publish the result. No schema migration is required.
+
+## Writer-pause (maintenance) mode
+
+Writer-pause mode freezes database writes for non-owner users while keeping read endpoints, `/health`, `/api/v1/ready`, and `/api/v1/maintenance` online. It is backed by the singleton `platform_maintenance_states` row (`id = 1`) with a 5-second process-local cache (`MaintenanceMode::CACHE_TTL_SECONDS`). Only a pre-migration missing table (`PG::UndefinedTable`) falls back to OFF; on any other database read error, the API fails closed with a 1-second retry TTL — a cached ON state stays ON, and a cold worker (empty cache) or cached OFF state returns conservative writes-paused (`active: true, unknown: true` on `GET /api/v1/maintenance`, never 500) so mid-window deploys or cross-process enables cannot fail open when the database is unreadable.
+
+### Operator runbook (suspend cron → on → verify → off → resume cron)
+
+Run these commands from a Render shell on `csg-learn-api` (or against the target `DATABASE_URL`).
+
+1. **Suspend the hourly Render cron and wait for any in-flight run to finish:**
+   In Render Dashboard → `csg-learning-platform-scheduled-jobs`, suspend the schedule **before** enabling writer-pause mode. Check the cron job's live run history and logs to confirm no `ScheduledTick` run is still in flight, and wait for any active run to finish before starting data work. Because `bundle exec rails scheduled:tick` checks `MaintenanceMode.status.enabled?` once at startup, suspending first prevents a run that started just before `maintenance:on` from writing concurrently during the window. The startup check remains a safety net that exits `0` with `[ScheduledTick] skipped_during_maintenance` without taking advisory locks, sending unlocks, or replaying GitHub deliveries if a tick is triggered after `maintenance:on`.
+
+2. **Enable writer-pause mode:**
+
+   ```bash
+   REASON="OK B production migration" \
+   DURATION_MINUTES=90 \
+   RETRY_AFTER=300 \
+   OPERATOR=leon \
+   bundle exec rails maintenance:on
+   ```
+
+   Pass either `DURATION_MINUTES` or an explicit ISO-8601 `ENDS_AT` (not both). Re-running `maintenance:on` is idempotent and preserves `enabled_at`. Within 5 seconds, Puma refuses non-owner writes (`POST`, `PATCH`, `PUT`, `DELETE`) with `503 Service Unavailable`, `Retry-After`, `Cache-Control: no-store`, `X-Maintenance-Mode: true`, and `{ "error": "maintenance", ... }`, while GET endpoints serve read-only responses without writing `last_seen_at`, `joined_at`, `first_opened_at`, notification `read_at`, `HomeBaseToken#last_used_at`, missing cohort workspaces, legacy paused libraries, or `SchoolAccessAudit` rows (skipped observer audits are logged with `[MaintenanceMode] observer_access_audit_skipped`). Authorized platform-owner writes still capture legacy paused libraries before schedule or lesson edits.
+
+3. **Verify the window before starting data work:**
+   - Re-confirm no `ScheduledTick` run is in flight in Render Dashboard → `csg-learning-platform-scheduled-jobs`.
+   - Run `bundle exec rails maintenance:status` and confirm `status=ON`, `enabled: true`, and the expected `ends_at` / `updated_by`.
+   - Confirm `GET /api/v1/maintenance` returns `200` with `"active": true`, and `/health` and `/api/v1/ready` stay `200`.
+   - Confirm a non-owner write returns `503` with `"error": "maintenance"` and `Retry-After`.
+   - Confirm the configured platform owner (`PLATFORM_OWNER_USER_ID`, or `OWNER_ADMIN_EMAILS` fallback before school activation) can still authenticate and write for operator verification.
+   - Perform the planned maintenance / data migration work.
+
+4. **Disable writer-pause mode:**
+
+   ```bash
+   OPERATOR=leon bundle exec rails maintenance:off
+   ```
+
+   Re-running `maintenance:off` is idempotent. Confirm `bundle exec rails maintenance:status` shows `status=OFF` and `GET /api/v1/maintenance` returns `"active": false`. Non-owner writes resume within 5 seconds, and web/mobile clients clear the banner and reconnect realtime / retry deferred push registration automatically.
+
+5. **Resume the hourly Render cron:**
+   In Render Dashboard → `csg-learning-platform-scheduled-jobs`, resume the hourly schedule so `scheduled:tick` picks up any due unlocks, scheduled announcements, and staged GitHub deliveries.
+
+### Webhook behavior during maintenance
+
+- **Stripe (`/api/v1/course_checkout_webhooks`)**: verifies the Stripe signature first, then returns `503` with `Retry-After` so Stripe retries automatically after maintenance ends without dropping events.
+- **Resend (`/api/v1/webhooks/resend`)**: verifies the Svix signature first, then returns `503` with `Retry-After` so Svix retries automatically without writing `resend_mail_events`.
+- **GitHub (`/api/v1/webhooks/github`)**: GitHub does not automatically retry `503` deliveries. Verified supported events are written only to the unscoped `github_webhook_deliveries` intake table without mutating domain tables:
+  - Deliveries for repositories/installations with **no eligible binding** (or unsupported actions) are marked `ignored` immediately with `processed_at` set, matching live processing so they do not stay `staged` forever.
+  - Deliveries with an eligible binding/installation are stored as `staged` (`processed_at: nil`) and **replayed asynchronously, not immediately or exactly-once**: replay runs through `GithubReconciliationService` on the hourly `scheduled:tick` cadence plus per-binding backoff (`15m`–`4h`), capped at **15 bindings per run** and **50 staged deliveries per binding**, so check-run attachments can lag an hour or more after maintenance ends.
+  - Staged `installation` and `installation_repositories` revocation deliveries are settled as `ignored` during reconciliation once a live GitHub check succeeds after `received_at` (or settled alongside binding failure if access was genuinely revoked).

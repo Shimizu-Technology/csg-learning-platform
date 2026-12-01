@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1523,6 +1523,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
     t.string "recipient_digest", null: false
     t.datetime "created_at", null: false
     t.index ["provider_id"], name: "index_pending_school_mail_acceptances_on_provider_id", unique: true
+  end
+
+  create_table "platform_maintenance_states", force: :cascade do |t|
+    t.boolean "enabled", default: false, null: false
+    t.text "reason"
+    t.datetime "ends_at"
+    t.integer "retry_after_seconds", default: 300, null: false
+    t.string "updated_by", limit: 120
+    t.datetime "enabled_at"
+    t.datetime "disabled_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.check_constraint "id = 1", name: "platform_maintenance_states_singleton"
+    t.check_constraint "retry_after_seconds > 0 AND retry_after_seconds <= 86400", name: "platform_maintenance_states_retry_after_valid"
   end
 
   create_table "private_meeting_booking_events", force: :cascade do |t|

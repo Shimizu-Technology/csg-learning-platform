@@ -6,9 +6,16 @@ import { configureSchoolTime, configureViewerTime } from '../lib/school-time';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 
 import { ApiError, CsgApi } from '@/lib/api';
+import {
+  clearMaintenanceStateIfEpoch,
+  getMaintenanceEpoch,
+  getMaintenanceState,
+  setMaintenanceStateIfEpoch,
+  subscribeMaintenance,
+} from '@/lib/maintenance-mode';
 import { clearSchoolInvitation, loadSchoolInvitation, peekSchoolInvitation, subscribeSchoolInvitation, type SchoolInvitation } from '@/lib/school-invitation';
 import { demoUser } from '@/lib/demo-data';
 import { PUSH_TOKEN_KEY, registerPushNotifications } from '@/lib/push-notifications';
@@ -129,6 +136,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [accessDenied, setAccessDenied] = useState(false);
   const [sessionRefreshFailed, setSessionRefreshFailed] = useState(false);
   const userIdRef = useRef<number | null>(user?.id ?? null);
+  const userRoleRef = useRef<SessionUser['role'] | null>(user?.role ?? null);
   const lastUserIdRef = useRef<number | null>(user?.id ?? null);
   const activeSchoolRef = useRef<ActiveSchool | null>(null);
   const storedSchoolLoadedSubjectRef = useRef<string | null>(null);
@@ -138,6 +146,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const inviteRequestRef = useRef<{ subject: string; invitation: SchoolInvitation; result: ReturnType<CsgApi['session']> } | null>(null);
   const sessionCacheWriteRef = useRef<Promise<void>>(Promise.resolve());
   const pushRegistrationRef = useRef<Promise<void>>(Promise.resolve());
+  const pushRegistrationPendingMaintenanceRef = useRef(false);
   const authSubjectRef = useRef(auth.subject);
   const lastLoadedIdentity = useRef({ subject: auth.loaded ? auth.subject : null, signedIn: auth.loaded && auth.signedIn });
 
@@ -164,6 +173,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
     if (authSubjectRef.current === auth.subject) return;
     authSubjectRef.current = auth.subject;
     userIdRef.current = null;
+    userRoleRef.current = null;
+    pushRegistrationPendingMaintenanceRef.current = false;
     lastUserIdRef.current = null;
     activeSchoolRef.current = null;
     storedSchoolLoadedSubjectRef.current = null;
@@ -183,8 +194,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     userIdRef.current = user?.id ?? null;
+    userRoleRef.current = user?.role ?? null;
     if (user?.id) lastUserIdRef.current = user.id;
-  }, [user?.id]);
+  }, [user?.id, user?.role]);
 
   // Preload the subject's remembered school so subsequent refreshes can attach
   // X-School-Slug synchronously without an extra async hop.
@@ -207,6 +219,44 @@ export function SessionProvider({ children }: PropsWithChildren) {
     storedSchoolPromiseRef.current = { subject, promise };
     return () => { active = false; };
   }, [auth.demo, auth.signedIn, auth.subject]);
+
+  const isMaintenancePushError = (error: unknown) =>
+    error instanceof ApiError && error.status === 503 && error.code === 'maintenance';
+
+  const retryDeferredPushRegistration = useCallback((initialAllowImmediateRetry = true) => {
+    const scheduleRetry = (allowImmediateRetry: boolean) => {
+      if (!pushRegistrationPendingMaintenanceRef.current) return;
+      if (!auth.signedIn || auth.demo || userIdRef.current === null || userRoleRef.current === 'observer') return;
+      if (getMaintenanceState().active) return;
+
+      const generation = refreshGenerationRef.current;
+      const subject = authSubjectRef.current;
+      const isCurrent = () => refreshGenerationRef.current === generation && authSubjectRef.current === subject;
+      pushRegistrationPendingMaintenanceRef.current = false;
+
+      const retry = pushRegistrationRef.current.catch(() => undefined).then(async () => {
+        if (!isCurrent() || userRoleRef.current === 'observer') return;
+        if (getMaintenanceState().active) {
+          pushRegistrationPendingMaintenanceRef.current = true;
+          return;
+        }
+        try {
+          await registerPushNotifications(api, isCurrent);
+        } catch (pushError) {
+          if (isCurrent() && isMaintenancePushError(pushError)) {
+            pushRegistrationPendingMaintenanceRef.current = true;
+            if (allowImmediateRetry && !getMaintenanceState().active) {
+              queueMicrotask(() => scheduleRetry(false));
+            }
+          }
+          throw pushError;
+        }
+      });
+      pushRegistrationRef.current = retry.catch(() => undefined);
+    };
+
+    scheduleRetry(initialAllowImmediateRetry);
+  }, [api, auth.demo, auth.signedIn]);
 
   const runRefresh = useCallback(async (
     initialOverrideSelection?: ActiveSchool | null,
@@ -311,7 +361,22 @@ export function SessionProvider({ children }: PropsWithChildren) {
           if (inviteRequestRef.current === request) inviteRequestRef.current = null;
         }
       } else {
-        result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+        try {
+          result = switchingSchool && sentHeaderSlug ? await api.session(sentHeaderSlug) : await api.session();
+        } catch (sessionError) {
+          if (
+            sessionError instanceof ApiError
+            && sessionError.status === 503
+            && sessionError.code === 'maintenance'
+            && typeof api.readSession === 'function'
+          ) {
+            // Writes are paused for maintenance: try the read-only session endpoint
+            // so the user stays signed in with fresh read data and intact caches.
+            result = await api.readSession(switchingSchool && sentHeaderSlug ? sentHeaderSlug : undefined);
+          } else {
+            throw sessionError;
+          }
+        }
       }
       if (!isCurrentRefresh()) {
         if (switchingSchool) throw new Error('The session changed. Choose a school again.');
@@ -358,6 +423,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       setSchoolSelectionRequired(false);
       setSchoolActionUnavailable(false);
       userIdRef.current = result.user.id;
+      userRoleRef.current = result.user.role;
       setUser(result.user);
       setEnrollments(result.enrollments || []);
       setSessionSubject(refreshSubject);
@@ -382,7 +448,22 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
       const pushRegistration = pushRegistrationRef.current.catch(() => undefined).then(async () => {
         if (!isCurrentRefresh() || result.user.role === 'observer') return;
-        await registerPushNotifications(api, isCurrentRefresh);
+        if (getMaintenanceState().active) {
+          pushRegistrationPendingMaintenanceRef.current = true;
+          return;
+        }
+        pushRegistrationPendingMaintenanceRef.current = false;
+        try {
+          await registerPushNotifications(api, isCurrentRefresh);
+        } catch (pushError) {
+          if (isCurrentRefresh() && isMaintenancePushError(pushError)) {
+            pushRegistrationPendingMaintenanceRef.current = true;
+            if (!getMaintenanceState().active) {
+              queueMicrotask(() => retryDeferredPushRegistration(false));
+            }
+          }
+          throw pushError;
+        }
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);
     } catch (requestError) {
@@ -564,7 +645,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     };
 
     await executeRefresh(initialOverrideSelection);
-  }, [api, auth.demo, auth.signedIn, auth.subject]);
+  }, [api, auth.demo, auth.signedIn, auth.subject, retryDeferredPushRegistration]);
 
   const refresh = useCallback(async () => {
     await runRefresh();
@@ -574,6 +655,45 @@ export function SessionProvider({ children }: PropsWithChildren) {
     if (!auth.loaded || !auth.signedIn) return;
     return subscribeSchoolInvitation(() => void refresh());
   }, [auth.loaded, auth.signedIn, refresh]);
+
+  useEffect(() => {
+    if (!auth.loaded || !auth.signedIn || auth.demo) return;
+
+    const unsubscribeMaintenance = subscribeMaintenance(() => {
+      if (!getMaintenanceState().active) retryDeferredPushRegistration();
+    });
+
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') return;
+      if (!getMaintenanceState().active) {
+        retryDeferredPushRegistration();
+        return;
+      }
+      if (typeof api.maintenanceStatus !== 'function') return;
+      const startedEpoch = getMaintenanceEpoch();
+      void api.maintenanceStatus()
+        .then((status) => {
+          if (status?.active) {
+            setMaintenanceStateIfEpoch(startedEpoch, {
+              active: true,
+              message: status.message,
+              endsAt: status.ends_at,
+              retryAfter: status.retry_after,
+            });
+          } else if (status) {
+            if (clearMaintenanceStateIfEpoch(startedEpoch) && !getMaintenanceState().active) {
+              retryDeferredPushRegistration();
+            }
+          }
+        })
+        .catch(() => undefined);
+    });
+
+    return () => {
+      unsubscribeMaintenance();
+      appStateSubscription?.remove?.();
+    };
+  }, [api, auth.demo, auth.loaded, auth.signedIn, retryDeferredPushRegistration]);
 
   const requestSchoolSelection = useCallback(() => {
     setSchoolActionUnavailable(false);
@@ -630,6 +750,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   const signOut = useCallback(async () => {
     clearIncomingLink();
+    pushRegistrationPendingMaintenanceRef.current = false;
     refreshGenerationRef.current += 1;
     try {
       await clearSchoolInvitation();

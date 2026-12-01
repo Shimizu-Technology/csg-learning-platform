@@ -6,7 +6,7 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
   MANIFEST = YAML.safe_load_file(Rails.root.join("config/school_boundary_manifest.yml"), aliases: true).freeze
   # Routes that authenticate another principal or bootstrap this account. These
   # are not school data routes and have their own boundary coverage.
-  ACCOUNT_BOOTSTRAP = %w[api/v1/sessions#create api/v1/my_schools#index].freeze
+  ACCOUNT_BOOTSTRAP = %w[api/v1/sessions#create api/v1/sessions#show api/v1/my_schools#index].freeze
 
   setup do
     @activation = ENV["ACTIVE_SCHOOL_SLUGS"]

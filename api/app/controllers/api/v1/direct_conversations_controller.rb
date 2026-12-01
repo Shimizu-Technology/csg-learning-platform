@@ -48,7 +48,23 @@ module Api
 
       # GET /api/v1/direct_conversations/available_users?workspace_id=1
       def available_users
-        workspace = resolved_workspace
+        workspace = resolved_workspace(allow_create: !MaintenanceMode.enabled?)
+        if workspace.nil? && MaintenanceMode.enabled? && conversation_params[:cohort_id].present?
+          cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
+          cohort = cohort_scope.find(conversation_params[:cohort_id])
+          prospective = Workspace.new(
+            cohort: cohort,
+            workspace_type: :cohort,
+            status: cohort.archived? ? :archived : :active,
+            school_id: cohort.school_id
+          )
+          unless prospective.visible_to?(current_user, context: current_school_context)
+            render_forbidden("Workspace is not visible")
+            return
+          end
+          render json: { users: [] }
+          return
+        end
         unless workspace&.visible_to?(current_user, context: current_school_context)
           render_forbidden("Workspace is not visible")
           return
@@ -333,13 +349,15 @@ module Api
           .pluck(:target_id)
       end
 
-      def resolved_workspace
+      def resolved_workspace(allow_create: true)
         if conversation_params[:workspace_id].present?
           scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace.legacy_csg
           scope.find(conversation_params[:workspace_id])
         elsif conversation_params[:cohort_id].present?
           cohort_scope = SchoolContext.enabled? ? current_school_context.cohorts : Cohort.legacy_csg
           cohort = cohort_scope.find(conversation_params[:cohort_id])
+          return cohort.workspace unless allow_create
+
           Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
         end
       end

@@ -2761,6 +2761,14 @@ api/v1/lessons#update_editor:
       guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
     - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
       guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
+api/v1/maintenance#show:
+  observer: deny
+  scope: public
+  school_path: user
+  policy: "none (platform maintenance status)"
+  routes:
+    - "GET /api/v1/maintenance(.:format)"
+  reviewed_lookups: []
 api/v1/message_attachments#presign:
   observer: deny
   scope: school_scoped
@@ -3906,6 +3914,15 @@ api/v1/sessions#create:
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/sessions#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Read-only counterpart to sessions#create; resolves verified identity and selected-school role/enrollments without recording a new auth session or redeeming invitations (used during maintenance writer-pause)"
+  tests: ["test/integration/school_membership_authorization_test.rb"]
+  routes:
+    - "GET /api/v1/session(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/staff_private_meeting_configs#create:
   observer: deny
