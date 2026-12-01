@@ -23,6 +23,7 @@ require Rails.root.join("db/migrate/20261201070000_add_school_to_content_reports
 require Rails.root.join("db/migrate/20261201010000_create_school_mail_delivery_tracking").to_s
 require Rails.root.join("db/migrate/20261201011000_create_school_mail_suppression_reversals").to_s
 require Rails.root.join("db/migrate/20261201080000_add_school_to_course_purchases").to_s
+require Rails.root.join("db/migrate/20261201100000_create_school_audit_events").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -82,6 +83,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
     [
+      CreateSchoolAuditEvents,
       AddSchoolToCoursePurchases,
       AddSchoolToContentReports,
       CreateSchoolMailSuppressionReversals,
@@ -115,7 +117,8 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # Dropped tables would otherwise linger in memoized FK and column caches.
   def reset_cache
     ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
-    [ School, SchoolMembership, SchoolSetting, User ].each(&:reset_column_information)
+    [ School, SchoolMembership, SchoolSetting, SchoolAuditEvent, User ].each(&:reset_column_information)
+    ActiveRecord::Base.connection.schema_cache.clear_data_source_cache!("school_audit_events")
     User.instance_variable_set(:@user_foreign_key_references, nil)
   end
 end
