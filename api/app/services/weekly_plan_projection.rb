@@ -1,23 +1,24 @@
 class WeeklyPlanProjection
-  TIMEZONE = LearningCalendar::TIMEZONE
   RECORDING_LIMIT = 3
   UPCOMING_UNLOCK_LIMIT = 5
 
-  def initialize(user, now: Time.current, cohort_id: nil, record_open: true, progress: nil)
+  def initialize(user, now: Time.current, cohort_id: nil, record_open: true, progress: nil, context: SchoolContext.current)
     @user = user
     @cohort_id = cohort_id
     @record_open = record_open
     @given_progress = progress
     @now = now
-    @zone = Time.find_zone!(TIMEZONE)
-    @today = LearningCalendar.today(at: now)
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped
+    @zone = Time.find_zone!(LearningCalendar.time_zone(school_id: @context&.school_id))
+    @today = now.in_time_zone(@zone).to_date
     @week_start = @today.beginning_of_week(:monday)
     @week_end = @week_start + 6.days
   end
 
   def call
     enrollment = active_enrollment
-    return { enrolled: false, timezone: TIMEZONE } unless enrollment
+    return { enrolled: false, timezone: @zone.tzinfo.identifier } unless enrollment
 
     @enrollment = enrollment
     enrollment.record_first_course_open! if @record_open
@@ -47,7 +48,7 @@ class WeeklyPlanProjection
       week_number: cohort_week_number,
       starts_on: @week_start,
       ends_on: @week_end,
-      timezone: TIMEZONE,
+      timezone: @zone.tzinfo.identifier,
       generated_at: @now,
       summary: summary(required, optional),
       required: required,
@@ -81,7 +82,7 @@ class WeeklyPlanProjection
       mode: "library",
       capabilities: EnrollmentCapabilities.for(@enrollment),
       cohort: { id: @cohort.id, name: @cohort.name },
-      timezone: TIMEZONE,
+      timezone: @zone.tzinfo.identifier,
       generated_at: @now,
       library_summary: {
         module_count: @modules.size,
@@ -100,7 +101,7 @@ class WeeklyPlanProjection
   end
 
   def active_enrollment
-    scope = @user.enrollments
+    scope = @scoped ? (@context ? @context.enrollments_for(@user) : Enrollment.none) : @user.enrollments
     enrollment = if @cohort_id
       scope.with_read_access.where(cohort_id: @cohort_id).first
     else
@@ -211,11 +212,12 @@ class WeeklyPlanProjection
   end
 
   def event_items
-    return [] unless FeatureSwitches.for(cohort: @cohort)["office_hours"]
+    school = @scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : nil
+    return [] unless FeatureSwitches.for(cohort: @cohort, school: school)["office_hours"]
 
     week_start_time = @zone.local(@week_start.year, @week_start.month, @week_start.day).beginning_of_day
     week_end_time = @zone.local(@week_end.year, @week_end.month, @week_end.day).end_of_day
-    OfficeHourSerializer.active_for(@cohort).flat_map do |scheduled_event|
+    OfficeHourSerializer.active_for(@cohort, context: @context).flat_map do |scheduled_event|
       scheduled_event.upcoming_occurrences(limit: 10, from: week_start_time).filter_map do |occurrence|
         next unless occurrence[:starts_at] <= week_end_time && occurrence[:ends_at] >= @now
 
@@ -246,7 +248,8 @@ class WeeklyPlanProjection
   end
 
   def recording_items
-    return [] unless FeatureSwitches.for(cohort: @cohort)["recordings"]
+    school = @scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : nil
+    return [] unless FeatureSwitches.for(cohort: @cohort, school: school)["recordings"]
 
     recordings = @cohort.recordings.select { |recording| @enrollment.recording_available_for_read?(recording) }
     progress = @user.watch_progresses.where(recording_id: recordings.map(&:id)).index_by(&:recording_id)

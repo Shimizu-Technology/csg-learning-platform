@@ -655,6 +655,13 @@ module Api
       end
 
       def authorize_lesson_read!
+        if current_school_observer?
+          cohorts = school_cohorts.where(curriculum_id: @lesson.curriculum_id)
+          cohorts = cohorts.where(id: params[:cohort_id]) if params[:cohort_id].present?
+          raise ActiveRecord::RecordNotFound unless @lesson.published? && !@lesson.archived? && cohorts.exists?
+
+          return
+        end
         if current_school_staff?
           authorize_student_preview_cohort! if student_preview_request?
           return

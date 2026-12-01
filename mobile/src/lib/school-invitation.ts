@@ -30,7 +30,7 @@ export function holdSchoolInvitation(path: string): boolean {
   try {
     const url = new URL(path, brand.appUrl);
     const web = url.origin === new URL(brand.appUrl).origin;
-    const native = url.protocol === 'csglearn:' || url.protocol === 'csgconnect:';
+    const native = ['csglearn:', 'csgconnect:', 'hafaclass:'].includes(url.protocol);
     const pathname = native && url.host ? '/' + url.host + url.pathname.replace(/^\/$/, '') : url.pathname;
     if (!(web || native) || !['/school-invitation', '/sign-in'].includes(pathname)) return false;
     const invitation = parseInvitation(url.searchParams);

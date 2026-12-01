@@ -94,6 +94,12 @@ module LessonSerialization
           knowledge_check: knowledge_checks_enabled ? knowledge_check_json(check, knowledge_check_attempt_map, staff_viewer: staff_viewer) : nil
         }
 
+        if context&.observer?
+          block[:submission_config] = {}
+          block[:metadata] = {}
+          block[:s3_video_key] = nil
+        end
+
         if staff_viewer
           block[:s3_video_content_type] = cb.s3_video_content_type
           block[:s3_video_size] = cb.s3_video_size

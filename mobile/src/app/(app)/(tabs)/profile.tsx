@@ -1,10 +1,11 @@
+import type { CsgApi } from '@/lib/api';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { OtaRestartRow } from '@/components/ota-update-notice';
 import { CsgMark } from '@/components/csg-mark';
 import { SchoolPicker, type SchoolPickerProps } from '@/components/school-picker';
 import { brand } from '../../../lib/brand';
 import { useSchoolBrand } from '@/lib/school-brand';
-import { resolveSchoolScope } from '@/lib/school-context';
+import { parseSelectableSchools, resolveSchoolScope } from '@/lib/school-context';
 import { haptic } from '@/lib/haptics';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -14,7 +15,7 @@ import * as Application from 'expo-application';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { Activity, AtSign, Award, Bell, CalendarCheck, CalendarClock, Check, ChevronRight, FileText, GitBranch, GraduationCap, LogOut, Mail, Monitor, Moon, Receipt, RefreshCw, Save, Settings2, Share2, ShieldCheck, Sun, Trash2, UserX } from 'lucide-react-native';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/avatar';
@@ -65,6 +66,12 @@ export default function ProfileScreen() {
       setPendingSchoolSlug(null);
     }
   };
+  const schoolChoices = useQuery({
+    queryKey: ['school-picker-activity', user?.id, schoolScope],
+    queryFn: async () => parseSelectableSchools((await api.mySchools()).schools),
+    enabled: showSchoolPicker && availableSchools.length > 1 && Boolean(user),
+    staleTime: 0,
+  });
   const profileQuery = useQuery({ queryKey: learningKeys.profile(user?.id || 0, schoolScope), queryFn: ({ signal }) => api.profile(signal), enabled: Boolean(user && !auth.demo) });
   const { selectedCohortId, selectedCohort } = useCohort();
   // Same cached dashboard as Today: it says whether this course uses GitHub and offers private meetings.
@@ -350,7 +357,8 @@ export default function ProfileScreen() {
         const hint = canBookMeetings ? 'Choose or change your weekly meeting in the app' : 'View, join, or cancel your scheduled meeting in the app';
         return <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} onPress={() => router.push((studentDashboard?.cohort?.id ? `/meetings?cohort_id=${studentDashboard.cohort.id}` : '/meetings') as Href)} style={styles.manage} testID="profile-book-private-hour"><View style={styles.settingIcon}><CalendarCheck color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>{title}</Text><Text style={styles.settingCopy}>{copy}</Text></View><ChevronRight color={c.text.body} size={18} /></Pressable>;
       })()}
-      {user?.is_staff && <Pressable accessibilityRole="button" accessibilityLabel="Open meetings" onPress={() => router.push('/meetings' as Href)} style={styles.manage}><View style={styles.settingIcon}><CalendarCheck color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>1:1 meetings</Text><Text style={styles.settingCopy}>Review bookings, join Zoom, and update meeting links.</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>}
+      {user?.is_staff && <Pressable accessibilityRole="button" accessibilityLabel="Open meetings" onPress={() => router.push('/meetings' as Href)} style={styles.manage}><View style={styles.settingIcon}><CalendarCheck color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>1:1 meetings</Text><Text style={styles.settingCopy}>Review bookings, join meetings, and update meeting links.</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>}
+      {!auth.demo && user && !!profileQuery.data?.enrollments.length && <WorkArchive key={`${user.id}:${schoolScope}`} api={api} />}
       {!!profileQuery.data?.enrollments.length && <><Text style={styles.sectionLabel}>ENROLLMENTS</Text><View style={styles.group}>{profileQuery.data.enrollments.map((enrollment, index) => {
         const certificate = enrollment.course_completion?.certificate && !enrollment.course_completion.certificate.revoked ? enrollment.course_completion.certificate : null;
         const certificateUrl = certificate ? `${brand.appUrl}/certificates/${encodeURIComponent(certificate.code)}` : null;
@@ -448,7 +456,7 @@ export default function ProfileScreen() {
       {availableSchools.length > 1 ? (
         <Modal visible={showSchoolPicker} animationType="slide" onRequestClose={closeSchoolPicker}>
           <SchoolPicker
-            schools={availableSchools}
+            schools={schoolChoices.data?.length ? schoolChoices.data : availableSchools}
             activeSlug={school?.slug ?? schoolScope}
             loading={pendingSchoolSlug !== null}
             pendingSlug={pendingSchoolSlug}
@@ -463,6 +471,38 @@ export default function ProfileScreen() {
       </Modal>
     </ScrollView></SafeAreaView>
   );
+}
+
+function WorkArchive({ api }: { api: CsgApi }) {
+  const styles = useStyles();
+  const [queued, setQueued] = useState(false);
+  const requestRef = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => requestRef.current?.abort(), []);
+  const download = useMutation({
+    mutationFn: async () => {
+      requestRef.current?.abort();
+      const request = new AbortController();
+      requestRef.current = request;
+      const { signal } = request;
+      const { download_url, pending } = await api.getLearnerWorkExport(signal);
+      if (signal.aborted) return;
+      if (download_url) {
+        await Linking.openURL(download_url);
+        if (!signal.aborted) setQueued(false);
+      } else {
+        if (!pending) await api.requestLearnerWorkExport(signal);
+        if (!signal.aborted) setQueued(true);
+      }
+    },
+  });
+
+  return <View style={styles.githubCard}>
+    <Text style={styles.settingTitle}>Your work archive</Text>
+    <Text style={styles.settingCopy}>Save a ZIP of your submissions, uploads, feedback, grades, and course progress.</Text>
+    <Button variant="secondary" disabled={download.isPending} label={download.isPending ? 'Checking…' : queued ? 'Check download' : 'Download my work'} onPress={() => download.mutate()} />
+    {queued && <Text accessibilityLiveRegion="polite" style={styles.settingCopy}>We’ll notify you in Learn when your ZIP is ready.</Text>}
+    {download.isError && <Text accessibilityRole="alert" style={styles.settingCopy}>{download.error instanceof Error ? download.error.message : 'Could not check your archive. Try again.'}</Text>}
+  </View>;
 }
 
 function PolicyRow({ icon: Icon, title, copy, onPress, divider = false, destructive = false }: { icon: typeof ShieldCheck; title: string; copy: string; onPress: () => void; divider?: boolean; destructive?: boolean }) {

@@ -7,6 +7,10 @@ module SchoolInvitation
   def self.issue(membership, issued_at: Time.current)
     raise ArgumentError, "Membership must be pending" unless membership.pending?
 
+    if membership.observer? && !SchoolContext.active_slugs.include?(membership.school.slug)
+      raise ArgumentError, "Observer invitations require an active school"
+    end
+
     verifier.generate([ membership.id, membership.updated_at.utc.iso8601(6) ],
       purpose: PURPOSE, expires_at: issued_at + User::INVITE_LINK_LIFETIME)
   end

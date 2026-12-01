@@ -33,6 +33,23 @@ class S3Service
       presigner.presigned_url(:get_object, **options)
     end
 
+    def put_learner_work_archive(key, io, fingerprint:)
+      io.rewind
+      s3_client.put_object(bucket: bucket_name, key: key, body: io, content_type: "application/zip",
+        cache_control: "private, no-store", metadata: { "enrollments" => fingerprint })
+    end
+
+    def prune_learner_work_archives(prefix:, before:)
+      # Keys start with a fixed-width creation timestamp, so the first page
+      # contains the oldest uploads (including any job that died before notice).
+      objects = s3_client.list_objects_v2(bucket: bucket_name, prefix: prefix, max_keys: 250).contents
+      expired = objects.take_while { |object| object.key < before }
+      return if expired.empty?
+
+      result = s3_client.delete_objects(bucket: bucket_name, delete: { objects: expired.map { |object| { key: object.key } }, quiet: true })
+      raise "Could not prune learner work archives" if result.errors.any?
+    end
+
     def create_multipart_upload(key, content_type, metadata: nil)
       options = { bucket: bucket_name, key: key, content_type: content_type }
       options[:metadata] = metadata if metadata

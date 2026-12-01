@@ -41,14 +41,27 @@ class ApplicationController < ActionController::API
   private
 
   def authorize_school_request!
-    return if school_access == :account || account_only_action?
-    unless %i[required optional].include?(school_access)
+    return if controller_path == "api/v1/my_schools"
+    account_action = school_access == :account || account_only_action?
+    scoped_action = %i[required optional].include?(school_access)
+    if (account_action || !scoped_action) && (observer_context = resolve_observer_context)
+      SchoolContext::Request.context = observer_context
+      return authorize_observer_request!
+    end
+    return if account_action
+    unless scoped_action
       raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
     end
 
     SchoolContext::Request.context = SchoolContext.resolve(user: current_user,
       selector: school_selector, optional: school_access == :optional, invitation: school_invitation_token)
-  rescue SchoolContext::Denied
+    authorize_observer_request! if current_school_observer?
+  rescue SchoolContext::Denied => error
+    if school_selector && error.code == "school_access_required" && observer_read_action? &&
+        current_user.school_memberships.observer.exists?
+      return render json: { error: "Not found" }, status: :not_found
+    end
+
     if current_user && is_a?(AuthenticatedRateLimits)
       retry_after = ApiRateLimits.exceeded_authenticated_window(
         user_id: current_user.id, controller: controller_path, action: action_name
@@ -56,6 +69,74 @@ class ApplicationController < ActionController::API
       return render_rate_limit(retry_after) if retry_after
     end
     raise
+  end
+
+  # Account-only and legacy actions normally skip the selected school. An
+  # observer needs a confirmed non-observer school to use those entry points.
+  def resolve_observer_context
+    memberships = current_user.school_memberships
+    return unless memberships.observer.exists?
+
+    if school_selector && SchoolContext.active_slugs.include?(school_selector) &&
+        memberships.active.where.not(role: :observer).joins(:school).exists?(schools: { slug: school_selector })
+      return
+    end
+
+    context = SchoolContext.resolve(user: current_user, selector: school_selector)
+    context if context.observer?
+  rescue SchoolContext::Denied => error
+    raise unless school_selector.nil? && error.code == "school_selection_required" &&
+      memberships.active.where.not(role: :observer).joins(:school).exists?(schools: { slug: SchoolContext.active_slugs })
+
+    nil
+  end
+
+  OBSERVER_BOUNDARY = YAML.safe_load_file(
+    Rails.root.join("config/school_boundary_manifest.yml"), aliases: true
+  ).select { |_, entry| entry["observer"] == "read" }.keys.to_set.freeze
+
+  def authorize_observer_request!
+    # Session bootstrap establishes the role for clients and redeems a bound
+    # invitation. It is separate from school data writes.
+    return if controller_path == "api/v1/sessions" && action_name == "create"
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return if observer_read_action?
+
+    render_forbidden("This page isn't available with observer access", code: "observer_read_only")
+  end
+
+  def observer_read_action?
+    request.get? && OBSERVER_BOUNDARY.include?("#{controller_path}##{action_name}")
+  end
+
+  def current_school_observer? = current_school_context&.observer? == true
+
+  def require_staff_or_observer_read!
+    return if current_school_observer? && request.get?
+
+    require_staff!
+  end
+
+  def require_admin_or_observer_read!
+    return if current_school_observer? && request.get?
+
+    require_admin!
+  end
+
+  def can_observe_cohort?(cohort)
+    request.get? && current_school_observer? && current_school_context.can_access_cohort?(current_user, cohort)
+  end
+
+  def observer_grade_csv_enabled?(cohort)
+    FeatureSwitches.enabled?(:grade_progress_csv, cohort: cohort, school: FeatureSwitches.for_setting(current_school_setting))
+  end
+
+  def record_observer_access!(cohort, kind:, row_count:)
+    return unless current_school_observer?
+
+    SchoolAccessAudit.create!(actor: current_user, school_id: current_school_context.school_id,
+      cohort: cohort, export_kind: kind, row_count: row_count, request_id: request.request_id)
   end
 
   def account_only_action? = false
@@ -120,7 +201,13 @@ class ApplicationController < ActionController::API
   end
 
   def require_cohort_access!(cohort, teacher: false)
-    allowed = teacher ? current_user.can_teach_cohort?(cohort) : current_user.can_access_cohort?(cohort)
+    allowed = if current_school_observer?
+      can_observe_cohort?(cohort)
+    elsif teacher
+      current_user.can_teach_cohort?(cohort)
+    else
+      current_user.can_access_cohort?(cohort)
+    end
     return true if allowed
 
     render_forbidden("Cannot access this cohort")

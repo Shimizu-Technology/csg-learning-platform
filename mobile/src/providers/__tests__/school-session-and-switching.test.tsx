@@ -414,6 +414,23 @@ describe('multi-school session lifecycle, picker retry, and cache isolation', ()
     });
   });
 
+  it('refreshes each activity badge when the initial picker opens', async () => {
+    const schools = [
+      { id: 1, slug: 'csg', name: 'Code School of Guam' },
+      { id: 2, slug: 'actualize', name: 'Actualize' },
+    ];
+    mockSession.mockRejectedValue(new ApiError('Select a school to continue', 403, SCHOOL_SELECTION_REQUIRED_CODE, schools));
+    mockMySchools.mockResolvedValue({ schools: [
+      { ...schools[0], unread_notification_count: 1, unread_dm_count: 1 },
+      { ...schools[1], unread_notification_count: 3, unread_dm_count: 4 },
+    ] });
+    const screen = render(<ThemeProvider><SessionProvider><AppLayout /></SessionProvider></ThemeProvider>);
+
+    expect(await screen.findByLabelText('Continue to Code School of Guam, 2 unread')).toBeTruthy();
+    expect(screen.getByLabelText('Continue to Actualize, 7 unread')).toBeTruthy();
+    expect(mockMySchools).toHaveBeenCalled();
+  });
+
   it('keeps failed switches transactional when a new Clerk subject resolves to the same user ID', async () => {
     mockSession.mockResolvedValue(csgSessionResponse);
     mockDashboard.mockResolvedValue({ dashboard: { course: 'CSG Foundations' } });

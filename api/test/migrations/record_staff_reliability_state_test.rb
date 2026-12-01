@@ -34,7 +34,7 @@ class RecordStaffReliabilityStateTest < ActiveSupport::TestCase
     assert_nil enrollment.paused_library_cutoff_at
     refute enrollment.lesson_available_for_read?(lesson, assignment, nil)
   ensure
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     Enrollment.reset_column_information
     Announcement.reset_column_information
   end

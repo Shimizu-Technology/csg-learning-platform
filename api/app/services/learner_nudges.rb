@@ -68,8 +68,8 @@ class LearnerNudges
 
   Candidate = Data.define(:enrollment, :kind, :threshold, :key, :essential, :event_at, :title, :body, :path, :priority)
 
-  def self.quiet_hours?(now)
-    hour = now.in_time_zone(LearningCalendar.time_zone).hour
+  def self.quiet_hours?(now, school_id: nil)
+    hour = now.in_time_zone(LearningCalendar.time_zone(school_id: school_id)).hour
     hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR
   end
 
@@ -79,19 +79,20 @@ class LearnerNudges
     !cohort.alumni? && FeatureSwitches.for(cohort: cohort, school: school)["learner_nudges"] == true
   end
 
-  def self.preview(now)
-    new.preview(now: now)
+  def self.preview(now, school_id: nil)
+    new(school_id: school_id).preview(now: now)
   end
 
-  def initialize(logger: Rails.logger, batch_size: BATCH_SIZE, time_budget: TIME_BUDGET, clock: -> { Time.current })
+  def initialize(logger: Rails.logger, batch_size: BATCH_SIZE, time_budget: TIME_BUDGET, clock: -> { Time.current }, school_id: nil)
+    @school_id = school_id
     @logger, @batch_size, @time_budget, @clock = logger, batch_size, time_budget, clock
   end
 
   # Dry run: what the next real run would send now, with no writes.
   def preview(now: Time.current)
-    school = FeatureSwitches.school(read_only: true)
+    school = school_features
     return { would_claim: 0, enabled: false } unless school["learner_nudges"] == true
-    return { would_claim: 0, quiet_hours: true } if self.class.quiet_hours?(now)
+    return { would_claim: 0, quiet_hours: true } if self.class.quiet_hours?(now, school_id: @school_id)
 
     @started = monotonic
     metrics = { failed: 0 }
@@ -99,7 +100,7 @@ class LearnerNudges
     scope = eligible_enrollments(now)
     planned = Set.new
     each_batch(scope, metrics, start: 0, boundary: scope.maximum(:id).to_i, live: false) do |batch|
-      selected = select_daily(choose(batch, now, school, metrics), LearningCalendar.today(at: now), planned)
+      selected = select_daily(choose(batch, now, school, metrics), LearningCalendar.today(at: now, school_id: @school_id), planned)
       count += selected.size
       planned.merge(selected.map { |candidate| candidate.enrollment.user_id })
       true
@@ -112,10 +113,11 @@ class LearnerNudges
   # email_failed, push_requeued and push_expired (the outbox), and
   # resume_after and sweep_boundary (the last checked enrollment and the
   # highest id in the sweep, retained across ticks until the sweep finishes).
-  def call(now:, metrics: {})
+  def call(now:, metrics: {}, school_id: @school_id)
+    @school_id = school_id
     %i[claimed sent failed email_failed push_requeued push_expired].each { |key| metrics[key] ||= 0 }
-    school = FeatureSwitches.school(read_only: true)
-    if self.class.quiet_hours?(now)
+    school = school_features
+    if self.class.quiet_hours?(now, school_id: @school_id)
       metrics[:quiet_hours] = true
       metrics.merge!(scan_checkpoint.symbolize_keys)
       return metrics
@@ -147,7 +149,7 @@ class LearnerNudges
   # threshold gets evaluated independently by the regular enrollment scan.
   def current_candidate(nudge, now:)
     LearnerNudge.uncached do
-      school = FeatureSwitches.school(read_only: true)
+      school = school_features
       next unless school["learner_nudges"]
 
       enrollment = eligible_enrollments(now).includes(:user, :cohort).find_by(id: nudge.enrollment_id)
@@ -155,7 +157,7 @@ class LearnerNudges
 
       candidates = if nudge.kind == "access_ending"
         access_ending(enrollment, now)
-      elsif optional_for?(enrollment)
+      elsif optional_for?(enrollment, school_date(now))
         case nudge.kind
         when "support_ending" then support_ending(enrollment, now)
         when "due_soon" then due_soon(enrollment, LearnerProgress.new(enrollment, now: now, school_features: school), now)
@@ -171,24 +173,35 @@ class LearnerNudges
 
   # Running cohorts, plus completed ones: their learners keep access until
   # it expires, so the essential access notice still reaches them.
+  def school_features
+    @school_id ? FeatureSwitches.for_school_id(@school_id) : FeatureSwitches.school(read_only: true)
+  end
+
   def opted_in_cohorts(now)
-    Cohort.active(on: LearningCalendar.today(at: now)).or(Cohort.completed).where.not(cohort_type: :alumni)
+    scope = Cohort.active(on: LearningCalendar.today(at: now, school_id: @school_id)).or(Cohort.completed).where.not(cohort_type: :alumni)
       .where("cohorts.settings -> 'features' ->> 'learner_nudges' = 'true'")
+    @school_id ? scope.where(school_id: @school_id) : scope
   end
 
   def eligible_enrollments(now)
-    Enrollment.active(at: now).where(cohort_id: opted_in_cohorts(now).select(:id)).joins(:user)
-      .where(users: { archived_at: nil, role: User.roles.fetch("student") })
+    scope = Enrollment.active(at: now).where(cohort_id: opted_in_cohorts(now).select(:id))
+    if @school_id
+      members = SchoolRecipients.school_wide(school: @school_id, roles: :student, all_members: true)
+      scope.where(school_id: @school_id, user_id: members.select(:id))
+    else
+      scope.joins(:user).where(users: { archived_at: nil, role: User.roles.fetch("student") })
+    end
   end
 
   def quiet_now?(metrics)
-    return false unless self.class.quiet_hours?(@clock.call)
+    return false unless self.class.quiet_hours?(@clock.call, school_id: @school_id)
 
     metrics[:quiet_hours] = true
   end
 
   def scan_checkpoint
-    result = ScheduledTaskRun.find_by(name: "learner_nudges")&.last_result || {}
+    key = ScheduledTaskRun.task_key("learner_nudges", school_id: @school_id)
+    result = ScheduledTaskRun.find_by(name: key)&.last_result || {}
     result.slice("resume_after", "sweep_boundary")
   end
 
@@ -221,7 +234,8 @@ class LearnerNudges
     return [] if batch.empty?
 
     candidates = batch.flat_map { |enrollment| evaluate(enrollment.id, metrics) { access_ending(enrollment, now) } }
-    optional = batch.select { |enrollment| optional_for?(enrollment) }
+    today = school_date(now)
+    optional = batch.select { |enrollment| optional_for?(enrollment, today) }
     projections = progress_for(optional, now, school, metrics)
     activity = activity_for(optional, metrics)
     candidates.concat(optional.flat_map do |enrollment|
@@ -240,8 +254,9 @@ class LearnerNudges
     by_user = candidates.group_by { |candidate| candidate.enrollment.user_id }
     optional_users = by_user.keys - planned.to_a
     reminded = LearnerNudge.uncached do
-      LearnerNudge.joins(:enrollment).where(enrollments: { user_id: optional_users }, school_date: today)
-        .distinct.pluck("enrollments.user_id").to_set
+      scope = LearnerNudge.joins(:enrollment).where(enrollments: { user_id: optional_users }, school_date: today)
+      scope = scope.where(school_id: @school_id) if @school_id
+      scope.distinct.pluck("enrollments.user_id").to_set
     end
     by_user.flat_map do |user_id, items|
       essential = items.select(&:essential)
@@ -252,8 +267,16 @@ class LearnerNudges
     end
   end
 
-  def optional_for?(enrollment)
-    enrollment.user.learner_nudges_enabled? && enrollment.cohort.active?
+  def school_date(now)
+    LearningCalendar.today(at: now, school_id: @school_id) if @school_id
+  end
+
+  def optional_for?(enrollment, today)
+    return false unless enrollment.user.learner_nudges_enabled?
+    return enrollment.cohort.active? unless @school_id
+
+    cohort = enrollment.cohort
+    cohort.status == "active" || (cohort.upcoming? && cohort.start_date && cohort.start_date <= today)
   end
 
   def evaluate(enrollment_id, metrics)
@@ -290,6 +313,7 @@ class LearnerNudges
 
   def due_soon(enrollment, progress, now)
     cohort = enrollment.cohort
+    zone = LearningCalendar.time_zone(school_id: cohort.school_id)
     list = []
     final = LearnerPace.final_project_lesson(progress)
     final_entry = final && progress.lesson_progress(final)
@@ -297,8 +321,8 @@ class LearnerNudges
     if close_at && final_entry.available && !final_entry.completed && (threshold = before("final", close_at, now))
       list << Candidate.new(enrollment: enrollment, kind: "due_soon", threshold: threshold, essential: false, event_at: close_at, priority: 1,
         key: "due_soon/#{enrollment.id}/final/#{close_at.utc.iso8601}/#{threshold}",
-        title: "Final project due #{day_phrase(close_at, now)}",
-        body: "#{final.title} is due by #{deadline_time(close_at)}.",
+        title: "Final project due #{day_phrase(close_at, now, zone)}",
+        body: "#{final.title} is due by #{deadline_time(close_at, zone, enrollment)}.",
         path: LearningDestination.lesson(lesson_id: final.id, cohort_id: cohort.id))
     end
 
@@ -310,14 +334,14 @@ class LearnerNudges
       end
       next if open.empty?
 
-      due_at = due_on.in_time_zone(LearningCalendar.time_zone).end_of_day
+      due_at = due_on.in_time_zone(zone).end_of_day
       threshold = before("milestone", due_at, now)
       next unless threshold
 
       title = group.map { |milestone| milestone[:title] }.compact_blank.uniq.join(", ").presence || "Your plan"
       list << Candidate.new(enrollment: enrollment, kind: "due_soon", threshold: threshold, essential: false, event_at: due_at, priority: 2,
         key: "due_soon/#{enrollment.id}/milestone/#{due_on.iso8601}/#{threshold}",
-        title: "#{title}: due #{day_phrase(due_at, now)}",
+        title: "#{title}: due #{day_phrase(due_at, now, zone)}",
         body: "#{open.size} #{open.size == 1 ? 'lesson' : 'lessons'} left: #{lesson_list(open)}.",
         path: LearningDestination.lesson(lesson_id: open.first.id, cohort_id: cohort.id))
     end
@@ -335,7 +359,7 @@ class LearnerNudges
     end
     return [] unless open_work
 
-    started_at = starts_on.in_time_zone(LearningCalendar.time_zone)
+    started_at = starts_on.in_time_zone(LearningCalendar.time_zone(school_id: cohort.school_id))
     since = [ last_active_at, enrollment.first_opened_at, enrollment.enrolled_at || enrollment.created_at, started_at ].compact.max
     threshold, span = INACTIVE_AFTER.find { |_, length| now - since >= length }
     return [] unless threshold
@@ -360,11 +384,12 @@ class LearnerNudges
     threshold = before("support_ending", ends_at, now)
     return [] unless threshold
 
+    zone = LearningCalendar.time_zone(school_id: cohort.school_id)
     access = enrollment.access_expires_at
     [ Candidate.new(enrollment: enrollment, kind: "support_ending", threshold: threshold, essential: false, event_at: ends_at, priority: 3,
       key: "support_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
-      title: "Your help period ends #{day_phrase(last_moment(ends_at), now)}",
-      body: "Until then, use Ask for help on a lesson to reach #{cohort.name} staff. Your lessons stay open#{access ? " through #{last_moment(access).in_time_zone(LearningCalendar.time_zone).strftime('%b %-d, %Y')}" : ''}.",
+      title: "Your help period ends #{day_phrase(last_moment(ends_at), now, zone)}",
+      body: "Until then, use Ask for help on a lesson to reach #{cohort.name} staff. Your lessons stay open#{access ? " through #{last_moment(access).in_time_zone(zone).strftime('%b %-d, %Y')}" : ''}.",
       path: "/cohorts/#{cohort.id}") ]
   end
 
@@ -376,11 +401,22 @@ class LearnerNudges
     return [] unless threshold
 
     cohort = enrollment.cohort
+    zone = LearningCalendar.time_zone(school_id: cohort.school_id)
+    export_reminder = SchoolContext.enabled? && cohort.school_id.present? && cohort.school_id != School::CSG_ID
+    access_label = if export_reminder
+      "#{SchoolBranding.for_notification_school(cohort.school_id).name} access on Hafa Class"
+    else
+      "access to #{cohort.name}"
+    end
+    body = if export_reminder
+      "Download your work from Profile before access ends."
+    else
+      "After that you can't open its lessons or hand in work. Finish what you're working on and save anything you want to keep."
+    end
     [ Candidate.new(enrollment: enrollment, kind: "access_ending", threshold: threshold, essential: true, event_at: ends_at, priority: 0,
       key: "access_ending/#{enrollment.id}/#{ends_at.to_i}/#{threshold}",
-      title: "Your access to #{cohort.name} ends #{day_phrase(last_moment(ends_at), now)}",
-      body: "After that you can't open its lessons or hand in work. Finish what you're working on and save anything you want to keep.",
-      path: "/cohorts/#{cohort.id}") ]
+      title: "Your #{access_label} ends #{day_phrase(last_moment(ends_at), now, zone)}",
+      body: body, path: export_reminder ? LearnerWorkExport::PROFILE_PATH : "/cohorts/#{cohort.id}") ]
   end
 
   def before(type, at, now)
@@ -394,15 +430,26 @@ class LearnerNudges
   # on the day after the last day, so that midnight belongs to the day before.
   def last_moment(ends_at) = ends_at - 1.second
 
-  def deadline_time(at)
-    zone = LearningCalendar.time_zone
-    label = zone == "Pacific/Guam" ? "Guam time" : SchoolTime.label(TZInfo::Timezone.get(zone), at: at)
-    "#{at.in_time_zone(zone).strftime('%-l:%M %p')} #{label}"
+  def deadline_time(at, zone, enrollment)
+    viewer_zone = SchoolTime.viewer_zone_for(enrollment.user, school_zone: zone)
+    if viewer_zone != zone
+      viewer_time = at.in_time_zone(viewer_zone).strftime("%a %-l:%M %p")
+      class_time = at.in_time_zone(zone).strftime("%a %-l:%M %p")
+      return viewer_time if viewer_time == class_time
+
+      return "#{viewer_time} your time · #{class_time} class time (#{SchoolTime.label(TZInfo::Timezone.get(zone), at: at)})"
+    end
+
+    clock = at.in_time_zone(zone).strftime("%-l:%M %p")
+    return clock if SchoolContext.enabled? && enrollment.cohort.school_id != School::CSG_ID
+
+    label = zone == School::CSG_TIME_ZONE ? "Guam time" : SchoolTime.label(TZInfo::Timezone.get(zone), at: at)
+    "#{clock} #{label}"
   end
 
-  def day_phrase(at, now)
-    local = at.in_time_zone(LearningCalendar.time_zone)
-    case (local.to_date - now.in_time_zone(LearningCalendar.time_zone).to_date).to_i
+  def day_phrase(at, now, zone)
+    local = at.in_time_zone(zone)
+    case (local.to_date - now.in_time_zone(zone).to_date).to_i
     when 0 then "today"
     when 1 then "tomorrow"
     else local.strftime("%a, %b %-d")
@@ -430,7 +477,7 @@ class LearnerNudges
       next if quiet_now?(metrics)
 
       now = @clock.call
-      today = LearningCalendar.today(at: now)
+      today = LearningCalendar.today(at: now, school_id: @school_id)
       selected = select_daily(chosen, today)
       next [] if selected.empty?
 
@@ -445,8 +492,9 @@ class LearnerNudges
       won = selected.filter_map { |candidate| [ candidate, ids[candidate.key] ] if ids[candidate.key] }
       next [] if won.empty?
 
+      scoped = SchoolContext.enabled?
       notices = won.map do |candidate, id|
-        { user_id: candidate.enrollment.user_id, notifiable_type: "LearnerNudge", notifiable_id: id, actor_id: nil,
+        { **(scoped ? { school_id: candidate.enrollment.school_id } : {}), user_id: candidate.enrollment.user_id, notifiable_type: "LearnerNudge", notifiable_id: id, actor_id: nil,
           notification_type: Notification.notification_types.fetch("system"), title: candidate.title, body: candidate.body,
           path: candidate.path, email_application: marker, created_at: now, updated_at: now }
       end
@@ -509,6 +557,7 @@ class LearnerNudges
 
   def recover_deliveries(now, metrics)
     pending = LearnerNudge.push_pending.or(LearnerNudge.where(email_status: "pending"))
+    pending = pending.where(school_id: @school_id) if @school_id
     due = pending.where(push_requested_at: ..(now - PUSH_GRACE)).order(:id).limit(@batch_size).to_a
     notifications = Notification.where(notifiable_type: "LearnerNudge", notifiable_id: due.map(&:id)).pluck(:notifiable_id, :id).to_h
     due.each do |nudge|

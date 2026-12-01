@@ -29,49 +29,64 @@ class SubmissionAudit
     "text_submission"
   end
 
-  def self.cohort_submissions(block, school:)
-    block.lesson.curriculum_module.curriculum.cohorts.map do |cohort|
+  def self.cohort_submissions(block, school:, context: SchoolContext.current)
+    cohorts = block.lesson.curriculum_module.curriculum.cohorts
+    cohorts = cohorts.select { |cohort| context&.owns?(cohort) } if SchoolContext.enabled?
+    cohorts.map do |cohort|
       config = cohort.settings.dig("module_github_config", block.lesson.module_id.to_s) || {}
       type = block.effective_submission_type(requires_github: config["requires_github"] || false, feature_cohort: cohort, school: school)
       { id: cohort.id, name: cohort.name, submission_type: type }
     end
   end
 
-  def self.candidate?(block, school:)
+  def self.candidate?(block, school:, context: SchoolContext.current)
+    return false if SchoolContext.enabled? && !(context&.owns?(block) && context.owns?(block.lesson) && context.owns?(block.lesson.curriculum_module.curriculum))
     return false unless block.lesson.archived_at.nil? && block.lesson.published? && block.lesson.curriculum_module.curriculum.active?
     return false unless block.submission_type.nil? || block.submission_type_manual_complete?
     return false if block.checkpoint? && block.knowledge_check.present?
     return false unless asks_for_work?(block)
 
-    cohorts = cohort_submissions(block, school: school)
+    cohorts = cohort_submissions(block, school: school, context: context)
     cohorts.empty? ? block.effective_submission_type == "manual_complete" : cohorts.any? { |row| row[:submission_type] == "manual_complete" }
   end
 
-  def self.candidates
+  def self.candidates(context: SchoolContext.current)
+    scoped = SchoolContext.enabled?
+    return [] if scoped && !context
+
     # Do not lazily create school settings on a read-only audit request.
-    school = FeatureSwitches.school(read_only: true)
-    ContentBlock.joins(lesson: :curriculum_module)
+    school = scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(context)) : FeatureSwitches.school(read_only: true)
+    relation = scoped ? context.scope(ContentBlock) : ContentBlock.all
+    relation = relation.joins(lesson: :curriculum_module)
       .joins("INNER JOIN curricula ON curricula.id = modules.curriculum_id")
       .where(submission_type: [ nil, :manual_complete ], lessons: { archived_at: nil, published: true }, curricula: { status: Curriculum.statuses.fetch("active") })
+    if scoped
+      relation = relation.where(lessons: { school_id: context.school_id }, modules: { school_id: context.school_id }, curricula: { school_id: context.school_id })
+    end
+    relation
       .includes(:submission_audit_review, :knowledge_check, lesson: { curriculum_module: { curriculum: :cohorts } })
       .order("modules.curriculum_id", "modules.position", "lessons.release_day", "lessons.position", "content_blocks.position", "content_blocks.id")
       .filter_map do |block|
-        next unless candidate?(block, school: school) && block.submission_audit_review&.content_digest != digest(block)
+        review = block.submission_audit_review
+        review = nil if scoped && review && !context.owns?(review)
+        next unless candidate?(block, school: school, context: context) && review&.content_digest != digest(block)
 
-        cohorts = cohort_submissions(block, school: school)
+        cohorts = cohort_submissions(block, school: school, context: context)
         missing = cohorts.empty? ? block.effective_submission_type == "manual_complete" : cohorts.any? { |row| row[:submission_type] == "manual_complete" }
         [ block, cohorts ] if missing
       end
   end
 
-  def self.blocks
-    candidates.map(&:first)
+  def self.blocks(context: SchoolContext.current)
+    candidates(context: context).map(&:first)
   end
 
-  def self.rows
-    candidates = self.candidates
+  def self.rows(context: SchoolContext.current)
+    scoped = SchoolContext.enabled?
+    candidates = self.candidates(context: context)
     impacts = LessonCompletionImpact.for_lessons(candidates.map { |block, _| block.lesson })
-    counts = Progress.completed.where(content_block_id: candidates.map { |block, _| block.id }).group(:content_block_id).distinct.count(:user_id)
+    progress_scope = scoped ? (context ? context.scope(Progress) : Progress.none) : Progress.all
+    counts = progress_scope.completed.where(content_block_id: candidates.map { |block, _| block.id }).group(:content_block_id).distinct.count(:user_id)
     candidates.map do |block, cohorts|
       lesson = block.lesson
       mod = lesson.curriculum_module

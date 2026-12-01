@@ -261,8 +261,11 @@ describe('CSG byte-for-byte UI parity and school branding', () => {
     expect(csgTree.toJSON()).toMatchSnapshot('csg-mark');
   });
 
+  // Retain the snapshot keys for the signed-in CSG profile baselines.
   it('keeps the CSG sign-in screen and profile screen byte-for-byte identical to today', () => {
     const signInTree = render(<ThemeProvider><SignIn /></ThemeProvider>);
+    expect(signInTree.getByText('Hafa Class')).toBeTruthy();
+    expect(signInTree.queryByText(/code school of guam/i)).toBeNull();
     expect(signInTree.toJSON()).toMatchSnapshot('csg-sign-in-screen');
 
     const profileTree = render(<ThemeProvider><ProfileScreen /></ThemeProvider>);

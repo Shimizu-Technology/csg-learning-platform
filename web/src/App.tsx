@@ -9,6 +9,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Routes, Route, useLocati
 import { applySurface, invitationDestination } from './lib/brand'
 import { applySchoolFavicon, isSchoolBrandPending, useSchoolBrand } from './lib/schoolBrand'
 import { documentTitleForPath } from './lib/pageTitles'
+import { legalBrandForSchool } from './lib/legalBrand'
 import { useAuthContext } from './contexts/AuthContext'
 import { HomePage } from './pages/Home'
 import { PostHogPageView } from './providers/PostHogProvider'
@@ -72,6 +73,7 @@ import {
 import { AccountDeletionPage, PrivacyPolicyPage, TermsPage } from './pages/Legal'
 import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } from './pages/student/StudentExperienceRoutes'
 import { CourseCatalog } from './pages/CourseCatalog'
+const ObserverWorkspace = lazy(() => import('./pages/observer/ObserverWorkspace').then((module) => ({ default: module.ObserverWorkspace })))
 const CertificateVerificationPage = lazy(() => import('./pages/CertificateVerificationPage').then((module) => ({ default: module.CertificateVerificationPage })))
 
 export function RouteLoadingFallback() {
@@ -95,15 +97,18 @@ function SuspendedRoute({ children }: { children: ReactNode }) {
 export function RouteTitle() {
   const location = useLocation()
   // The school brand can arrive after the first render (session sync).
-  const { productName, logoSrc, accentColor } = useSchoolBrand()
+  const schoolBrand = useSchoolBrand()
+  const { productName, logoSrc, accentColor } = schoolBrand
+  const { isSignedIn, user, schoolSlug } = useAuthContext()
+  const legalSlug = isSignedIn && user && /^\/(privacy|terms|account-deletion)\/?$/.test(location.pathname) ? schoolSlug : null
   const pending = isSchoolBrandPending()
 
   useLayoutEffect(() => {
     delete document.documentElement.dataset.bootBrand
     const surface = applySurface(location.pathname)
-    document.title = pending && surface === 'app' ? 'Loading…' : documentTitleForPath(location.pathname)
+    document.title = pending && surface === 'app' ? 'Loading…' : documentTitleForPath(location.pathname, legalSlug ? legalBrandForSchool(legalSlug, schoolBrand) : undefined)
     applySchoolFavicon(location.pathname)
-  }, [location.pathname, productName, logoSrc, accentColor, pending])
+  }, [location.pathname, productName, logoSrc, accentColor, pending, legalSlug, schoolBrand])
 
   return null
 }
@@ -123,6 +128,7 @@ export function HomeRoute() {
 }
 
 function AppRoutes() {
+  const { user } = useAuthContext()
   return (
     <>
       <PostHogPageView />
@@ -138,6 +144,9 @@ function AppRoutes() {
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/account-deletion" element={<AccountDeletionPage />} />
 
+        {user?.role === 'observer' ? (
+          <Route path="*" element={<ProtectedRoute><SuspendedRoute><ObserverWorkspace /></SuspendedRoute></ProtectedRoute>} />
+        ) : <>
         <Route element={<ProtectedRoute requiredRole="staff" noAccessElement={<Layout><NoAccess /></Layout>} />}>
           <Route path="/admin/cohorts/:id/student-view/*" element={<SuspendedRoute><CohortStudentView /></SuspendedRoute>} />
         </Route>
@@ -210,6 +219,7 @@ function AppRoutes() {
           </Route>
         </Route>
         <Route path="*" element={<NotFoundRoute />} />
+        </>}
       </Routes>
     </>
   )

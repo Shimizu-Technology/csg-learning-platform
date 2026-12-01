@@ -1,12 +1,16 @@
 module Api
   module V1
     class LearningPlansController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
       before_action :set_enrollment
 
       def show
+        no_store_scoped_staff_response!
         render json: management_json
       end
 
@@ -39,7 +43,7 @@ module Api
       private
 
       def set_enrollment
-        @enrollment = Enrollment.includes(:user, cohort: :curriculum).find(params[:enrollment_id])
+        @enrollment = school_enrollments.includes(:user, cohort: :curriculum).find(params[:enrollment_id])
         require_cohort_access!(@enrollment.cohort, teacher: true)
       end
 

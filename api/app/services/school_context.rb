@@ -53,7 +53,7 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
         raise Denied.new(
           "Select a school to continue",
           code: "school_selection_required",
-          schools: serialize_selectable_schools(memberships)
+          schools: serialize_selectable_schools(memberships, pending_for: user)
         )
       end
       membership = memberships.first
@@ -71,18 +71,25 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
       membership_id: membership.id, state: membership.state.dup.freeze, role: membership.role.dup.freeze)
   end
 
-  def self.selectable_schools_for(user, slugs: active_slugs)
+  def self.selectable_schools_for(user, slugs: active_slugs, pending: false)
     return [] if slugs.empty?
     return [] unless user&.persisted? && !user.archived? && School.csg
 
-    serialize_selectable_schools(active_memberships(user, slugs: slugs).includes(:school).order("schools.id ASC"))
+    serialize_selectable_schools(active_memberships(user, slugs: slugs).includes(:school).order("schools.id ASC"), pending_for: pending ? user : nil)
   end
 
-  def self.serialize_selectable_schools(memberships)
+  def self.serialize_selectable_schools(memberships, pending_for: nil)
+    counts_by_school = if pending_for && memberships.size > 1
+      Notification.pending_counts_for(pending_for, contexts: memberships.map { |membership| from_membership(membership) })
+    else
+      {}
+    end
+
     memberships.map do |membership|
       school = membership.school
       brand = SchoolBranding.for_school(school)
       {
+        **counts_by_school.fetch(school.id, {}),
         id: school.id,
         slug: school.slug,
         name: brand.name,
@@ -109,7 +116,12 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
   def admin? = role == "admin"
   def instructor? = role == "instructor"
   def student? = role == "student"
+  def observer? = role == "observer"
   def staff? = admin? || instructor?
+
+  # Learner disclosure hook. Wire this into learner views only after Leon and
+  # Jay approve the disclosure. It is intentionally absent from session data.
+  def learner_observer_disclosure = nil
 
   def for_user?(user)
     user&.id == user_id && !user.archived?
@@ -141,7 +153,7 @@ class SchoolContext < Data.define(:user_id, :school_id, :school_slug, :membershi
 
   def accessible_cohorts(user)
     return Cohort.none unless for_user?(user)
-    return cohorts if admin?
+    return cohorts if admin? || observer?
     return cohorts.where(id: assignments_for(user).select(:cohort_id)) if instructor?
 
     cohorts.where(id: enrollments_for(user).with_read_access.select(:cohort_id))

@@ -1,6 +1,9 @@
 module Api
   module V1
     class FeedbackSnippetsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
@@ -9,12 +12,14 @@ module Api
       before_action :require_owner_or_admin!, only: [ :update, :destroy ]
 
       def index
-        snippets = FeedbackSnippet.active.includes(:created_by).recommended
+        snippets = school_feedback_snippets.active.includes(:created_by).recommended
+        no_store_scoped_staff_response!
         render json: { feedback_snippets: snippets.map { |snippet| snippet_json(snippet) } }
       end
 
       def create
         snippet = current_user.feedback_snippets.new(snippet_params)
+        snippet.school_id = current_school_context.school_id if current_school_context
         if snippet.save
           render json: { feedback_snippet: snippet_json(snippet) }, status: :created
         else
@@ -43,15 +48,15 @@ module Api
       private
 
       def set_snippet
-        @snippet = FeedbackSnippet.find(params[:id])
+        @snippet = school_feedback_snippets.find(params[:id])
       end
 
       def set_active_snippet
-        @snippet = FeedbackSnippet.active.find(params[:id])
+        @snippet = school_feedback_snippets.active.find(params[:id])
       end
 
       def require_owner_or_admin!
-        return if current_user.admin? || @snippet.created_by_id == current_user.id
+        return if current_school_admin? || @snippet.created_by_id == current_user.id
 
         render json: { error: "Forbidden" }, status: :forbidden
       end
@@ -67,7 +72,7 @@ module Api
           body: snippet.body,
           usage_count: snippet.usage_count,
           created_by: snippet.created_by.full_name,
-          can_manage: current_user.admin? || snippet.created_by_id == current_user.id
+          can_manage: current_school_admin? || snippet.created_by_id == current_user.id
         }
       end
     end

@@ -1,12 +1,15 @@
 module Api
   module V1
     class RecoveryPlanCheckInsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_staff!
 
       def create
-        plan = RecoveryPlan.find(params[:recovery_plan_id])
+        plan = school_recovery_plans.includes(enrollment: :cohort).find(params[:recovery_plan_id])
         return unless require_cohort_access!(plan.enrollment.cohort, teacher: true)
         unless plan.status_active?
           render json: { error: "Check-ins can only be added to an active recovery plan" }, status: :unprocessable_entity

@@ -90,11 +90,12 @@ it('uses the source cohort before querying and highlights the notified exercise'
 });
 it.each([
   ['Pacific/Guam', 'ChST', '2027-01-15T13:59:59Z', false, 'Submission deadline: Jan 15, 2027, 11:59 PM ChST'],
-  ['America/Chicago', 'CST', '2027-03-14T05:59:59Z', false, 'Submission deadline: Mar 13, 2027, 11:59 PM CST'],
-  ['America/Chicago', 'CST', '2027-03-15T04:59:59Z', false, 'Submission deadline: Mar 14, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-07T04:59:59Z', false, 'Submission deadline: Nov 6, 2027, 11:59 PM CDT'],
-  ['America/Chicago', 'CDT', '2027-11-08T05:59:59Z', true, 'Submission deadline: Nov 7, 2027, 11:59 PM CST (personal extension)'],
+  ['America/Chicago', 'CST', '2027-03-14T05:59:59Z', false, 'Due Sun, Mar 14, 3:59 PM your time · Sat, Mar 13, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CST', '2027-03-15T04:59:59Z', false, 'Due Mon, Mar 15, 2:59 PM your time · Sun, Mar 14, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-07T04:59:59Z', false, 'Due Sun, Nov 7, 2:59 PM your time · Sat, Nov 6, 11:59 PM class time (CT)'],
+  ['America/Chicago', 'CDT', '2027-11-08T05:59:59Z', true, 'Due Mon, Nov 8, 3:59 PM your time · Sun, Nov 7, 11:59 PM class time (CT) (personal extension)'],
 ])('shows official and extended lesson deadlines in %s across DST', async (time_zone, time_zone_label, submissions_close_at, extended, label) => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-01T00:00:00Z'))
   configureSchoolTime({ time_zone, time_zone_label });
   try {
     mockParams = { id: '42', cohort_id: '2' };
@@ -105,7 +106,7 @@ it.each([
     const screen = render(<LessonScreen />, { wrapper: Wrapper });
     expect(await screen.findByText(label)).toBeTruthy();
   } finally {
-    configureSchoolTime();
+    now.mockRestore(); configureSchoolTime();
   }
 });
 it('shows inaccessible cohort recovery without fetching under the selected cohort', () => {

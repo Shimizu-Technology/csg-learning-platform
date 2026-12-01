@@ -1,14 +1,22 @@
 class PrivateMeetingConfig < ApplicationRecord
-  # Existing rows retain their saved zone when the school default changes.
-  attribute :timezone, :string, default: -> { Rails.application.config.x.school.time_zone }
+  include LearnerWorkOwnership
+  learner_work_owned_by :cohort
 
   belongs_to :cohort
   belongs_to :instructor, class_name: "User"
   has_many :private_meeting_slots, dependent: :restrict_with_error
 
+  before_validation :set_default_timezone, on: :create
+
   validates :cohort_id, uniqueness: true
   validates :instructor, presence: true
   validate :instructor_is_staff
+
+  def timezone
+    return super unless new_record? && !timezone_came_from_user?
+
+    LearningCalendar.time_zone(school_id: school_id || cohort&.school_id)
+  end
 
   def week_for(time)
     local_date = time.in_time_zone(timezone).to_date
@@ -21,7 +29,14 @@ class PrivateMeetingConfig < ApplicationRecord
 
   private
 
+  def set_default_timezone
+    self.timezone = timezone unless timezone_came_from_user?
+  end
+
   def instructor_is_staff
-    errors.add(:instructor, "must be an instructor or admin") if instructor && !instructor.staff?
+    return unless instructor
+
+    allowed = SchoolContext.enabled? ? SupportStaffAccess.staff_in_school?(instructor, school_id: school_id || cohort&.school_id) : instructor.staff?
+    errors.add(:instructor, "must be an instructor or admin") unless allowed
   end
 end

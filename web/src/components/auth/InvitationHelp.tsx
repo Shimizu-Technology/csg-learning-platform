@@ -1,10 +1,10 @@
 import { mailtoHref } from '../../lib/mailto'
-import { publicBrand as brand } from '../../lib/brand'
+import { hostPublicBrand as brand, isHafaClassHost } from '../../lib/brand'
 import { Mail, MailOpen } from 'lucide-react'
 import { AnchorButton, LinkButton } from '../ui/Button'
-import { PRODUCT_NAME, SCHOOL_NAME } from '../../lib/brand'
 
-export const INVITATION_HELP_EMAIL = `${brand.supportEmail}`
+const { supportEmail: INVITATION_HELP_EMAIL, productName: PRODUCT_NAME } = brand
+const SCHOOL_NAME = isHafaClassHost ? 'your school' : brand.schoolName
 
 /**
  * Shown on /sign-up when there is no invitation ticket and Clerk only allows

@@ -1,6 +1,9 @@
 module Api
   module V1
     class SubmissionsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       class StaleGradingWrite < StandardError; end
       class SupersededAttempt < StandardError; end
       class GradeOffScale < StandardError; end
@@ -20,7 +23,7 @@ module Api
         block_includes = { lesson: { curriculum_module: :curriculum }, rubric: { rubric_criteria: :learning_objective } }
         includes = [ { user: { enrollments: :cohort } }, { enrollment: :cohort }, :grader,
           :submission_criterion_results ]
-        if current_user.staff?
+        if current_school_staff?
           includes << :github_issue_deliveries
           if school_grade_suggestions_enabled?
             includes << :submission_grade_suggestion
@@ -31,24 +34,31 @@ module Api
         else
           includes << { content_block: block_includes }
         end
-        submissions = Submission.includes(*includes)
+        submissions = school_submissions.includes(*includes)
 
-        # Staff can filter by any student; students can only see themselves.
-        if current_user.staff?
-          submissions = submissions.where(enrollment_id: Enrollment.where(cohort_id: current_user.accessible_cohorts.select(:id)).select(:id))
+        # School reviewers can filter by learner. Students see their own work.
+        if current_school_staff? || current_school_observer?
+          submissions = submissions.where(enrollment_id: school_enrollments.where(cohort_id: current_user.accessible_cohorts(context: current_school_context).select(:id)).select(:id))
           submissions = submissions.where(user_id: params[:user_id]) if params[:user_id].present?
         else
           submissions = submissions.where(user_id: current_user.id)
         end
         if params[:cohort_id].present?
-          cohort = Cohort.find(params[:cohort_id])
-          return unless require_cohort_access!(cohort, teacher: current_user.staff?)
+          cohort = school_cohorts.find(params[:cohort_id])
+          return unless require_cohort_access!(cohort, teacher: current_school_staff?)
           submissions = submissions.joins(:enrollment).where(enrollments: { cohort_id: cohort.id })
+        end
+
+        if current_school_observer?
+          school_modules.find(params[:module_id]) if params[:module_id].present?
+          school_member_user(params[:user_id]) if params[:user_id].present?
+          visible_blocks = school_content_blocks.where(lesson_id: school_lessons.active.select(:id))
+          submissions = submissions.where(content_block_id: visible_blocks.select(:id))
         end
 
         # Filter by module
         if params[:module_id].present?
-          block_ids = ContentBlock.joins(:lesson).where(lessons: { module_id: params[:module_id] }).pluck(:id)
+          block_ids = school_content_blocks.joins(:lesson).where(lessons: { module_id: params[:module_id] }).pluck(:id)
           submissions = submissions.where(content_block_id: block_ids)
         end
 
@@ -58,28 +68,30 @@ module Api
         end
 
         submissions = submissions.order(created_at: :desc).to_a
-        latest_attempt_ids = Submission.latest_attempt_ids_for(submissions)
+        latest_attempt_ids = Submission.latest_attempt_ids_for(submissions, scope: school_submissions)
 
+        no_store_scoped_staff_response!
         render json: {
-          submissions: submissions.map { |s| submission_json(s, latest_attempt_ids: latest_attempt_ids, staff_view: current_user.staff?) }
+          submissions: submissions.map { |s| submission_json(s, latest_attempt_ids: latest_attempt_ids, staff_view: current_school_staff?) }
         }
       end
 
       # GET /api/v1/submissions/:id
       def show
-        staff_view = current_user.staff? && @submission.enrollment.present? && current_user.can_teach_cohort?(@submission.enrollment.cohort)
-        render json: { submission: submission_json(@submission, include_solution: staff_view, include_github_checks: true, staff_view: staff_view) }
+        staff_view = current_school_staff? && @submission.enrollment.present? && current_user.can_teach_cohort?(@submission.enrollment.cohort, context: current_school_context)
+        no_store_scoped_staff_response! if staff_view
+        render json: { submission: submission_json(@submission, include_solution: staff_view, include_github_checks: !current_school_observer?, staff_view: staff_view) }
       end
 
       # POST /api/v1/submissions
       def create
-        content_block = ContentBlock.find(moved_content_id("ContentBlock", params[:content_block_id]))
-        authorize_content_block_write!(content_block)
+        content_block = school_content_blocks.find(scoped_moved_content_id("ContentBlock", params[:content_block_id]))
+        scoped_authorize_content_block_write!(content_block)
         return if performed?
-        authorize_submission_window_open!(content_block)
+        scoped_authorize_submission_window_open!(content_block)
         return if performed?
 
-        submission_type = content_block.submission_type_for(@learning_write_enrollment)
+        submission_type = content_block.submission_type_for(@learning_write_enrollment, school: scoped_school_features)
 
         if submission_type == "manual_complete"
           render json: { errors: [ "This block does not accept submissions" ] }, status: :unprocessable_entity
@@ -100,14 +112,14 @@ module Api
         return unless validate_submission_content!(submission)
 
         with_learning_write_guard(@learning_write_enrollment) do
-          return unless recheck_content_block_write!(content_block, @learning_write_enrollment)
-          authorize_submission_window_open!(content_block, enrollment: @learning_write_enrollment, fresh: true)
+          return unless scoped_recheck_content_block_write!(content_block, @learning_write_enrollment)
+          scoped_authorize_submission_window_open!(content_block, enrollment: @learning_write_enrollment, fresh: true)
           return if performed?
 
           existing = submission.latest_attempt
           submission.num_submissions = existing.num_submissions + 1 if existing
           if submission.save
-            if GithubIssueDeliveryPlanner.enabled_for?(submission.enrollment&.cohort)
+            if !current_school_context && GithubIssueDeliveryPlanner.enabled_for?(submission.enrollment&.cohort, school: scoped_school_features)
               GithubIssueDeliveryPlanner.obsolete_pending!(
                 enrollment_id: submission.enrollment_id,
                 content_block_id: submission.content_block_id
@@ -119,7 +131,11 @@ module Api
             ActivityEvent.record!(event_type: "submission_created", actor: current_user,
               cohort: @learning_write_enrollment&.cohort, record: submission)
             CourseCompletion.evaluate!(@learning_write_enrollment)
-            SubmissionNotificationJob.perform_later("created", submission.id, submission.created_at.iso8601(6))
+            if current_school_context
+              SubmissionNotificationJob.perform_later("created", submission.id, submission.created_at.iso8601(6), school_id: submission.school_id)
+            else
+              SubmissionNotificationJob.perform_later("created", submission.id, submission.created_at.iso8601(6))
+            end
 
             render json: { submission: submission_json(submission, include_github_checks: true) }, status: :created
           else
@@ -130,33 +146,33 @@ module Api
 
       # PATCH /api/v1/submissions/:id
       def update
-        if current_user.staff?
+        if current_school_staff?
           return unless authorize_submission_cohort!
         end
         # Students can only update their own ungraded submissions
-        unless current_user.staff? || (@submission.user_id == current_user.id && @submission.grade.nil?)
+        unless current_school_staff? || (@submission.user_id == current_user.id && @submission.grade.nil?)
           render_forbidden("Cannot update this submission")
           return
         end
 
-        unless current_user.staff?
-          authorize_content_block_write!(@submission.content_block)
+        unless current_school_staff?
+          scoped_authorize_content_block_write!(@submission.content_block)
           return if performed?
           unless @submission.enrollment_id == @learning_write_enrollment&.id
             render_forbidden("Cannot update a submission from another cohort")
             return
           end
-          authorize_submission_window_open!(@submission.content_block)
+          scoped_authorize_submission_window_open!(@submission.content_block)
           return if performed?
         end
 
         with_learning_write_guard(@submission.enrollment) do
-          return unless recheck_content_block_write!(@submission.content_block, @learning_write_enrollment)
-          authorize_submission_window_open!(@submission.content_block, enrollment: @learning_write_enrollment, fresh: true)
+          return unless scoped_recheck_content_block_write!(@submission.content_block, @learning_write_enrollment)
+          scoped_authorize_submission_window_open!(@submission.content_block, enrollment: @learning_write_enrollment, fresh: true)
           return if performed?
 
           @submission.lock!
-          unless current_user.staff? || @submission.grade.nil?
+          unless current_school_staff? || @submission.grade.nil?
             render_forbidden("Cannot update a graded submission")
             return
           end
@@ -170,7 +186,7 @@ module Api
                 cohort: learning_enrollment_for(@submission.user, @submission.content_block)&.cohort,
                 record: @submission)
             end
-            render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: current_user.staff?) }
+            render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: current_school_staff?) }
           else
             render json: { errors: @submission.errors.full_messages }, status: :unprocessable_entity
           end
@@ -187,9 +203,14 @@ module Api
         base_updated_at = requested_grading_base_updated_at
         return if performed?
 
-        rubric = @submission.content_block.rubric
+        curriculum_id = @submission.content_block.lesson.curriculum_module.curriculum_id
+        rubric = scoped_rubric_for(@submission)
         requested_results = criterion_results_params
-        expected_criterion_ids = rubric&.rubric_criteria&.pluck(:id) || []
+        expected_criterion_ids = if rubric
+          current_school_context ? school_rubric_criteria.where(rubric_id: rubric.id, curriculum_id: curriculum_id).pluck(:id) : rubric.rubric_criteria.pluck(:id)
+        else
+          []
+        end
         # A redo asks for written feedback, not a full rubric: it may carry any subset of the
         # criteria (or none, which leaves existing evidence alone). A/B/C need every criterion.
         # The grade is one of the letters, as a string. Enum integers ("3", 3) and anything
@@ -200,7 +221,6 @@ module Api
         # the curriculum lock below, so a scale change committing meanwhile is never bypassed.
         grade = params[:grade]
         grading_scale = @submission.grading_scale
-        curriculum_id = @submission.content_block.lesson.curriculum_module.curriculum_id
         unless grade.is_a?(String) && Curriculum.grades_for_scale(grading_scale).include?(grade)
           render json: { errors: [ grade_off_scale_message(grading_scale) ] }, status: :unprocessable_entity
           return
@@ -225,22 +245,20 @@ module Api
         return if performed?
 
         enrollment = @submission.enrollment
-        writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features).prepare(grade)
+        writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features, context: current_school_context).prepare(grade)
         # Lock order (Curriculum.lock_for_content!, CurriculumCopyForCohort): the curriculum FOR
         # SHARE, then the enrollment guard, then the submission. A scale change (curricula#update,
         # FOR UPDATE) waits for this grade, or this grade waits for it and then reads the new scale.
         Submission.transaction do
           Curriculum.lock_for_content!(curriculum_id, "FOR SHARE")
-          locked_scale = Curriculum.where(id: curriculum_id).pick(:grading_scale)
+          locked_scale = school_curricula.where(id: curriculum_id).pick(:grading_scale)
           with_learning_write_guard(enrollment) do
             @submission.lock!
             raise SupersededAttempt unless @submission.latest_attempt&.id == @submission.id
-            if @submission.updated_at != base_updated_at
-              raise StaleGradingWrite
-            end
+            raise StaleGradingWrite unless @submission.updated_at == base_updated_at
             # A cohort copy may have moved this work to its own curriculum while we waited:
             # the lock above then covers the wrong scale, so ask for a reload.
-            current_curriculum_id = ContentBlock.joins(lesson: :curriculum_module)
+            current_curriculum_id = school_content_blocks.joins(lesson: :curriculum_module)
               .where(id: @submission.content_block_id).pick("modules.curriculum_id")
             raise StaleGradingWrite unless current_curriculum_id == curriculum_id
             raise GradeOffScale, grade_off_scale_message(locked_scale) unless Curriculum.grades_for_scale(locked_scale).include?(grade)
@@ -259,6 +277,7 @@ module Api
 
         writer.deliver!
 
+        no_store_scoped_staff_response!
         render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
       rescue SupersededAttempt
         render_superseded_attempt
@@ -268,6 +287,8 @@ module Api
           error: "This submission changed after you opened it. Your draft was kept; review the latest version before saving again.",
           code: "stale_submission"
         }, status: :conflict
+      rescue SubmissionGradeWriter::BoundaryViolation => error
+        render_forbidden(error.message)
       rescue SubmissionGradeWriter::InvalidSuggestionDecision, GradeOffScale => error
         render json: { errors: [ error.message ] }, status: :unprocessable_entity
       rescue ActiveRecord::RecordInvalid => error
@@ -279,6 +300,8 @@ module Api
         require_staff!
         return if performed?
         return unless authorize_submission_cohort!
+        # TODO(hafa-w2-pr8): delegate to slice 8's school-scoped GitHub issue service.
+        require_school_github_integration!
 
         unless @submission.github_issue_url.present?
           render json: { error: "No GitHub issue linked to this submission" }, status: :not_found
@@ -309,10 +332,12 @@ module Api
         return if performed?
 
         enrollment = @submission.enrollment
-        unless enrollment && StaffCohortScope.new(current_user).visible?(enrollment.cohort_id)
+        unless enrollment && (!current_school_context || current_school_context.owns?(enrollment)) && school_staff_scope.visible?(enrollment.cohort_id)
           render_forbidden("Cannot access this submission")
           return
         end
+        # TODO(hafa-w2-pr8): delegate to slice 8's school-scoped GitHub issue delivery service.
+        require_school_github_integration!
 
         delivery = latest_github_issue_delivery(@submission)
         unless delivery
@@ -354,10 +379,12 @@ module Api
       # POST /api/v1/submissions/:id/evaluate_grade_suggestion
       def evaluate_grade_suggestion
         enrollment = @submission.enrollment
-        unless enrollment && StaffCohortScope.new(current_user).visible?(enrollment.cohort_id)
+        unless enrollment && (!current_school_context || current_school_context.owns?(enrollment)) && school_staff_scope.visible?(enrollment.cohort_id)
           render_forbidden("Cannot access this submission")
           return
         end
+        # TODO(hafa-w2-pr8): delegate to slice 8's school-scoped grade suggestion evaluator.
+        require_school_github_integration!
 
         unless GithubGradeSuggestionEvaluator.enabled_for?(enrollment.cohort)
           render_grade_suggestions_disabled
@@ -384,7 +411,14 @@ module Api
       private
 
       def school_features
-        @school_features ||= FeatureSwitches.school(read_only: true)
+        scoped_school_features
+      end
+
+      def scoped_rubric_for(submission)
+        return submission.content_block.rubric unless current_school_context
+
+        rubric_id = submission.rubric_id || submission.content_block.rubric_id
+        school_rubrics.includes(rubric_criteria: :learning_objective).find_by(id: rubric_id, curriculum_id: submission.curriculum_id) if rubric_id
       end
 
       def school_grade_suggestions_enabled?
@@ -444,7 +478,9 @@ module Api
 
       def learning_enrollment_for(user, content_block)
         curriculum_id = content_block.lesson.curriculum_module.curriculum_id
-        candidates = if user.enrollments.loaded?
+        candidates = if current_school_context
+          current_school_context.enrollments_for(user).includes(:cohort).joins(:cohort).where(cohorts: { school_id: current_school_context.school_id, curriculum_id: curriculum_id }).to_a
+        elsif user.enrollments.loaded?
           user.enrollments.select { |enrollment| enrollment.cohort.curriculum_id == curriculum_id }
         else
           user.enrollments.includes(:cohort).joins(:cohort).where(cohorts: { curriculum_id: curriculum_id }).to_a
@@ -457,7 +493,8 @@ module Api
 
       def authorize_submission_cohort!
         enrollment = @submission.enrollment
-        unless enrollment && current_user.can_teach_cohort?(enrollment.cohort)
+        owned = !current_school_context || (current_school_context.owns?(enrollment) && enrollment.user_id == @submission.user_id)
+        unless enrollment && owned && current_user.can_teach_cohort?(enrollment.cohort, context: current_school_context)
           render_forbidden("Cannot access this submission")
           return false
         end
@@ -466,7 +503,7 @@ module Api
 
       def set_submission
         includes = [ { user: { enrollments: :cohort } }, { enrollment: :cohort } ]
-        if current_user.staff?
+        if current_school_staff?
           includes << :github_issue_deliveries
           if school_grade_suggestions_enabled?
             includes << :submission_grade_suggestion
@@ -477,12 +514,21 @@ module Api
         else
           includes << { content_block: { lesson: { curriculum_module: :curriculum } } }
         end
-        @submission = Submission.includes(*includes).find(params[:id])
+        @submission = school_submissions.includes(*includes).find(params[:id])
       end
 
       def authorize_submission_read!
+        if current_school_observer?
+          enrollment = @submission.enrollment
+          raise ActiveRecord::RecordNotFound unless current_school_context.owns?(enrollment) &&
+            can_observe_cohort?(enrollment.cohort) && current_school_context.owns?(@submission.content_block) &&
+            current_school_context.owns?(@submission.content_block.lesson) && !@submission.content_block.lesson.archived? &&
+            @submission.content_block.lesson.published? && @submission.content_block.lesson.curriculum_id == enrollment.cohort.curriculum_id
+
+          return
+        end
         return if @submission.user_id == current_user.id
-        return if current_user.staff? && @submission.enrollment && current_user.can_teach_cohort?(@submission.enrollment.cohort)
+        return if current_school_staff? && @submission.enrollment && (!current_school_context || current_school_context.owns?(@submission.enrollment)) && current_user.can_teach_cohort?(@submission.enrollment.cohort, context: current_school_context)
 
         render_forbidden("Cannot view this submission")
       end
@@ -557,6 +603,11 @@ module Api
           language_hint: submission.content_block.metadata.is_a?(Hash) ? submission.content_block.metadata["language"] : nil
         }
 
+        if current_school_observer?
+          json[:github_issue_url] = nil
+          json[:github_code_url] = nil
+          json[:submission_config] = {}
+        end
         json[:rubric] = rubric_json(submission)
         json[:github_checks] = GithubCheckRunSerializer.collection_json(submission) if include_github_checks
         # Read the captured column, without feature/configuration or binding
@@ -567,11 +618,12 @@ module Api
           delivery = latest_github_issue_delivery(submission)
           json[:github_issue_delivery] = delivery.to_staff_json if delivery
           # The review screen warns before a Redo publishes its feedback on GitHub.
-          json[:redo_posts_to_github] = GithubIssueService.redo_issue_route(submission).present? if include_github_checks
+          # TODO(hafa-w2-pr8): delegate school-scoped Redo GitHub warning to slice 8's provider service.
+          json[:redo_posts_to_github] = current_school_context ? false : GithubIssueService.redo_issue_route(submission).present? if include_github_checks
 
           if enrollment&.cohort && GithubGradeSuggestionEvaluator.enabled_for?(enrollment.cohort, school: school_features)
             suggestion = submission.submission_grade_suggestion
-            if suggestion
+            if suggestion && (!current_school_context || current_school_context.owns?(suggestion))
               json[:grade_suggestion] = suggestion.to_staff_json(
                 active_policy: submission.content_block.active_exercise_check_policy,
                 latest_submission_id: resolved_latest_id,
@@ -616,15 +668,20 @@ module Api
       end
 
       def rubric_json(submission)
-        rubric = submission.content_block.rubric
+        rubric = scoped_rubric_for(submission)
         return nil unless rubric
 
         results = submission.submission_criterion_results.index_by(&:rubric_criterion_id)
+        criteria = if current_school_context
+          rubric.rubric_criteria.select { |criterion| current_school_context.owns?(criterion) && criterion.curriculum_id == rubric.curriculum_id }
+        else
+          rubric.rubric_criteria
+        end
         {
           id: rubric.id,
           title: rubric.title,
           description: rubric.description,
-          criteria: rubric.rubric_criteria.map do |criterion|
+          criteria: criteria.map do |criterion|
             result = results[criterion.id]
             {
               id: criterion.id,

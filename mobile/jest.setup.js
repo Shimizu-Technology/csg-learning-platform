@@ -15,3 +15,10 @@ jest.mock('expo-secure-store', () => ({
   setItemAsync: jest.fn().mockResolvedValue(undefined),
   deleteItemAsync: jest.fn().mockResolvedValue(undefined),
 }));
+
+// Use a fixed device zone for signed-in screens while honoring explicit formatter zones.
+Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
+  construct(target, args, newTarget) {
+    return Reflect.construct(target, args.length ? args : [undefined, { timeZone: 'Pacific/Guam' }], newTarget);
+  },
+});

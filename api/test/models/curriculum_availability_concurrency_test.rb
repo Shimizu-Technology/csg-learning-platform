@@ -18,7 +18,7 @@ class CurriculumAvailabilityConcurrencyTest < ActiveSupport::TestCase
       curriculum.with_lock do
         holder_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
         worker = Thread.new do
-          ActiveRecord::Base.connection_pool.with_connection do
+          ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
             record = cohort ? Cohort.find(cohort.id) : Cohort.new(name: "Concurrent create", curriculum_id: curriculum.id, start_date: Date.current)
             record.public_checkout_enabled = true if cohort
             started << true

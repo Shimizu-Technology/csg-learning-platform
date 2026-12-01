@@ -6,7 +6,8 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_admin!
+      before_action :require_admin_or_observer_read!, only: %i[index show]
+      before_action :require_admin!, except: %i[index show]
       before_action :set_cohort, only: [ :index, :create, :bulk ]
       before_action :set_enrollment, only: :show
 
@@ -208,6 +209,7 @@ module Api
 
       def set_enrollment
         enrollments = current_school_context ? Enrollment.for_school(context: current_school_context) : Enrollment.all
+        enrollments = enrollment_scope.where(cohort_id: cohort_scope.select(:id)) if current_school_observer?
         @enrollment = enrollments.find(params[:id])
       end
 
@@ -289,6 +291,13 @@ module Api
       end
 
       def enrollment_json(enrollment, include_progress: false)
+        if current_school_observer?
+          return {
+            id: enrollment.id, cohort_id: enrollment.cohort_id, status: enrollment.status,
+            user: { id: enrollment.user_id, full_name: enrollment.user.full_name }
+          }
+        end
+
         json = {
           id: enrollment.id,
           user_id: enrollment.user_id,

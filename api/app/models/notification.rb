@@ -23,9 +23,68 @@ class Notification < ApplicationRecord
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
 
+  belongs_to :school, optional: true
   belongs_to :user
   belongs_to :actor, class_name: "User", optional: true
   belongs_to :notifiable, polymorphic: true
+
+  def self.pending_counts_for(user, contexts:)
+    excluded_authors = [ user.id, *user.blocked_relationship_user_ids ]
+    cursor_join = sanitize_sql_array([
+      "INNER JOIN direct_conversation_members current_members ON current_members.direct_conversation_id = messages.direct_conversation_id AND current_members.user_id = ? AND current_members.school_id = messages.school_id",
+      user.id
+    ])
+    notifications = contexts.map do |context|
+      user.notifications.visible_to(user, context: context).unread.where.not(notification_type: :direct_message)
+    end
+    unread_dms = contexts.map do |context|
+      conversations = DirectConversation.visible_for(user, context: context)
+      messages = context.scope(Message).visible.where(direct_conversation_id: conversations.select(:id))
+        .where.not(author_id: excluded_authors).joins(cursor_join)
+      MessageReadCursor.after_joined(messages, "current_members")
+    end
+    notification_counts = counts_by_school(notifications, "notifications")
+    dm_counts = counts_by_school(unread_dms, "messages")
+    contexts.index_by(&:school_id).transform_values do |context|
+      {
+        unread_notification_count: notification_counts.fetch(context.school_id, 0),
+        unread_dm_count: dm_counts.fetch(context.school_id, 0)
+      }
+    end
+  end
+
+  # Each branch applies that school's role and visibility predicates. One
+  # round trip per counter keeps the membership picker independent of school count.
+  def self.counts_by_school(scopes, table)
+    sql = scopes.map do |scope|
+      scope.reselect("#{table}.school_id", "COUNT(*)").reorder(nil).group("#{table}.school_id").to_sql
+    end.join(" UNION ALL ")
+    with_connection { |connection| connection.select_rows(sql).to_h }
+  end
+  private_class_method :counts_by_school
+
+  def push_school_fields(payload, native: false, multi_school: nil)
+    return payload unless SchoolContext.enabled?
+
+    event_school = school || School.find_by(id: notifiable.try(:school_id))
+    return payload unless event_school
+
+    brand = SchoolBranding.for_school(event_school)
+    multi_school = SchoolBranding.multiple_notification_schools?(user) if multi_school.nil?
+    slug = brand.slug
+
+    title = SchoolBranding.notification_title(payload[:title], brand, user, multi_school: multi_school)
+    if !brand.deployment? && !multi_school && !payload[:body].to_s.start_with?("#{brand.product_name} · ")
+      payload = payload.merge(body: [ brand.product_name, payload[:body].presence ].compact.join(" · "))
+    end
+    if native
+      payload.merge(title: title, data: payload.fetch(:data).merge(school_slug: slug))
+    else
+      payload.merge(title: title, school_slug: slug).tap do |fields|
+        fields[:icon] = brand.logo_url if brand.logo_url.present?
+      end
+    end
+  end
 
   validates :notification_type, presence: true
   validates :title, presence: true
@@ -35,10 +94,11 @@ class Notification < ApplicationRecord
   scope :recent, -> { order(created_at: :desc) }
   scope :unread, -> { where(read_at: nil) }
   scope :visible_to, lambda { |user, context: SchoolContext.current|
+    visible = where.not(notifiable_type: "School").or(where(notifiable_type: "School").where.not("path LIKE ?", "#{LearnerWorkExport::PENDING_PREFIX}%"))
     if SchoolContext.enabled?
-      next none unless context&.for_user?(user)
+      next none unless context&.for_user?(user) && !context.observer?
 
-      scope = where(school_id: context.school_id)
+      scope = visible.where(school_id: context.school_id)
       visible_message_ids = context.scope(Message).where(channel_id: Channel.visible_for(user, context: context).select(:id))
         .or(context.scope(Message).where(direct_conversation_id: DirectConversation.visible_for(user, context: context).select(:id))).select(:id)
       scope = scope.where.not(notifiable_type: "Message")
@@ -74,7 +134,9 @@ class Notification < ApplicationRecord
       .or(Message.where(direct_conversation_id: DirectConversation.visible_for(user).select(:id))).select(:id)
     scope = where.not(notifiable_type: "Message")
       .or(where(notifiable_type: "Message", notifiable_id: visible_message_ids))
-    scope = scope.where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
+    scope = scope.merge(visible)
+      .where.not(notifiable_type: "School", notifiable_id: School.where.not(id: School::CSG_ID).select(:id))
+      .where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
     blocked_actor_ids = user.blocked_relationship_user_ids
     scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
     owned_case_ids = if user.staff?
@@ -103,6 +165,8 @@ class Notification < ApplicationRecord
 
   # Keep the wire path compatible with installed clients; exact context is additive.
   def legacy_path
+    return LearnerWorkExport::PROFILE_PATH if learner_work_archive?
+
     # Installed mobile builds route help requests only by the bare path.
     return path.split(/[?#]/, 2).first if path.match?(%r{\A/(?:lessons/\d+|recordings|(?:admin/)?meetings|admin/help-requests/\d+)(?:[?#]|$)})
 
@@ -117,6 +181,8 @@ class Notification < ApplicationRecord
   end
 
   def destination_path(staff_viewer: nil)
+    return LearnerWorkExport::PROFILE_PATH if learner_work_archive?
+
     if notifiable.is_a?(Submission) || notifiable.is_a?(HelpRequest)
       staff = staff_viewer.nil? ? staff_recipient? : staff_viewer
     end
@@ -161,6 +227,10 @@ class Notification < ApplicationRecord
   end
 
   private
+
+  def learner_work_archive?
+    system? && notifiable_type == "School" && path.end_with?("#download-my-work")
+  end
 
   def actor_belongs_to_school
     return unless SchoolContext.enabled? && school_id.present? && actor_id.present?

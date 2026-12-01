@@ -1,8 +1,9 @@
+import { ViewerTimeText } from '../../../components/shared/ViewerTimeText'
 import { ArrowRight, Users } from 'lucide-react'
 import { Avatar } from '../../../components/ui/Avatar'
 import { LinkButton } from '../../../components/ui/Button'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
-import { formatDateTimeRange } from '../../../lib/format'
+import { formatViewerDateTimeRange } from '../../../lib/format'
 import { cohortPath, cohortStudentPath } from '../../../lib/routes'
 import type { CohortDetail } from '../../../types/api'
 
@@ -77,12 +78,12 @@ export function Overview({ cohort }: { cohort: CohortDetail }) {
                     {occurrence.title}
                   </p>
                   <p className="mt-1 text-xs tabular-nums text-ink-muted">
-                    {formatDateTimeRange(
+                    <ViewerTimeText value={formatViewerDateTimeRange(
                       occurrence.starts_at,
                       occurrence.ends_at,
                       'Not scheduled',
                       occurrence.timezone,
-                    )}
+                    )} />
                   </p>
                 </div>
               ))

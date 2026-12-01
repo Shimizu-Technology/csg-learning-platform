@@ -17,7 +17,7 @@ class CreateScheduledTaskRunsTest < ActiveSupport::TestCase
     assert_equal 1, ScheduledNotificationAttempt.where(key: "same").count
   ensure
     ActiveRecord::Base.connection_handler.connection_pool_list.each do |pool|
-      pool.connections.each(&:clear_cache!)
+      pool.with_connection(&:clear_cache!)
     end
     [ ScheduledTaskRun, ScheduledNotificationAttempt ].each(&:reset_column_information)
   end

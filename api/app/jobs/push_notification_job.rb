@@ -5,11 +5,11 @@ class PushNotificationJob < ApplicationJob
 
   attr_writer :clock
 
-  def perform(notifiable_type, notifiable_id, notification_ids)
+  def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil, grade_intent_id: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
     return unless notifiable
 
-    notifications = Notification.where(id: notification_ids, notifiable: notifiable)
+    notifications = exclude_legacy_observers(Notification.where(id: notification_ids, notifiable: notifiable))
     case notifiable
     when Announcement
       return unless valid_announcement_destination?(notifiable)
@@ -62,25 +62,42 @@ class PushNotificationJob < ApplicationJob
       return if notifiable.push_settled_at || !notifiable.push_requested_at
 
       notifications = notifications.where(notifiable_type: "LearnerNudge", notifiable_id: notifiable.id)
-      evaluator = LearnerNudges.new
+      evaluator = LearnerNudges.new(school_id: (notifiable.school_id if SchoolContext.enabled?))
       not_started = [
         deliver_nudge_push(WebPushNotificationService, :web_push_attempted_notification_ids, notifiable, notifications, evaluator),
         deliver_nudge_push(ExpoPushNotificationService, :expo_push_attempted_notification_ids, notifiable, notifications, evaluator)
       ].compact
       settle_nudge_push(notifiable) if not_started.empty?
     when PrivateMeetingBookingEvent, Enrollment
+      notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :system_notice, notifiable, notifications, notification_ids)
     when Submission
+      if grade_intent_id
+        SubmissionGradeNotificationIntent.find_by(id: grade_intent_id)&.deliver_push!(notifiable, notification_ids)
+        return
+      end
+
+      if school_id
+        return unless SchoolContext.active_slugs.include?(School.where(id: school_id).pick(:slug)) &&
+          notifiable.school_id == school_id && notifiable.graded_at&.iso8601(6) == grade_version &&
+          notifiable.latest_attempt&.id == notifiable.id &&
+          SchoolRecipients.eligible?(school: school_id, user: notifiable.user)
+
+        notifications = notifications.where(school_id: school_id, user_id: notifiable.user_id)
+      else
+        notifications = eligible_school_notifications(notifiable, notifications)
+      end
       deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
     when HelpRequest
+      notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
     when Intervention
       return unless notifiable.owner_valid?
 
-      notifications = notifications.where(user_id: notifiable.owner_id)
+      notifications = eligible_school_notifications(notifiable, notifications).where(user_id: notifiable.owner_id)
       deliver(WebPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase
@@ -101,6 +118,22 @@ class PushNotificationJob < ApplicationJob
 
   private
 
+  def exclude_legacy_observers(notifications)
+    return notifications if SchoolContext.enabled?
+
+    notifications.where.not(user_id: SchoolRecipients.legacy_observer_ids)
+  end
+
+  def eligible_school_notifications(record, notifications)
+    return notifications unless SchoolContext.enabled?
+
+    school_id = record.school_id
+    return notifications.none unless school_id
+
+    recipients = SchoolRecipients.school_wide(school: school_id, all_members: true)
+    notifications.where(school_id: school_id, user_id: recipients.select(:id))
+  end
+
   def deliver_message_push(service, attempted_attribute, message, notifications)
     deliver_claimed_push(service, :message_created, attempted_attribute, message, notifications)
   end
@@ -108,11 +141,11 @@ class PushNotificationJob < ApplicationJob
   def deliver_nudge_push(service, attempted_attribute, nudge, notifications, evaluator)
     deliver_claimed_push(service, :system_notice, attempted_attribute, nudge, notifications) do
       now = nudge_now
-      next false if nudge.push_settled_at || LearnerNudges.quiet_hours?(now)
+      next false if nudge.push_settled_at || LearnerNudges.quiet_hours?(now, school_id: (nudge.school_id if SchoolContext.enabled?))
 
       candidate = evaluator.current_candidate(nudge, now: now) if nudge.push_requested_at >= now - LearnerNudges::PUSH_MAX_AGE
       if candidate
-        candidate unless LearnerNudges.quiet_hours?(nudge_now)
+        candidate unless LearnerNudges.quiet_hours?(nudge_now, school_id: (nudge.school_id if SchoolContext.enabled?))
       else
         nudge.update_columns(push_settled_at: now)
         false
@@ -164,7 +197,7 @@ class PushNotificationJob < ApplicationJob
     nudge.with_lock do
       next if nudge.push_settled_at
 
-      ids = Notification.where(notifiable_type: "LearnerNudge", notifiable_id: nudge.id).pluck(:id)
+      ids = exclude_legacy_observers(Notification.where(notifiable: nudge)).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(nudge.public_send(attribute)).map(&:to_i)).empty?
       end
@@ -206,7 +239,7 @@ class PushNotificationJob < ApplicationJob
         delivery.each do |notice|
           notice.assign_attributes(title: candidate.title, body: candidate.body, path: candidate.path)
         end
-        if LearnerNudges.quiet_hours?(nudge_now)
+        if LearnerNudges.quiet_hours?(nudge_now, school_id: (record.school_id if SchoolContext.enabled?))
           raise PushDeliveryNotStarted.new(provider: service.name, notification_ids: claimed_ids)
         end
       end

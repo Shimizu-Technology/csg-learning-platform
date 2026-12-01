@@ -16,6 +16,7 @@ import { clearRosters } from '../lib/recordQueue'
 import { clearViewerLocalDrafts } from '../pages/admin/lessonEditor/localDraft'
 import { clearPlaybackRate } from '../lib/playbackRate'
 import { forgetAllGradingDrafts, setGradingDraftViewer } from '../lib/gradingDrafts'
+import { resetRealtimeConnection } from '../lib/realtime'
 import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import { readSchoolSelection, rememberSchoolSelection } from '../lib/schoolContext'
@@ -92,6 +93,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     invitation: SchoolInvitation
     result: ReturnType<typeof api.createSession>
   } | null>(null)
+
+  const resolvedSchoolRef = useRef<string | null>(null)
   const selectorRef = useRef<string | null>(null)
   const switchingRef = useRef<symbol | null>(null)
 
@@ -116,6 +119,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       cacheScopeRef.current = scope
       setApiCacheScope(scope)
     }
+    resetRealtimeConnection()
+    resolvedSchoolRef.current = null
     setApiSchoolSlug(null)
     selectorRef.current = clerkUserId ? readSchoolSelection(clerkUserId) : null
     switchingRef.current = null
@@ -185,7 +190,13 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.user) {
         const resolvedSlug = res.data.school?.slug ?? null
         const memberships = res.data.schools ?? []
-        const selector = resolvedSlug === 'csg' && !schoolSlug ? null : resolvedSlug
+        const selector = resolvedSlug === 'csg' && !schoolSlug && memberships.length < 2 ? null : resolvedSlug
+        // The school-keyed routes remount after this commit. Invalidate the old
+        // listeners and any in-flight token before changing the API school.
+        if (resolvedSchoolRef.current !== resolvedSlug) {
+          resetRealtimeConnection()
+        }
+        resolvedSchoolRef.current = resolvedSlug
         selectorRef.current = selector
         setApiSchoolSlug(selector)
         if (selector || schoolSlug) rememberSchoolSelection(clerkUserId, selector)
@@ -211,7 +222,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         if (previousScope !== nextScope) {
           // Explicit switches discard the school-scoped caches. Background session
           // refreshes keep learner caches and discard a departing staff scope.
-          if (previousScope && previousScope !== legacyScope && (requestedSlug || /:role:(?:admin|instructor)$/.test(previousScope))) {
+          if (previousScope && previousScope !== legacyScope && (requestedSlug || /:role:(?:admin|instructor|observer)$/.test(previousScope))) {
             clearApiCache(previousScope)
           }
           if (requestedSlug && isNonCsgSchool) clearApiCache(nextScope)
@@ -255,6 +266,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
         selectorRef.current = null
         rememberSchoolSelection(clerkUserId, null)
       }
+      resetRealtimeConnection()
+      resolvedSchoolRef.current = null
       setApiSchoolSlug(null)
       setSchoolSlug(null)
       setSchools(memberships)
@@ -372,6 +385,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     inviteRequestRef.current = null
     if (clerkScopeRef.current) clearApiCacheForAccount(clerkScopeRef.current.slice('clerk:'.length))
     await signOutViewer(clerkSignOut)
+    resetRealtimeConnection()
   }, [clerkSignOut])
 
   return (

@@ -824,7 +824,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
-          <main className="min-w-0 flex-1 px-3 pb-16 pt-5 sm:px-6">
+          <section aria-label="Lesson editor" className="min-w-0 flex-1 px-3 pb-16 pt-5 sm:px-6">
             <div className="mx-auto max-w-[720px]">
               {server.access.reason === 'granted' && (
                 <div className="mb-4 flex gap-3 rounded-2xl border border-success-line bg-success-soft px-4 py-3 text-sm text-success-ink">
@@ -892,7 +892,7 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
                 </Fragment>
               ))}
             </div>
-          </main>
+          </section>
           <aside aria-label="Settings" className="hidden w-80 shrink-0 border-l border-line bg-surface-raised lg:block">
             <div className="sticky top-15 max-h-[calc(100dvh-7.75rem)] overflow-y-auto">{!mobileInspector && !settingsOpen && inspector}</div>
           </aside>

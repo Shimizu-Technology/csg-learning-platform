@@ -62,6 +62,7 @@ interface SessionValue {
   loading: boolean;
   error: string | null;
   accessDenied: boolean;
+  accessRefreshError: boolean;
   refresh: () => Promise<void>;
   requestSchoolSelection: () => void;
   selectSchool: (slug: string, options?: { id?: number | null; name?: string | null; shortName?: string | null }) => Promise<void>;
@@ -121,6 +122,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [loading, setLoading] = useState(!auth.demo);
   const [error, setError] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
+  const [sessionRefreshFailed, setSessionRefreshFailed] = useState(false);
   const userIdRef = useRef<number | null>(user?.id ?? null);
   const lastUserIdRef = useRef<number | null>(user?.id ?? null);
   const activeSchoolRef = useRef<ActiveSchool | null>(null);
@@ -212,6 +214,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       const refreshGeneration = ++refreshGenerationRef.current;
     const refreshSubject = auth.subject;
     const isCurrentRefresh = () => refreshGenerationRef.current === refreshGeneration && authSubjectRef.current === refreshSubject;
+    setSessionRefreshFailed(false);
     if (!auth.signedIn) {
       if (!isCurrentRefresh()) return;
       api.setSchoolSlug?.(null);
@@ -312,9 +315,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
       if (invitation) clearSchoolInvitation(invitation);
       if (switchingSchool) {
         if (result.school?.slug !== sentHeaderSlug) throw new Error('This school is no longer available.');
+        void api.clearCohortFilesZips?.();
+      }
+      if (lastUserIdRef.current !== null && lastUserIdRef.current !== result.user.id) {
         clearIncomingLink();
         void clearHeldNotifications();
-        void api.clearCohortFilesZips?.();
       }
       const hasExplicitSessionSchools = Array.isArray(result.schools) || Array.isArray(result.available_schools);
       const sessionSchools = parseSelectableSchools(result.schools ?? result.available_schools);
@@ -370,7 +375,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       sessionCacheWriteRef.current = cacheWrite.catch(() => undefined);
 
       const pushRegistration = pushRegistrationRef.current.catch(() => undefined).then(async () => {
-        if (!isCurrentRefresh()) return;
+        if (!isCurrentRefresh() || result.user.role === 'observer') return;
         await registerPushNotifications(api, isCurrentRefresh);
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);
@@ -511,6 +516,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setSessionSubject(null);
         setAccessDenied(true);
       } else if (canUseCachedSession(requestError)) {
+        setSessionRefreshFailed(true);
         if (cachedUser) {
           setActiveSchoolScope(fallbackSelection ?? expectedScope);
           activateUserConversationStorage(cachedUser.id);
@@ -541,6 +547,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setSchoolSelectionRequired(false);
         setSchoolActionUnavailable(false);
         setSessionSubject(null);
+        if (!(requestError instanceof ApiError)) setSessionRefreshFailed(true);
       }
       setError((requestError as Error).message);
     } finally {
@@ -583,8 +590,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
       return;
     }
 
-    clearIncomingLink();
-    void clearHeldNotifications();
     void api.clearCohortFilesZips?.();
     activeSchoolRef.current = nextSelection;
     confirmedBrandRef.current = false;
@@ -677,6 +682,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     loading,
     error,
     accessDenied,
+    accessRefreshError: accessDenied && sessionRefreshFailed,
     refresh,
     requestSchoolSelection,
     selectSchool,
@@ -693,6 +699,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     loading,
     error,
     accessDenied,
+    sessionRefreshFailed,
     refresh,
     requestSchoolSelection,
     selectSchool,

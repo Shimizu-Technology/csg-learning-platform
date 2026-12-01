@@ -1,16 +1,20 @@
 class EnrollmentRestartService
   class Conflict < StandardError; end
 
-  def initialize(enrollment:, performed_by:, expected_restart_version:, reason: nil)
+  def initialize(enrollment:, performed_by:, expected_restart_version:, reason: nil, context: SchoolContext.current)
     @expected_restart_version = expected_restart_version
     @enrollment = enrollment
     @student = enrollment.user
     @cohort = enrollment.cohort
     @performed_by = performed_by
     @reason = reason.to_s.strip.presence
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped && context&.for_user?(performed_by)
   end
 
   def call
+    raise SchoolContext::Denied if @scoped && !(@context&.admin? && @context.owns?(enrollment) && @context.owns?(cohort))
+
     EnrollmentRestart.transaction do
       student.lock!
       enrollment.lock!
@@ -19,7 +23,8 @@ class EnrollmentRestartService
       end
       ensure_unambiguous_curriculum!
 
-      block_ids = ContentBlock.joins(lesson: :curriculum_module)
+      block_scope = @scoped ? @context.scope(ContentBlock).where(curriculum_id: cohort.curriculum_id) : ContentBlock.all
+      block_ids = block_scope.joins(lesson: :curriculum_module)
         .where(modules: { curriculum_id: cohort.curriculum_id })
         .pluck(:id)
       recording_ids = cohort.recordings.pluck(:id)
@@ -117,7 +122,8 @@ class EnrollmentRestartService
   attr_reader :enrollment, :student, :cohort, :performed_by, :reason
 
   def ensure_unambiguous_curriculum!
-    overlapping = student.enrollments.where(status: %i[active paused])
+    base = @scoped ? @context.enrollments_for(student) : student.enrollments
+    overlapping = base.where(status: %i[active paused])
       .joins(:cohort)
       .where(cohorts: { curriculum_id: cohort.curriculum_id })
       .where.not(id: enrollment.id)

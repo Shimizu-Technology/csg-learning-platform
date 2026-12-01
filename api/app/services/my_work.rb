@@ -13,9 +13,11 @@
 # Queries: LearnerProgress's fixed set, plus the graders, the reviewer and
 # the cohort's message contacts in a fixed few, however many submissions.
 class MyWork
-  def initialize(enrollment, progress: nil)
+  def initialize(enrollment, progress: nil, context: SchoolContext.current)
     @enrollment = enrollment
     @cohort = enrollment.cohort
+    @scoped = SchoolContext.enabled?
+    @context = context if @scoped
     @progress = progress || LearnerProgress.new(enrollment)
     @modules = @progress.content.modules.index_by(&:id)
   end
@@ -47,6 +49,16 @@ class MyWork
   # instructor. Learner pages show only the id and name.
   def self.reviewer_for(cohort)
     id = cohort.support_instructor_id
+    if SchoolContext.enabled?
+      school_id = cohort.school_id
+      return nil unless school_id
+
+      staff_ids = SchoolMembership.active.where(school_id: school_id, role: %w[admin instructor]).select(:user_id)
+      assigned_ids = CohortInstructorAssignment.where(school_id: school_id, cohort_id: cohort.id).select(:user_id)
+      return (id && User.where(id: id, archived_at: nil).where(id: staff_ids).first) ||
+        User.not_archived.where(id: assigned_ids).where(id: staff_ids).order(:id).first
+    end
+
     (id && User.where(id: id, archived_at: nil).where.not(role: :student).first) || cohort.instructors.not_archived.order(:id).first
   end
 
@@ -81,7 +93,18 @@ class MyWork
   end
 
   def instructors
-    @instructors ||= @cohort.instructors.not_archived.order(:id).to_a
+    @instructors ||= if @scoped
+      school_id = @cohort.school_id
+      if school_id
+        staff_ids = SchoolMembership.active.where(school_id: school_id, role: %w[admin instructor]).select(:user_id)
+        assigned_ids = CohortInstructorAssignment.where(school_id: school_id, cohort_id: @cohort.id).select(:user_id)
+        User.not_archived.where(id: assigned_ids).where(id: staff_ids).order(:id).to_a
+      else
+        []
+      end
+    else
+      @cohort.instructors.not_archived.order(:id).to_a
+    end
   end
 
   def graders
@@ -126,7 +149,8 @@ class MyWork
   def review_target(submission, status)
     return {} unless status == "waiting" && @cohort.review_sla_business_days.present?
 
-    @review_sla ||= ReviewSla.new(holidays: SchoolSetting.current.review_sla_holidays)
+    setting = @scoped ? SchoolSetting.for_school_id(@cohort.school_id) : SchoolSetting.current
+    @review_sla ||= ReviewSla.new(holidays: setting&.review_sla_holidays || [], school_id: @cohort.school_id)
     target = @review_sla.call(submitted_at: submission.created_at, business_days: @cohort.review_sla_business_days)
     { expected_review_on: target[:expected_on], expected_review_by: target[:expected_by] }
   end

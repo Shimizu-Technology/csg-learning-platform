@@ -5,7 +5,7 @@
 # SchoolContext authorizes active memberships in activated schools. The legacy
 # CSG path uses an existing membership to limit the account's role and access.
 class SchoolMembership < ApplicationRecord
-  ROLES = %w[student instructor admin].freeze
+  ROLES = %w[student instructor admin observer].freeze
   STATES = %w[pending active paused revoked].freeze
 
   belongs_to :school
@@ -16,6 +16,8 @@ class SchoolMembership < ApplicationRecord
 
   validates :user_id, uniqueness: { scope: :school_id }
 
+  validate :observer_school_is_active, if: -> { observer? && (new_record? || will_save_change_to_role? || will_save_change_to_school_id?) }
+
   after_update :reset_cable_connections_on_commit, if: -> { saved_change_to_role? || saved_change_to_state? }
   after_destroy_commit :reset_cable_connections
 
@@ -24,6 +26,12 @@ class SchoolMembership < ApplicationRecord
   end
 
   private
+
+  def observer_school_is_active
+    return if SchoolContext.active_slugs.include?(school&.slug)
+
+    errors.add(:role, "observer requires an active school")
+  end
 
   def reset_cable_connections_on_commit
     # Capture the change before another save in the transaction can replace it.

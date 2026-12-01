@@ -3,6 +3,10 @@ module Api
     # Platform owners view and edit school brands. Activation uses the configured
     # account grant. CSG's brand stays on the deployment settings and is read-only here.
     class SchoolsController < ApplicationController
+      rescue_from SchoolDirectory::ObserverRoleConflict do |error|
+        render json: { error: error.message, code: "observer_role_conflict" }, status: :unprocessable_entity
+      end
+
       self.school_access = :account
 
       before_action :authenticate_user!
@@ -18,6 +22,22 @@ module Api
         return render json: { error: "School not found" }, status: :not_found unless school
 
         render json: { school: school_json(school) }
+      end
+
+      def observer_invitations
+        raise SchoolContext::Denied unless SchoolContext.enabled?
+
+        school = School.where(slug: SchoolContext.active_slugs).find(params[:id])
+        email = params[:email].to_s.strip.downcase
+        return render json: { errors: [ "Email is required" ] }, status: :unprocessable_entity if email.blank?
+
+        membership = SchoolDirectory.new(nil, school: school, platform_owner: current_user).invite(email: email, role: :observer)
+        SchoolInvitationDispatch.new(membership: membership, invited_by: current_user).call if membership.pending?
+        render json: { message: "School invitation request received" }, status: :accepted
+      rescue SchoolDirectory::RoleConflict => error
+        render json: { error: error.message, code: "school_membership_role_conflict" }, status: :conflict
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       def update

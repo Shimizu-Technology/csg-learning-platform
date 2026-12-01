@@ -197,7 +197,7 @@ class CatalogCoursePagesTest < ActionDispatch::IntegrationTest
     AddCourseMarketingAndOrientation.new.send(:backfill_public_slugs)
     assert_equal %w[intro-to-python x], [ row.reload.public_slug, edge.reload.public_slug ]
   ensure
-    ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
+    ActiveRecord::Base.with_connection(&:clear_cache!)
   end
 
   test "a reserved title assigned after creation receives a stable ID fallback" do
@@ -237,7 +237,7 @@ class CatalogCoursePagesTest < ActionDispatch::IntegrationTest
     rows[3].update!(public_title: "Python fundamentals")
     assert_equal "python-fundamentals", rows[3].reload.public_slug
   ensure
-    ActiveRecord::Base.connection_pool.connections.each(&:clear_cache!)
+    ActiveRecord::Base.with_connection(&:clear_cache!)
   end
 
   private

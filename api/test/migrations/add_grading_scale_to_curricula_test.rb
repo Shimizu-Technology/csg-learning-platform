@@ -84,7 +84,7 @@ class AddGradingScaleToCurriculaTest < ActiveSupport::TestCase
   end
 
   def clear_caches
-    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.connections.each(&:clear_cache!) }
+    ActiveRecord::Base.connection_handler.connection_pool_list.each { |pool| pool.with_connection(&:clear_cache!) }
     Curriculum.reset_column_information
   end
 end

@@ -107,8 +107,13 @@ class LearnerProgress
 
     ActiveRecord::Associations::Preloader.new(records: enrollments, associations: PRELOAD).call
     ids = enrollments.map(&:id)
-    progress = Progress.joins(:enrollment).where(enrollment_id: ids).where("progresses.user_id = enrollments.user_id").to_a.group_by(&:enrollment_id)
+    progress_relation = Progress.joins(:enrollment).where(enrollment_id: ids).where("progresses.user_id = enrollments.user_id")
     owned = Submission.joins(:enrollment).where(enrollment_id: ids).where("submissions.user_id = enrollments.user_id")
+    if SchoolContext.enabled?
+      progress_relation = progress_relation.where("enrollments.school_id IS NULL OR progresses.school_id = enrollments.school_id")
+      owned = owned.where("enrollments.school_id IS NULL OR submissions.school_id = enrollments.school_id")
+    end
+    progress = progress_relation.to_a.group_by(&:enrollment_id)
     submissions = owned.latest_attempts.to_a.group_by(&:enrollment_id)
     school = school_features || FeatureSwitches.school
     enrollments.to_h do |enrollment|
@@ -146,7 +151,9 @@ class LearnerProgress
     @progress = if progress
       progress.select { |record| @blocks.key?(record.content_block_id) }.index_by(&:content_block_id)
     else
-      Progress.where(enrollment_id: enrollment.id, user_id: enrollment.user_id, content_block_id: @blocks.keys).index_by(&:content_block_id)
+      scope = Progress.where(enrollment_id: enrollment.id, user_id: enrollment.user_id, content_block_id: @blocks.keys)
+      scope = scope.where(school_id: enrollment.school_id) if SchoolContext.enabled? && enrollment.school_id.present?
+      scope.index_by(&:content_block_id)
     end
     @latest_submissions = submissions ? attach_blocks(submissions.select { |record| @blocks.key?(record.content_block_id) }) : load_latest_submissions
     @lesson_progress = {}
@@ -209,8 +216,10 @@ class LearnerProgress
     !@plan || required?(lesson)
   end
 
-  def module_progress(mod)
-    lessons = @content.lessons_for(mod).map { |lesson| lesson_progress(lesson) }
+  def module_progress(mod, &visible)
+    lessons = @content.lessons_for(mod)
+    lessons = lessons.select(&visible) if visible
+    lessons = lessons.map { |lesson| lesson_progress(lesson) }
     counted = lessons.select { |entry| counted?(entry.lesson) }
     completed_blocks = counted.sum(&:completed_blocks)
     total_blocks = counted.sum(&:total_blocks)
@@ -237,14 +246,18 @@ class LearnerProgress
   # The learner's overall standing: steps handed in (`completed`, `total`,
   # `percentage`) and whole lessons (`completed_lessons`, `total_lessons`).
   # Every staff and learner surface reads these numbers from here (U-0.5).
-  def overall
-    @overall ||= begin
-      counted = @lessons.select { |lesson| counted?(lesson) }.map { |lesson| lesson_progress(lesson) }
-      completed = counted.sum(&:completed_blocks)
-      total = counted.sum(&:total_blocks)
-      { completed: completed, total: total, percentage: total.positive? ? (completed.to_f / total * 100).round(1) : 0 }
-        .merge(self.class.lesson_counts(counted))
-    end
+  def overall(&visible)
+    return summarize_progress(@lessons.select(&visible)) if visible
+
+    @overall ||= summarize_progress(@lessons)
+  end
+
+  private def summarize_progress(lessons)
+    counted = lessons.select { |lesson| counted?(lesson) }.map { |lesson| lesson_progress(lesson) }
+    completed = counted.sum(&:completed_blocks)
+    total = counted.sum(&:total_blocks)
+    { completed: completed, total: total, percentage: total.positive? ? (completed.to_f / total * 100).round(1) : 0 }
+      .merge(self.class.lesson_counts(counted))
   end
 
   def all_required_work_handed_in?
@@ -518,6 +531,7 @@ class LearnerProgress
     return {} if @blocks.empty?
 
     scope = Submission.where(enrollment_id: @enrollment.id, user_id: @enrollment.user_id, content_block_id: @blocks.keys)
+    scope = scope.where(school_id: @enrollment.school_id) if SchoolContext.enabled? && @enrollment.school_id.present?
     attach_blocks(scope.latest_attempts.to_a)
   end
 

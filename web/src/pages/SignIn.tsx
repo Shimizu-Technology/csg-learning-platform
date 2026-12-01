@@ -1,5 +1,5 @@
 import { mailtoHref } from '../lib/mailto'
-import { publicBrand as brand } from '../lib/brand'
+import { invitationDestination, hasInvitationTicket, hostPublicBrand as brand, isHafaClassHost } from '../lib/brand'
 import { SignIn, SignUp, useClerk, useUser } from '@clerk/clerk-react'
 import { signUpModeFrom } from '../lib/clerkSignUpMode'
 import { InvitationHelp } from '../components/auth/InvitationHelp'
@@ -13,11 +13,10 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { AuthWidgetStatus } from '../components/auth/AuthWidgetStatus'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib/courseIntent'
-import { invitationDestination, hasInvitationTicket, PRODUCT_NAME, SCHOOL_NAME } from '../lib/brand'
 import { readSchoolInvitation } from '../lib/schoolInvitation'
 import { signOutViewer } from '../lib/signOutViewer'
 
-const SUPPORT_EMAIL = `${brand.supportEmail}`
+const { supportEmail: SUPPORT_EMAIL, productName: PRODUCT_NAME, schoolName: SCHOOL_NAME } = brand
 
 function AuthShell({
   eyebrow,
@@ -103,7 +102,7 @@ function AccessDeniedCard() {
       ? `Sign out to try another account, or email ${SCHOOL_NAME} support so we can link your account safely.`
       : sessionErrorCode === 'account_archived'
         ? `Sign out to use another account, or email ${SCHOOL_NAME} support if you think this is a mistake.`
-        : `If an administrator just invited this address, check again. Otherwise, use the exact email from your ${SCHOOL_NAME} invitation.`
+        : `If an administrator just invited this address, check again. Otherwise, use the exact email from your ${isHafaClassHost ? 'school' : SCHOOL_NAME} invitation.`
 
   const handleSignOut = async () => {
     setSigningOut(true)
@@ -132,7 +131,7 @@ function AccessDeniedCard() {
         </span>
         <h2 className="mt-5 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink">{heading}</h2>
         <p className="mt-3 text-sm leading-6 text-ink-secondary">
-          {sessionError || `${PRODUCT_NAME} is invite-only. Ask a ${SCHOOL_NAME} administrator to add the email you use to sign in.`}
+          {sessionError || `${PRODUCT_NAME} is invite-only. Ask ${isHafaClassHost ? 'your school’s' : `a ${SCHOOL_NAME}`} administrator to add the email you use to sign in.`}
         </p>
       </div>
       <div className="space-y-4 px-6 py-6 sm:px-8">
@@ -192,7 +191,7 @@ function CourseSignUpUnavailable({ signInUrl }: { signInUrl: string }) {
 const deniedCopy = {
   eyebrow: 'Account access',
   title: 'Let’s get you into class.',
-  description: `Only invited ${SCHOOL_NAME} learners and staff can use ${PRODUCT_NAME}.`,
+  description: `Only invited ${isHafaClassHost ? 'school' : SCHOOL_NAME} learners and staff can use ${PRODUCT_NAME}.`,
 }
 
 /** Clerk takes colour strings, so the widget follows the theme by re-rendering with that theme's palette. */
@@ -281,7 +280,7 @@ export function SignUpPage() {
         description={fromInvitation
           ? 'Your invited email is already filled in. Finish creating your account and your course will be waiting.'
           : hasOffering ? 'Create an account to continue with your selected course. You can review it before checkout.'
-          : `Your account starts from the invitation ${SCHOOL_NAME} emailed you. If you already have an account, sign in instead.`}
+          : `Your account starts from the invitation ${isHafaClassHost ? 'your school' : SCHOOL_NAME} emailed you. If you already have an account, sign in instead.`}
         switchLink={<LinkButton to={signInUrl} variant="quiet" shape="brand" className="px-3 text-ink">Sign in</LinkButton>}
       >
         <AuthWidgetStatus />

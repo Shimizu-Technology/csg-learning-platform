@@ -7,7 +7,8 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_staff!, only: [ :index, :show, :student_view, :github_access, :github_sync_health ]
+      before_action :require_staff_or_observer_read!, only: [ :index, :show ]
+      before_action :require_staff!, only: [ :student_view, :github_access, :github_sync_health ]
       before_action :require_admin!, except: [ :index, :accessible, :home, :show, :student_view, :github_access, :github_sync_health ]
       before_action :reject_legacy_settings_write!, only: [ :create, :update ]
       before_action :set_cohort, only: [ :home, :show, :github_access, :github_sync_health, :update, :destroy, :module_access, :announcements, :class_resources, :setup_readiness, :verify_offering_price ]
@@ -16,6 +17,10 @@ module Api
 
       # GET /api/v1/cohorts
       def index
+        if current_school_observer?
+          return render json: { cohorts: current_school_context.cohorts.order(start_date: :desc).map { |cohort| observer_cohort_json(cohort) } }
+        end
+
         cohorts = current_user.accessible_cohorts.includes(
           :cohort_module_schedules,
           :cohort_module_submission_windows,
@@ -59,7 +64,7 @@ module Api
             curriculum_name: CurriculumName.in_cohort(cohort),
             curriculum_id: cohort.curriculum_id,
             course_delivery: cohort.course_delivery,
-            workspace_id: cohort.school_workspace(context: current_school_context)&.id,
+            workspace_id: (cohort.school_workspace(context: current_school_context)&.id unless current_school_observer?),
             capabilities: enrollment && EnrollmentCapabilities.for(enrollment, features: features, blocked_support: blocked_instructors.include?(cohort.support_instructor_id), context: current_school_context),
             enrollment_status: enrollment&.status,
             joined_at: enrollment&.joined_at,
@@ -84,6 +89,15 @@ module Api
 
       # GET /api/v1/cohorts/:id
       def show
+        if current_school_observer?
+          modules = @cohort.teaching_modules(context: current_school_context).order(:position)
+          outline = modules.map do |mod|
+            lessons = current_school_context.scope(mod.lessons).where(curriculum_id: @cohort.curriculum_id).order(:position)
+            { id: mod.id, name: mod.name, lessons: lessons.select(:id, :title).map { |lesson| { id: lesson.id, title: lesson.title } } }
+          end
+          return render json: { cohort: observer_cohort_json(@cohort).merge(modules: outline) }
+        end
+
         render json: { cohort: cohort_detail_json }
       end
 
@@ -314,6 +328,7 @@ module Api
       end
 
       def authorize_staff_cohort!
+        return if can_observe_cohort?(@cohort)
         return if staff_cohort_scope.visible?(@cohort.id)
 
         render_forbidden("Cannot access this cohort")
@@ -535,7 +550,7 @@ module Api
           enrolled: true,
           mode: "library",
           cohort: { id: cohort.id, name: cohort.name },
-          timezone: LearningCalendar::TIMEZONE,
+          timezone: LearningCalendar.time_zone(school_id: cohort.school_id),
           generated_at: Time.current.iso8601,
           library_summary: {
             module_count: module_data.size,
@@ -764,6 +779,16 @@ module Api
 
           { recording: recording, index: index }
         end
+      end
+
+      def observer_cohort_json(cohort)
+        roster = cohort.roster(context: current_school_context)
+        {
+          id: cohort.id, name: cohort.name, status: cohort.effective_status, start_date: cohort.start_date,
+          end_date: cohort.end_date, curriculum_name: CurriculumName.in_cohort(cohort),
+          enrolled_count: roster.count, active_count: roster.active.count,
+          grade_progress_csv_available: observer_grade_csv_enabled?(cohort)
+        }
       end
 
       def cohort_detail_json

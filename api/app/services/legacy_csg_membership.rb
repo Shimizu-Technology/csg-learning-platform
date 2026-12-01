@@ -12,14 +12,26 @@ module LegacyCsgMembership
     _, state, role = memberships.find { |school_id, _, _| school_id == School::CSG_ID }
     return unless state == "active" || (accepting_invite && state == "pending" && user.invite_pending?)
 
+    return if role == "observer"
+
     user.legacy_csg_role_ceiling = role
     user
+  end
+
+  # Called while attaching the first verified Clerk subject under the user lock.
+  # School-bound delivery tracks attempts on the membership; only legacy delivery
+  # records an attempt on the user. A placeholder alone grants no school access.
+  def self.accept_existing_invite!(user)
+    return unless user.invite_pending? && user.invite_delivery_status.in?(%w[queued sent failed])
+
+    membership = csg_memberships.pending.where.not(role: :observer).lock.find_by(user_id: user.id, role: user.role)
+    membership&.active!
   end
 
   def self.csg_people(people)
     # An invite into CSG is not evidence of legacy CSG access for a shared
     # account. A live legacy invite still carries its local Clerk placeholder.
-    legacy_members = csg_memberships.joins(:user)
+    legacy_members = csg_memberships.where.not(role: :observer).joins(:user)
       .where("school_memberships.state <> ? OR (users.archived_at IS NULL AND LEFT(users.clerk_id, 8) = ?)", "pending", "pending_")
     outside_csg = SchoolMembership.where.not(user_id: legacy_members.select(:user_id))
     people.where.not(id: outside_csg.select(:user_id))
@@ -46,13 +58,14 @@ module LegacyCsgMembership
 
   def self.role_for(user)
     ceiling = user.csg_membership&.role
+    ceiling = "student" if ceiling == "observer"
     [ user.role, ceiling ].compact.min_by { |role| User.roles.fetch(role) }
   end
 
   def self.staff_recipients(people, roles: %i[instructor admin])
     return people.where(role: roles) if SchoolContext.enabled?
 
-    with_role(people.where.not(id: csg_memberships.where.not(state: :active).select(:user_id)), roles)
+    with_role(people.where.not(id: csg_memberships.where.not(state: :active).or(csg_memberships.observer).select(:user_id)), roles)
   end
 
   def self.cohort_staff_recipients(cohort)

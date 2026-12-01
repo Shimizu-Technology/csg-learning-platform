@@ -8,14 +8,14 @@ module Api
 
       # POST /api/v1/sessions — Clerk auth sync
       def create
-        record_new_session!
+        record_new_session! unless current_school_observer?
 
         return render_scoped_session if SchoolContext.enabled?
 
         brand = current_school_brand
 
         render json: {
-          school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: SchoolSetting.current.public_catalog_mode, name: brand.name, product_name: brand.product_name, support_email: brand.support_email, site_url: brand.site_url, time_zone: brand.time_zone, time_zone_label: brand.time_zone_label, brand: brand.as_json },
+          school: { features: FeatureSwitches.for_client(FeatureSwitches.for), public_catalog_mode: current_school_setting.public_catalog_mode, name: brand.name, product_name: brand.product_name, support_email: brand.support_email, site_url: brand.site_url, time_zone: brand.time_zone, time_zone_label: brand.time_zone_label, brand: brand.as_json },
           user: user_json(current_user),
           enrollments: session_enrollments(current_user.enrollments)
         }
@@ -35,12 +35,12 @@ module Api
         render json: {
           school: brand.to_h.slice(:name, :product_name, :support_email, :site_url, :time_zone, :time_zone_label).merge(
             brand: brand.as_json,
-            id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features),
+            id: context.school_id, slug: context.school_slug, features: FeatureSwitches.for_client(features, scoped_session: true),
             public_catalog_mode: setting&.public_catalog_mode || "hidden"
           ),
           schools: SchoolContext.selectable_schools_for(current_user),
           user: user_json(current_user),
-          enrollments: session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
+          enrollments: context.observer? ? [] : session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
         }
       end
 
@@ -56,7 +56,7 @@ module Api
               start_date: cohort.start_date,
               status: cohort.effective_status,
               features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort, school: features)),
-              review_response_time: features ? cohort.review_response_time.presence || setting&.review_response_time : cohort.effective_review_response_time,
+              review_response_time: features ? cohort.effective_review_response_time(setting: setting) : cohort.effective_review_response_time,
               course_delivery: cohort.course_delivery
             },
             status: e.status,
@@ -88,6 +88,8 @@ module Api
       end
 
       def session_community_policy(user)
+        return if current_school_observer?
+
         CommunityPolicy.as_json(user, context: current_school_context)
       end
 

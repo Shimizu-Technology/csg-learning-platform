@@ -11,6 +11,8 @@ class ChannelMessagesChannel < ApplicationCable::Channel
   def subscribed
     if SchoolContext.enabled?
       context = fresh_school_context
+      return reject if context&.observer?
+
       unless context
         reject
         close_unauthorized_connection!

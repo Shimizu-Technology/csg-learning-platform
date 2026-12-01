@@ -47,7 +47,7 @@ export function SchoolIdentityPreview() {
     if (identity.name !== publicBrand.schoolName) mismatches.push(`School name (API "${identity.name}" vs Web "${publicBrand.schoolName}")`)
     if (identity.product_name !== publicBrand.productName) mismatches.push(`Product name (API "${identity.product_name}" vs Web "${publicBrand.productName}")`)
     if (identity.support_email !== publicBrand.supportEmail) mismatches.push(`Support email (API "${identity.support_email}" vs Web "${publicBrand.supportEmail}")`)
-    if (identity.site_url.replace(/\/$/, '') !== publicBrand.siteUrl.replace(/\/$/, '')) mismatches.push('Public school website URL')
+    if (identity.site_url?.replace(/\/$/, '') !== publicBrand.siteUrl.replace(/\/$/, '')) mismatches.push('Public school website URL')
     if (identity.app_url.replace(/\/$/, '') !== publicBrand.appUrl.replace(/\/$/, '')) mismatches.push('Public app URL')
   }
   const ownSchool = identity?.source === 'school'

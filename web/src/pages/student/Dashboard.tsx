@@ -1,3 +1,5 @@
+import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { TERMS } from '../../lib/glossary'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
@@ -14,7 +16,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
-import { formatShortDate, formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { WeeklyPlanCard } from '../../components/student/WeeklyPlan'
 import { markdownExcerpt } from '../../lib/plainText'
@@ -377,7 +379,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               {derived.nextSubmissionDeadline ? (
                 <p className="mt-1 text-sm text-ink-secondary">
                   <RecordLink record={{ type: 'lesson', id: derived.nextSubmissionDeadline.id, cohortId: selectedCohortId, view: 'learn' }} variant="plain" touchTarget linkClassName="min-w-11 sm:min-w-0" className="font-medium">{derived.nextSubmissionDeadline.title}</RecordLink><br />
-                  Next close: <span className="tabular-nums">{formatShortDateTime(derived.nextSubmissionDeadline.submission_window?.submissions_close_at)}</span>
+                  Next close: <span className="tabular-nums"><ViewerTimeText value={formatViewerDateTime(derived.nextSubmissionDeadline.submission_window?.submissions_close_at)} /></span>
                 </p>
               ) : (
                 <p className="mt-1 text-sm text-ink-secondary">No upcoming submission close times right now.</p>
@@ -401,7 +403,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
           <div className="rounded-xl border border-line bg-surface-sunken p-4">
             <p className="text-xs font-semibold text-ink-muted">{data.office_hours[0].optional_check_in ? TERMS.optionalCheckIn : 'Next session'}</p>
             <p className="mt-1 text-base font-semibold text-ink">{data.office_hours[0].title}</p>
-            <p className="mt-0.5 text-sm tabular-nums text-ink-secondary">{formatShortDateTime(data.office_hours[0].starts_at, 'TBD', data.office_hours[0].timezone)}</p>
+            <p className="mt-0.5 text-sm tabular-nums text-ink-secondary">{formatViewerDateTime(data.office_hours[0].starts_at, 'TBD', data.office_hours[0].timezone)}</p>
             {data.office_hours[0].description && <p className="mt-2 text-sm text-ink-secondary">{data.office_hours[0].description}</p>}
             <AnchorButton
               href={sanitizeUrl(data.office_hours[0].meeting_url)}
@@ -412,20 +414,22 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               Join session
               <ExternalLink className="h-4 w-4" aria-hidden="true" />
             </AnchorButton>
+            <LiveClassCalendar session={data.office_hours[0]} path={`/dashboard${cohortQuery}`} />
           </div>
           {data.office_hours.length > 1 && (
             <div className="grid gap-2 sm:grid-cols-2">
               {data.office_hours.slice(1, 3).map((session) => (
-                <a
-                  key={`${session.office_hour_id}-${session.starts_at}`}
-                  href={sanitizeUrl(session.meeting_url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="pressable rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
-                >
-                  <p className="text-sm font-medium text-ink">{session.title}</p>
-                  <p className="mt-0.5 text-xs tabular-nums text-ink-muted">{formatShortDateTime(session.starts_at, 'TBD', session.timezone)}</p>
-                </a>
+                <LiveClassCalendar session={session} path={`/dashboard${cohortQuery}`} key={`${session.office_hour_id}-${session.starts_at}`}>
+                  <a
+                    href={sanitizeUrl(session.meeting_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="pressable block rounded-xl border border-line bg-surface-raised px-4 py-3 hover:border-line-strong"
+                  >
+                    <p className="text-sm font-medium text-ink">{session.title}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-ink-muted"><ViewerTimeText value={formatViewerDateTime(session.starts_at, 'TBD', session.timezone)} /></p>
+                  </a>
+                </LiveClassCalendar>
               ))}
             </div>
           )}

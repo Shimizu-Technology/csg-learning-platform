@@ -28,7 +28,7 @@ class UserInviteEmailService
         html: brand.paint_email(invite_html(user: user, invited_by: invited_by, button_link: button_link,
           brand: brand, membership_role: membership_role, app_url: app_url))
       }
-      if school && !school.csg? && SchoolContext.enabled?
+      if school && SchoolContext.active_slugs.include?(school.slug)
         params[:tags] = [ { name: "school_slug", value: school.slug } ]
         params[:reply_to] = brand.support_email
       end

@@ -770,6 +770,8 @@ export type CohortGithubSyncHealthResponse = components['schemas']['CohortGithub
 export type BulkEnrollmentResult = { row: number; email: string; status: string; user_id?: number; enrollment_id?: number; error?: string; invitation_status?: string | null }
 export type BulkEnrollmentState = { enrolled: number; invited: number; results: BulkEnrollmentResult[] }
 export const api = {
+  getObserverData: <T,>(path: string, signal: AbortSignal) =>
+    fetchApi<T>(`/api/v1${path}`, { signal, cache: 'no-store' }),
   verifyCertificate: (code: string) =>
     fetchApi<components['schemas']['CertificateVerificationResponse']>(`/api/v1/certificates/${encodeURIComponent(code)}`, { cache: 'no-store' }, false),
   updateCertificateName: (enrollmentId: number, holderName: string) =>
@@ -1213,6 +1215,10 @@ export const api = {
   // Profile
   getProfile: () =>
     fetchApi<ProfileResponse>('/api/v1/profile'),
+  getLearnerWorkExport: (signal?: AbortSignal) =>
+    fetchApi<components['schemas']['LearnerWorkExportStatus']>('/api/v1/learner_work_export', { cache: 'no-store', signal }),
+  requestLearnerWorkExport: (signal?: AbortSignal) =>
+    fetchApi<components['schemas']['LearnerWorkExportQueued']>('/api/v1/learner_work_export', { method: 'POST', signal }),
   updateProfile: (data: { github_username?: string; avatar_url?: string; handle?: string }) =>
     fetchApi<ProfileUpdateResponse>('/api/v1/profile', {
       method: 'PATCH',

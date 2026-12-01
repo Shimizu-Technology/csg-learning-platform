@@ -7,6 +7,8 @@ import { attemptPushRegistration, getPushPermissionStatus, requestPushPermission
 const mockRouter = { push: jest.fn() };
 const mockQueryClient = { invalidateQueries: jest.fn().mockResolvedValue(undefined), setQueryData: jest.fn() };
 const mockUser = { id: 7, full_name: 'Maya Santos', email: 'maya@example.com', role: 'student', is_staff: false, github_username: null, community_policy: null };
+let mockSessionUser: typeof mockUser | null;
+let mockSchoolScope: string | undefined;
 let mockApi: Record<string, jest.Mock>;
 let mockFocusEffectCallback: (() => void | (() => void)) | null = null;
 let mockFocusEffectCleanup: (() => void) | null = null;
@@ -65,7 +67,7 @@ const mockOpenWebPage = jest.fn();
 jest.mock('../../lib/external-links', () => ({ openWebTask: (...args: unknown[]) => mockOpenWebPage(...args), openAuthenticatedWebPage: (...args: unknown[]) => mockOpenWebPage(...args) }));
 jest.mock('../../providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('../../providers/session-provider', () => ({
-  useSession: () => ({ api: mockApi, user: mockUser, enrollments: [{ id: 2, cohort: { id: 1 } }], refresh: jest.fn().mockResolvedValue(undefined), signOut: jest.fn() }),
+  useSession: () => ({ api: mockApi, user: mockSessionUser, schoolScope: mockSchoolScope, enrollments: [{ id: 2, cohort: { id: 1 } }], refresh: jest.fn().mockResolvedValue(undefined), signOut: jest.fn() }),
 }));
 
 function continueThroughPrimer() {
@@ -80,12 +82,16 @@ beforeEach(() => {
   mockFocusEffectCallback = null;
   mockFocusEffectCleanup = null;
   mockProfile = undefined;
+  mockSessionUser = mockUser;
+  mockSchoolScope = undefined;
   mockGithubApp = false;
   mockBindingState = 'success';
   mockReminder = { data: undefined, isError: false, refetch: jest.fn() };
   mockReminderQueries.length = 0;
   mockApi = {
     profile: jest.fn(),
+    getLearnerWorkExport: jest.fn(),
+    requestLearnerWorkExport: jest.fn(),
     updateNudgePreference: jest.fn().mockResolvedValue({ learner_nudges_enabled: false }),
     mobilePushConfig: jest.fn().mockResolvedValue({ notifications_enabled: false, active_device_count: 0 }),
     pushConfig: jest.fn().mockResolvedValue({ notifications_enabled: true }),
@@ -402,4 +408,52 @@ it.each([
   const screen = render(<ProfileScreen />);
   expect(screen.getByText(copy)).toBeTruthy();
   expect(screen.queryByText('Connect GitHub on web')).toBeNull();
+});
+
+
+it('requests learner work and opens the signed ZIP when it is ready', async () => {
+  mockProfile = { user: mockUser, enrollments: [{ id: 1, cohort_id: 1, cohort_name: 'Python', status: 'completed' }] };
+  const url = 'https://storage.example.test/my-work.zip';
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    mockApi.getLearnerWorkExport
+      .mockResolvedValueOnce({ download_url: null, pending: false })
+      .mockResolvedValueOnce({ download_url: url, pending: false });
+    mockApi.requestLearnerWorkExport.mockResolvedValue({ status: 'queued' });
+    const screen = render(<ProfileScreen />);
+    fireEvent.press(screen.getByRole('button', { name: 'Download my work' }));
+    expect(await screen.findByText('We’ll notify you in Learn when your ZIP is ready.')).toBeTruthy();
+    expect(mockApi.requestLearnerWorkExport).toHaveBeenCalledTimes(1);
+
+    fireEvent.press(screen.getByRole('button', { name: 'Check download' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith(url));
+  } finally {
+    open.mockRestore();
+  }
+});
+
+
+it.each(['school switch', 'sign-out', 'unmount'])('ignores a signed archive URL that arrives after %s', async (reason) => {
+  mockProfile = { user: mockUser, enrollments: [{ id: 1, cohort_id: 1, cohort_name: 'Python', status: 'completed' }] };
+  let resolve!: (value: { download_url: string; pending: boolean }) => void;
+  mockApi.getLearnerWorkExport.mockImplementation(() => new Promise(result => { resolve = result; }));
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  try {
+    const screen = render(<ProfileScreen />);
+    fireEvent.press(screen.getByRole('button', { name: 'Download my work' }));
+    await waitFor(() => expect(mockApi.getLearnerWorkExport).toHaveBeenCalledTimes(1));
+    const signal = mockApi.getLearnerWorkExport.mock.calls[0][0] as AbortSignal;
+    if (reason === 'unmount') {
+      screen.unmount();
+    } else {
+      if (reason === 'school switch') mockSchoolScope = 'actualize';
+      else mockSessionUser = null;
+      screen.rerender(<ProfileScreen />);
+    }
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolve({ download_url: 'https://storage.example.test/my-work.zip', pending: false }));
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+  }
 });

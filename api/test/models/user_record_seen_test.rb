@@ -45,33 +45,34 @@ class UserRecordSeenTest < ActiveSupport::TestCase
   end
 
   test "a request that waits on an in-flight write sees it and skips its own" do
-    holder_pid = Queue.new
-    release = Queue.new
     first_time = Time.current.change(usec: 0)
-    holder = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
-        User.transaction do
-          holder_pid << connection.select_value("SELECT pg_backend_pid()")
-          User.find(@user.id).record_seen!(now: first_time).tap { release.pop }
-        end
-      end
-    end
-    pid = Timeout.timeout(10) { holder_pid.pop }
-
     stale = User.find(@user.id)
-    waiter = Thread.new do
-      ActiveRecord::Base.connection_pool.with_connection do
-        stale.record_seen!(now: first_time + 1.second)
+    waiter_pid = Queue.new
+    waiter = nil
+
+    User.with_connection do |connection|
+      connection.transaction do
+        # The UPDATE must own the row lock before the waiter starts.
+        assert @user.record_seen!(now: first_time), "The first request writes"
+        holder_pid = connection.select_value("SELECT pg_backend_pid()")
+
+        waiter = Thread.new do
+          User.with_connection(prevent_permanent_checkout: true) do |worker_connection|
+            worker_connection.transaction do
+              waiter_pid << worker_connection.select_value("SELECT pg_backend_pid()")
+              stale.record_seen!(now: first_time + 1.second)
+            end
+          end
+        end
+
+        pid = Timeout.timeout(10) { waiter_pid.pop }
+        wait_for_lock_waiters(holder_pid, workers: [ waiter ], worker_pids: [ pid ], timeout: 10)
       end
     end
-    wait_for_lock_waiters(pid, workers: [ waiter ], timeout: 10)
-    release << true
 
-    assert holder.value, "The first request writes"
     refute waiter.value, "The waiting request re-checks the committed row and writes nothing"
     assert_equal first_time, @user.reload.last_seen_at
   ensure
-    release << true if holder&.alive?
-    finish_test_threads(holder, waiter)
+    finish_test_threads(waiter)
   end
 end

@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { useAuthContext } from '../../contexts/AuthContext'
+import { useSchoolBrand } from '../../lib/schoolBrand'
 import { api } from '../../lib/api'
 import { formatShortDate, formatSubmissionDeadline } from '../../lib/format'
 import { reviewTiming } from '../../lib/reviewCopy'
+import { ViewerTimeText } from '../shared/ViewerTimeText'
 import { Button, LinkButton } from '../ui/Button'
 import type { DashboardData, StudentToday } from '../../types/api'
 
@@ -12,6 +14,8 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const { enrollments } = useAuthContext()
+  const brand = useSchoolBrand()
+  const productName = brand.source === 'school' ? brand.productName : 'Learn'
   const cohortId = data.cohort?.id
   const enrollmentId = enrollments?.find((item) => item.cohort.id === cohortId)?.id
   const modules = data.modules ?? []
@@ -68,7 +72,7 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
             ? hasSubmissionWindows
               ? 'Read or watch lessons, try the exercises, and submit your work. There are no live class times; check Today and each lesson for submission deadlines.'
               : 'Read or watch lessons, try the exercises, and submit your work. There are no live class times. Work through lessons at your own pace.'
-            : 'Learn has your lessons and release dates. Today shows your next step and work that needs you.'}
+            : `${productName} has your lessons and release dates. Today shows your next step and work that needs you.`}
       </Step>
       <Step number={2} title="Your instructor reviews your exercises">
         {today.reviewer?.full_name ?? 'Your instructor'} reviews your exercises, {reviewTiming(data.review_response_time)}.
@@ -76,12 +80,12 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
         {today.support.ends_on && <> {today.support.ended ? 'Support ended on' : 'Support until'} <strong>{formatShortDate(today.support.ends_on)}</strong>.</>}
       </Step>
       {githubSetupNeeded && data.cohort && <Step number={3} title="Connect GitHub">
-        Connect your account and verify your repository so Learn can receive your exercises.{' '}
+        Connect your account and verify your repository so {productName} can receive your exercises.{' '}
         <LinkButton variant="secondary" to={`/profile#github-repository-${data.cohort.id}`}>Connect GitHub</LinkButton>
       </Step>}
-      <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? `Start with ${next.title}` : 'Explore Learn'}>
+      <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? `Start with ${next.title}` : `Explore ${productName}`}>
         Get to know lessons, submitting work, and getting help.
-        {nextDeadline && <> {nextDeadline}.</>}
+        {nextDeadline && <> <ViewerTimeText value={nextDeadline} />.</>}
       </Step>
     </ol>
     <div className="mt-4 flex flex-wrap gap-2">

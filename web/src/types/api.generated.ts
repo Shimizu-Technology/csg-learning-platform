@@ -1,5 +1,22 @@
 // Generated from docs/openapi.json. DO NOT EDIT. Run npm run api:generate in web/.
 export interface paths {
+    "/api/v1/schools/{id}/observer_invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request an observer invitation as the platform owner */
+        post: operations["createPlatformObserverInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -1528,6 +1545,68 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/learner_work_export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check for the current learner's work archive
+         * @description Uses the selected school and the caller's eligible enrollments. A ready archive has a private signed URL valid for at most five minutes.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current export status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearnerWorkExportStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Request the current learner's work archive
+         * @description Queues one export per user and school at a time, subject to a per-user request limit.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archive request accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearnerWorkExportQueued"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -3638,7 +3717,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["ModuleResponse"];
+                        "application/json": components["schemas"]["ObserverModuleViewResponse"];
                     };
                 };
             };
@@ -3884,7 +3963,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["DashboardResponse"];
+                        "application/json": components["schemas"]["ObserverSchoolOverviewResponse"];
                     };
                 };
             };
@@ -4808,7 +4887,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["StudentWorkspaceProgressResponse"];
+                        "application/json": components["schemas"]["ObserverLearnerProgressResponse"];
                     };
                 };
             };
@@ -4884,7 +4963,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["CohortWorkspaceResponse"];
+                        "application/json": components["schemas"]["ObserverCohortViewResponse"];
                     };
                 };
             };
@@ -5121,7 +5200,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["StaffPrivateMeetingsResponse"];
+                        "application/json": components["schemas"]["ObserverMeetingHistoryResponse"];
                     };
                 };
             };
@@ -8633,6 +8712,86 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ObserverInvitationResponse: {
+            message: string;
+        };
+        ObserverCohortView: {
+            cohort: {
+                id: number;
+                name: string;
+                status: string;
+                start_date: string | null;
+                end_date: string | null;
+                curriculum_name: string;
+                enrolled_count: number;
+                active_count: number;
+                grade_progress_csv_available: boolean;
+                modules: {
+                    id: number;
+                    name: string;
+                    lessons: {
+                        id: number;
+                        title: string;
+                    }[];
+                }[];
+            };
+        };
+        ObserverCohortViewResponse: components["schemas"]["CohortWorkspaceResponse"] | components["schemas"]["ObserverCohortView"];
+        ObserverSchoolOverview: {
+            cohort_count: number;
+            learner_count: number;
+        };
+        ObserverSchoolOverviewResponse: components["schemas"]["DashboardResponse"] | components["schemas"]["ObserverSchoolOverview"];
+        ObserverLearnerProgress: {
+            overall: {
+                percentage: number;
+            };
+            modules: {
+                id: number;
+                name: string;
+                progress_percentage: number;
+                lessons: {
+                    id: number;
+                    title: string;
+                    status: string;
+                    completed: boolean;
+                }[];
+            }[];
+        };
+        ObserverLearnerProgressResponse: components["schemas"]["StudentWorkspaceProgressResponse"] | components["schemas"]["ObserverLearnerProgress"];
+        ObserverModuleView: {
+            module: {
+                id: number;
+                name: string;
+                curriculum_id: number;
+                lessons: {
+                    id: number;
+                    title: string;
+                    lesson_type: string;
+                    position: number;
+                    release_day: number;
+                }[];
+            };
+        };
+        ObserverModuleViewResponse: components["schemas"]["ModuleResponse"] | components["schemas"]["ObserverModuleView"];
+        ObserverMeetingHistory: {
+            cohorts: {
+                id: number;
+                name: string;
+                bookings: {
+                    id: number;
+                    cohort_id: number;
+                    instructor_name: string;
+                    student_name: string;
+                    student_id: number;
+                    starts_at: string;
+                    ends_at: string;
+                    status: string;
+                    week_number: number;
+                }[];
+            }[];
+        };
+        ObserverMeetingHistoryResponse: components["schemas"]["StaffPrivateMeetingsResponse"] | components["schemas"]["ObserverMeetingHistory"];
         CohortModuleGradebook: {
             students: {
                 user_id: number;
@@ -8967,6 +9126,7 @@ export interface components {
             auto_copy_to_students?: boolean;
         };
         NotificationEntry: {
+            school_slug?: string;
             destination: components["schemas"]["RecordDestination"] | null;
             destination_path: null | string;
             target_available: boolean;
@@ -10353,7 +10513,7 @@ export interface components {
             last_name: string | null;
             github_username: string | null;
             last_seen_at: string | null;
-            community_policy: components["schemas"]["CommunityPolicy"];
+            community_policy: components["schemas"]["CommunityPolicy"] | null;
             editor_preferences: components["schemas"]["EditorPreferences"];
         };
         ProfileUser: {
@@ -10379,6 +10539,15 @@ export interface components {
             role: string | null;
             github_identity?: components["schemas"]["GithubIdentity"];
         };
+        LearnerWorkExportStatus: {
+            /** Format: uri */
+            download_url: string | null;
+            pending: boolean;
+        };
+        LearnerWorkExportQueued: {
+            /** @enum {string} */
+            status: "queued";
+        };
         ProfileResponse: {
             user: components["schemas"]["ProfileShowUser"];
             enrollments: components["schemas"]["ProfileEnrollment"][];
@@ -10391,7 +10560,7 @@ export interface components {
             name: string;
             product_name: string;
             support_email: string;
-            site_url: string;
+            site_url: string | null;
             time_zone: string;
             time_zone_label: string;
             features: {
@@ -14546,7 +14715,7 @@ export interface components {
             email_sender: string | null;
             time_zone: string;
             time_zone_label: string;
-            site_url: string;
+            site_url: string | null;
             app_url: string;
             frontend_origin: string | null;
             sender_display_name: string;
@@ -14626,6 +14795,8 @@ export interface components {
         };
         /** @description An active school membership the signed-in account can select or switch to. */
         SelectableSchool: {
+            unread_notification_count?: number;
+            unread_dm_count?: number;
             id: number;
             slug: string;
             name: string;
@@ -14633,7 +14804,7 @@ export interface components {
             logo_url: string | null;
             accent_color: string | null;
             /** @enum {string} */
-            role: "student" | "instructor" | "admin";
+            role: "student" | "instructor" | "admin" | "observer";
             brand: components["schemas"]["SelectableSchoolBrand"];
         };
         MySchoolsResponse: {
@@ -14922,6 +15093,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    createPlatformObserverInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Pending observer invitation acknowledged */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObserverInvitationResponse"];
+                };
+            };
+        };
+    };
     searchEverything: {
         parameters: {
             query?: {

@@ -126,8 +126,10 @@ class Cohort < ApplicationRecord
   validate :public_slug_is_stable
   validates :public_duration, :review_response_time, length: { maximum: 200 }
 
-  def effective_review_response_time
-    review_response_time.presence || SchoolSetting.current.review_response_time
+  def effective_review_response_time(setting: nil)
+    review_response_time.presence ||
+      (setting || SchoolSetting.for_school_id(self[:school_id]))&.review_response_time ||
+      SchoolSetting.column_defaults.fetch("review_response_time")
   end
 
   # These names remain available for course collection/actions as routes grow.
@@ -289,13 +291,13 @@ class Cohort < ApplicationRecord
   def guided_access_ends_at
     return nil unless guided? && guided_access_ends_on.present?
 
-    (guided_access_ends_on + 1).in_time_zone(LearningCalendar::TIMEZONE)
+    (guided_access_ends_on + 1).in_time_zone(LearningCalendar.time_zone(school_id: school_id))
   end
 
   def guided_support_ends_at
     return nil unless guided? && guided_support_ends_on.present?
 
-    (guided_support_ends_on + 1).in_time_zone(LearningCalendar::TIMEZONE)
+    (guided_support_ends_on + 1).in_time_zone(LearningCalendar.time_zone(school_id: school_id))
   end
 
   def guided_access_window_open?(at: Time.current)
@@ -622,6 +624,8 @@ class Cohort < ApplicationRecord
   end
 
   def provision_workspace
+    return if AppReviewIsolation.cohort?(self)
+
     return if SchoolContext.enabled? && self[:school_id]
 
     Workspace.find_or_create_for_cohort!(self)

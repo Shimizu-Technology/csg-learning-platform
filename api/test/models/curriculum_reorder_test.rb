@@ -21,7 +21,7 @@ class CurriculumReorderTest < ActiveSupport::TestCase
     start = Queue.new
     threads = [ ids.reverse, ids.rotate ].map do |order|
       Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
           ready << true
           start.pop
           Curriculum.find(curriculum.id).reorder_modules!(order)

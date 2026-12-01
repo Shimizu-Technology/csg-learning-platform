@@ -5,6 +5,37 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/schools/{id}/observer_invitations": {
+      "post": {
+        "operationId": "createPlatformObserverInvitation",
+        "summary": "Request an observer invitation as the platform owner",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": { "email": { "type": "string", "format": "email" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Pending observer invitation acknowledged",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ObserverInvitationResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "responses": {
@@ -1157,6 +1188,40 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MessageSearchResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learner_work_export": {
+      "get": {
+        "summary": "Check for the current learner's work archive",
+        "description": "Uses the selected school and the caller's eligible enrollments. A ready archive has a private signed URL valid for at most five minutes.",
+        "responses": {
+          "200": {
+            "description": "Current export status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerWorkExportStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Request the current learner's work archive",
+        "description": "Queues one export per user and school at a time, subject to a per-user request limit.",
+        "responses": {
+          "202": {
+            "description": "Archive request accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearnerWorkExportQueued"
                 }
               }
             }
@@ -2712,7 +2777,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModuleResponse"
+                  "$ref": "#/components/schemas/ObserverModuleViewResponse"
                 }
               }
             }
@@ -2885,7 +2950,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DashboardResponse"
+                  "$ref": "#/components/schemas/ObserverSchoolOverviewResponse"
                 }
               }
             }
@@ -3793,7 +3858,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StudentWorkspaceProgressResponse"
+                  "$ref": "#/components/schemas/ObserverLearnerProgressResponse"
                 }
               }
             }
@@ -3853,7 +3918,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CohortWorkspaceResponse"
+                  "$ref": "#/components/schemas/ObserverCohortViewResponse"
                 }
               }
             }
@@ -4024,7 +4089,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StaffPrivateMeetingsResponse"
+                  "$ref": "#/components/schemas/ObserverMeetingHistoryResponse"
                 }
               }
             }
@@ -7442,6 +7507,371 @@
   },
   "components": {
     "schemas": {
+      "ObserverInvitationResponse": {
+        "type": "object",
+        "required": ["message"],
+        "properties": { "message": { "type": "string" } }
+      },
+      "ObserverCohortView": {
+        "type": "object",
+        "required": [
+          "cohort"
+        ],
+        "properties": {
+          "cohort": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "status",
+              "start_date",
+              "end_date",
+              "curriculum_name",
+              "enrolled_count",
+              "active_count",
+              "grade_progress_csv_available",
+              "modules"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "start_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "end_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "curriculum_name": {
+                "type": "string"
+              },
+              "enrolled_count": {
+                "type": "integer"
+              },
+              "active_count": {
+                "type": "integer"
+              },
+              "grade_progress_csv_available": {
+                "type": "boolean"
+              },
+              "modules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "lessons"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "lessons": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ObserverCohortViewResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/CohortWorkspaceResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ObserverCohortView"
+          }
+        ]
+      },
+      "ObserverSchoolOverview": {
+        "type": "object",
+        "required": [
+          "cohort_count",
+          "learner_count"
+        ],
+        "properties": {
+          "cohort_count": {
+            "type": "integer"
+          },
+          "learner_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "ObserverSchoolOverviewResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/DashboardResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ObserverSchoolOverview"
+          }
+        ]
+      },
+      "ObserverLearnerProgress": {
+        "type": "object",
+        "required": [
+          "overall",
+          "modules"
+        ],
+        "properties": {
+          "overall": {
+            "type": "object",
+            "required": [
+              "percentage"
+            ],
+            "properties": {
+              "percentage": {
+                "type": "number"
+              }
+            }
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "progress_percentage",
+                "lessons"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "progress_percentage": {
+                  "type": "number"
+                },
+                "lessons": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "title",
+                      "status",
+                      "completed"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "completed": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ObserverLearnerProgressResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/StudentWorkspaceProgressResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ObserverLearnerProgress"
+          }
+        ]
+      },
+      "ObserverModuleView": {
+        "type": "object",
+        "required": [
+          "module"
+        ],
+        "properties": {
+          "module": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "curriculum_id",
+              "lessons"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "curriculum_id": {
+                "type": "integer"
+              },
+              "lessons": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "title",
+                    "lesson_type",
+                    "position",
+                    "release_day"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "lesson_type": {
+                      "type": "string"
+                    },
+                    "position": {
+                      "type": "integer"
+                    },
+                    "release_day": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ObserverModuleViewResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ModuleResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ObserverModuleView"
+          }
+        ]
+      },
+      "ObserverMeetingHistory": {
+        "type": "object",
+        "required": [
+          "cohorts"
+        ],
+        "properties": {
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "bookings"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "bookings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "cohort_id",
+                      "instructor_name",
+                      "student_name",
+                      "student_id",
+                      "starts_at",
+                      "ends_at",
+                      "status",
+                      "week_number"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "cohort_id": {
+                        "type": "integer"
+                      },
+                      "instructor_name": {
+                        "type": "string"
+                      },
+                      "student_name": {
+                        "type": "string"
+                      },
+                      "student_id": {
+                        "type": "integer"
+                      },
+                      "starts_at": {
+                        "type": "string"
+                      },
+                      "ends_at": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "week_number": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ObserverMeetingHistoryResponse": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/StaffPrivateMeetingsResponse"
+          },
+          {
+            "$ref": "#/components/schemas/ObserverMeetingHistory"
+          }
+        ]
+      },
       "CohortModuleGradebook": {
         "type": "object",
         "required": ["students"],
@@ -8737,6 +9167,9 @@
       "NotificationEntry": {
         "type": "object",
         "properties": {
+          "school_slug": {
+            "type": "string"
+          },
           "destination": {
             "anyOf": [
               {
@@ -15261,7 +15694,10 @@
             ]
           },
           "community_policy": {
-            "$ref": "#/components/schemas/CommunityPolicy"
+            "anyOf": [
+              { "$ref": "#/components/schemas/CommunityPolicy" },
+              { "type": "null" }
+            ]
           },
           "editor_preferences": {
             "$ref": "#/components/schemas/EditorPreferences"
@@ -15433,6 +15869,23 @@
         ],
         "additionalProperties": false
       },
+      "LearnerWorkExportStatus": {
+        "type": "object",
+        "required": ["download_url", "pending"],
+        "additionalProperties": false,
+        "properties": {
+          "download_url": { "type": ["string", "null"], "format": "uri" },
+          "pending": { "type": "boolean" }
+        }
+      },
+      "LearnerWorkExportQueued": {
+        "type": "object",
+        "required": ["status"],
+        "additionalProperties": false,
+        "properties": {
+          "status": { "type": "string", "enum": ["queued"] }
+        }
+      },
       "ProfileResponse": {
         "type": "object",
         "properties": {
@@ -15480,7 +15933,10 @@
             "type": "string"
           },
           "site_url": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "time_zone": {
             "type": "string"
@@ -34227,7 +34683,10 @@
             "type": "string"
           },
           "site_url": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "app_url": {
             "type": "string"
@@ -34590,6 +35049,14 @@
         "type": "object",
         "description": "An active school membership the signed-in account can select or switch to.",
         "properties": {
+          "unread_notification_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unread_dm_count": {
+            "type": "integer",
+            "minimum": 0
+          },
           "id": {
             "type": "integer"
           },
@@ -34622,7 +35089,8 @@
             "enum": [
               "student",
               "instructor",
-              "admin"
+              "admin",
+              "observer"
             ]
           },
           "brand": {

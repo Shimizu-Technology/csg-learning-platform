@@ -49,6 +49,55 @@ class ScheduledTickTest < ActiveSupport::TestCase
     Rails.application.config.x.school.time_zone = previous
   end
 
+  test "active Chicago and CSG unlocks use independent school dates across both 2027 DST changes" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    chicago = School.create!(name: "Chicago unlocks", slug: "chicago-unlocks", time_zone: "America/Chicago")
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: Rails.application.config.x.school.time_zone)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ csg.slug, chicago.slug ].join(",")
+    unlock = ScheduledTick::TASKS.find { |task| task.name == "daily_unlocks" }
+    probe = unlock.with(call: ->(now, last_date, _metrics, school) { @calls << [ now, last_date, school.id ] })
+    chicago_key = ScheduledTaskRun.task_key(unlock.name, school_id: chicago.id)
+
+    [ [ Time.utc(2027, 3, 14, 12), 23.hours ], [ Time.utc(2027, 11, 7, 13), 25.hours ] ].each do |instant, interval|
+      assert tick(instant - interval, [ probe ])
+      assert tick(instant - 1.second, [ probe ])
+      chicago_calls = @calls.count { |call| call.last == chicago.id }
+      assert_equal (instant - 1.day).to_date, ScheduledTaskRun.find_by!(name: chicago_key).last_school_date
+      assert tick(instant, [ probe ])
+      assert tick(instant + 1.hour, [ probe ])
+      assert_equal chicago_calls + 1, @calls.count { |call| call.last == chicago.id }
+      assert_equal [ instant, (instant - 1.day).to_date, chicago.id ], @calls.select { |call| call.last == chicago.id }.last
+      assert_equal instant.to_date, ScheduledTaskRun.find_by!(name: chicago_key).last_school_date
+    end
+    assert ScheduledTaskRun.exists?(name: ScheduledTaskRun.task_key(unlock.name, school_id: csg.id))
+    assert_not ScheduledTaskRun.exists?(name: unlock.name)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
+  test "an invalid school zone records an error and leaves valid school runs intact" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    invalid = School.create!(name: "Invalid schedule zone", slug: "invalid-schedule-zone", time_zone: "America/Chicago")
+    invalid.update_columns(time_zone: "Invalid/Zone")
+    valid = School.create!(name: "Valid schedule zone", slug: "valid-schedule-zone", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ invalid.slug, valid.slug ].join(",")
+    probe = ScheduledTick::Task.new(name: "daily_unlocks", daily_hour: 7, call: ->(*) { @calls << :called })
+
+    invalid_key = ScheduledTaskRun.task_key(probe.name, school_id: invalid.id)
+    previous_date = Date.new(2027, 3, 13)
+    invalid_run = ScheduledTaskRun.create!(name: invalid_key, last_school_date: previous_date)
+    now = Time.utc(2027, 3, 14, 12)
+
+    assert_not tick(now, [ probe ])
+    invalid_run.reload
+    assert_equal [ invalid_key, "error" ], invalid_run.last_result.values_at("name", "status")
+    assert_equal previous_date, invalid_run.last_school_date
+    assert_equal now, invalid_run.last_attempted_at
+    assert_equal [ :called ], @calls
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+  end
+
   test "hourly work is checkpointed once per slot and missed slots coalesce" do
     now = Time.utc(2026, 11, 17, 1)
     assert tick(now, [ @hourly ])
@@ -79,7 +128,7 @@ class ScheduledTickTest < ActiveSupport::TestCase
   end
 
   test "cron registry excludes unsafe cross-process message recovery and needs no queue" do
-    assert_equal %w[scheduled_updates intervention_follow_ups daily_unlocks expo_push_receipts learner_nudges s3_cleanup_retries github_webhook_retention github_reconciliation github_issue_deliveries], ScheduledTick::TASKS.map(&:name)
+    assert_equal %w[scheduled_updates intervention_follow_ups daily_unlocks expo_push_receipts learner_nudges s3_cleanup_retries learner_work_export_retention github_webhook_retention github_reconciliation submission_grade_notifications github_issue_deliveries], ScheduledTick::TASKS.map(&:name)
     original = ExpoPushReceiptJob.method(:new)
     probe = Object.new
     probe.define_singleton_method(:drain_due) { |**| [] }

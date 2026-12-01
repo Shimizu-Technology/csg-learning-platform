@@ -325,7 +325,9 @@ matters: the demo brand comes from the database.
 
 With `ACTIVE_SCHOOL_SLUGS` set, a school admin can invite an email from the
 selected school's Team page. Invite delivery uses that school's brand and
-membership role. Clerk invitations land on the web for first-time accounts.
+membership role. Platform owners can also invite observers into an activated
+school. Existing pending CSG invitations sent through the legacy flow still
+work after activation. Clerk invitations land on the web for first-time accounts.
 Existing accounts also receive a direct school link for the app. A resend within ten
 minutes reuses a successful delivery for the current membership revision.
 After ten minutes, a resend issues a fresh link. Links expire after 30 days.
@@ -334,7 +336,7 @@ redemptions. Changing the pending role or revoking the membership invalidates
 earlier links. With activation off, CSG keeps its existing invitation flow.
 
 Existing accounts can open `/school-invitation` on the associated iOS domain
-or through the existing `csglearn` and `csgconnect` schemes after the app
+or through the existing `csglearn`, `csgconnect`, and `hafaclass` schemes after the app
 receives the JavaScript update. The app keeps the grant in the device's secure
 storage through sign-in, including an app restart. First-time account setup
 continues in the browser. Native

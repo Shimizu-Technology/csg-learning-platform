@@ -67,7 +67,7 @@ class GithubAuthorizationRaceTest < ActionDispatch::IntegrationTest
   test "a provider completion loses to a newer completed authorization without changing its bindings" do
     with_provider do
       older = prepare_state
-      @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { callback(older, "older") } }
+      @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { callback(older, "older") } }
       Timeout.timeout(10) { @provider.started.pop }
       newer = prepare_state
       assert_equal 200, callback(newer, "newer")
@@ -88,7 +88,7 @@ class GithubAuthorizationRaceTest < ActionDispatch::IntegrationTest
   test "a newer preparation alone makes an in-flight completion stale" do
     with_provider do
       older = prepare_state
-      @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { callback(older, "older") } }
+      @threads << Thread.new { ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) { callback(older, "older") } }
       Timeout.timeout(10) { @provider.started.pop }
       prepare_state
       before = @binding.reload.attributes
@@ -107,7 +107,7 @@ class GithubAuthorizationRaceTest < ActionDispatch::IntegrationTest
         holder = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
         2.times do
           @threads << Thread.new do
-            ActiveRecord::Base.connection_pool.with_connection do |connection|
+            ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
               # Transaction pooling can reuse a server PID across autocommit
               # queries; identity here belongs to the checked-out Rails client.
               connection_ids << connection.object_id

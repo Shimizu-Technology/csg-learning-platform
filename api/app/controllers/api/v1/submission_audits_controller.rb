@@ -1,20 +1,24 @@
 module Api
   module V1
     class SubmissionAuditsController < ApplicationController
+      self.school_access = :required
+      include GradingSupportSchoolBoundary
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :require_admin!
 
       def index
-        render json: { blocks: SubmissionAudit.rows }
+        no_store_scoped_staff_response!
+        render json: { blocks: SubmissionAudit.rows(context: current_school_context) }
       end
 
       def update
         digest = params.require(:content_digest)
-        block = ContentBlock.find(params[:id])
+        block = school_content_blocks.find(params[:id])
         block.with_lock("FOR NO KEY UPDATE") do
-          school = FeatureSwitches.school(read_only: true)
-          unless SubmissionAudit.candidate?(block, school: school)
+          school = scoped_school_features
+          unless SubmissionAudit.candidate?(block, school: school, context: current_school_context)
             render json: { error: "This block no longer needs a submission audit review." }, status: :unprocessable_entity
             return
           end
