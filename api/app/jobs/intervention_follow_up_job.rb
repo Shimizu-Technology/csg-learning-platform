@@ -2,6 +2,17 @@ class InterventionFollowUpJob < ApplicationJob
   queue_as :default
 
   FOLLOW_UP_COLUMNS = %i[actor_id notification_type title body path read_at updated_at].freeze
+  SCOPED_FOLLOW_UP_UPDATES = <<~SQL.freeze
+    actor_id = EXCLUDED.actor_id,
+    notification_type = EXCLUDED.notification_type,
+    title = EXCLUDED.title,
+    body = EXCLUDED.body,
+    path = EXCLUDED.path,
+    read_at = EXCLUDED.read_at,
+    updated_at = EXCLUDED.updated_at,
+    school_id = EXCLUDED.school_id
+    WHERE notifications.school_id IS NULL OR notifications.school_id = EXCLUDED.school_id
+  SQL
 
   def self.pending(now)
     Intervention.due(now).where("follow_up_notified_at IS NULL OR follow_up_notified_at < next_follow_up_at")
@@ -81,11 +92,7 @@ class InterventionFollowUpJob < ApplicationJob
   def scoped_follow_up_updates
     # The locked intervention already matched the tick's school. Fill NULL
     # ownership and leave any conflicting row untouched.
-    assignments = FOLLOW_UP_COLUMNS.map { |column| "#{column} = EXCLUDED.#{column}" }.join(", ")
-    { on_duplicate: Arel.sql(<<~SQL.squish) }
-      #{assignments}, school_id = EXCLUDED.school_id
-      WHERE notifications.school_id IS NULL OR notifications.school_id = EXCLUDED.school_id
-    SQL
+    { on_duplicate: Arel.sql(SCOPED_FOLLOW_UP_UPDATES) }
   end
 
   def reopen_retired_pushes(interventions)
