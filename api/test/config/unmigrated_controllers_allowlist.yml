@@ -15,5 +15,4 @@ public_exceptions:
   api/v1/certificates: "Public certificate verification link; read-only lookup by verification code."
   api/v1/course_checkout_webhooks: "Stripe webhook; authenticated by the Stripe-Signature header, not a user session."
   api/v1/course_offerings: "Public CSG course catalog; no signed-in user."
-  api/v1/home_base/digests: "Home-base digest for a HomeBaseToken bearer (ActionController::API). Denies itself under activation; migrate it before activation if the digest must keep working."
   api/v1/maintenance: "Public read-only platform maintenance status for web and mobile banners; no signed-in user."
