@@ -2144,12 +2144,14 @@ api/v1/help_requests#update:
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/home_base/digests#show:
   observer: deny
-  scope: legacy_unscoped
-  school_path: user
-  policy: "HomeBaseToken.authenticate + deny during school activation; otherwise HomeBaseDigest"
-  reason: "Activation denies digest reads until the digest queries are school-scoped."
+  scope: school_scoped
+  school_path: membership
+  policy: "HomeBaseToken.authenticate (active admin in an activated school) + SchoolContext.resolve (explicit X-School-Slug or active admin schools) + school-scoped HomeBaseDigest"
   routes:
     - "GET /api/v1/home_base/digest(.:format)"
+  tests:
+    - test/integration/home_base_digest_test.rb
+    - test/integration/home_base_digest_legacy_parity_test.rb
   reviewed_lookups: []
 api/v1/intervention_notes#create:
   observer: deny
