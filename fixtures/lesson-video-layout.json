@@ -1,0 +1,10 @@
+{
+  "title": "Build a task list with React",
+  "parts": [
+    { "title": "Create a task list", "duration": 407, "section": "Render the starting tasks", "instructions": "Create a TaskList component and render a list from an array of task objects." },
+    { "title": "Add a task", "duration": 518, "section": "Handle the form submission", "instructions": "Read the input value and add a new task when the form is submitted." },
+    { "title": "Show tasks with state", "duration": 642, "section": "Keep the list in state", "instructions": "Use React state so the list updates after submitting a task." },
+    { "title": "Mark a task complete", "duration": 487, "section": "Toggle completion", "instructions": "Update the matching task when its checkbox changes. Try toggling it twice." }
+  ],
+  "extra": { "title": "Previous cohort’s class recording", "duration": 7200 }
+}

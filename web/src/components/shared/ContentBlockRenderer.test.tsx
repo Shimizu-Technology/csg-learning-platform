@@ -595,6 +595,44 @@ describe('linked recording compatibility and recovery', () => {
     }
   })
 
+  it.each(['retry', 'replay', 'seek'])('handles a failed final playlist save followed by %s', async (action) => {
+    const save = vi.spyOn(api, 'updateContentBlockVideoProgress')
+      .mockResolvedValueOnce({ data: null, error: 'Unavailable', status: 503 })
+      .mockResolvedValueOnce({ data: { video_progress: { completed: true } } } as never)
+    const advance = vi.fn()
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    try {
+      const youtube = { ...block, video_url: 'https://youtu.be/abcdef12345', video_progress_sources: { default: 'source' } }
+      await act(async () => root.render(<ContentBlockRenderer block={youtube} cohortId={2} onVideoEnded={advance} />))
+      const frame = container.querySelector('iframe')!
+      const deliver = (data: object) => window.dispatchEvent(new MessageEvent('message', {
+        origin: 'https://www.youtube.com', source: frame.contentWindow, data,
+      }))
+      await act(async () => {
+        deliver({ event: 'infoDelivery', info: { duration: 60 } })
+        deliver({ event: 'onStateChange', id: block.id, info: 0 })
+      })
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(advance).not.toHaveBeenCalled()
+      const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Retry saving progress')
+      expect(retry).toBeDefined()
+      if (action === 'replay') {
+        await act(async () => deliver({ event: 'infoDelivery', info: { playerState: 1, currentTime: 5 } }))
+      } else {
+        if (action === 'seek') {
+          await act(async () => deliver({ event: 'infoDelivery', info: { currentTime: 5 } }))
+        }
+        await act(async () => retry!.click())
+      }
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(advance).toHaveBeenCalledTimes(action === 'retry' ? 1 : 0)
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+    }
+  })
+
   it('settles a fast Vimeo seek without awarding the jump', async () => {
     const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
     const save = vi.spyOn(api, 'updateContentBlockVideoProgress').mockResolvedValue({ data: null, error: 'Unavailable', status: 503 })

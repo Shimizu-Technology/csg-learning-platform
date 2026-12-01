@@ -150,34 +150,36 @@ class CoursePackageImporter
     raise InvalidPackage, "Package cannot remove existing lessons" if (existing.keys.compact - lessons.map { |lesson| lesson.fetch("key") }).any?
     lessons.each_with_index do |data, position|
       lesson = existing[data.fetch("key")] || mod.lessons.build
-      lesson.update!(title: data.fetch("title"), lesson_type: data.fetch("lesson_type"), position: position, release_day: data.fetch("release_day"), required: data.fetch("required"), requires_submission: data.fetch("blocks").any? { |block| block.fetch("submission_type", "manual_complete") != "manual_complete" })
-      blocks = lesson.content_blocks.index_by { |block| block.metadata["package_block_key"] }
-      blocks_changed = false
-      raise InvalidPackage, "Package cannot remove existing blocks" if (blocks.keys.compact - data.fetch("blocks").map { |block| block.fetch("key") }).any?
-      data.fetch("blocks").each_with_index do |block, block_position|
-        record = blocks[block.fetch("key")] || lesson.content_blocks.build
-        metadata = (record.metadata || {}).merge(
-          "package_lesson_key" => data.fetch("key"),
-          "package_block_key" => block.fetch("key"),
-          "course_package_key" => @package.fetch("key")
-        )
-        record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: metadata)
-        if block.key?("video_segments")
-          normalized_segments = normalize_package_video_segments(block["video_segments"])
-          if normalized_segments.empty?
-            record.metadata = record.metadata.except(*VIDEO_SEGMENT_METADATA_KEYS)
-          elsif record.new_record? ||
-              record.metadata["video_segments"] != normalized_segments ||
-              record.metadata["video_segments_version"] != VideoSegmentSet::CURRENT_VERSION
-            record.author_video_sections(normalized_segments)
+      lesson.with_teaching_content_changes do
+        lesson.update!(title: data.fetch("title"), lesson_type: data.fetch("lesson_type"), position: position, release_day: data.fetch("release_day"), required: data.fetch("required"), requires_submission: data.fetch("blocks").any? { |block| block.fetch("submission_type", "manual_complete") != "manual_complete" })
+        blocks = lesson.content_blocks.index_by { |block| block.metadata["package_block_key"] }
+        blocks_changed = false
+        raise InvalidPackage, "Package cannot remove existing blocks" if (blocks.keys.compact - data.fetch("blocks").map { |block| block.fetch("key") }).any?
+        data.fetch("blocks").each_with_index do |block, block_position|
+          record = blocks[block.fetch("key")] || lesson.content_blocks.build
+          metadata = (record.metadata || {}).merge(
+            "package_lesson_key" => data.fetch("key"),
+            "package_block_key" => block.fetch("key"),
+            "course_package_key" => @package.fetch("key")
+          )
+          record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: metadata)
+          if block.key?("video_segments")
+            normalized_segments = normalize_package_video_segments(block["video_segments"])
+            if normalized_segments.empty?
+              record.metadata = record.metadata.except(*VIDEO_SEGMENT_METADATA_KEYS)
+            elsif record.new_record? ||
+                record.metadata["video_segments"] != normalized_segments ||
+                record.metadata["video_segments_version"] != VideoSegmentSet::CURRENT_VERSION
+              record.author_video_sections(normalized_segments)
+            end
           end
+          record.rubric = import_rubric(record.rubric, block["rubric"], mod.curriculum)
+          blocks_changed = true if record.new_record? || record.changed?
+          record.save!
         end
-        record.rubric = import_rubric(record.rubric, block["rubric"], mod.curriculum)
-        blocks_changed = true if record.new_record? || record.changed?
-        record.save!
+        # Advance the lesson version so an open block editor sees the import.
+        lesson.touch if blocks_changed && !lesson.saved_change_to_updated_at?
       end
-      # Advance the lesson version so an open block editor sees the import.
-      lesson.touch if blocks_changed && !lesson.saved_change_to_updated_at?
     end
   end
 

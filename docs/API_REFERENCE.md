@@ -1199,6 +1199,10 @@ The former `PATCH /api/v1/cohorts/:id/recordings` settings-list writer is retire
 `Authorization: Bearer <token>`, separate from Clerk. It returns `generated_at` plus
 capped lists of unread DMs/mentions, pending help, latest submissions awaiting grading,
 upcoming owned meetings, and due owned follow-ups. It never marks messages read.
+Under school activation (`ACTIVE_SCHOOL_SLUGS`), it scopes through `SchoolContext` to
+the requested `X-School-Slug` (if sent) or to the token owner's active `admin` schools
+(keeping the primary school—CSG when present—at the top level and adding an optional
+`schools` array when the owner administers multiple activated schools).
 See [Home-base digest](HOME_BASE_DIGEST.md) for fields, token tasks, privacy, validation,
 and the lead's post-merge activation steps.
 

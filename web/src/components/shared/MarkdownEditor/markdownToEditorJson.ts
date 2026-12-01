@@ -1,3 +1,4 @@
+import { lessonVideoMarkerId } from '../../../lib/lessonVideoMarkers'
 import type { JSONContent } from '@tiptap/core'
 import {
   editorJsonToMarkdown,
@@ -368,7 +369,7 @@ export function markdownToEditorDoc(markdown: string, { target = 'message' }: Ma
 
   // A lesson body that starts with HTML is shown as HTML, all of it, so none of it may become
   // Rich formatting (which would be written back as Markdown): it stays one locked block.
-  if (target === 'lesson' && isLessonHtml(source)) return wholeRaw(source, raw, ['HTML'])
+  if (target === 'lesson' && isLessonHtml(source)) return legacyLessonDoc(source, raw)
 
   const content: JSONContent[] = []
   const issues: UnsupportedKind[] = []
@@ -378,6 +379,12 @@ export function markdownToEditorDoc(markdown: string, { target = 'message' }: Ma
   const linkLabels = definedLinkLabels(source)
   const referenceLines = linkReferenceLines(source)
   for (const chunk of markdownChunks(source)) {
+    if (target === 'lesson' && lessonVideoMarkerId(chunk.text)) {
+      content.push({ type: 'lessonVideoPlacement', attrs: { markdown: chunk.text } })
+      segments.push({ ...chunk, count: 1 })
+      lastRaw = null
+      continue
+    }
     const unsupported = unsupportedKind(chunk.text, linkLabels, target) || (usesReferenceLine(source, chunk, referenceLines) ? 'a link reference' : null)
     if (!unsupported) {
       const blocks = blocksToJson(chunk.text, target)
@@ -446,6 +453,32 @@ function blockSegments(chunk: MarkdownChunk, blocks: JSONContent[], target: Mark
     line = end
   }
   return segments
+}
+
+/** Legacy HTML stays locked. A standalone placement line remains a draggable chip. */
+function legacyLessonDoc(source: string, raw: string): MarkdownToEditorResult {
+  const markers = [...source.matchAll(/^<div data-lesson-video="(?:\d+|draft-[\w-]+)"><\/div>$/gm)]
+  if (!markers.length) return wholeRaw(source, raw, ['HTML'])
+
+  const content: JSONContent[] = []
+  const segments: SourceSegment[] = []
+  const push = (text: string, start: number, node: JSONContent) => {
+    content.push(node)
+    segments.push({ text, start, end: start + text.length, count: 1 })
+  }
+  const pushHtml = (start: number, end: number) => {
+    const fragment = source.slice(start, end)
+    const text = fragment.replace(/^\n+|\n+$/g, '')
+    if (text) push(text, start + fragment.indexOf(text), rawNode(text, ['HTML']))
+  }
+  let offset = 0
+  for (const marker of markers) {
+    pushHtml(offset, marker.index)
+    push(marker[0], marker.index, { type: 'lessonVideoPlacement', attrs: { markdown: marker[0] } })
+    offset = marker.index + marker[0].length
+  }
+  pushHtml(offset, source.length)
+  return { doc: { type: 'doc', content: withTrailingParagraph(content) }, issues: ['HTML'], source, raw, segments }
 }
 
 /** The whole text as one locked block (blank lines at either end stay outside it, as stored). */
