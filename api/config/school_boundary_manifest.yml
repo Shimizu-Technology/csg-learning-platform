@@ -45,7 +45,7 @@ api/v1/agent/messages#create:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "authenticate_agent_token! (school-bound active admin token + SchoolContext.resolve + selector check) + require_community_terms! + scoped destination.can_post? + MessageCreation"
+  policy: "authenticate_agent_token! (school-bound active admin token + SchoolContext.resolve + selector check) + require_community_terms! + scoped destination.can_post? + MessageCreation + StorageGrant verify, consume and read for attachments"
   routes:
     - "POST /api/v1/agent/messages(.:format)"
   tests:
@@ -243,7 +243,7 @@ api/v1/channels#show:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "authorize_school_request! (required) + current_school_context.scope(Channel) + Channel#visible_to? + school-scoped messages and read receipts"
+  policy: "authorize_school_request! (required) + current_school_context.scope(Channel) + Channel#visible_to? + school-scoped messages and read receipts + StorageGrant attachment read"
   routes:
     - "GET /api/v1/channels/:id(.:format)"
   tests:
@@ -946,7 +946,7 @@ api/v1/content_blocks#create:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess + StorageGrant consume (lesson-bound upload)"
   routes:
     - "POST /api/v1/lessons/:lesson_id/content_blocks(.:format)"
   tests:
@@ -966,7 +966,7 @@ api/v1/content_blocks#generic_video_presign:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + LessonEditAccess.any_grant?"
+  policy: "authorize_school_request! (required) + school staff + LessonEditAccess.any_grant? + school-scoped lesson_id + LessonEditAccess + StorageGrant issue"
   routes:
     - "POST /api/v1/video_presign(.:format)"
   tests:
@@ -1007,7 +1007,7 @@ api/v1/content_blocks#update:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess + StorageGrant consume (block- or lesson-bound upload)"
   routes:
     - "PATCH /api/v1/content_blocks/:id(.:format)"
     - "PUT /api/v1/content_blocks/:id(.:format)"
@@ -1018,7 +1018,7 @@ api/v1/content_blocks#video_presign:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess"
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + LessonEditAccess + StorageGrant issue"
   routes:
     - "POST /api/v1/content_blocks/:id/video_presign(.:format)"
   tests:
@@ -1064,7 +1064,7 @@ api/v1/content_blocks#video_stream:
   observer: read
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + content_block_scope + authorize_video_access!"
+  policy: "authorize_school_request! (required) + content_block_scope + authorize_video_access! + StorageGrant read (including observer-authorized versions)"
   routes:
     - "GET /api/v1/content_blocks/:id/video_stream(.:format)"
   tests:
@@ -1629,7 +1629,7 @@ api/v1/direct_conversations#show:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "authorize_school_request! (required) + current_school_context.scope(DirectConversation) + DirectConversation#visible_to? + school-scoped messages and read receipts"
+  policy: "authorize_school_request! (required) + current_school_context.scope(DirectConversation) + DirectConversation#visible_to? + school-scoped messages and read receipts + StorageGrant attachment read"
   routes:
     - "GET /api/v1/direct_conversations/:id(.:format)"
   tests:
@@ -2430,7 +2430,7 @@ api/v1/lesson_block_editors#update:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess + StorageGrant consume for new primary and version keys"
   routes:
     - "PATCH /api/v1/lessons/:lesson_id/block_editor(.:format)"
     - "PUT /api/v1/lessons/:lesson_id/block_editor(.:format)"
@@ -2502,7 +2502,7 @@ api/v1/lessons#create_exercise:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school admin + module_scope"
+  policy: "authorize_school_request! (required) + school admin + module_scope + reserve video block before granting uploads"
   routes:
     - "POST /api/v1/modules/:module_id/exercises(.:format)"
   tests:
@@ -2679,7 +2679,7 @@ api/v1/lessons#update_editor:
   observer: deny
   scope: school_scoped
   school_path: curriculum
-  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess"
+  policy: "authorize_school_request! (required) + school staff + lesson_scope + LessonEditAccess + StorageGrant consume"
   routes:
     - "PATCH /api/v1/lessons/:id/editor(.:format)"
   tests:
@@ -2704,7 +2704,7 @@ api/v1/message_attachments#presign:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "Activation returns school_action_unavailable for presign until StorageGrant integration. Flag off uses require_community_terms!, the legacy destination lookup, and destination.can_post?."
+  policy: "authorize_school_request! (required) + require_community_terms! + school-scoped destination.can_post? + StorageGrant issue"
   routes:
     - "POST /api/v1/message_attachments/presign(.:format)"
   tests:
@@ -2725,7 +2725,7 @@ api/v1/messages#create:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(Channel) + Channel#can_post? + MessageCreation"
+  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(Channel) + Channel#can_post? + MessageCreation + StorageGrant verify, consume and read for attachments"
   routes:
     - "POST /api/v1/channels/:channel_id/messages(.:format)"
   tests:
@@ -2735,7 +2735,7 @@ api/v1/messages#create_direct:
   observer: deny
   scope: school_scoped
   school_path: workspace
-  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(DirectConversation) + DirectConversation#can_post? + MessageCreation"
+  policy: "authorize_school_request! (required) + require_community_terms! + current_school_context.scope(DirectConversation) + DirectConversation#can_post? + MessageCreation + StorageGrant verify, consume and read for attachments"
   routes:
     - "POST /api/v1/direct_conversations/:direct_conversation_id/messages(.:format)"
   tests:

@@ -494,7 +494,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
 
     # Video presign & stream with stubbed S3Service
     with_stubbed_s3 do
-      post "/api/v1/video_presign", params: { filename: "clip.mp4", content_type: "video/mp4" }, headers: auth(@instructor, "csg"), as: :json
+      post "/api/v1/video_presign", params: { lesson_id: @lesson.id, filename: "clip.mp4", content_type: "video/mp4" }, headers: auth(@instructor, "csg"), as: :json
       assert_response :ok
       assert_equal "no-store", response.headers["Cache-Control"]
       post "/api/v1/video_presign", params: { filename: "clip.mp4", content_type: "video/mp4" }, headers: auth(@dual_role, "csg"), as: :json
@@ -506,13 +506,10 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
       post "/api/v1/content_blocks/#{@foreign_block.id}/video_presign", params: { filename: "v.mp4", content_type: "video/mp4" }, headers: auth(@admin, "csg"), as: :json
       assert_response :not_found
 
-      # Under activation (before #411 StorageGrant), managed-key streaming and attach return school_action_unavailable
       get "/api/v1/content_blocks/#{@video_block.id}/video_stream", headers: auth(@student, "csg")
-      assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_response :ok
       get "/api/v1/content_blocks/#{@video_block.id}/video_stream", headers: auth(@dual_role, "csg")
-      assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_response :ok
       get "/api/v1/content_blocks/#{@foreign_block.id}/video_stream", headers: auth(@admin, "csg")
       assert_response :not_found
       get "/api/v1/content_blocks/#{@foreign_block.id}/video_stream", headers: auth(@student, "csg")
@@ -523,19 +520,19 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
         params: { block_type: "video", title: "Foreign Key", position: 6, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
         headers: auth(@instructor, "csg"), as: :json
       assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_equal "storage_grant_not_found", response.parsed_body["code"]
 
       patch "/api/v1/content_blocks/#{@video_block.id}",
         params: { s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
         headers: auth(@instructor, "csg"), as: :json
       assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_equal "storage_grant_not_found", response.parsed_body["code"]
 
       post "/api/v1/modules/#{@module.id}/exercises",
         params: { title: "Foreign Video Exercise", release_day: 0, s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
         headers: auth(@admin, "csg"), as: :json
       assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_equal "storage_grant_parent_missing", response.parsed_body["code"]
 
       patch "/api/v1/lessons/#{@lesson.id}/editor",
         params: {
@@ -546,7 +543,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
         },
         headers: auth(@instructor, "csg"), as: :json
       assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_equal "storage_grant_not_found", response.parsed_body["code"]
 
       put "/api/v1/lessons/#{@lesson.id}/block_editor",
         params: {
@@ -562,7 +559,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
         },
         headers: auth(@instructor, "csg"), as: :json
       assert_response :forbidden
-      assert_equal "school_action_unavailable", response.parsed_body["code"]
+      assert_equal "storage_grant_not_found", response.parsed_body["code"]
 
       # Flag-off behavior remains identical: streaming and attaching managed keys still work
       ENV["ACTIVE_SCHOOL_SLUGS"] = ""
@@ -748,6 +745,71 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     assert unowned.reload.persisted?
   end
 
+  test "school-bound video uploads finalize and stream while the other school is denied" do
+    with_stubbed_s3 do
+      post "/api/v1/video_presign", params: { lesson_id: @lesson.id, filename: "intro.mp4" },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :ok
+      key = response.parsed_body.fetch("s3_key")
+
+      post "/api/v1/lessons/#{@lesson.id}/content_blocks",
+        params: { block_type: "video", title: "New intro", position: 30, s3_video_key: key,
+                  s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :created
+      block_id = response.parsed_body.dig("content_block", "id")
+      grant = S3ObjectGrant.find_by!(s3_key: key)
+      assert_equal "completed", grant.state
+      assert_equal block_id, grant.parent_id
+
+      get "/api/v1/content_blocks/#{block_id}/video_stream", headers: auth(@student, "csg")
+      assert_response :ok
+      assert_equal "https://s3.example.test/#{key}", response.parsed_body["stream_url"]
+
+      post "/api/v1/content_blocks/#{block_id}/video_presign", params: { filename: "alternate.mp4" },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :ok
+      alternate = response.parsed_body.fetch("s3_key")
+      put "/api/v1/lessons/#{@lesson.id}/block_editor",
+        params: { lesson: {
+          base_updated_at: @lesson.reload.updated_at.iso8601(6), title: @lesson.title,
+          blocks: @lesson.content_blocks.order(:position).map do |block|
+            row = { id: block.id, block_type: block.block_type }
+            if block.id == block_id
+              row[:metadata] = { video_versions_duration_seconds: 300, video_versions: [
+                { id: "original", label: "Original", s3_video_key: key },
+                { id: "alternate", label: "Alternate", s3_video_key: alternate }
+              ] }
+            end
+            row
+          end
+        } }, headers: auth(@instructor, "csg"), as: :json
+      assert_response :ok
+      assert_equal "completed", S3ObjectGrant.find_by!(s3_key: alternate).state
+      get "/api/v1/content_blocks/#{block_id}/video_stream", params: { version_id: "alternate" }, headers: auth(@student, "csg")
+      assert_response :ok
+      assert_equal "https://s3.example.test/#{alternate}", response.parsed_body["stream_url"]
+
+      post "/api/v1/content_blocks/#{@foreign_block.id}/video_presign", params: { filename: "actualize.mp4" },
+        headers: auth(@foreign_admin, @other.slug), as: :json
+      assert_response :ok
+      foreign_key = response.parsed_body.fetch("s3_key")
+      patch "/api/v1/content_blocks/#{block_id}",
+        params: { s3_video_key: foreign_key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@instructor, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_not_found", response.parsed_body["code"]
+
+      get "/api/v1/content_blocks/#{block_id}/video_stream", headers: auth(@foreign_admin, @other.slug)
+      assert_response :not_found
+      patch "/api/v1/content_blocks/#{@foreign_block.id}",
+        params: { s3_video_key: key, s3_video_content_type: "video/mp4", s3_video_size: 1024 },
+        headers: auth(@foreign_admin, @other.slug), as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_not_found", response.parsed_body["code"]
+    end
+  end
+
   test "content block update checks for a new managed reference against the locked block" do
     key = attach_legacy_video
     path = "/api/v1/content_blocks/#{@video_block.id}"
@@ -765,7 +827,7 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     end
     patch path, params: { s3_video_key: key, title: "Must not save" }, headers: auth(@admin, "csg"), as: :json
     assert_response :forbidden
-    assert_equal "school_action_unavailable", response.parsed_body["code"]
+    assert_equal "storage_grant_not_found", response.parsed_body["code"]
     assert_equal "Retitled", @video_block.reload.title
   ensure
     Lesson.define_method(:with_authoring_lock, original_lock) if original_lock
