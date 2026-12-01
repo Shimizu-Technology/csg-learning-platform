@@ -7,26 +7,33 @@ class UnmigratedControllersRatchetTest < ActiveSupport::TestCase
   ALLOWLIST = YAML.safe_load_file(
     Rails.root.join("test/config/unmigrated_controllers_allowlist.yml"), freeze: true
   )
+  UNMIGRATED = Array(ALLOWLIST.fetch("unmigrated")).freeze
+  PUBLIC_EXCEPTIONS = (ALLOWLIST.fetch("public_exceptions") || {}).freeze
+  # Each of these runs authenticate_user!, which calls authorize_school_request!.
+  AUTH_FILTERS = %i[
+    authenticate_user! require_admin! require_staff! require_student!
+    require_staff_or_observer_read! require_admin_or_observer_read! require_platform_owner!
+  ].freeze
 
   setup do
     Rails.autoloaders.main.eager_load_dir(Rails.root.join("app/controllers/api"))
   end
 
   test "no authenticated controller is newly unmigrated" do
-    unexpected = authenticated_unmigrated - ALLOWLIST.fetch("unmigrated")
+    unexpected = authenticated_unmigrated - UNMIGRATED
     assert_empty unexpected,
       "Declare school_access (:required, :optional or :account) for: #{unexpected.sort.join(', ')}. " \
       "The default :unmigrated fails closed for every school under activation."
   end
 
   test "migrated controllers leave the allowlist" do
-    stale = ALLOWLIST.fetch("unmigrated") - authenticated_unmigrated
+    stale = UNMIGRATED - authenticated_unmigrated
     assert_empty stale,
       "Remove migrated or deleted controllers from unmigrated_controllers_allowlist.yml: #{stale.sort.join(', ')}"
   end
 
   test "public controllers are listed with a reason" do
-    exceptions = ALLOWLIST.fetch("public_exceptions")
+    exceptions = PUBLIC_EXCEPTIONS
     unlisted = public_controllers - exceptions.keys
     assert_empty unlisted,
       "Add these controllers to public_exceptions with a reason, or authenticate them: #{unlisted.sort.join(', ')}"
@@ -43,7 +50,7 @@ class UnmigratedControllersRatchetTest < ActiveSupport::TestCase
   end
 
   def authenticated?(klass)
-    klass._process_action_callbacks.any? { |callback| callback.kind == :before && callback.filter == :authenticate_user! }
+    klass._process_action_callbacks.any? { |callback| callback.kind == :before && AUTH_FILTERS.include?(callback.filter) }
   end
 
   def school_unmigrated?(klass)
