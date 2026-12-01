@@ -65,27 +65,71 @@ class InterventionFollowUpJobTest < ActiveJob::TestCase
     end
   end
 
-  test "a later eligible follow-up reuses the row and keeps the previous retirement for audit" do
-    @intervention.notifications.create!(user: @owner, notification_type: :intervention,
+  test "a dual-school owner receives the first activated follow-up on a legacy row" do
+    notice = @intervention.notifications.create!(user: @owner, notification_type: :intervention,
       title: "Legacy follow-up", path: "/admin/interventions/#{@intervention.id}")
     with_activated_follow_up do |school|
       other = School.create!(slug: "actualize", name: "Actualize", time_zone: "UTC")
-      extra_membership = @owner.school_memberships.create!(school: other, role: :instructor, state: :active)
+      @owner.school_memberships.create!(school: other, role: :instructor, state: :active)
 
       InterventionFollowUpJob.perform_now(school_id: school.id)
-      notice = @intervention.notifications.sole
-      assert_equal "ambiguous_recipient", notice.legacy_push_retirement_reason
-      assert_empty @calls
 
-      extra_membership.update!(state: :revoked)
-      travel 1.minute do
-        @intervention.reload.update!(next_follow_up_at: 30.minutes.ago)
-        InterventionFollowUpJob.perform_now(school_id: school.id)
-      end
       assert_equal [ notice.id ], @intervention.notifications.ids
+      assert_equal [ school.id, nil ], notice.reload.values_at(:school_id, :legacy_push_retirement_reason)
+      assert_equal [ [ notice.id ], [ notice.id ] ], @calls.map { |_, notices| notices.map(&:id) }
+    end
+  end
+
+  test "the first due follow-up reopens a retired assignment notice without an intervention edit" do
+    with_activated_follow_up do |school|
+      notice = @intervention.notifications.create!(user: @owner, notification_type: :intervention,
+        title: "Legacy assignment", path: "/admin/interventions/#{@intervention.id}")
+      assigned_at = @intervention.next_follow_up_at - 1.hour
+      Notification.where(id: notice.id).update_all(updated_at: assigned_at, legacy_push_retirement_reason: "ambiguous_recipient")
+      Intervention.where(id: @intervention.id).update_all(updated_at: assigned_at)
+
+      InterventionFollowUpJob.perform_now(school_id: school.id)
+
       assert_equal [ school.id, nil ], notice.reload.values_at(:school_id, :legacy_push_retirement_reason)
       assert_equal "ambiguous_recipient", notice.legacy_push_retirement_audit.fetch("reason")
       assert_equal [ [ notice.id ], [ notice.id ] ], @calls.map { |_, notices| notices.map(&:id) }
+    end
+  end
+
+  test "an unrelated edit does not reopen the same retired occurrence but rescheduling does" do
+    with_activated_follow_up do |school|
+      notice = @intervention.notifications.create!(user: @owner, notification_type: :intervention,
+        title: "Legacy follow-up", path: "/admin/interventions/#{@intervention.id}")
+      Notification.where(id: notice.id).update_all(legacy_push_retirement_reason: "ambiguous_recipient")
+      travel 1.minute do
+        @intervention.update!(action_summary: "Updated independently")
+        InterventionFollowUpJob.perform_now(school_id: school.id)
+      end
+      assert_empty @calls
+      assert_equal "ambiguous_recipient", notice.reload.legacy_push_retirement_reason
+
+      travel 3.minutes do
+        @intervention.reload.update!(next_follow_up_at: 1.minute.ago)
+        InterventionFollowUpJob.perform_now(school_id: school.id)
+      end
+      assert_nil notice.reload.legacy_push_retirement_reason
+      assert_equal "ambiguous_recipient", notice.legacy_push_retirement_audit.fetch("reason")
+      assert_equal [ [ notice.id ], [ notice.id ] ], @calls.map { |_, notices| notices.map(&:id) }
+    end
+  end
+
+  test "an activated tick leaves a notice scoped to a different school untouched" do
+    with_activated_follow_up do |school|
+      other = School.create!(slug: "actualize", name: "Actualize", time_zone: "UTC")
+      @owner.school_memberships.create!(school: other, role: :instructor, state: :active)
+      notice = @intervention.notifications.create!(user: @owner, school_id: other.id,
+        notification_type: :intervention, title: "Other-school notice", path: "/admin/interventions/#{@intervention.id}")
+      before = notice.attributes
+
+      InterventionFollowUpJob.perform_now(school_id: school.id)
+
+      assert_empty @calls
+      assert_equal before, notice.reload.attributes
     end
   end
 

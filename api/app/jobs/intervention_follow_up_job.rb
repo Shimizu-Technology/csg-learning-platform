@@ -1,6 +1,8 @@
 class InterventionFollowUpJob < ApplicationJob
   queue_as :default
 
+  FOLLOW_UP_COLUMNS = %i[actor_id notification_type title body path read_at updated_at].freeze
+
   def self.pending(now)
     Intervention.due(now).where("follow_up_notified_at IS NULL OR follow_up_notified_at < next_follow_up_at")
   end
@@ -36,8 +38,9 @@ class InterventionFollowUpJob < ApplicationJob
           path: "/admin/interventions/#{intervention.id}", read_at: nil,
           email_application: ProviderEmailProvenance.marker, created_at: now, updated_at: now }
       end
+      updates = activated && school_id ? scoped_follow_up_updates : { update_only: FOLLOW_UP_COLUMNS }
       ids = Notification.upsert_all(rows, unique_by: :index_notifications_unique_source_per_user, record_timestamps: false,
-        update_only: %i[actor_id notification_type title body path read_at updated_at], returning: %w[id]).rows.flatten
+        **updates, returning: %w[id]).rows.flatten
       pending = Notification.where(id: ids)
       LegacyPushSettlement.run(pending, apply: true) if activated
       # This mark is an at-most-once provider claim. Commit it and the in-app
@@ -75,9 +78,19 @@ class InterventionFollowUpJob < ApplicationJob
     raise failure if failure
   end
 
+  def scoped_follow_up_updates
+    # The locked intervention already matched the tick's school. Fill NULL
+    # ownership and leave any conflicting row untouched.
+    assignments = FOLLOW_UP_COLUMNS.map { |column| "#{column} = EXCLUDED.#{column}" }.join(", ")
+    { on_duplicate: Arel.sql(<<~SQL.squish) }
+      #{assignments}, school_id = EXCLUDED.school_id
+      WHERE notifications.school_id IS NULL OR notifications.school_id = EXCLUDED.school_id
+    SQL
+  end
+
   def reopen_retired_pushes(interventions)
-    # Unchanged due dates retain their retirement. A reschedule resets the
-    # claim and advances the intervention timestamp without editing the notice.
+    # A due date after the retired notice identifies a newer occurrence.
+    # Unrelated intervention edits do not change the occurrence.
     Notification.with_connection do |connection|
       ids = interventions.map(&:id)
       sql = Notification.sanitize_sql_array([ <<~SQL, ids ])
@@ -96,7 +109,7 @@ class InterventionFollowUpJob < ApplicationJob
           AND notifications.user_id = interventions.owner_id
           AND interventions.school_id IS NOT NULL
           AND (notifications.school_id IS NULL OR notifications.school_id = interventions.school_id)
-          AND interventions.updated_at > notifications.updated_at
+          AND interventions.next_follow_up_at > notifications.updated_at
       SQL
       connection.update(sql)
     end
