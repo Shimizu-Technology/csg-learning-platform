@@ -73,7 +73,11 @@ class LegacyOwnershipStamp
   # points at an earlier (or the same) table; owner edges are listed after
   # their parents too.
   TABLES = [
-    spec(:curricula),
+    # Flag off, a package key is one curriculum across NULL and CSG.
+    spec(:curricula, conditions: { package_key_conflict:
+      "%{t}.course_package_key IS NOT NULL AND EXISTS (SELECT 1 FROM curricula stamp_pk " \
+      "WHERE stamp_pk.course_package_key = %{t}.course_package_key AND stamp_pk.id <> %{t}.id " \
+      "AND (stamp_pk.school_id IS NULL OR stamp_pk.school_id = #{School::CSG_ID}))" }),
     spec(:cohorts),
     spec(:modules),
     spec(:rubrics),
@@ -281,6 +285,11 @@ class LegacyOwnershipStamp
   # pass stamps nothing, a dry run until its skipped set stops growing.
   def stamp_table(spec)
     before = ownership_counts(spec.table)
+    # Rows inserted after this point wait for the next run, so passes end
+    # even while flag-off writes keep adding rows.
+    @high_water = in_batch_transaction(read_only: true) do
+      connection.select_value("SELECT COALESCE(max(id), 0) FROM #{quote_table(spec.table)}").to_i
+    end
     self_ref = self_referencing?(spec)
     stamped = 0
     previous = []
@@ -420,7 +429,7 @@ class LegacyOwnershipStamp
     <<~SQL.squish
       WITH stamp_cand AS MATERIALIZED (
         SELECT * FROM #{quote_table(spec.table)}
-        WHERE school_id IS NULL AND id > #{Integer(after_id)}
+        WHERE school_id IS NULL AND id > #{Integer(after_id)} AND id <= #{Integer(@high_water)}
         ORDER BY id LIMIT #{Integer(limit)}
         #{'FOR UPDATE' if @apply}
       ), stamp_prop AS MATERIALIZED (

@@ -85,6 +85,16 @@ rolled-back batch never does, whatever happens to the process.
 A lock or statement timeout rolls back only the current batch and marks the
 run `interrupted`. Rerun to resume; a complete rerun stamps 0.
 
+Each table's run covers rows up to the highest ID at the moment it starts;
+rows inserted later wait for the next run. A NULL curriculum whose package
+key a CSG curriculum already holds is reported (`package_key_conflict`).
+
+Run rollback with app writes paused (maintenance window). Owner edges without
+a composite key are checked when a row is reversed, but a flag-off write that
+points a stamped child at that row a moment later is not blocked by the
+database. The rollback dry run predicts direct owner-edge blockers, not
+blockers several links away; the apply reports those.
+
 Unstamp reverses one run's live entries: it sets `school_id` and the derived
 keys back to NULL on rows still at school 1, newest rows first, and marks the
 entries unstamped in the same transaction. Replaying a rollback after a later

@@ -372,6 +372,17 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     end
   end
 
+  test "a NULL curriculum whose package key a CSG curriculum already holds is reported" do
+    stamped = Curriculum.create!(name: "Package A", course_package_key: "pkg-a")
+    Curriculum.where(id: stamped.id).update_all(school_id: School::CSG_ID)
+    duplicate = Curriculum.create!(name: "Package A again", course_package_key: "pkg-a")
+
+    tables = stamp(apply: true).run[:tables].index_by { |row| row[:table] }
+
+    assert_nil duplicate.reload.school_id
+    assert_equal({ "package_key_conflict" => 1 }, tables.fetch("curricula")[:skipped])
+  end
+
   test "a rerun is idempotent and resumes only rows still NULL" do
     first = stamp(apply: true).run
     after_first = snapshot

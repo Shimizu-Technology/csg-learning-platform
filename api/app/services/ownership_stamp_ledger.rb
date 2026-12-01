@@ -21,6 +21,8 @@ module OwnershipStampLedger
     # Abandon the crashed run and claim the slot in one transaction: either
     # both happen or neither does.
     ActiveRecord::Base.transaction(requires_new: true) do
+      # A stalled old batch holds its run row FOR SHARE; do not wait on it forever.
+      connection.execute("SET LOCAL lock_timeout = '#{LegacyOwnershipStamp::LOCK_TIMEOUT}'")
       if takeover.present?
         count = OwnershipStampRun.where(run_id: takeover, status: "running")
           .update_all(status: "abandoned", finished_at: Time.current, updated_at: Time.current)
@@ -29,6 +31,8 @@ module OwnershipStampLedger
       OwnershipStampRun.create!(run_id: run_id, kind: kind, status: "running", target_run_id: target_run_id,
         release: ENV["RENDER_GIT_COMMIT"].to_s[0, 64].presence, started_at: Time.current)
     end
+  rescue ActiveRecord::LockWaitTimeout
+    raise Refused, "Run #{takeover} still holds its batch lock; its process may still be writing. Stop it, then retry the takeover"
   rescue ActiveRecord::RecordNotUnique
     running = OwnershipStampRun.where(status: "running").pick(:run_id)
     raise Refused, "Another stamp or unstamp run (#{running}) is running. If it crashed, rerun with TAKEOVER_RUN=#{running}"

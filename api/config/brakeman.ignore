@@ -15,6 +15,10 @@
     {
       "fingerprint": "7e96ceccac6f41be0d7d1593368568d5bab1b07505f99142866dcee149532255",
       "note": "Operator rake task only: child tables and columns come from LegacyOwnershipStamp::TABLES owner and polymorphic edges and are quoted; values are quoted or pass through Integer()"
+    },
+    {
+      "fingerprint": "5d0214487615df1f87c26a43ac4d4ce1da27c166120764839f857cf0cb34e20d",
+      "note": "Operator rake task only: the table name comes from LegacyOwnershipStamp::TABLES and is quoted with quote_table_name"
     }
   ],
   "updated": "2026-12-01",

@@ -113,12 +113,13 @@ class LegacyOwnershipUnstamp
   end
 
   def unstamp_batch(table, before_id, limit, result)
+    # Lock order matches the ledger migration's down: runs, then entries.
+    OwnershipStampLedger.assert_running!(@run_id) if @apply
     scope = OwnershipStampEntry.live.where(run_id: @target, table_name: table)
     scope = scope.where(row_id: ...before_id) if before_id
     entries = scope.order(row_id: :desc).limit(limit).pluck(:row_id, :key_columns)
     return nil if entries.empty?
 
-    OwnershipStampLedger.assert_running!(@run_id) if @apply
     ids = entries.map { |row_id, _| row_id.to_i }
     keys = entries.flat_map { |_, columns| decode_array(columns) }.uniq.select { |column| connection.column_exists?(table, column) }
     lock = @apply ? " FOR UPDATE" : ""
