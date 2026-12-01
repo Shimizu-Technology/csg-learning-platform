@@ -20,6 +20,27 @@ class SendUserInviteEmailJobTest < ActiveJob::TestCase
     assert_nil user.invite_last_error
   end
 
+  test "a suppressed address is skipped once, with the reason the inviter sees, and no email" do
+    csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+    user = User.create!(clerk_id: "pending_#{SecureRandom.uuid}", email: "Bounced-Invite@example.com", role: :student, invite_delivery_status: "queued")
+    SchoolMailDelivery.record_acceptance(csg.id, user.email, "invite-bounce")
+    ResendMailEvent.create!(webhook_id: "invite-bounce", provider_id: "invite-bounce", kind: "email.bounced", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(user.email))
+    env = ENV.to_h.slice("RESEND_API_KEY", "RESEND_FROM_EMAIL", "ACTIVE_SCHOOL_SLUGS")
+    ENV.update("RESEND_API_KEY" => "re_test", "RESEND_FROM_EMAIL" => "CSG Learn <noreply@shimizu-technology.com>", "ACTIVE_SCHOOL_SLUGS" => "")
+    sent = []
+    original = Resend::Emails.method(:send)
+    Resend::Emails.define_singleton_method(:send) { |params, *_args, **_options| sent << params; { id: "unexpected" } }
+
+    assert_nothing_raised { SendUserInviteEmailJob.perform_now(user.id) }
+
+    assert_empty sent
+    assert_equal [ "failed", UserInviteEmailService::SUPPRESSED_MESSAGE ], user.reload.values_at(:invite_delivery_status, :invite_last_error)
+  ensure
+    Resend::Emails.define_singleton_method(:send, original) if original
+    %w[RESEND_API_KEY RESEND_FROM_EMAIL ACTIVE_SCHOOL_SLUGS].each { |key| env&.key?(key) ? ENV[key] = env[key] : ENV.delete(key) }
+  end
+
   test "records an unavailable invitation provider as a retryable failure" do
     user = User.create!(
       clerk_id: "pending_#{SecureRandom.uuid}",

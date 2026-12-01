@@ -116,6 +116,18 @@ class SchoolSendingTest < ActionDispatch::IntegrationTest
     assert_equal 0, SendBudget.usage(@csg.id).fetch("announcements")
   end
 
+  test "flag off: a lock on school_send_holds never stops CSG from posting an update" do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+    legacy_admin = User.create!(clerk_id: "send-hold-lock-admin", email: "send-hold-lock-admin@example.test", first_name: "Hold", last_name: "Lock", role: :admin,
+      community_terms_version: CommunityPolicy::VERSION, community_terms_accepted_at: Time.current)
+    with_locked_delivery_counters(table: "school_send_holds") do
+      post "/api/v1/announcements", params: { title: "Holds locked", body: "Hello", audience: "global", status: "published" }, headers: auth(legacy_admin), as: :json
+      assert_response :created
+      assert User.create!(clerk_id: "send-after-hold-lock", email: "send-after-hold-lock@example.test", role: :student)
+    end
+    assert Announcement.find_by!(title: "Holds locked").published?
+  end
+
   test "every counted path fails open on a real counter failure inside an open transaction" do
     configure_mail
     workspace, classmate, = community(@school_a, @student_a)

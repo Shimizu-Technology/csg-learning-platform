@@ -1228,7 +1228,9 @@ Override a limit per school slug with `SCHOOL_SEND_BUDGETS`, for example
 academic action is never budgeted or held. It still honours recipient
 suppression, and it is already rate limited on its own path:
 
-- invite emails (`UserInviteEmailService`, school invitations),
+- invite emails (`UserInviteEmailService`, school invitations). A suppressed
+  address is skipped, and the roster shows the inviter why in
+  `invite_last_error`,
 - sign-in and password email (sent by Clerk, outside this app),
 - grade, redo and feedback emails (`send_redo_notification`, and the grade
   intent's `send_scoped_redo_notification`, which therefore never records a
@@ -1239,7 +1241,11 @@ and are not counted either.
 
 A school's sending is held (`school_send_holds`, at most one active hold) when:
 
-- a budget is exceeded, or
+- a budget is exceeded. The check reads today's count, and the count is
+  written after the send's transaction ends. Two concurrent sends can both
+  take the last slot; the increment that takes the total over the budget
+  trips the hold right then, so a burst overshoots by at most its own size.
+  Or
 - over the trailing 7 days (or since the last reputation release), with at
   least 50 accepted emails:
   - complaints reach at least 3 and 0.3% of sends, or

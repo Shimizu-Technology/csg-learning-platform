@@ -8,12 +8,25 @@ class UserInviteEmailService
     "observer" => "added you as a read-only observer for %{school}."
   }.freeze
 
+  # Shown to the inviter when an invite is skipped for a suppressed address.
+  SUPPRESSED_MESSAGE = "Not sent: this address bounced or marked an earlier email as spam, so email to it is " \
+    "suppressed for this school. Check the address with the person, then retry.".freeze
+
   class << self
+    # True when sent, false on failure, and :suppressed when the school's mail
+    # to this address is suppressed (a bounce or spam complaint, W5-MAIL).
+    # Invites are exempt from send holds and budgets (SendBudget), but not
+    # from suppression.
     def send_invite(user:, invited_by:, invitation_url: nil, school: nil, membership_role: nil, app_url: nil, idempotency_key: nil)
       return false unless configured?
 
       button_link = invitation_url.presence || frontend_url
       brand = SchoolBranding.for_school(school || SchoolBranding.school_for(user))
+      suppression_school_id = school&.id || brand.school_id || School::CSG_ID
+      if SchoolMailDelivery.suppressed?(suppression_school_id, user.email)
+        Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: suppressed for school_id=#{suppression_school_id}")
+        return :suppressed
+      end
       sender = brand.email_sender
       unless sender
         Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: no safe sender for school_id=#{brand.school_id}")

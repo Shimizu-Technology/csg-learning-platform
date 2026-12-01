@@ -1,9 +1,11 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/locked_delivery_counters"
 
 # W5-SEND-BUDGET (#38): per-school budgets, the spam hold and its release.
 class SendBudgetTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
+  include LockedDeliveryCounters
 
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS SCHOOL_SEND_BUDGETS OPS_ALERT_EMAILS].freeze
 
@@ -64,6 +66,53 @@ class SendBudgetTest < ActiveSupport::TestCase
     notice = @admin_a.notifications.sole
     assert_equal "Sending paused", notice.title
     assert_equal hold.staff_message, notice.body
+  end
+
+  test "two sends that both read the last free slot go out, and the one that crosses the budget trips the hold" do
+    activate
+    ENV["SCHOOL_SEND_BUDGETS"] = { "budget-a" => { "email" => 2 } }.to_json
+    assert SendBudget.consume(@school_a.id, :email).allowed?
+
+    # Both checks run before either increment is written, as with two
+    # concurrent requests; the increments land when their transactions end.
+    decisions = []
+    perform_enqueued_jobs do
+      ActiveRecord::Base.transaction do
+        ActiveRecord::Base.transaction(requires_new: true) { decisions << SendBudget.consume(@school_a.id, :email) }
+        ActiveRecord::Base.transaction(requires_new: true) { decisions << SendBudget.consume(@school_a.id, :email) }
+        assert_nil SchoolSendHold.active_for(@school_a.id)
+      end
+    end
+
+    assert decisions.all?(&:allowed?), "each saw one slot left"
+    assert_equal 3, SendBudget.usage(@school_a.id).fetch("email")
+    hold = SchoolSendHold.active_for(@school_a.id)
+    assert_equal [ "email_budget", 3, 2 ], [ hold.reason, hold.detail["count"], hold.detail["limit"] ]
+    assert_equal 1, @admin_a.notifications.where(notifiable_type: "SchoolDeliveryAlert").count
+    assert_not SendBudget.consume(@school_a.id, :email).allowed?
+    assert_nil SchoolSendHold.active_for(@school_b.id)
+  end
+
+  test "a held school is refused with the hold's reason from the one guarded read" do
+    activate
+    hold = SchoolSendHold.trip!(@school_a.id, "bounce_rate", { "count" => 12 })
+    queries = []
+    callback = ->(*, payload) { queries << payload[:sql] unless payload[:name].to_s.match?(/SCHEMA|TRANSACTION/) || payload[:sql].match?(/\A\s*(SAVEPOINT|RELEASE|ROLLBACK)/) }
+    decision = ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { SendBudget.consume(@school_a.id, :email) }
+    assert_equal :held, decision.status
+    assert_equal hold.staff_message, decision.message
+    assert_equal 1, queries.size, queries.join("\n")
+  end
+
+  test "a lock on school_send_holds never aborts the caller's transaction" do
+    activate
+    with_locked_delivery_counters(table: "school_send_holds") do
+      ActiveRecord::Base.transaction do
+        assert SendBudget.consume(@school_a.id, :announcements, charge_on: :commit).allowed?, "fails open"
+        assert User.create!(clerk_id: "budget-after-hold-lock", email: "budget-after-hold-lock@example.test", role: :student)
+      end
+    end
+    assert User.exists?(clerk_id: "budget-after-hold-lock")
   end
 
   test "release restarts the tripped channel's daily count and keeps the hold as history" do

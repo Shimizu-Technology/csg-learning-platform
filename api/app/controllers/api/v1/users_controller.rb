@@ -364,7 +364,8 @@ module Api
       def school_invitation_json(membership)
         sent_at = membership.current_invitation_sent_at
         status = sent_at ? "sent" : "not_sent"
-        { status: status, state: status, sent_at: sent_at, expires_at: sent_at && sent_at + User::INVITE_LINK_LIFETIME, error: nil }
+        error = UserInviteEmailService::SUPPRESSED_MESSAGE if membership.invitation_suppressed? && !sent_at
+        { status: status, state: status, sent_at: sent_at, expires_at: sent_at && sent_at + User::INVITE_LINK_LIFETIME, error: error }
       end
 
       def acknowledge_school_invitation
@@ -466,6 +467,7 @@ module Api
         state = membership ? membership.state : user.school_state
         changed_at = membership ? membership.updated_at : user.school_membership_updated_at
         sent_at = membership ? membership.current_invitation_sent_at : user.school_invitation_sent_at
+        suppressed = membership ? membership.invitation_suppressed? : user.try(:school_invitation_suppressed) == true
         delivery_status = state == "active" ? "accepted" : (sent_at ? "sent" : "not_sent")
         expires_at = sent_at && sent_at + User::INVITE_LINK_LIFETIME
         payload.merge(
@@ -475,7 +477,8 @@ module Api
           invite_pending: state == "pending",
           invite_state: expires_at && expires_at <= Time.current ? "expired" : delivery_status,
           invite_delivery_status: delivery_status,
-          invite_sent_at: sent_at, invite_expires_at: expires_at, invite_last_error: nil,
+          invite_sent_at: sent_at, invite_expires_at: expires_at,
+          invite_last_error: (UserInviteEmailService::SUPPRESSED_MESSAGE if suppressed && !sent_at),
           last_seen_at: nil, last_sign_in_at: nil
         ).tap do |data|
           unless state == "active"
