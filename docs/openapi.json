@@ -36418,6 +36418,9 @@
               "integer",
               "null"
             ]
+          },
+          "unknown": {
+            "type": "boolean"
           }
         },
         "required": [

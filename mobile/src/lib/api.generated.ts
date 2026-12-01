@@ -15146,6 +15146,7 @@ export interface components {
             /** Format: date-time */
             ends_at: string | null;
             retry_after: number | null;
+            unknown?: boolean;
         };
     };
     responses: {

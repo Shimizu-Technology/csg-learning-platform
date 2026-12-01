@@ -366,25 +366,58 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     assert_not_nil orphan_delivery.processed_at
   end
 
-  test "db read errors keep last cached state instead of failing open, while PG::UndefinedTable defaults to off and ConnectionNotEstablished does not 500" do
-    # Cold boot with ConnectionNotEstablished does not 500 GET /api/v1/maintenance
+  test "db read errors fail closed when cache is empty or cached off, keep cached on, and only treat PG::UndefinedTable as off" do
+    timeout_error = ActiveRecord::StatementInvalid.new("PG::QueryCanceled: ERROR: canceling statement due to statement timeout")
+
+    # 1. Empty cache (e.g. fresh process mid-deploy) + ConnectionNotEstablished fails closed without 500ing GET /maintenance
     MaintenanceMode.reset_cache!
     PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise ActiveRecord::ConnectionNotEstablished, "pooler down" }) do
+      state = MaintenanceMode.current
+      assert state.enabled?
+      assert state.unknown?
+
       get "/api/v1/maintenance"
       assert_response :ok
-      assert_equal false, response.parsed_body["active"]
+      assert_equal true, response.parsed_body["active"]
+      assert_equal true, response.parsed_body["unknown"]
+
+      with_clerk_user(@student) do
+        patch "/api/v1/profile", params: { handle: "coldbootleak" }, headers: auth_headers, as: :json
+        assert_response :service_unavailable
+        assert_equal "maintenance", response.parsed_body["error"]
+      end
     end
 
-    # When maintenance is ON and cached, a subsequent statement timeout keeps ON (writes stay blocked with 503!)
-    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+    # 2. Cached OFF + subsequent query timeout fails closed (another process may have turned maintenance on)
+    MaintenanceMode.reset_cache!
+    refute MaintenanceMode.enabled?
+    MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
+    PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise timeout_error }) do
+      state = MaintenanceMode.current
+      assert state.enabled?
+      assert state.unknown?
+
+      get "/api/v1/maintenance"
+      assert_response :ok
+      assert_equal true, response.parsed_body["active"]
+      assert_equal true, response.parsed_body["unknown"]
+
+      with_clerk_user(@student) do
+        patch "/api/v1/profile", params: { handle: "cachedoffleak" }, headers: auth_headers, as: :json
+        assert_response :service_unavailable
+        assert_equal "maintenance", response.parsed_body["error"]
+      end
+    end
+
+    # 3. Cached ON + subsequent statement timeout or ConnectionNotEstablished keeps cached ON (preserving ends_at, unknown: false)
+    ends_at = Time.utc(2026, 12, 2, 4, 30, 0)
+    MaintenanceMode.enable!(reason: "OK B", ends_at: ends_at, updated_by: "leon")
     assert MaintenanceMode.enabled?
 
-    # Force cache expiry while keeping @cached_state intact (simulates 5s TTL expiration mid-window)
     MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
-
-    timeout_error = ActiveRecord::StatementInvalid.new("PG::QueryCanceled: ERROR: canceling statement due to statement timeout")
     PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise timeout_error }) do
       assert MaintenanceMode.enabled?
+      refute MaintenanceMode.current.unknown?
       with_clerk_user(@student) do
         patch "/api/v1/profile", params: { handle: "timeoutleak" }, headers: auth_headers, as: :json
         assert_response :service_unavailable
@@ -393,18 +426,20 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
       get "/api/v1/maintenance"
       assert_response :ok
       assert_equal true, response.parsed_body["active"]
+      assert_equal ends_at.iso8601, response.parsed_body["ends_at"]
+      assert_nil response.parsed_body["unknown"]
     end
 
-    # ConnectionNotEstablished mid-window also keeps ON and does not 500 GET /api/v1/maintenance
     MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
     PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise ActiveRecord::ConnectionNotEstablished, "neon hiccup" }) do
       assert MaintenanceMode.enabled?
       get "/api/v1/maintenance"
       assert_response :ok
       assert_equal true, response.parsed_body["active"]
+      assert_nil response.parsed_body["unknown"]
     end
 
-    # Only PG::UndefinedTable (table missing, pre-migration) falls back to OFF
+    # 4. Only PG::UndefinedTable (table missing, pre-migration rolling deploy) falls back to OFF
     MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
     undefined_table_error = begin
       begin
@@ -420,6 +455,7 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
       get "/api/v1/maintenance"
       assert_response :ok
       assert_equal false, response.parsed_body["active"]
+      assert_nil response.parsed_body["unknown"]
     end
   end
 

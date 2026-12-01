@@ -7,6 +7,7 @@ import {
   getMaintenanceState,
   isMaintenanceErrorBody,
   maintenanceMessageFromBody,
+  recordActiveMaintenanceHeader,
   refreshMaintenanceStatus,
   setMaintenanceState,
 } from './maintenance';
@@ -411,11 +412,9 @@ async function fetchApi<T>(
 
       const maintenanceHeader = response.headers?.get?.('X-Maintenance-Mode');
       if (maintenanceHeader === 'true') {
-        if (!getMaintenanceState().active) {
-          setMaintenanceState({ active: true, message: DEFAULT_MAINTENANCE_MESSAGE, endsAt: null, retryAfter: null });
-          if (endpoint !== '/api/v1/maintenance') {
-            void refreshMaintenanceStatus(() => api.getMaintenanceStatus(), { minIntervalMs: 5_000 });
-          }
+        const activated = recordActiveMaintenanceHeader();
+        if (activated && endpoint !== '/api/v1/maintenance') {
+          void refreshMaintenanceStatus(() => api.getMaintenanceStatus(), { minIntervalMs: 5_000 });
         }
       } else if (getMaintenanceState().active && endpoint !== '/api/v1/maintenance' && endpoint.startsWith('/api/v1/')) {
         clearMaintenanceStateIfEpoch(maintenanceEpoch);

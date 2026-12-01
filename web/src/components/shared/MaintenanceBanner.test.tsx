@@ -158,6 +158,59 @@ describe('MaintenanceBanner and 503 maintenance handling', () => {
     expect(getMaintenanceState().active).toBe(false)
   })
 
+  it('records every X-Maintenance-Mode: true header observation while preserving existing message/timing so older inactive responses cannot clear it', async () => {
+    setMaintenanceState({
+      active: true,
+      message: 'Scheduled OK B window.',
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+
+    let resolveOlderInactive!: (response: Response) => void
+    let callCount = 0
+    const fetchMock = vi.fn().mockImplementation(() => {
+      callCount += 1
+      if (callCount === 1) {
+        return new Promise<Response>((resolve) => { resolveOlderInactive = resolve })
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ user: { id: 4 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-Maintenance-Mode': 'true' },
+        }),
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    // Request 1 starts while maintenance is already active.
+    const olderRequest = api.getProfile()
+    // Request 2 completes first with an active X-Maintenance-Mode header.
+    await api.getProfile()
+
+    expect(getMaintenanceState()).toEqual({
+      active: true,
+      message: 'Scheduled OK B window.',
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+
+    // Older Request 1 completes later without X-Maintenance-Mode; it must NOT clear maintenance.
+    resolveOlderInactive(
+      new Response(JSON.stringify({ user: { id: 4 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    await olderRequest
+
+    expect(getMaintenanceState()).toEqual({
+      active: true,
+      message: 'Scheduled OK B window.',
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+  })
+
   it('preserves the platform-owner exemption in isMaintenanceWritePaused', () => {
     setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
     expect(isMaintenanceWritePaused()).toBe(true)

@@ -16,8 +16,13 @@ module MaintenanceMode
   DEFAULT_RETRY_AFTER_SECONDS = PlatformMaintenanceState::DEFAULT_RETRY_AFTER_SECONDS
   DEFAULT_MESSAGE = "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.".freeze
 
-  State = Data.define(:enabled, :reason, :ends_at, :retry_after_seconds, :updated_by, :enabled_at, :disabled_at, :updated_at) do
+  State = Data.define(:enabled, :reason, :ends_at, :retry_after_seconds, :updated_by, :enabled_at, :disabled_at, :updated_at, :unknown) do
+    def initialize(enabled:, reason:, ends_at:, retry_after_seconds:, updated_by:, enabled_at:, disabled_at:, updated_at:, unknown: false)
+      super
+    end
+
     def enabled? = enabled == true
+    def unknown? = unknown == true
 
     def retry_after(now: Time.current)
       base = retry_after_seconds.to_i
@@ -45,12 +50,14 @@ module MaintenanceMode
 
     def status_payload(now: Time.current)
       if enabled?
-        {
+        payload = {
           active: true,
           message: public_message,
           ends_at: ends_at&.utc&.iso8601,
           retry_after: retry_after(now: now)
         }
+        payload[:unknown] = true if unknown?
+        payload
       else
         {
           active: false,
@@ -70,7 +77,20 @@ module MaintenanceMode
     updated_by: nil,
     enabled_at: nil,
     disabled_at: nil,
-    updated_at: nil
+    updated_at: nil,
+    unknown: false
+  ).freeze
+
+  UNKNOWN_FAIL_CLOSED_STATE = State.new(
+    enabled: true,
+    reason: "Maintenance state unavailable (failing closed)",
+    ends_at: nil,
+    retry_after_seconds: 30,
+    updated_by: nil,
+    enabled_at: nil,
+    disabled_at: nil,
+    updated_at: nil,
+    unknown: true
   ).freeze
 
   @mutex = Mutex.new
@@ -260,9 +280,9 @@ module MaintenanceMode
         return [ OFF_STATE, FAIL_OPEN_TTL_SECONDS ]
       end
 
-      keep_last_cached_state(error, previous_state)
+      fail_closed_state(error, previous_state)
     rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::NoDatabaseError, ActiveRecord::ActiveRecordError => error
-      keep_last_cached_state(error, previous_state)
+      fail_closed_state(error, previous_state)
     end
 
     def undefined_table_error?(error)
@@ -275,11 +295,16 @@ module MaintenanceMode
       false
     end
 
-    def keep_last_cached_state(error, previous_state)
-      fallback = previous_state || OFF_STATE
-      label = previous_state ? (previous_state.enabled? ? "cached_on" : "cached_off") : "off"
+    def fail_closed_state(error, previous_state)
+      if previous_state&.enabled?
+        label = previous_state.unknown? ? "fail_closed_unknown" : "cached_on"
+        Rails.logger.warn("[MaintenanceMode] state_read_failed error_class=#{error.class.name} fallback=#{label}")
+        return [ previous_state, FAIL_OPEN_TTL_SECONDS ]
+      end
+
+      label = previous_state ? "fail_closed_from_cached_off" : "fail_closed_empty_cache"
       Rails.logger.warn("[MaintenanceMode] state_read_failed error_class=#{error.class.name} fallback=#{label}")
-      [ fallback, FAIL_OPEN_TTL_SECONDS ]
+      [ UNKNOWN_FAIL_CLOSED_STATE, FAIL_OPEN_TTL_SECONDS ]
     end
 
     def state_from_record(record)

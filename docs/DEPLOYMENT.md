@@ -1500,7 +1500,7 @@ The private S3 prefix `learner-work-exports/` needs object read, write, and dele
 
 ## Writer-pause (maintenance) mode
 
-Writer-pause mode freezes database writes for non-owner users while keeping read endpoints, `/health`, `/api/v1/ready`, and `/api/v1/maintenance` online. It is backed by the singleton `platform_maintenance_states` row (`id = 1`) with a 5-second process-local cache (`MaintenanceMode::CACHE_TTL_SECONDS`). On database read errors other than a pre-migration missing table (`PG::UndefinedTable`), the API keeps its last cached state so an active window never fails open under Neon load.
+Writer-pause mode freezes database writes for non-owner users while keeping read endpoints, `/health`, `/api/v1/ready`, and `/api/v1/maintenance` online. It is backed by the singleton `platform_maintenance_states` row (`id = 1`) with a 5-second process-local cache (`MaintenanceMode::CACHE_TTL_SECONDS`). On database read errors other than a pre-migration missing table (`PG::UndefinedTable`), the API fails closed with a 1-second retry TTL: a cached ON state stays ON, and an empty cache or cached OFF state returns conservative writes-paused (`active: true, unknown: true` on `GET /api/v1/maintenance`, never 500) so mid-window deploys or cross-process enables cannot fail open under Neon load.
 
 ### Operator runbook (on → suspend cron → verify → off → resume cron)
 

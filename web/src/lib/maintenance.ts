@@ -89,6 +89,27 @@ export function clearMaintenanceStateIfEpoch(expectedEpoch: number) {
   clearMaintenanceState()
 }
 
+/**
+ * Record an active `X-Maintenance-Mode: true` header observation.
+ * Always advances the observation epoch so older in-flight inactive responses
+ * cannot clear maintenance, while preserving any existing message/endsAt/retryAfter
+ * details when maintenance is already active. Returns true when this observation
+ * transitioned maintenance from inactive to active.
+ */
+export function recordActiveMaintenanceHeader(): boolean {
+  if (currentState.active) {
+    observationEpoch += 1
+    return false
+  }
+  setMaintenanceState({
+    active: true,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    endsAt: null,
+    retryAfter: null,
+  })
+  return true
+}
+
 export function resetMaintenanceStateForTests() {
   currentState = INACTIVE_STATE
   maintenanceExempt = false
