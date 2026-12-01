@@ -45,6 +45,13 @@ class InterventionFollowUpJob < ApplicationJob
     metrics[:claimed] = notifications.size
     return if notifications.empty?
 
+    if SchoolContext.enabled?
+      pending = Notification.where(id: notifications.map(&:id))
+      LegacyPushSettlement.run(pending, apply: true)
+      notifications = LegacyPushSettlement.delivery_scope(pending).to_a
+      return if notifications.empty?
+    end
+
     failure = nil
     sent = false
     [ WebPushNotificationService, ExpoPushNotificationService ].each do |provider|

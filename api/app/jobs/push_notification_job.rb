@@ -7,9 +7,22 @@ class PushNotificationJob < ApplicationJob
 
   def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil, grade_intent_id: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
+    if SchoolContext.enabled?
+      notifications = Notification.where(id: notification_ids, notifiable_type: notifiable_type, notifiable_id: notifiable_id)
+      LegacyPushSettlement.run(notifications, apply: true)
+      notifications = LegacyPushSettlement.delivery_scope(notifications)
+    else
+      return unless notifiable
+
+      notifications = exclude_legacy_observers(Notification.where(id: notification_ids, notifiable: notifiable))
+    end
     return unless notifiable
 
-    notifications = exclude_legacy_observers(Notification.where(id: notification_ids, notifiable: notifiable))
+    if SchoolContext.enabled? && notifiable.respond_to?(:school_id) &&
+        notifiable.school_id && !School.where(id: notifiable.school_id, slug: SchoolContext.active_slugs).exists?
+      return
+    end
+
     case notifiable
     when Announcement
       return unless valid_announcement_destination?(notifiable)
@@ -61,7 +74,7 @@ class PushNotificationJob < ApplicationJob
       # two jobs at once push the learner at most once per provider.
       return if notifiable.push_settled_at || !notifiable.push_requested_at
 
-      notifications = notifications.where(notifiable_type: "LearnerNudge", notifiable_id: notifiable.id)
+      notifications = notifications.where(school_id: notifiable.school_id) if SchoolContext.enabled?
       evaluator = LearnerNudges.new(school_id: (notifiable.school_id if SchoolContext.enabled?))
       not_started = [
         deliver_nudge_push(WebPushNotificationService, :web_push_attempted_notification_ids, notifiable, notifications, evaluator),
@@ -103,7 +116,7 @@ class PushNotificationJob < ApplicationJob
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
       if SchoolContext.enabled? && !notifiable.is_a?(DataDeletionRequest)
-        school_id = notifiable.try(:school_id)
+        school_id = notifiable.is_a?(CoursePurchase) ? notifiable.cohort.school_id : notifiable.try(:school_id)
         return unless school_id
 
         admin_ids = SchoolRecipients.admins(school: school_id).select(:id)
@@ -173,7 +186,7 @@ class PushNotificationJob < ApplicationJob
 
   def eligible_announcement_notifications(announcement, scope = Notification.where(notifiable: announcement))
     return scope.none unless valid_announcement_destination?(announcement)
-    scope = scope.where(school_id: announcement.school_id) if SchoolContext.enabled?
+    scope = LegacyPushSettlement.delivery_scope(scope).where(school_id: announcement.school_id) if SchoolContext.enabled?
     scope.where(notifiable: announcement, user_id: announcement.recipients.reorder(nil).select(:id))
   end
 
@@ -184,7 +197,10 @@ class PushNotificationJob < ApplicationJob
     announcement.with_lock do
       next if announcement.push_settled_at || (announcement.fanout_requested_at && !announcement.fanout_settled_at)
 
-      ids = eligible_announcement_notifications(announcement).pluck(:id)
+      scope = Notification.where(notifiable: announcement)
+      next if SchoolContext.enabled? && LegacyPushSettlement.unsettled(scope).exists?
+
+      ids = eligible_announcement_notifications(announcement, scope).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(announcement.public_send(attribute)).map(&:to_i)).empty?
       end
@@ -197,7 +213,11 @@ class PushNotificationJob < ApplicationJob
     nudge.with_lock do
       next if nudge.push_settled_at
 
-      ids = exclude_legacy_observers(Notification.where(notifiable: nudge)).pluck(:id)
+      scope = Notification.where(notifiable: nudge)
+      next if SchoolContext.enabled? && LegacyPushSettlement.unsettled(scope).exists?
+
+      scope = LegacyPushSettlement.delivery_scope(scope).where(school_id: nudge.school_id) if SchoolContext.enabled?
+      ids = exclude_legacy_observers(scope).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(nudge.public_send(attribute)).map(&:to_i)).empty?
       end
