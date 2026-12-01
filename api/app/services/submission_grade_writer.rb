@@ -20,16 +20,14 @@ class SubmissionGradeWriter
     @context = context if @scoped && context&.for_user?(grader)
     @school_features = school_features || (@scoped ? FeatureSwitches.for_setting(SchoolSetting.for_context(@context)) : FeatureSwitches.school(read_only: true))
     enrollment = submission.enrollment
-    # TODO(hafa-w2-pr8): route school-scoped GitHub issue delivery through slice 8's provider service.
-    @use_v2_issue_delivery = !@scoped && GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort, school: @school_features)
+    @use_v2_issue_delivery = GithubIssueDeliveryPlanner.enabled_for?(enrollment&.cohort, school: @school_features)
     @suggestions_enabled = GithubGradeSuggestionEvaluator.enabled_for?(enrollment&.cohort, school: @school_features)
   end
 
   # A Redo posts to GitHub only by the same rule that warned the grader (UX-1).
   # Read before any lock: it may look up the repository binding.
   def prepare(grade)
-    # TODO(hafa-w2-pr8): delegate school-scoped Redo GitHub route checks to slice 8's provider service.
-    @redo_issue_route = (!@scoped && grade == "R") ? GithubIssueService.redo_issue_route(submission) : nil
+    @redo_issue_route = GithubIssueService.redo_issue_route(submission) if grade == "R"
     self
   end
 
@@ -104,13 +102,12 @@ class SubmissionGradeWriter
     redo_grade = submission.grade == "R"
     if @scoped
       SubmissionGradeNotificationIntent.enqueue!(@grade_notification_intent)
-      return submission
+    else
+      if redo_grade
+        NotificationEmailService.send_redo_notification(user: submission.user, submission: submission, feedback: submission.feedback)
+      end
+      SubmissionNotificationJob.perform_later("graded", submission.id, submission.graded_at.iso8601(6))
     end
-
-    if redo_grade
-      NotificationEmailService.send_redo_notification(user: submission.user, submission: submission, feedback: submission.feedback)
-    end
-    SubmissionNotificationJob.perform_later("graded", submission.id, submission.graded_at.iso8601(6))
 
     if @use_v2_issue_delivery
       submission.association(:github_issue_deliveries).reset
@@ -122,9 +119,8 @@ class SubmissionGradeWriter
 
   private
 
-  # TODO(hafa-w2-pr8): delegate school-scoped GitHub issue posting to slice 8's provider service.
   def deliver_legacy_github_issue!(redo_grade:)
-    return if @scoped
+    return unless GithubSchoolScope.legacy_token_allowed?(submission.enrollment&.cohort)
 
     token = ENV["GITHUB_ORGANIZATION_ADMIN_TOKEN"]
     if token.present? && (!redo_grade || @redo_issue_route == :legacy)
