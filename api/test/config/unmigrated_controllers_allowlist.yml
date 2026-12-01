@@ -14,11 +14,6 @@ unmigrated:
   - api/v1/dashboard
   - api/v1/record_summaries
   - api/v1/search
-  # Wave 2 slice 8: GitHub
-  - api/v1/github_app_installations
-  - api/v1/github_identities
-  - api/v1/github_repository_bindings
-  - api/v1/submission_github_checks
   # Wave 2 slice 9: Stripe, catalog, certificates
   - api/v1/course_checkouts
   - api/v1/enrollment_certificates

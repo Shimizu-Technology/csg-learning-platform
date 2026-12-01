@@ -1,8 +1,10 @@
 class GithubAppSetup
   PURPOSE = "github-app-installation".freeze
 
-  def self.prepare(actor:, cohort:)
-    raise ActiveRecord::RecordNotFound unless actor.admin? && GithubRepositoryAccess.enabled?(cohort)
+  def self.prepare(actor:, cohort:, context: nil)
+    scope = StaffCohortScope.new(actor, context: context)
+    raise ActiveRecord::RecordNotFound unless scope.admin? && GithubRepositoryAccess.enabled?(cohort)
+    raise ActiveRecord::RecordNotFound if SchoolContext.enabled? && !scope.visible?(cohort.id)
 
     raise GithubAppClient::Error, "GitHub App credentials are not configured" unless GithubAppCredentials.configured?
 
