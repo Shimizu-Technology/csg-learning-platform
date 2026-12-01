@@ -10,7 +10,8 @@ class NotificationEmailService
     # Sends only the lessons this learner can open in this cohort today, by the
     # same rule as the lesson page (LessonReadAccess). Returns nil, and sends
     # nothing, when none are readable; true when sent; false on failure. A
-    # recipient blocked by mail suppression returns :suppressed.
+    # recipient blocked by mail suppression, or a school whose sending is
+    # paused (SendBudget), returns :suppressed.
     def send_daily_unlock(user:, cohort:, lessons:)
       return false unless configured?
 
@@ -62,7 +63,7 @@ class NotificationEmailService
 
       school_brand = SchoolContext.enabled? ? SchoolBranding.for_notification(user, cohort.school_id) : (school_brand || brand(user))
       school_id = delivery_school_id(cohort.school_id)
-      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
+      return :suppressed if mail_blocked?(school_id, user.email)
       sender = school_brand.email_sender.presence
       raise ConfigurationError, "No safe sender for school_id=#{school_brand.school_id}" unless sender
 
@@ -118,7 +119,7 @@ class NotificationEmailService
 
       school_brand = SchoolBranding.for_notification(user, cohort.school_id)
       school_id = delivery_school_id(cohort.school_id)
-      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
+      return :suppressed if mail_blocked?(school_id, user.email)
       return false unless (sender = sender_for(school_brand))
 
       send_and_record(school_id, school_brand,
@@ -142,7 +143,7 @@ class NotificationEmailService
 
       school_brand = SchoolBranding.for_notification(user, submission.try(:school_id))
       school_id = delivery_school_id(submission.try(:school_id))
-      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
+      return false if mail_blocked?(school_id, user.email)
       payload = redo_payload(user: user, submission: submission, feedback: feedback, school_brand: school_brand)
       return false unless payload
 
@@ -159,7 +160,7 @@ class NotificationEmailService
 
       school_brand = SchoolBranding.for_school(school)
       school_id = delivery_school_id(school.id)
-      return :suppressed if SchoolMailDelivery.suppressed?(school_id, user.email)
+      return :suppressed if mail_blocked?(school_id, user.email)
       payload = redo_payload(user: user, submission: submission, feedback: submission.feedback,
         school_brand: school_brand)
       return :no_sender unless payload
@@ -176,15 +177,20 @@ class NotificationEmailService
       )
       code = response.code
       return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
-      return :rejected if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+      if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+        DeliverySignals.failure!(school_id, :email, detail: "redo_rejected")
+        return :rejected
+      end
       if (200..299).cover?(code) && (id = provider_message_id(response.parsed_response)).present?
         record_acceptance(school_id, user.email, id)
         return :sent
       end
 
+      DeliverySignals.failure!(school_id, :email, detail: "redo_transient")
       yield parse_retry_after(response.headers["retry-after"]) if block_given?
       :transient
     rescue StandardError => e
+      DeliverySignals.failure!(school_id, :email, detail: "redo_transient") if school_id
       log_redo_failure(user, submission, e)
       :transient
     end
@@ -195,7 +201,7 @@ class NotificationEmailService
 
       school_brand = SchoolBranding.for_notification(user, message.school_id)
       school_id = delivery_school_id(message.school_id)
-      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
+      return false if mail_blocked?(school_id, user.email)
       return false unless (sender = sender_for(school_brand))
 
       response = send_and_record(school_id, school_brand,
@@ -228,7 +234,7 @@ class NotificationEmailService
 
       school_brand = SchoolBranding.for_notification(user, message.school_id)
       school_id = delivery_school_id(message.school_id)
-      return false if SchoolMailDelivery.suppressed?(school_id, user.email)
+      return false if mail_blocked?(school_id, user.email)
       sender = sender_for(school_brand)
       raise ConfigurationError, "school sender is not configured" unless sender
 
@@ -294,9 +300,22 @@ class NotificationEmailService
     end
 
     def send_and_record(school_id, school_brand, payload, **options)
-      response = Resend::Emails.send(with_reply_to(payload, school_brand), **options)
+      begin
+        response = Resend::Emails.send(with_reply_to(payload, school_brand), **options)
+      rescue StandardError
+        DeliverySignals.failure!(school_id, :email)
+        raise
+      end
       record_acceptance(school_id, payload.fetch(:to), provider_message_id(response))
       response
+    end
+
+    # Suppressed recipients come first, so they never use the school's
+    # budget. A school whose sending is paused (or that has just used up its
+    # daily email budget) is blocked like a suppressed recipient: the send is
+    # skipped and not retried.
+    def mail_blocked?(school_id, address)
+      SchoolMailDelivery.suppressed?(school_id, address) || !SendBudget.consume(school_id, :email).allowed?
     end
 
     def record_acceptance(school_id, address, provider_id)

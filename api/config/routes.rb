@@ -18,6 +18,8 @@ Rails.application.routes.draw do
         post :observer_invitations, on: :member
       end
       get "my_schools", to: "my_schools#index"
+      get "school_sending", to: "school_sending#show"
+      post "school_sending/release", to: "school_sending#release"
       get "ready", to: "/readiness#show", as: :readiness_check
 
       namespace :home_base do

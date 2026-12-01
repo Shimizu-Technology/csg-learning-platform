@@ -3742,6 +3742,26 @@ api/v1/school_identities#show:
   routes:
     - "GET /api/v1/school_identity(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/school_sending#release:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_admin! (school admin) + SchoolSendHold.active_for(selected school)"
+  routes:
+    - "POST /api/v1/school_sending/release(.:format)"
+  tests:
+    - test/integration/school_sending_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/school_sending#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_staff! + selected school's holds, alerts and counters"
+  routes:
+    - "GET /api/v1/school_sending(.:format)"
+  tests:
+    - test/integration/school_sending_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/schools#index:
   observer: deny
   scope: platform_global

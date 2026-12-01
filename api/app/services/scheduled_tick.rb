@@ -57,6 +57,10 @@ class ScheduledTick
       hold_lock: false,
       call: ->(now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(now: now, metrics: metrics) }
     ),
+    # Hourly: bounded pruning of delivery signal, send budget and new-DM
+    # counters older than DeliveryCounter::RETENTION (W5-SIGNALS, W5-SEND-BUDGET).
+    Task.new(name: "delivery_counter_retention", daily_hour: nil, hold_lock: false,
+      call: ->(now, _last_date, metrics) { DeliveryCounter.prune!(now: now, metrics: metrics) }),
     Task.new(name: "school_mail_acceptance_recovery", daily_hour: nil,
       call: ->(_now, _last_date, metrics) { PendingSchoolMailAcceptance.drain!(metrics: metrics) }),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
@@ -115,6 +119,7 @@ class ScheduledTick
     success
   rescue StandardError, NotImplementedError => error
     results << { name: "tick", status: "error", error: error.class.name }
+    DeliverySignals.failure!(nil, :scheduled_task, detail: "tick #{error.class.name}") unless @dry_run
     false
   ensure
     @logger.info("[ScheduledTick] #{ { at: @now.iso8601, dry_run: @dry_run, catch_up_days: DailyUnlockNotifications::CATCH_UP_DAYS, tasks: results, duration_ms: ((monotonic - started) * 1000).round }.to_json }")
@@ -152,12 +157,22 @@ class ScheduledTick
     result
   rescue StandardError, NotImplementedError => error
     result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
+    DeliverySignals.failure!(signal_school_id(task, school), :scheduled_task, detail: "#{name} #{error.class.name}") unless @dry_run
     begin
       record_result(name, state, result, school_date: school_now&.to_date, succeeded: false) unless @dry_run
     rescue StandardError
       # A failed checkpoint must not prevent the remaining tasks from running.
     end
     result
+  end
+
+  # A per-school task's failure belongs to its school (CSG while the flag is
+  # off); every other task is the platform's.
+  def signal_school_id(task, school)
+    return school.id if school
+    return School::CSG_ID if SCHOOL_TASKS.include?(task.name) && !SchoolContext.enabled?
+
+    nil
   end
 
   def preview(task, state, school)

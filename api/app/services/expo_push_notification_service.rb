@@ -196,6 +196,9 @@ class ExpoPushNotificationService
     true
   rescue OpenSSL::SSL::SSLError, SocketError, SystemCallError, Timeout::Error => e
     Rails.logger.warn("[ExpoPush] delivery failed: #{e.class} #{e.message}")
+    Array(notification_list).map { |notification| notification.school_id || (School::CSG_ID unless SchoolContext.enabled?) }.uniq.each do |school_id|
+      DeliverySignals.failure!(school_id, :push, detail: "ExpoPushNotificationService network")
+    end
     true
   end
 

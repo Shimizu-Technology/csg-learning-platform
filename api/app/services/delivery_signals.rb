@@ -1,0 +1,80 @@
+# Per-school delivery and job failure counts (W5-SIGNALS #37).
+#
+# Each failure adds to a shared hourly DeliveryCounter for its school and
+# channel. The increment that first reaches the channel's threshold raises a
+# SchoolDeliveryAlert, which notifies that school's admins and the platform
+# ops list (DeliveryAlertJob). A school's counts never include another
+# school's failures. Work that is not per school (most tick tasks) counts as
+# the platform, which alerts only the ops list.
+#
+# Recording never raises and never slows a send for long: it is one upsert,
+# run after the caller's transaction commits or rolls back, so a failure that
+# rolls back its own work is still counted.
+module DeliverySignals
+  WINDOW = 1.hour
+
+  # Failures per hour that raise an alert. Chosen so one bad recipient or a
+  # single retried request stays quiet, while a provider outage, a broken
+  # sender or a failing task alerts within the hour.
+  THRESHOLDS = {
+    "email" => 10,          # Resend sends that raised or were rejected
+    "push" => 5,            # provider attempts (one per job and provider) that failed
+    "message_fanout" => 3,  # message notification or broadcast stages that failed
+    "scheduled_task" => 1,  # tick tasks that ended in error
+    "github" => 5           # GitHub issue deliveries that failed or were rescheduled
+  }.freeze
+
+  CHANNELS = THRESHOLDS.keys.freeze
+
+  class << self
+    # school_id nil means the platform (ops only).
+    def failure!(school_id, channel, by: 1, detail: nil, now: Time.current)
+      channel = channel.to_s
+      threshold = THRESHOLDS.fetch(channel)
+      after_transaction do
+        key = key_for(school_id, channel)
+        count = DeliveryCounter.increment!(key, window: WINDOW, now: now, by: by)
+        Rails.logger.warn("[DeliverySignal] failure school_id=#{school_id || 'platform'} channel=#{channel} " \
+          "count=#{count} threshold=#{threshold}#{" detail=#{detail}" if detail}")
+        if count >= threshold && count - by < threshold
+          DeliveryAlerts.raise!(school_id: school_id, kind: "failure:#{channel}", count: count, threshold: threshold,
+            window_start: DeliveryCounter.window_start(now, WINDOW))
+        end
+      end
+    rescue StandardError => error
+      log_error(error, school_id, channel)
+    end
+
+    # This hour's failures for one school (or the platform): { channel => count }.
+    def current(school_id, now: Time.current)
+      keys = CHANNELS.index_by { |channel| key_for(school_id, channel) }
+      counts = DeliveryCounter.read(keys.keys, window: WINDOW, now: now)
+      CHANNELS.index_with { |channel| counts.fetch(key_for(school_id, channel), 0) }
+    end
+
+    def key_for(school_id, channel)
+      "fail:#{school_id ? "s#{school_id}" : 'platform'}:#{channel}"
+    end
+
+    # Runs the block now, or once the open transaction commits or rolls back.
+    def after_transaction(&block)
+      transaction = ActiveRecord::Base.current_transaction
+      return guarded(&block) unless transaction.open?
+
+      transaction.after_commit { guarded(&block) }
+      transaction.after_rollback { guarded(&block) }
+    end
+
+    private
+
+    def guarded
+      yield
+    rescue StandardError => error
+      Rails.logger.error("[DeliverySignal] record_failed error_class=#{error.class.name}")
+    end
+
+    def log_error(error, school_id, channel)
+      Rails.logger.error("[DeliverySignal] record_failed school_id=#{school_id || 'platform'} channel=#{channel} error_class=#{error.class.name}")
+    end
+  end
+end

@@ -38,10 +38,11 @@ class ResendMailWebhookEndpoint
 
     bounce = data["bounce"]
     suppress = kind == "email.complained" || (bounce.is_a?(Hash) && bounce["type"] == "Permanent")
-    ResendMailEvent.insert_all([ {
+    inserted = ResendMailEvent.insert_all([ {
       webhook_id: id, provider_id: provider_id, recipient_digest: SchoolMailDelivery.recipient_digest(recipients.first),
       kind: kind, suppress: suppress
-    } ], unique_by: :webhook_id, returning: false)
+    } ], unique_by: :webhook_id, returning: %w[id])
+    evaluate_reputation(provider_id) if inserted.rows.any?
     response(204)
   rescue JSON::ParserError
     response(400)
@@ -51,6 +52,16 @@ class ResendMailWebhookEndpoint
   end
 
   private
+
+  # A new bounce or complaint can trip the sending school's spam hold
+  # (SendBudget). The event is already stored, so a failure here is logged
+  # and the webhook is still acknowledged.
+  def evaluate_reputation(provider_id)
+    school_id = SchoolMailDelivery.where(provider_id: provider_id).pick(:school_id)
+    SendBudget.evaluate_mail_reputation(school_id) if school_id
+  rescue ActiveRecord::ActiveRecordError => error
+    Rails.logger.error("[ResendWebhooks] reputation_check_failed class=#{error.class.name}")
+  end
 
   def verified?(id, timestamp, signatures, body)
     secret = ENV["RESEND_WEBHOOK_SECRET"].to_s

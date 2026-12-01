@@ -1,0 +1,43 @@
+# Delivers a SchoolDeliveryAlert (W5-SIGNALS #37): an in-app notice to each of
+# the school's admins (active schools only) and an email to the ops list.
+# In-app notices are unique per alert and admin, so a replay sends nothing
+# twice to admins.
+class DeliveryAlertJob < ApplicationJob
+  queue_as :default
+
+  def perform(alert_id)
+    alert = SchoolDeliveryAlert.find_by(id: alert_id)
+    return unless alert
+
+    school = alert.school
+    hold = SchoolSendHold.active_for(alert.school_id) if alert.hold? && school
+    title = DeliveryAlerts.title(alert)
+    body = DeliveryAlerts.body(alert, hold: hold)
+    notify_admins(alert, school, title, body) if DeliveryAlerts.notify_admins?(school)
+    OpsAlerts.deliver(subject: "#{title} - #{school ? "#{school.name} (#{school.slug})" : 'platform'}", text: ops_text(alert, school, body))
+  end
+
+  private
+
+  def notify_admins(alert, school, title, body)
+    SchoolRecipients.admins(school: school.id).find_each do |admin|
+      Notification.create!(user: admin, notifiable: alert, school_id: school.id, notification_type: :system,
+        title: title, body: body, path: DeliveryAlerts::SETTINGS_PATH)
+    rescue ActiveRecord::RecordNotUnique
+      next
+    end
+  end
+
+  def ops_text(alert, school, body)
+    [
+      body,
+      "",
+      "School: #{school ? "#{school.name} (#{school.slug}, id #{school.id})" : 'platform (not per school)'}",
+      "Alert: #{alert.kind} (id #{alert.id})",
+      "Count: #{alert.count} (threshold #{alert.threshold}) in the window starting #{alert.window_start.utc.iso8601}",
+      "Next alert for this school and kind: not before #{(alert.created_at + SchoolDeliveryAlert::COOLDOWN).utc.iso8601}",
+      "",
+      "Runbook: docs/DEPLOYMENT.md, \"Delivery signals and send holds\"."
+    ].join("\n")
+  end
+end

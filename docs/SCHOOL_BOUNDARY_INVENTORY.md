@@ -25,7 +25,7 @@ the admin branch of `LessonEditAccess`, and `Workspace.visible_for`.
 
 The 340 manifest entries cover 338 controller actions plus Cable and the
 GitHub Rack webhook, represented as `action_cable/connection#connect` and
-`github_webhook_endpoint#call`. W5-MAIL adds `resend_mail_webhook_endpoint#call`. There are 381 non-internal Rails route rows
+`github_webhook_endpoint#call`. W5-MAIL adds `resend_mail_webhook_endpoint#call`, and W5-SIGNALS adds `school_sending#show` and `school_sending#release`. There are 381 non-internal Rails route rows
 when method/path aliases are counted separately. Each manifest entry records
 its method/path signatures and a `school_path` showing the primary ownership
 path to check in Wave 2. It can be `cohort`, `enrollment`, `curriculum`,
@@ -419,6 +419,8 @@ instructor assignment. That bypass must become school-aware.
 | `rubrics#update` | `PATCH/PUT rubrics/:id` | admin | `require_admin!` | Any rubric by ID and its criteria | `legacy_unscoped` |
 | `safety_user_blocks#index` | `GET safety/user_blocks` | admin | `require_admin!` | Global user block relationships | `legacy_unscoped` |
 | `school_identities#show` | `GET school_identity` | admin | `require_admin!` | Brand and recipient-visible From line for the implicitly resolved school | `school_scoped` |
+| `school_sending#release` | `POST school_sending/release` | admin | `require_admin! + SchoolSendHold.active_for(selected school)` | The selected school's active send hold (W5-SEND-BUDGET) | `school_scoped` |
+| `school_sending#show` | `GET school_sending` | staff | `require_staff!` | The selected school's send hold, budget counters, failure signals and alerts (W5-SIGNALS) | `school_scoped` |
 | `schools#index` | `GET schools` | platform owner | `require_platform_owner!` (configured account ID if activated, email-listed admin otherwise) | Every school's brand fields (W3-A) | `platform_global` |
 | `schools#show` | `GET schools/:id` | platform owner | `require_platform_owner!` | One school's brand fields | `platform_global` |
 | `schools#update` | `PATCH/PUT schools/:id` | platform owner | `require_platform_owner!`; CSG read-only | One non-CSG school's brand fields | `platform_global` |

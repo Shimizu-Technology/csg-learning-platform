@@ -86,7 +86,9 @@ module Api
         # Push and fan-out intents commit with the publication. Large audiences
         # are delivered asynchronously and recovered by the hourly tick.
         announcement.push_requested_at = Time.current if announcement.published? && send_push?
+        paused = nil
         saved = Announcement.transaction do
+          next false if announcement.published? && (paused = paused_send(announcement))
           next false unless announcement.save
 
           announce(announcement) if announcement.published?
@@ -95,6 +97,8 @@ module Api
 
         if saved
           render json: { announcement: announcement_json(announcement) }, status: :created
+        elsif paused
+          render json: { errors: [ paused.message ] }, status: :unprocessable_entity
         else
           render json: { errors: announcement.errors.full_messages }, status: :unprocessable_entity
         end
@@ -111,6 +115,7 @@ module Api
       def update
         return if schedule_invalid?
 
+        paused = nil
         outcome = Announcement.transaction do
           @announcement.lock!
           refresh_management_authorization!
@@ -143,6 +148,8 @@ module Api
             schedule(@announcement)
           end
 
+          next :paused if never_posted && @announcement.published? && (paused = paused_send(@announcement))
+
           @announcement.record_edit(current_user)
           copy_changed = !@announcement.draft? && (@announcement.will_save_change_to_title? || @announcement.will_save_change_to_body?)
           next :invalid unless @announcement.save
@@ -164,6 +171,7 @@ module Api
         when :not_editor then render_forbidden("Only the author or an admin can change this update")
         when :cannot_manage then render_forbidden("Cannot manage this announcement")
         when :already_posted then render json: { errors: [ "This update has already been posted, so its schedule can't change" ] }, status: :unprocessable_entity
+        when :paused then render json: { errors: [ paused.message ] }, status: :unprocessable_entity
         else render json: { errors: @announcement.errors.full_messages }, status: :unprocessable_entity
         end
       end
@@ -293,6 +301,14 @@ module Api
         if (assignment = assignments.find { |item| item.cohort_id == @announcement.cohort_id })
           @announcement.cohort = assignment.cohort
         end
+      end
+
+      # The school's daily announcement budget and spam hold (W5-SEND-BUDGET).
+      # Returns the refusal, or nil when the update may be posted.
+      def paused_send(announcement)
+        school_id = announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?)
+        decision = SendBudget.consume(school_id, :announcements)
+        decision unless decision.allowed?
       end
 
       # Record durable delivery work inside the publish transaction.

@@ -244,7 +244,8 @@ class PushNotificationJob < ApplicationJob
         end
       end
 
-      service.public_send(method, record, delivery)
+      delivery = push_gate.filter(delivery)
+      service.public_send(method, record, delivery) if delivery
     rescue PushDeliveryNotStarted => not_started
       # The provider's deadline passed before any request for these
       # notifications started, so nothing reached their devices. Releasing
@@ -278,14 +279,21 @@ class PushNotificationJob < ApplicationJob
   end
 
   def deliver(service, method, notifiable, notifications, notification_ids)
-    service.public_send(method, notifiable, notifications)
+    notifications = push_gate.filter(notifications)
+    service.public_send(method, notifiable, notifications) if notifications
   rescue StandardError => e
     # Other notifiables have no per-provider claim to release, so requests a
     # deadline left unstarted are logged here and not retried.
     log_provider_failure(service, notifiable, notification_ids, e)
   end
 
+  # Per job run: both providers share one budget decision per notification.
+  def push_gate
+    @push_gate ||= PushSendGate.new
+  end
+
   def log_provider_failure(service, notifiable, notification_ids, e)
+    DeliverySignals.failure!(notifiable.try(:school_id) || (School::CSG_ID unless SchoolContext.enabled?), :push, detail: service.name)
     Rails.logger.error(
       "[PushNotificationJob] provider_attempt_failed provider=#{service.name} " \
       "notifiable_type=#{notifiable.class.name} notifiable_id=#{notifiable.id} " \

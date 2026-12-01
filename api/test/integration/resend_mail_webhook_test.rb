@@ -32,6 +32,37 @@ class ResendMailWebhookTest < ActionDispatch::IntegrationTest
     assert_equal 1, ResendMailEvent.count
   end
 
+  test "signed complaints over the rate trip an active school's send hold, once" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,test-mail-ops"
+    60.times { |index| SchoolMailDelivery.record_acceptance(@school.id, "student@example.test", "complaint_#{index}") }
+    3.times do |index|
+      body = payload(kind: "email.complained", provider_id: "complaint_#{index}")
+      post PATH, params: body, headers: signed(body, id: "msg_complaint_#{index}")
+      assert_response :no_content
+      assert_equal index == 2, SchoolSendHold.active_for(@school.id).present?
+    end
+    assert_equal "complaint_rate", SchoolSendHold.active_for(@school.id).reason
+    assert_nil SchoolSendHold.active_for(@csg.id)
+
+    body = payload(kind: "email.complained", provider_id: "complaint_3")
+    post PATH, params: body, headers: signed(body, id: "msg_complaint_3")
+    assert_response :no_content
+    assert_equal 1, SchoolSendHold.where(school_id: @school.id).count
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+  end
+
+  test "a failed reputation check still acknowledges the stored event" do
+    SchoolMailDelivery.record_acceptance(@school.id, "student@example.test", "email_test")
+    body = payload(kind: "email.complained")
+    SendBudget.stub(:evaluate_mail_reputation, ->(*) { raise ActiveRecord::ConnectionNotEstablished }) do
+      post PATH, params: body, headers: signed(body)
+    end
+    assert_response :no_content
+    assert_equal 1, ResendMailEvent.count
+  end
+
   test "unsigned, tampered and stale requests are rejected" do
     body = payload(kind: "email.complained")
     post PATH, params: body, headers: { "Content-Type" => "application/json" }
