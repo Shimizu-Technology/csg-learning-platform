@@ -9,10 +9,12 @@ require "rails/test_help"
 class ActiveSupport::TestCase
   parallelize(workers: :number_of_processors)
 
-  # Each example models an independent rate-limit window and fresh maintenance state cache.
+  # Each example models an independent rate-limit window and warm maintenance state cache
+  # so the first request in a test does not pay a one-off cache miss that skews query-count assertions.
   setup do
     ApiRateLimits::STORE.clear
     MaintenanceMode.reset_cache!
+    MaintenanceMode.current
   end
 end
 
