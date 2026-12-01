@@ -103,7 +103,7 @@ export function ContentManagement() {
   const searchRef = useRef<HTMLInputElement>(null)
   const filesRef = useRef<HTMLHeadingElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const { attachUpload } = useUpload()
+  const { attachUpload, startVideoUpload } = useUpload()
   const toast = useToast()
   const { user } = useAuthContext()
   const canManageModules = Boolean(user?.is_admin)
@@ -915,10 +915,10 @@ export function ContentManagement() {
           onCreate={async (data) => {
             setExerciseSaving(true)
             setExerciseCreateError('')
-            const { upload_id, ...payload } = data
+            const { upload_id, pending_video_file, ...payload } = data
             const createPayload = {
               ...payload,
-              video_upload_pending: Boolean(upload_id && !payload.s3_video_key)
+              video_upload_pending: Boolean(pending_video_file || (upload_id && !payload.s3_video_key))
             }
             const res = await api.createExercise(exerciseModal.moduleId, createPayload)
             if (res.error) {
@@ -929,15 +929,20 @@ export function ContentManagement() {
             }
             // If a video upload is still in flight, attach the new lesson/content block to it
             // so the background uploader can finish persisting the S3 video onto the new row.
-            if (upload_id && res.data?.lesson) {
+            if ((upload_id || pending_video_file) && res.data?.lesson) {
               const lesson = res.data.lesson
               const videoBlock = lesson.content_blocks?.find((cb) => cb.block_type === 'video')
-              attachUpload(upload_id, {
+              const target = {
                 contentBlockId: videoBlock?.id,
                 persistedS3Key: videoBlock?.s3_video_key,
                 linkTo: lessonEditorPath(lesson.id),
                 linkLabel: `Exercise: ${lesson.title}`
-              })
+              }
+              if (pending_video_file && videoBlock) {
+                startVideoUpload(pending_video_file, target)
+              } else if (upload_id) {
+                attachUpload(upload_id, target)
+              }
             }
             setExerciseSaving(false)
             setExerciseModal(null)

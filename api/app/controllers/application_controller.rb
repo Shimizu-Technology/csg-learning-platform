@@ -34,6 +34,10 @@ class ApplicationController < ActionController::API
     render_forbidden(error.message, code: error.code, schools: error.schools)
   end
 
+  rescue_from StorageGrant::Denied do |error|
+    render json: { error: error.message, code: error.code }, status: error.status
+  end
+
   rescue_from CommunityPolicy::NotConfigured do |error|
     render json: { error: error.message, code: "community_policy_not_configured" }, status: :forbidden
   end

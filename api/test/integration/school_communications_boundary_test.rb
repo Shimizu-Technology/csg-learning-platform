@@ -380,33 +380,55 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_equal @csg_channel.id, pref.channel_id
     assert_nil pref.direct_conversation_id
 
-    # Under activation, message attachment upload & presign fail closed with school_action_unavailable
-    # until #411 StorageGrant integration lands, and attachment reads never sign directly via S3Service.
     with_fake_s3 do
-      post "/api/v1/message_attachments/presign", params: { channel_id: @csg_channel.id, content_type: "image/png", filename: "a.png" }, headers: auth(@csg_student, "csg"), as: :json
-      assert_response :forbidden
-      assert_equal "school_action_unavailable", json["code"]
+      upload_path = "/api/v1/message_attachments/presign"
+      post upload_path, params: { channel_id: @csg_channel.id, content_type: "image/png", filename: "a.png" },
+        headers: auth(@csg_student, "csg"), as: :json
+      assert_response :ok
+      key = json.fetch("s3_key")
 
+      post upload_path, params: { channel_id: @csg_channel.id, content_type: "image/png", filename: "a.png" },
+        headers: auth(@other_student, @other.slug), as: :json
+      assert_response :not_found
+      post upload_path, params: { channel_id: @other_channel.id, content_type: "image/png", filename: "a.png" },
+        headers: auth(@csg_student, "csg"), as: :json
+      assert_response :not_found
+
+      post upload_path, params: { channel_id: @other_channel.id, content_type: "image/png", filename: "other.png" },
+        headers: auth(@other_admin, @other.slug), as: :json
+      assert_response :ok
+      foreign_key = json.fetch("s3_key")
       post "/api/v1/channels/#{@csg_channel.id}/messages",
-        params: { body: "Blocked upload", attachments: [ { s3_key: "message_attachments/channel_#{@csg_channel.id}/abc/a.png", filename: "a.png", content_type: "image/png", byte_size: 120 } ] },
+        params: { attachments: [ { s3_key: foreign_key, filename: "other.png", content_type: "image/png", byte_size: 120 } ] },
         headers: auth(@csg_student, "csg"), as: :json
       assert_response :forbidden
-      assert_equal "school_action_unavailable", json["code"]
+      assert_equal "storage_grant_not_found", json["code"]
 
-      existing_msg = @csg_channel.messages.find(csg_msg_id)
-      existing_msg.message_attachments.create!(
-        school_id: @csg.id, uploaded_by: @csg_admin,
-        s3_key: "message_attachments/channel_#{@csg_channel.id}/existing/a.png",
-        filename: "a.png", content_type: "image/png", byte_size: 120
-      )
-      signed_calls = 0
-      S3Service.define_singleton_method(:generate_presigned_url) { |*_a, **_kw| signed_calls += 1; "https://s3.example.test/bad" }
-      get "/api/v1/channels/#{@csg_channel.id}", headers: auth(@csg_student, "csg")
+      attachment = { s3_key: key, filename: "a.png", content_type: "image/png", byte_size: 120 }
+      post "/api/v1/channels/#{@other_channel.id}/messages",
+        params: { body: "Foreign attachment", attachments: [ attachment ] },
+        headers: auth(@other_admin, @other.slug), as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_not_found", json["code"]
+
+      path = "/api/v1/channels/#{@csg_channel.id}/messages"
+      post path, params: { body: "Guessed key", attachments: [ attachment.merge(s3_key: key.sub("/a.png", "/other.png")) ] },
+        headers: auth(@csg_student, "csg"), as: :json
+      assert_response :forbidden
+      assert_equal "storage_grant_not_found", json["code"]
+
+      post path, params: { body: "Uploaded", attachments: [ attachment ] },
+        headers: auth(@csg_student, "csg"), as: :json
+      assert_response :created
+      attachment_message_id = json.dig("message", "id")
+      assert_equal "completed", S3ObjectGrant.find_by!(s3_key: key).state
+
+      get "/api/v1/channels/#{@csg_channel.id}", headers: auth(@csg_admin, "csg")
       assert_response :ok
-      msg_with_att = json.fetch("messages").find { |m| m["id"] == csg_msg_id }
-      assert_equal 1, msg_with_att.fetch("attachments").size
-      refute msg_with_att.dig("attachments", 0).key?("url"), "attachment read must not sign S3 directly under activation"
-      assert_equal 0, signed_calls
+      message = json.fetch("messages").find { |row| row["id"] == attachment_message_id }
+      assert_equal "https://s3.example.test/#{key}", message.dig("attachments", 0, "url")
+      get "/api/v1/channels/#{@csg_channel.id}", headers: auth(@other_student, @other.slug)
+      assert_response :not_found
     end
 
     # With flag off, message attachment presign, upload, and signed reads work identically to legacy.
@@ -1093,7 +1115,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     refute_includes json.fetch("notifications").pluck("id"), wrong_recipient.id
   end
 
-  test "active attachment replays fail closed while text-only replay still works" do
+  test "active attachment and text-only replays are idempotent" do
     accept_policy!(@csg_admin, @csg)
     attachment = { s3_key: "message_attachments/channel_#{@csg_channel.id}/existing/replay.png",
       filename: "replay.png", content_type: "image/png", byte_size: 120 }
@@ -1104,8 +1126,8 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     post "/api/v1/channels/#{@csg_channel.id}/messages",
       params: { body: existing.body, client_message_id: existing.client_message_id, attachments: [ attachment ] },
       headers: auth(@csg_admin, "csg"), as: :json
-    assert_response :forbidden
-    assert_equal "school_action_unavailable", json.fetch("code")
+    assert_response :ok
+    assert_equal existing.id, json.dig("message", "id")
 
     post "/api/v1/channels/#{@csg_channel.id}/messages",
       params: { body: text.body, client_message_id: text.client_message_id }, headers: auth(@csg_admin, "csg"), as: :json

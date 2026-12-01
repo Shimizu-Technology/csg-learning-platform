@@ -40,6 +40,8 @@ module Api
           recheck_lesson_edit_access!(@lesson.curriculum_module.curriculum)
           @lesson.with_authoring_lock do
             block.save || raise(ActiveRecord::Rollback)
+            lesson_video_grants(@lesson).consume!(block.s3_video_key, block: block)
+            true
           end
         end
         return if performed?
@@ -64,13 +66,11 @@ module Api
         ApplicationRecord.transaction do
           # Storage is checked before the lesson or block is locked.
           key = block_params[:s3_video_key]
-          managed_in_school = SchoolContext.enabled? && S3ObjectCleanup.managed_key?(key)
-          verified_key = verify_new_video_key!(key, current: @content_block.s3_video_key) unless managed_in_school
+          verified_key = verify_new_video_key!(key, current: @content_block.s3_video_key, block: @content_block)
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
           @content_block.lesson.with_authoring_lock do
-            @content_block.reload(lock: managed_in_school && "FOR NO KEY UPDATE")
+            @content_block.reload(lock: SchoolContext.enabled? && key.present? && "FOR NO KEY UPDATE")
             old_s3_key = @content_block.s3_video_key
-            S3ObjectCleanup.deny_school_video_attachment!(key) if managed_in_school && key != old_s3_key
             @content_block.assign_attributes(block_params)
             @content_block.confirm_watch_reset = confirm_watch_reset?
             @content_block.verified_s3_video_key = verified_key
@@ -93,6 +93,9 @@ module Api
               render json: { errors: @content_block.errors.full_messages }, status: :unprocessable_entity
               raise ActiveRecord::Rollback
             end
+            if @content_block.s3_video_key != old_s3_key
+              lesson_video_grants(@content_block.lesson).consume!(@content_block.s3_video_key, block: @content_block)
+            end
           end
         end
         return if performed?
@@ -101,7 +104,7 @@ module Api
         # successful object delete is not possible, and a failed delete should
         # not block the DB update.
         if old_s3_key.present? && @content_block.s3_video_key != old_s3_key
-          S3ObjectCleanup.delete_if_unreferenced(old_s3_key)
+          S3ObjectCleanup.delete_if_unreferenced(old_s3_key, **(SchoolContext.enabled? ? { school_id: current_school_context.school_id } : {}))
         end
         render json: { content_block: block_json(@content_block) }
       end
@@ -132,6 +135,7 @@ module Api
         s3_key = "content_videos/#{SecureRandom.uuid}/#{safe_name}"
 
         presigned = presign_video_upload(s3_key: s3_key, content_type: content_type)
+        return if performed?
 
         render json: {
           upload_url: presigned.url,
@@ -153,7 +157,8 @@ module Api
         filename = params[:filename]
         timestamp = Time.current.strftime("%Y%m%d%H%M%S")
         safe_name = filename.to_s.gsub(/[^a-zA-Z0-9._-]/, "_")
-        s3_key = "content_videos/block_#{@content_block.id}/#{timestamp}_#{safe_name}"
+        suffix = SchoolContext.enabled? ? "#{SecureRandom.hex(4)}_#{safe_name}" : safe_name
+        s3_key = "content_videos/block_#{@content_block.id}/#{timestamp}_#{suffix}"
 
         presigned = presign_video_upload(s3_key: s3_key, content_type: content_type, content_block: @content_block)
 
@@ -182,11 +187,6 @@ module Api
         end
 
         target_key = version ? version["s3_video_key"] : @content_block.s3_video_key
-        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(target_key)
-          # TODO(#411): replace with StorageGrant.presign_read! once #411 merges.
-          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
-        end
-
         return if SchoolContext.enabled? && !video_storage_configured?
 
         expiry = video_stream_expiry_for(@learning_read_enrollment)
@@ -436,23 +436,23 @@ module Api
         render_forbidden("Not enrolled in this curriculum")
       end
 
-      # Seam for Wave 2 slice 5's school-bound storage grant service.
-      # Once slice 5 lands, bind the upload grant to current_school_context,
-      # current_user, purpose, and content_block (when present) before signing.
       def presign_video_upload(s3_key:, content_type:, content_block: nil)
+        if SchoolContext.enabled?
+          return render(json: { error: "lesson_id is required" }, status: :unprocessable_entity) unless content_block || params[:lesson_id].present?
+
+          parent = content_block || lesson_scope.find(params[:lesson_id])
+          return if !content_block && !require_lesson_edit_access!(parent.curriculum_module.curriculum).can_edit?
+
+          StorageGrant.issue!(context: current_school_context, actor: current_user, s3_key: s3_key,
+            purpose: content_block ? "content_video_upload" : "lesson_video_new", parent: parent,
+            expires_at: S3Service::PRESIGN_EXPIRY.seconds.from_now, content_type: content_type, max_size: S3Service::MAX_UPLOAD_SIZE)
+        end
         S3Service.generate_presigned_post(s3_key, content_type)
       end
 
-      # Seam for Wave 2 slice 5's school-bound stream/download grant service.
-      # Content block ownership and learner/staff visibility are verified before
-      # reaching this method.
-      # TODO(#411): replace with StorageGrant.presign_read! once #411 merges.
       def presign_video_stream(s3_key:, expires_in:, content_block:)
-        if SchoolContext.enabled? && S3ObjectCleanup.managed_key?(s3_key)
-          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
-        end
-
-        S3Service.generate_presigned_url(s3_key, expires_in: expires_in)
+        StorageGrant.presign_read!(context: current_school_context, actor: current_user, record: content_block,
+          s3_key: s3_key, purpose: "content_video_stream", expires_in: expires_in)
       end
 
       def block_params
@@ -496,11 +496,11 @@ module Api
       # the key for ContentBlock#verified_s3_video_key. Runs inside the saving
       # transaction (S3ObjectCleanup.verify_attachment). On a problem it
       # renders 422 and rolls the transaction back.
-      def verify_new_video_key!(key, current:)
+      def verify_new_video_key!(key, current:, block: nil)
         key = key.presence
         return nil if key.nil? || key == current
 
-        S3ObjectCleanup.deny_school_video_attachment!(key)
+        lesson_video_grants(block&.lesson || @lesson).verify!(key, block: block)
 
         problem = S3ObjectCleanup.verify_attachment(key)
         return key unless problem
