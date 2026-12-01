@@ -25,7 +25,12 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
       SELECT table_name FROM information_schema.columns
       WHERE table_schema = 'public' AND column_name = 'school_id' AND is_nullable = 'YES'
     SQL
-    assert_equal nullable, LegacyOwnershipStamp.present_specs.map(&:table).sort
+    # NULL means "platform", not "legacy CSG", on these tables, so the stamp must
+    # never claim their rows: school_delivery_alerts keeps NULL for platform-level
+    # delivery alerts (its dedupe index uses COALESCE(school_id, 0)).
+    platform_scoped = %w[school_delivery_alerts]
+    assert_equal nullable - platform_scoped, LegacyOwnershipStamp.present_specs.map(&:table).sort
+    assert_empty platform_scoped & LegacyOwnershipStamp::TABLES.map(&:table)
 
     order = LegacyOwnershipStamp::TABLES.each_with_index.to_h { |spec, index| [ spec.table, index ] }
     OwnershipValidatePlan.foreign_keys(connection).each do |fk|
