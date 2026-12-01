@@ -41,19 +41,23 @@ module DeliveryAlerts
     school.present? && SchoolContext.active_slugs.include?(school.slug)
   end
 
-  def self.title(alert)
-    return "Sending paused" if alert.hold?
+  def self.title(alert, released: false)
+    return released ? "Sending was paused" : "Sending paused" if alert.hold?
 
     "Delivery problems: #{channel_label(alert.channel)}"
   end
 
-  def self.body(alert, hold: nil)
+  # `hold` is this alert's own hold while it is still active. Once it has
+  # been released (by an admin or an operator), the body says so in the past
+  # tense, and a newer pause (`current_hold`) is reported separately.
+  def self.body(alert, hold: nil, current_hold: nil, school: alert.school)
     if alert.hold?
       return hold.staff_message if hold
 
-      # The pause was released before this alert went out.
       label = SchoolSendHold::REASON_LABELS[alert.channel]
-      return "Sending was paused#{" because #{label}" if label}, and an admin has already resumed it."
+      text = "Sending for #{school&.name || 'this school'} was paused#{" (#{label})" if label} and has since been resumed."
+      text += " Sending is paused again because #{current_hold.reason_label}." if current_hold
+      return text
     end
 
     "#{alert.count} #{channel_label(alert.channel)} failures in the last hour (alert threshold #{alert.threshold}). " \

@@ -97,6 +97,26 @@ class DeliverySignalsTest < ActiveSupport::TestCase
     assert_equal 0, DeliverySignals.current(@other.id).fetch("email")
   end
 
+  test "a hold alert delivered late describes its own hold, and a newer hold separately" do
+    activate("csg,signals-other")
+    first = SendBudget.trip!(@other.id, "email_budget", { "count" => 5_001, "limit" => 5_000 })
+    first_alert = SchoolDeliveryAlert.find_by!(dedupe_key: "hold:#{first.id}")
+    first.release!(user: @other_admin)
+    second = SendBudget.trip!(@other.id, "complaint_rate", { "count" => 4 })
+    second_alert = SchoolDeliveryAlert.find_by!(dedupe_key: "hold:#{second.id}")
+    assert_equal first.id, first_alert.hold_id
+
+    DeliveryAlertJob.perform_now(first_alert.id)
+    DeliveryAlertJob.perform_now(second_alert.id)
+
+    late = @other_admin.notifications.find_by!(notifiable: first_alert)
+    assert_equal "Sending was paused", late.title
+    assert_equal "Sending for Signals Other was paused (the school reached its daily email limit) and has since been resumed. " \
+      "Sending is paused again because too many recipients marked the school's email as spam.", late.body
+    current = @other_admin.notifications.find_by!(notifiable: second_alert)
+    assert_equal [ "Sending paused", second.staff_message ], [ current.title, current.body ]
+  end
+
   test "flag off: CSG admins get no new notifications, while the ops list gets the alert" do
     ENV["OPS_ALERT_EMAILS"] = "admin@shimizu-technology.com"
     ENV["RESEND_API_KEY"] = "re_test"

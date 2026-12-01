@@ -67,12 +67,28 @@ it('explains shadow mode for a school whose limits are not enforced', async () =
   expect(container.textContent).toContain('Sending normally')
 })
 
-it('shows a retained pause and the limits note without contradicting each other', async () => {
-  await render(state({ enforced: false, hold: hold() }))
-  expect(container.textContent).toContain('Sending is paused')
-  expect(container.textContent).toContain('sends are counted against them, but none are refused')
-  expect(container.textContent).not.toContain('nothing is paused')
+it('a pause while limits are not enforced says sends continue, and can still be cleared', async () => {
+  const retained = hold({ reason: 'email_budget', reason_label: 'the school reached its daily email limit' })
+  await render(state({ enforced: false, hold: retained, recent_holds: [retained] }))
+  expect(container.textContent).toContain('This school has a pause (the school reached its daily email limit) that isn\u2019t enforced yet, so sends continue.')
+  expect(container.textContent).not.toContain('Sending is paused')
   expect(container.textContent).not.toContain('Sending normally')
+  expect(container.textContent).toContain('sends are counted against them, but none are refused')
+
+  mocks.confirm.mockResolvedValue(true)
+  vi.mocked(api.releaseSchoolSendHold).mockResolvedValue({ data: { school_sending: state({ enforced: false }) } } as never)
+  await act(async () => button('Resume sending')!.click())
+  await tick()
+  expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({ description: expect.stringContaining('This clears the pause.') }))
+  expect(api.releaseSchoolSendHold).toHaveBeenCalledWith(7, '')
+  expect(container.textContent).toContain('Sending normally')
+})
+
+it('an enforced pause says sending is paused', async () => {
+  await render(state({ enforced: true, hold: hold() }))
+  expect(container.textContent).toContain('Sending is paused')
+  expect(container.textContent).not.toContain('Pause not enforced')
+  expect(container.textContent).not.toContain('Limits are not enforced')
 })
 
 it('shows the pause reason and resumes sending with a note after confirming', async () => {

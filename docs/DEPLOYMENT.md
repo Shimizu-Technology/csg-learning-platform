@@ -1195,7 +1195,7 @@ admins and an email to `OPS_ALERT_EMAILS`. Each send hold alerts once.
 | Channel | Counted when | Alert at (per hour) |
 | --- | --- | --- |
 | `email` | A Resend send raises, or a scoped redo email is rejected or transient | 10 |
-| `push` | A provider attempt fails: it raises in `PushNotificationJob`, Expo answers with an error or an unreadable body, a request times out, the network fails, or a web push request fails or never finishes. One per affected school per attempt; retries are unchanged | 5 |
+| `push` | A provider attempt fails: it raises in `PushNotificationJob`, Expo answers with an error or an unreadable body, a request times out, the network fails, or a web push request fails or never finishes. One per school with a request in the failed batch, per attempt. The provider service owns the count, and the job counts only errors a service raises. Retries are unchanged | 5 |
 | `message_fanout` | A message's notification or broadcast stage fails (lease contention and push deadlines excluded) | 3 |
 | `scheduled_task` | A tick task ends in error (per school for school tasks, otherwise the platform) | 1 |
 | `github` | A GitHub issue delivery fails or is rescheduled | 5 |
@@ -1240,8 +1240,10 @@ suppression, and it is already rate limited on its own path:
   intent's `send_scoped_redo_notification`, which therefore never records a
   failure because of a hold).
 
-Grade feedback pushes are academic actions too: submission pushes (through
-the grade intent or `PushNotificationJob`) are never held or charged.
+Grade feedback pushes to the learner are academic actions too, so they are
+never held or charged, whether they go through the grade intent or
+`PushNotificationJob`. New-submission alerts to staff are not exempt: a held
+school's alerts are dropped.
 Intervention follow-up pushes go to the providers directly and are not
 counted either. Once the flag is on, a platform notice with no school (a data
 deletion request to platform admins) is not any school's push: it is never
@@ -1274,7 +1276,10 @@ While a hold is active:
 - posting an update returns 422 with the reason. A scheduled update returns to
   its author's drafts with "Not sent: sending is paused for this school."
 
-Paused sends are dropped, not queued. Other schools are not affected.
+Paused sends are dropped, not queued. Other schools are not affected. A
+hold only pauses sends while the school is enforced. If a school has a hold
+while enforcement is off, the Sending tab shows "Pause not enforced" and says
+sends continue, and an admin can still clear it.
 
 **Enforcement follows the activation flag.** Only schools in
 `ACTIVE_SCHOOL_SLUGS` are held. Every other school, including CSG while the

@@ -12,17 +12,23 @@ class PushSendGate
   end
 
   # Returns the notifications that may be pushed (a relation stays a
-  # relation), or nil when none may.
-  def filter(delivery)
+  # relation), or nil when none may. Notifications for `exempt_user_ids`
+  # (grade feedback to the learner it is about) are never held or charged.
+  def filter(delivery, exempt_user_ids: nil)
     relation = delivery.is_a?(ActiveRecord::Relation)
-    pairs = relation ? delivery.pluck(:id, :school_id) : Array(delivery).map { |notification| [ notification.id, notification.school_id ] }
-    return nil if pairs.empty?
+    rows = relation ? delivery.pluck(:id, :school_id, :user_id) : Array(delivery).map { |notification| [ notification.id, notification.school_id, notification.user_id ] }
+    return nil if rows.empty?
 
-    pairs.reject { |id, _| @decisions.key?(id) }.group_by { |_, school_id| budget_school_id(school_id) }.each do |school_id, rows|
+    exempt = Array(exempt_user_ids)
+    undecided = rows.reject { |id, _, _| @decisions.key?(id) }
+    exempt_rows, counted = undecided.partition { |_, _, user_id| exempt.include?(user_id) }
+    exempt_rows.each { |id, _, _| @decisions[id] = true }
+    pairs = rows.map { |id, school_id, _| [ id, school_id ] }
+    counted.map { |id, school_id, _| [ id, school_id ] }.group_by { |_, school_id| budget_school_id(school_id) }.each do |school_id, group|
       # A platform notice (no school once the flag is on, such as a data
       # deletion request) is not any school's send.
-      allowed = school_id.nil? || SendBudget.consume(school_id, :push, by: rows.size).allowed?
-      rows.each { |id, _| @decisions[id] = allowed }
+      allowed = school_id.nil? || SendBudget.consume(school_id, :push, by: group.size).allowed?
+      group.each { |id, _| @decisions[id] = allowed }
     end
     blocked_ids = pairs.filter_map { |id, _| id unless @decisions[id] }
     return delivery if blocked_ids.empty?

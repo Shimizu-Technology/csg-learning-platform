@@ -50,10 +50,12 @@ export function SchoolSending() {
     void load()
   }, [load])
 
-  const release = async (holdId: number) => {
+  const release = async (holdId: number, enforced: boolean) => {
     const confirmed = await confirmAction({
       title: 'Resume sending?',
-      description: 'Emails, push notifications and updates start going out again right away. Anything held while sending was paused is not sent.',
+      description: enforced
+        ? 'Emails, push notifications and updates start going out again right away. Anything held while sending was paused is not sent.'
+        : 'This clears the pause. Sends already continue, because limits are not enforced for this school yet.',
       confirmLabel: 'Resume sending',
     })
     if (!confirmed) return
@@ -97,15 +99,29 @@ export function SchoolSending() {
         <>
           <div className="border-b border-line px-5 py-4 sm:px-6">
             {sending.hold ? (
-              <div className="rounded-2xl border border-danger-line bg-danger-soft p-4">
-                <div className="flex gap-3">
-                  <CirclePause className="mt-0.5 h-5 w-5 shrink-0 text-danger-ink" aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-danger-ink">Sending is paused</p>
-                    <p className="mt-1 text-sm leading-6 text-ink">{sending.hold.message}</p>
-                    <p className="mt-1 text-xs text-ink-secondary">Paused {formatShortDateTime(sending.hold.created_at)}</p>
+              <div className={sending.enforced ? 'rounded-2xl border border-danger-line bg-danger-soft p-4' : 'rounded-2xl border border-line bg-surface-sunken p-4'}>
+                {sending.enforced ? (
+                  <div className="flex gap-3">
+                    <CirclePause className="mt-0.5 h-5 w-5 shrink-0 text-danger-ink" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-danger-ink">Sending is paused</p>
+                      <p className="mt-1 text-sm leading-6 text-ink">{sending.hold.message}</p>
+                      <p className="mt-1 text-xs text-ink-secondary">Paused {formatShortDateTime(sending.hold.created_at)}</p>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  // A hold only pauses sends while the school's limits are enforced (SendBudget).
+                  <div className="flex gap-3">
+                    <Info className="mt-0.5 h-5 w-5 shrink-0 text-ink-secondary" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">Pause not enforced</p>
+                      <p className="mt-1 text-sm leading-6 text-ink">
+                        This school has a pause ({sending.hold.reason_label}) that isn&rsquo;t enforced yet, so sends continue.
+                      </p>
+                      <p className="mt-1 text-xs text-ink-secondary">Since {formatShortDateTime(sending.hold.created_at)}</p>
+                    </div>
+                  </div>
+                )}
                 <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                   <div className="min-w-0">
                     <label htmlFor={noteId} className="mb-1 block text-sm font-medium text-ink-secondary">Release note (optional)</label>
@@ -119,7 +135,7 @@ export function SchoolSending() {
                       className="app-control block w-full text-sm"
                     />
                   </div>
-                  <Button onClick={() => { if (sending.hold) void release(sending.hold.id) }} disabled={releasing}>
+                  <Button onClick={() => { if (sending.hold) void release(sending.hold.id, sending.enforced) }} disabled={releasing}>
                     {releasing ? 'Resuming…' : 'Resume sending'}
                   </Button>
                 </div>

@@ -16,4 +16,9 @@ class SchoolDeliveryAlert < ApplicationRecord
   def channel = kind.delete_prefix("failure:").delete_prefix("hold:")
 
   def hold? = kind.start_with?("hold:")
+
+  # The hold a send-hold alert is about (its dedupe key is "hold:<id>").
+  def hold_id
+    dedupe_key.delete_prefix("hold:").to_i if hold? && dedupe_key.to_s.start_with?("hold:")
+  end
 end

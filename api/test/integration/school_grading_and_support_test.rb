@@ -612,18 +612,22 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
   end
 
-  test "a submission push is an academic action: a school's send hold neither drops nor charges it" do
+  test "during a send hold, grade feedback still reaches the learner while new-submission alerts to staff are held" do
     SchoolSendHold.trip!(@csg.id, "push_budget", { "count" => 50_001 })
-    notice = @instructor.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+    feedback = @student.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+      title: "Graded", path: "/my-work")
+    alert = @instructor.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
       title: "New submission", path: "/admin/grading")
     delivered = []
     originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:submission_changed) ] }
     originals.each_key { |service| service.define_singleton_method(:submission_changed) { |_record, notices| delivered << notices.to_a.map(&:id) } }
 
-    PushNotificationJob.perform_now("Submission", @submission.id, [ notice.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ feedback.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ alert.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ feedback.id, alert.id ])
 
-    assert_equal [ [ notice.id ], [ notice.id ] ], delivered
-    assert_equal 0, SendBudget.usage(@csg.id).fetch("push")
+    assert_equal [ [ feedback.id ] ] * 4, delivered, "grade feedback only, from both providers each time"
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("push"), "exempt feedback is not charged; held alerts are not counted"
   ensure
     originals&.each { |service, original| service.define_singleton_method(:submission_changed, original) }
   end

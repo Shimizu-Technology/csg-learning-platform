@@ -194,8 +194,9 @@ class SendBudgetTest < ActiveSupport::TestCase
     alert = SchoolDeliveryAlert.create!(school: @school_a, kind: "hold:email_budget", count: 5_001, threshold: 5_000,
       window_start: Time.current, dedupe_key: "hold:test", created_at: Time.current)
     body = DeliveryAlerts.body(alert, hold: nil)
-    assert_equal "Sending was paused because the school reached its daily email limit, and an admin has already resumed it.", body
+    assert_equal "Sending for Budget A was paused (the school reached its daily email limit) and has since been resumed.", body
     assert_not_includes body, "failures"
+    assert_equal "Sending was paused", DeliveryAlerts.title(alert, released: true)
     assert_equal "Sending paused", DeliveryAlerts.title(alert)
   end
 

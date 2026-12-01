@@ -10,9 +10,14 @@ class DeliveryAlertJob < ApplicationJob
     return unless alert
 
     school = alert.school
-    hold = SchoolSendHold.active_for(alert.school_id) if alert.hold? && school
-    title = DeliveryAlerts.title(alert)
-    body = DeliveryAlerts.body(alert, hold: hold)
+    if alert.hold? && school
+      # Describe this alert's own hold, even if another has replaced it.
+      own = SchoolSendHold.find_by(id: alert.hold_id, school_id: school.id)
+      hold = own if own&.active?
+      current = SchoolSendHold.active_for(school.id) unless hold
+    end
+    title = DeliveryAlerts.title(alert, released: alert.hold? && hold.nil?)
+    body = DeliveryAlerts.body(alert, hold: hold, current_hold: current, school: school)
     notify_admins(alert, school, title, body) if DeliveryAlerts.notify_admins?(school)
     OpsAlerts.deliver(subject: "#{title} - #{school ? "#{school.name} (#{school.slug})" : 'platform'}", text: ops_text(alert, school, body))
   end
