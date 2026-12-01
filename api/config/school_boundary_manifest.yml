@@ -3741,16 +3741,7 @@ api/v1/school_audit_events#index:
   tests: ["test/integration/school_audit_events_test.rb"]
   routes:
     - "GET /api/v1/school_audit_events(.:format)"
-  reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
-    - *clerk_verified_email
-    - *clerk_verified_external_id
-    - *clerk_recover_user
-    - *clerk_issuer_subject
-    - *clerk_legacy_subject
-    - lookup: "index: User.where(id: rows.filter_map(&:actor_id).uniq)"
-      guard: "Actor IDs come from ledger rows already limited to the selected school (or all schools for the platform owner); only full_name is returned, never email."
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/school_identities#show:
   observer: deny
   scope: school_scoped
