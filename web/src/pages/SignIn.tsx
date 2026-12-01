@@ -1,5 +1,5 @@
 import { mailtoHref } from '../lib/mailto'
-import { hasInvitationTicket, hostPublicBrand as brand, isHafaClassHost } from '../lib/brand'
+import { invitationDestination, hasInvitationTicket, hostPublicBrand as brand, isHafaClassHost } from '../lib/brand'
 import { SignIn, SignUp, useClerk, useUser } from '@clerk/clerk-react'
 import { signUpModeFrom } from '../lib/clerkSignUpMode'
 import { InvitationHelp } from '../components/auth/InvitationHelp'
@@ -13,6 +13,7 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { AuthWidgetStatus } from '../components/auth/AuthWidgetStatus'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib/courseIntent'
+import { readSchoolInvitation } from '../lib/schoolInvitation'
 import { signOutViewer } from '../lib/signOutViewer'
 
 const { supportEmail: SUPPORT_EMAIL, productName: PRODUCT_NAME, schoolName: SCHOOL_NAME } = brand
@@ -218,12 +219,17 @@ export function SignInPage() {
     )
   }
 
+  const schoolInvitation = readSchoolInvitation()
+  const destination = schoolInvitation && invitationDestination(search)
+  if (destination && destination.startsWith('/sign-up?')) return <Navigate to={destination} replace />
+
   return (
     <RedirectIfSignedIn>
       <AuthShell
         eyebrow="Welcome back"
         title="Sign in and pick up where you left off."
-        description={courseIntent ? 'Sign in to continue with your selected course.' : `Use the email address for your ${SCHOOL_NAME} account.`}
+        description={schoolInvitation ? 'Use the email address your school invited.'
+          : courseIntent ? 'Sign in to continue with your selected course.' : `Use the email address for your ${SCHOOL_NAME} account.`}
         switchLink={<LinkButton to={courseAuthPath('/sign-up', search)} variant="quiet" shape="brand" className="px-3 text-ink">{courseIntent ? 'Create an account' : 'I have an invitation'}</LinkButton>}
       >
         <AuthWidgetStatus />

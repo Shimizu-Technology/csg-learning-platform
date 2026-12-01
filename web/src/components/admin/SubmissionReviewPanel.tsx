@@ -1,3 +1,4 @@
+import { LearnerLocalTime } from '../shared/LearnerLocalTime'
 import { NoAccess } from '../shared/NoAccess'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react'
@@ -663,6 +664,7 @@ export function SubmissionReviewPanel({
           <h2 className="break-words text-lg font-bold text-ink">
             <RecordLink record={{ type: 'student', id: submission.user_id, cohortId: resolvedContext.cohortId }} variant="plain" touchTarget onClick={guardLeave}>{submission.user_name}</RecordLink>
           </h2>
+          <LearnerLocalTime name={submission.user_name} zone={submission.user_time_zone} />
           <p className="break-words text-sm text-ink-secondary">
             <RecordLink record={{ type: 'lesson', id: submission.lesson_id, cohortId: resolvedContext.cohortId }} variant="plain" touchTarget className="text-ink-secondary" onClick={guardLeave}>{submission.lesson_title}</RecordLink>
             {blockLabel && <> · {blockLabel}</>}

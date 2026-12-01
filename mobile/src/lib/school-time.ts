@@ -133,11 +133,83 @@ export function schoolWeekEndsAt(startDate: string, week: number, zone?: string 
   return iso ? Date.parse(iso) : NaN
 }
 
-/** Keep viewer preferences here so callers only need to pass the resolved zone. */
-export function resolveViewerZone(user?: unknown): string | undefined {
-  void user // Phase C reads the viewer preference here.
+export interface ViewerTimeZone {
+  time_zone?: string | null
+  time_zone_source?: 'auto' | 'manual' | null
+}
+
+let currentViewer: ViewerTimeZone | null = null
+
+export function configureViewerTime(viewer: ViewerTimeZone | null) {
+  currentViewer = viewer
+}
+
+export function deviceTimeZone() {
   const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
   return isValidTimeZone(zone) ? zone : undefined
+}
+
+export function resolveViewerZone(user = currentViewer, classZone = schoolTimeZone): string {
+  return isValidTimeZone(user?.time_zone) ? user.time_zone : deviceTimeZone() ?? resolveClassTimeZone(classZone)
+}
+
+export function showsTimeZoneSettings(activationOn: boolean, savedZone?: string | null, deviceZone?: string) {
+  return activationOn || [savedZone, deviceZone].some((zone) =>
+    isValidTimeZone(zone) && !preservesLegacyViewerTime(schoolTimeZone, zone),
+  )
+}
+
+export function learnerLocalTime(name: string, zone?: string | null, now = new Date()) {
+  if (!isValidTimeZone(zone)) return null
+  const clock = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(now)
+  const viewerClock = new Intl.DateTimeFormat('en-US', { timeZone: resolveViewerZone(), hour: 'numeric', minute: '2-digit' }).format(now)
+  return clock === viewerClock ? null : `It's ${clock} for ${name}`
+}
+
+const timeZoneNames = new Map<string, string>()
+
+export function timeZoneName(zone: string) {
+  if (zone === LEGACY_SCHOOL_TIME_ZONE) return 'Guam time'
+  const cached = timeZoneNames.get(zone)
+  if (cached !== undefined) return cached
+
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longGeneric' })
+    .formatToParts(new Date()).find((part) => part.type === 'timeZoneName')?.value ?? zone.split('/').pop()!.replaceAll('_', ' ')
+  timeZoneNames.set(zone, name)
+  return name
+}
+
+const commonTimeZones = [
+  LEGACY_SCHOOL_TIME_ZONE, 'Pacific/Honolulu', 'America/Los_Angeles', 'America/Denver',
+  'America/Chicago', 'America/New_York', 'Asia/Manila', 'Asia/Tokyo', 'Australia/Sydney', 'UTC',
+]
+
+let searchableTimeZones: string[] | undefined
+
+export function matchingTimeZones(search: string) {
+  const term = search.trim()
+  if (!term) return commonTimeZones
+
+  const query = term.toLowerCase()
+  if (!searchableTimeZones) {
+    const supported = (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf?.('timeZone') ?? []
+    searchableTimeZones = [...new Set([...commonTimeZones, ...supported])]
+  }
+  const exact = searchableTimeZones.find((zone) => zone.toLowerCase() === query) ?? (/^[A-Za-z]/.test(term) ? canonicalZone(term) : null)
+  if (exact) return [exact]
+
+  const matches: string[] = []
+  for (const zone of searchableTimeZones) {
+    if (`${zone.replaceAll('_', ' ')} ${timeZoneName(zone)}`.toLowerCase().includes(query) || zone.toLowerCase().includes(query)) {
+      matches.push(zone)
+      if (matches.length === 30) break
+    }
+  }
+  return matches
+}
+
+export function timeZoneOptionsLabel(zone: string) {
+  return `${timeZoneName(zone)} · ${zone.split('/').pop()!.replaceAll('_', ' ')}`
 }
 
 function viewerIsInClassZone(classZone: string, viewerZone: string): boolean {
@@ -147,8 +219,8 @@ function viewerIsInClassZone(classZone: string, viewerZone: string): boolean {
 
 export function formatForViewer(
   instant: Date,
-  { classZone, viewerZone, includeDateOutsideWeek = true, now = new Date(Date.now()) }: {
-    classZone: string; viewerZone: string; includeDateOutsideWeek?: boolean; now?: Date
+  { classZone, viewerZone, secondaryName, includeDateOutsideWeek = true, now = new Date(Date.now()) }: {
+    classZone: string; viewerZone: string; secondaryName?: string; includeDateOutsideWeek?: boolean; now?: Date
   },
 ): string {
   if (!Number.isFinite(instant.getTime())) return ''
@@ -174,6 +246,12 @@ export function formatForViewer(
 
   const classTime = compact(school)
   if (viewer === classTime) return viewer
+
+  if (secondaryName) {
+    const abbreviation = schoolTimeLabel(instant, school)
+    const label = /(?:GMT|UTC)[+-]/.test(abbreviation) ? timeZoneName(school) : abbreviation
+    return `${viewer} your time · ${secondaryName}'s time ${classTime} ${label}`
+  }
 
   const abbreviation = schoolTimeGenericLabel(school)
   const label = /(?:GMT|UTC)[+-]/.test(abbreviation) ? school.split('/').pop()!.replaceAll('_', ' ') : abbreviation

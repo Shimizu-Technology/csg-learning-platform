@@ -1,3 +1,5 @@
+import { showsTimeZoneSettings } from '@/lib/school-time';
+import { TimeZoneSettings } from '@/components/time-zone-settings';
 import type { CsgApi } from '@/lib/api';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
 import { OtaRestartRow } from '@/components/ota-update-notice';
@@ -36,8 +38,9 @@ export default function ProfileScreen() {
   const { preference: themePreference, setPreference: setThemePreference } = useThemePreference();
   const router = useRouter();
   const auth = useCsgAuth();
-  const { api, user, enrollments, school, schoolScope: sessionSchoolScope, availableSchools = [], refresh, selectSchool, signOut: endSession } = useSession();
+  const { api, user, enrollments, school, schoolActivationOn, deviceZone, updateTimeZone, schoolScope: sessionSchoolScope, availableSchools = [], refresh, selectSchool, signOut: endSession } = useSession();
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
+  const showTimeZone = Boolean(updateTimeZone && showsTimeZoneSettings(schoolActivationOn === true, user?.time_zone, deviceZone));
   const currentSchoolName = school?.name || schoolBrand.schoolName;
   const [showSchoolPicker, setShowSchoolPicker] = useState(false);
   const [pendingSchoolSlug, setPendingSchoolSlug] = useState<string | null>(null);
@@ -307,7 +310,7 @@ export default function ProfileScreen() {
     ],
   );
   return (
-    <SafeAreaView edges={['top']} style={styles.safe}><ScrollView contentContainerStyle={styles.content}><OtaRestartRow />
+    <SafeAreaView edges={['top']} style={styles.safe}><ScrollView contentContainerStyle={styles.content} {...(showTimeZone ? { keyboardShouldPersistTaps: 'handled' as const } : {})}><OtaRestartRow />
       <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heading}>You</Text>
       <View style={styles.person}><Avatar name={user?.full_name || `${brand.schoolAbbreviation} User`} size={62} /><View style={styles.flex}><Text style={styles.name}>{user?.full_name || `${brand.schoolShortName} member`}</Text><Text style={styles.email}>{user?.email}{savedHandle ? ` · @${savedHandle}` : ''}</Text><View style={styles.role}><ShieldCheck color={c.status.success.fg} size={13} /><Text style={styles.roleText}>{humanize(user?.role, ROLE_LABELS) || 'Member'}</Text></View></View></View>
       {(schoolBrand.source === 'school' || availableSchools.length > 1) && (
@@ -337,6 +340,7 @@ export default function ProfileScreen() {
         )
       )}
       {auth.demo && <View style={styles.demo}><Text style={styles.demoTitle}>Simulator walkthrough</Text><Text style={styles.demoCopy}>Local sample data is active. This mode is compiled out of production behavior.</Text></View>}
+      {showTimeZone && <TimeZoneSettings />}
       {!auth.demo && <HandleEditor initialValue={savedHandle} api={api} userId={user?.id || 0} afterSave={refresh} />}
       {githubApp ? <View style={styles.githubCard}>
         <Text style={styles.settingTitle}>GitHub repositories</Text>

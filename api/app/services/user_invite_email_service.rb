@@ -1,28 +1,42 @@
 require "cgi"
 
 class UserInviteEmailService
+  SCHOOL_ROLE_COPY = {
+    "student" => "added you as a student at %{school}. Sign in to access your lessons and connect with your instructors.",
+    "instructor" => "added you as an instructor at %{school}. Sign in to work with your students and give feedback.",
+    "admin" => "added you as an administrator at %{school}. Sign in to manage your school’s team and learning workspace.",
+    "observer" => "added you as a read-only observer for %{school}."
+  }.freeze
+
   class << self
-    def send_invite(user:, invited_by:, invitation_url: nil)
+    def send_invite(user:, invited_by:, invitation_url: nil, school: nil, membership_role: nil, app_url: nil, idempotency_key: nil)
       return false unless configured?
 
       button_link = invitation_url.presence || frontend_url
-      # The invitee's school brand when one already applies (SchoolBranding).
-      brand = SchoolBranding.for(user)
+      brand = SchoolBranding.for_school(school || SchoolBranding.school_for(user))
       sender = brand.email_sender
       unless sender
         Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: no safe sender for school_id=#{brand.school_id}")
         return false
       end
 
-      response = Resend::Emails.send(
-        {
-          from: sender,
-          tags: [ { name: "application", value: "csg_learn" } ],
-          to: user.email,
-          subject: subject(brand),
-          html: brand.paint_email(invite_html(user: user, invited_by: invited_by, button_link: button_link, brand: brand))
-        }
-      )
+      params = {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: user.email,
+        subject: subject(brand),
+        html: brand.paint_email(invite_html(user: user, invited_by: invited_by, button_link: button_link,
+          brand: brand, membership_role: membership_role, app_url: app_url))
+      }
+      if school && SchoolContext.active_slugs.include?(school.slug)
+        params[:tags] = [ { name: "school_slug", value: school.slug } ]
+        params[:reply_to] = brand.support_email
+      end
+      response = if idempotency_key
+        Resend::Emails.send(params, options: { idempotency_key: idempotency_key })
+      else
+        Resend::Emails.send(params)
+      end
 
       Rails.logger.info(
         "[InviteEmail] delivered recipient_user_id=#{user.id} " \
@@ -90,10 +104,7 @@ class UserInviteEmailService
       []
     end
 
-    # Email clients cannot load the app's web fonts; Georgia stands in for the
-    # Newsreader headline used on the CSG site and the CSG Learn sign-in pages.
-    def invite_html(user:, invited_by:, button_link:, brand: SchoolBranding.deployment)
-      inviter = h(invited_by&.full_name.presence || invited_by&.email.presence || "An administrator")
+    def legacy_invite_copy(user, brand)
       role = h(user.role.to_s.capitalize)
       course_names = invite_course_names(user)
       course_phrase = if course_names.any?
@@ -101,10 +112,23 @@ class UserInviteEmailService
       else
         ""
       end
+      workspace = brand.footer_names.one? ? h(brand.name) : "#{h(brand.product_name)}, #{h(brand.name)}"
+      "added you as a <strong style=\"color: #0f172a;\">#{role}</strong>#{course_phrase} in #{workspace}'s learning workspace for lessons, feedback, and messages with your instructor."
+    end
+
+    # Email clients cannot load the app's web fonts; Georgia stands in for Newsreader.
+    def invite_html(user:, invited_by:, button_link:, brand: SchoolBranding.deployment, membership_role: nil, app_url: nil)
+      inviter = h(invited_by&.full_name.presence || invited_by&.email.presence || "An administrator")
+      copy = if membership_role
+        format(SCHOOL_ROLE_COPY.fetch(membership_role), school: h(brand.name))
+      else
+        legacy_invite_copy(user, brand)
+      end
       invite_days = User::INVITE_LINK_LIFETIME.in_days.to_i
       support_email = brand.support_email
-      # The deployment brand keeps today's wording exactly; a school named like its product says it once.
-      workspace = brand.footer_names.one? ? h(brand.name) : "#{h(brand.product_name)}, #{h(brand.name)}"
+      app_link = if app_url
+        %(<br><a href="#{h(app_url)}" style="color: #842225; text-decoration: underline;">Already have an account? Open in the app</a>)
+      end
 
       <<~HTML
         <!doctype html>
@@ -130,7 +154,7 @@ class UserInviteEmailService
                           You're invited to #{h(brand.product_name)}
                         </h1>
                         <p style="margin: 16px 0 0 0; font-size: 16px; line-height: 1.6; color: #475569;">
-                          #{inviter} added you as a <strong style="color: #0f172a;">#{role}</strong>#{course_phrase} in #{workspace}'s learning workspace for lessons, feedback, and messages with your instructor.
+                          #{inviter} #{copy}
                         </p>
                       </td>
                     </tr>
@@ -172,7 +196,7 @@ class UserInviteEmailService
                         </p>
                         <p style="margin: 0 0 4px 0; font-size: 12px; color: #5f6b7f;">Or open this link in your browser:</p>
                         <p style="margin: 0; font-size: 12px; word-break: break-all;">
-                          <a href="#{h(button_link)}" style="color: #842225; text-decoration: underline;">#{h(button_link)}</a>
+                          <a href="#{h(button_link)}" style="color: #842225; text-decoration: underline;">#{h(button_link)}</a>#{app_link}
                         </p>
                       </td>
                     </tr>
