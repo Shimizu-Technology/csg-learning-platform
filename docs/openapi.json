@@ -2454,6 +2454,50 @@
         ]
       }
     },
+    "/api/v1/school_sending": {
+      "get": {
+        "summary": "The selected school's send hold, daily budget use, this hour's delivery failures and recent alerts (staff)",
+        "responses": {
+          "200": {
+            "description": "SchoolSendingResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/school_sending/release": {
+      "post": {
+        "summary": "Release the selected school's active send hold, named by hold_id (school admin)",
+        "responses": {
+          "200": {
+            "description": "SchoolSendingResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The named hold is no longer the school's active hold; the body carries the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingConflict"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/lessons/{lesson_id}/block_editor": {
       "get": {
         "summary": "Read a lesson for the block editor (staff; saving needs lesson editing access)",
@@ -16486,6 +16530,219 @@
             "$ref": "#/components/schemas/ApiValidationError"
           }
         ]
+      },
+      "SchoolSendHold": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "email_budget",
+              "push_budget",
+              "announcement_budget",
+              "complaint_rate",
+              "bounce_rate"
+            ]
+          },
+          "reason_label": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "The sentence staff see wherever a send is refused."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "released_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "reason_label",
+          "message",
+          "created_at",
+          "released_at",
+          "released_by_name",
+          "release_note"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSending": {
+        "type": "object",
+        "properties": {
+          "enforced": {
+            "type": "boolean",
+            "description": "True when the school is in ACTIVE_SCHOOL_SLUGS. Otherwise sends are counted but never refused."
+          },
+          "hold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchoolSendHold"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "budgets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "enum": [
+                    "email",
+                    "push",
+                    "announcements"
+                  ]
+                },
+                "used": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "channel",
+                "used",
+                "limit"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "enum": [
+                    "email",
+                    "push",
+                    "message_fanout",
+                    "scheduled_task",
+                    "github"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "threshold": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "channel",
+                "count",
+                "threshold"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "recent_holds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchoolSendHold"
+            }
+          },
+          "recent_alerts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "threshold": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "title",
+                "count",
+                "threshold",
+                "created_at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "enforced",
+          "hold",
+          "budgets",
+          "failures",
+          "recent_holds",
+          "recent_alerts"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSendingConflict": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "school_sending": {
+            "$ref": "#/components/schemas/SchoolSending"
+          }
+        },
+        "required": [
+          "error",
+          "school_sending"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSendingResponse": {
+        "type": "object",
+        "properties": {
+          "school_sending": {
+            "$ref": "#/components/schemas/SchoolSending"
+          }
+        },
+        "required": [
+          "school_sending"
+        ],
+        "additionalProperties": false
       },
       "ApiRateLimitError": {
         "type": "object",

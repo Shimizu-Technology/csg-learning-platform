@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -646,6 +646,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.index ["resolved_by_id"], name: "index_data_deletion_requests_on_resolved_by_id"
     t.index ["user_id"], name: "index_data_deletion_requests_on_user_id"
     t.index ["user_id"], name: "index_one_open_deletion_request_per_user", unique: true, where: "(status = ANY (ARRAY[0, 1]))"
+  end
+
+  create_table "delivery_counters", force: :cascade do |t|
+    t.string "key", limit: 160, null: false
+    t.datetime "window_start", null: false
+    t.bigint "count", default: 0, null: false
+    t.datetime "updated_at", null: false
+    t.index ["key", "window_start"], name: "index_delivery_counters_on_key_and_window_start", unique: true
+    t.index ["window_start"], name: "index_delivery_counters_on_window_start"
   end
 
   create_table "direct_conversation_members", force: :cascade do |t|
@@ -1715,6 +1724,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.string "kind", null: false
     t.boolean "suppress", null: false
     t.datetime "created_at", null: false
+    t.datetime "reputation_checked_at"
+    t.index ["created_at"], name: "index_resend_mail_events_reputation_pending", where: "(reputation_checked_at IS NULL)"
     t.index ["provider_id", "recipient_digest"], name: "index_resend_mail_events_on_provider_id_and_recipient_digest"
     t.index ["webhook_id"], name: "index_resend_mail_events_on_webhook_id", unique: true
   end
@@ -1844,6 +1855,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
     t.check_constraint "btrim(version::text) <> ''::text", name: "chk_school_community_policies_version_present"
   end
 
+  create_table "school_delivery_alerts", force: :cascade do |t|
+    t.bigint "school_id"
+    t.string "kind", limit: 64, null: false
+    t.integer "count", null: false
+    t.integer "threshold", null: false
+    t.datetime "window_start", null: false
+    t.string "dedupe_key", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.index "COALESCE(school_id, (0)::bigint), kind, dedupe_key", name: "index_school_delivery_alerts_dedupe", unique: true
+    t.index ["school_id", "kind", "created_at"], name: "index_school_delivery_alerts_on_school_kind_created"
+  end
+
   create_table "school_mail_deliveries", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.string "provider_id", null: false
@@ -1877,6 +1900,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   end
 
   add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying, 'observer'::character varying]::text[])", name: "school_memberships_observer_role_valid", validate: false
+
+  create_table "school_send_holds", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "reason", limit: 32, null: false
+    t.jsonb "detail", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "released_at"
+    t.bigint "released_by_id"
+    t.string "release_note", limit: 500
+    t.index ["school_id", "created_at"], name: "index_school_send_holds_on_school_id_and_created_at"
+    t.index ["school_id"], name: "index_school_send_holds_one_active", unique: true, where: "(released_at IS NULL)"
+    t.check_constraint "reason::text = ANY (ARRAY['email_budget'::character varying, 'push_budget'::character varying, 'announcement_budget'::character varying, 'complaint_rate'::character varying, 'bounce_rate'::character varying]::text[])", name: "school_send_holds_reason_valid"
+  end
 
   create_table "school_settings", force: :cascade do |t|
     t.jsonb "features", default: {}, null: false
@@ -2616,10 +2652,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_130000) do
   add_foreign_key "school_access_audits", "users", column: "actor_reference_id", on_delete: :nullify, validate: false
   add_foreign_key "school_audit_events", "schools", validate: false
   add_foreign_key "school_community_policies", "schools", name: "fk_school_community_policies_school"
+  add_foreign_key "school_delivery_alerts", "schools", name: "fk_school_delivery_alerts_school"
   add_foreign_key "school_mail_deliveries", "schools", name: "fk_school_mail_deliveries_school"
   add_foreign_key "school_mail_suppression_reversals", "resend_mail_events"
   add_foreign_key "school_memberships", "schools"
   add_foreign_key "school_memberships", "users"
+  add_foreign_key "school_send_holds", "schools", name: "fk_school_send_holds_school"
+  add_foreign_key "school_send_holds", "users", column: "released_by_id", on_delete: :nullify
   add_foreign_key "school_settings", "schools", validate: false
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade

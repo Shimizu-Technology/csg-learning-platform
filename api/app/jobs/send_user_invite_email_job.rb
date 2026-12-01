@@ -10,6 +10,12 @@ class SendUserInviteEmailJob < ApplicationJob
     invited_by = invited_by_user_id.present? ? User.find_by(id: invited_by_user_id) : nil
     success = UserInviteEmailService.send_invite(user: user, invited_by: invited_by, invitation_url: invitation_url)
 
+    # A suppressed address will not start working on retry: record why, once.
+    if success == :suppressed
+      update_delivery_if_pending(user, invite_delivery_status: "failed", invite_last_error: UserInviteEmailService::SUPPRESSED_MESSAGE)
+      return
+    end
+
     if success
       mark_sent(user, invited_by)
       return

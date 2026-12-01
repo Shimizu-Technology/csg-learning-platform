@@ -22,6 +22,8 @@ class Notification < ApplicationRecord
   }
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
+  # Delivery alerts and send holds (W5-SIGNALS) are system notices for admins.
+  ADMIN_ONLY_NOTIFIABLES = %w[SchoolDeliveryAlert].freeze
 
   belongs_to :school, optional: true
   belongs_to :user
@@ -141,7 +143,7 @@ class Notification < ApplicationRecord
       else
         Intervention.none.select(:id)
       end
-      scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES) unless context.admin?
+      scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES).where.not(notifiable_type: ADMIN_ONLY_NOTIFIABLES) unless context.admin?
       scope = if context.staff?
         scope.where.not(notifiable_type: "CohortFile")
           .or(scope.where(notifiable_type: "CohortFile", notifiable_id: CohortFile.where(cohort_id: context.accessible_cohorts(user).select(:id)).select(:id)))
@@ -171,7 +173,7 @@ class Notification < ApplicationRecord
       Intervention.none.select(:id)
     end
     # An admin alert stays with the role: someone who is no longer an admin stops seeing it.
-    scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES) unless user.admin?
+    scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES).where.not(notifiable_type: ADMIN_ONLY_NOTIFIABLES) unless user.admin?
     # A file notice stays with access to the file: staff of its cohort, or the
     # student whose student-visible folder item it is, while still enrolled,
     # and for a paused student only events from before the pause.

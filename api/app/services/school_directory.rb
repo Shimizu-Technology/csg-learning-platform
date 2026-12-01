@@ -23,7 +23,8 @@ class SchoolDirectory
       .select("users.*", "school_memberships.role AS school_role", "school_memberships.state AS school_state",
         "school_memberships.updated_at AS school_membership_updated_at",
         "CASE WHEN school_memberships.state = 'pending' AND school_memberships.invitation_sent_at >= school_memberships.updated_at
-          THEN school_memberships.invitation_sent_at END AS school_invitation_sent_at")
+          THEN school_memberships.invitation_sent_at END AS school_invitation_sent_at",
+        "(school_memberships.state = 'pending' AND school_memberships.invitation_dispatch->>'suppressed_at' IS NOT NULL) AS school_invitation_suppressed")
   end
 
   def invite(email:, role:)

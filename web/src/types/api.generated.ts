@@ -3388,6 +3388,87 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/school_sending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The selected school's send hold, daily budget use, this hour's delivery failures and recent alerts (staff) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolSendingResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/school_sending/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release the selected school's active send hold, named by hold_id (school admin) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolSendingResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingResponse"];
+                    };
+                };
+                /** @description The named hold is no longer the school's active hold; the body carries the current state */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingConflict"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lessons/{lesson_id}/block_editor": {
         parameters: {
             query?: never;
@@ -10698,6 +10779,51 @@ export interface components {
             };
         };
         ApiRequestError: components["schemas"]["ApiError"] | components["schemas"]["ApiValidationError"];
+        SchoolSendHold: {
+            id: number;
+            /** @enum {unknown} */
+            reason: "email_budget" | "push_budget" | "announcement_budget" | "complaint_rate" | "bounce_rate";
+            reason_label: string;
+            /** @description The sentence staff see wherever a send is refused. */
+            message: string;
+            created_at: string;
+            released_at: string | null;
+            released_by_name: string | null;
+            release_note: string | null;
+        };
+        SchoolSending: {
+            /** @description True when the school is in ACTIVE_SCHOOL_SLUGS. Otherwise sends are counted but never refused. */
+            enforced: boolean;
+            hold: components["schemas"]["SchoolSendHold"] | null;
+            budgets: {
+                /** @enum {unknown} */
+                channel: "email" | "push" | "announcements";
+                used: number;
+                limit: number;
+            }[];
+            failures: {
+                /** @enum {unknown} */
+                channel: "email" | "push" | "message_fanout" | "scheduled_task" | "github";
+                count: number;
+                threshold: number;
+            }[];
+            recent_holds: components["schemas"]["SchoolSendHold"][];
+            recent_alerts: {
+                id: number;
+                kind: string;
+                title: string;
+                count: number;
+                threshold: number;
+                created_at: string;
+            }[];
+        };
+        SchoolSendingConflict: {
+            error: string;
+            school_sending: components["schemas"]["SchoolSending"];
+        };
+        SchoolSendingResponse: {
+            school_sending: components["schemas"]["SchoolSending"];
+        };
         ApiRateLimitError: {
             error: string;
             retry_after: number;

@@ -106,8 +106,13 @@ class PushNotificationJob < ApplicationJob
       else
         notifications = eligible_school_notifications(notifiable, notifications)
       end
-      deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
-      deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
+      # Grade feedback to the learner is an academic action addressed to one
+      # person: like the grade intent's push and redo email, it is exempt
+      # from the school's send hold and push budget (SendBudget, "exempt
+      # mail"). Staff alerts about a new submission are not exempt.
+      exempt = [ notifiable.user_id ]
+      deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids, exempt_user_ids: exempt)
+      deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids, exempt_user_ids: exempt)
     when HelpRequest
       notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
@@ -276,7 +281,8 @@ class PushNotificationJob < ApplicationJob
         end
       end
 
-      service.public_send(method, record, delivery)
+      delivery = push_gate.filter(delivery)
+      service.public_send(method, record, delivery) if delivery
     rescue PushDeliveryNotStarted => not_started
       # The provider's deadline passed before any request for these
       # notifications started, so nothing reached their devices. Releasing
@@ -309,15 +315,27 @@ class PushNotificationJob < ApplicationJob
     )
   end
 
-  def deliver(service, method, notifiable, notifications, notification_ids)
-    service.public_send(method, notifiable, notifications)
+  def deliver(service, method, notifiable, notifications, notification_ids, exempt_user_ids: nil)
+    notifications = push_gate.filter(notifications, exempt_user_ids: exempt_user_ids)
+    service.public_send(method, notifiable, notifications) if notifications
   rescue StandardError => e
     # Other notifiables have no per-provider claim to release, so requests a
     # deadline left unstarted are logged here and not retried.
     log_provider_failure(service, notifiable, notification_ids, e)
   end
 
+  # Per job run: both providers share one budget decision per notification.
+  def push_gate
+    @push_gate ||= PushSendGate.new
+  end
+
+  # The provider services count the failures they handle themselves (error
+  # responses, timeouts, network errors), including the attempt behind a
+  # PushDeliveryNotStarted, so the job counts only what a service raised.
   def log_provider_failure(service, notifiable, notification_ids, e)
+    unless e.is_a?(PushDeliveryNotStarted)
+      DeliverySignals.failure!(notifiable.try(:school_id) || (School::CSG_ID unless SchoolContext.enabled?), :push, detail: service.name)
+    end
     Rails.logger.error(
       "[PushNotificationJob] provider_attempt_failed provider=#{service.name} " \
       "notifiable_type=#{notifiable.class.name} notifiable_id=#{notifiable.id} " \

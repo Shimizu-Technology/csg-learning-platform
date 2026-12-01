@@ -633,6 +633,39 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal [ intent.notification_id ], Notification.where(notifiable: @submission).ids
   end
 
+  test "during a send hold, grade feedback still reaches the learner while new-submission alerts to staff are held" do
+    SchoolSendHold.trip!(@csg.id, "push_budget", { "count" => 50_001 })
+    feedback = @student.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+      title: "Graded", path: "/my-work")
+    alert = @instructor.notifications.create!(notifiable: @submission, notification_type: :submission, school_id: @csg.id,
+      title: "New submission", path: "/admin/grading")
+    delivered = []
+    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:submission_changed) ] }
+    originals.each_key { |service| service.define_singleton_method(:submission_changed) { |_record, notices| delivered << notices.to_a.map(&:id) } }
+
+    PushNotificationJob.perform_now("Submission", @submission.id, [ feedback.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ alert.id ])
+    PushNotificationJob.perform_now("Submission", @submission.id, [ feedback.id, alert.id ])
+
+    assert_equal [ [ feedback.id ] ] * 4, delivered, "grade feedback only, from both providers each time"
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("push"), "exempt feedback is not charged; held alerts are not counted"
+  ensure
+    originals&.each { |service, original| service.define_singleton_method(:submission_changed, original) }
+  end
+
+  test "a school's send hold never blocks or fails the grade intent's redo email" do
+    SchoolSendHold.trip!(@csg.id, "email_budget", { "count" => 5_001, "limit" => 5_000 })
+    with_redo_transport do |requests, responses|
+      responses << 200
+      intent = record_redo("Please revise")
+      perform_enqueued_jobs only: SubmissionNotificationJob
+      assert_equal [ "sent", 1, nil ], intent.reload.values_at(:email_status, :email_attempts, :email_error)
+      assert_equal 1, requests.size
+    end
+    assert SchoolSendHold.active_for(@csg.id), "the exempt email leaves the hold in place"
+    assert_equal 0, SendBudget.usage(@csg.id).fetch("email"), "exempt email is not charged to the budget"
+  end
+
   test "Resend invalid idempotent conflicts are final" do
     with_redo_transport do |requests, responses|
       responses << [ 409, { "retry-after" => "15" }, { "name" => "invalid_idempotent_request" } ]
