@@ -56,7 +56,7 @@ module Api
       private
 
       def set_workspace
-        scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace
+        scope = SchoolContext.enabled? ? current_school_context.scope(Workspace) : Workspace.legacy_csg
         @workspace = scope.includes(:cohort, workspace_memberships: :user).find(params[:workspace_id])
       end
 
