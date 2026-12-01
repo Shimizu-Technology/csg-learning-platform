@@ -164,6 +164,9 @@ class ExpoPushNotificationService
   end
 
   def deliver_notifications(notifications, drain_receipts: true)
+    @attempt_failure = nil
+    @failed_notification_ids = []
+    @completed_notification_ids = []
     notification_list = Array.wrap(notifications).sort_by(&:id)
     scoped = SchoolContext.enabled?
     associations = { user: :mobile_push_tokens }
@@ -190,8 +193,6 @@ class ExpoPushNotificationService
     end
 
     batches = entries.each_slice(BATCH_SIZE).to_a
-    @attempt_failure = nil
-    @failed_notification_ids = []
     not_started = deliver_batches(batches)
     # An error response, an unfinished request or an unreadable reply is one
     # failure of this attempt for each school with a request in a failed
@@ -207,8 +208,11 @@ class ExpoPushNotificationService
     true
   rescue OpenSSL::SSL::SSLError, SocketError, SystemCallError, Timeout::Error => e
     Rails.logger.warn("[ExpoPush] delivery failed: #{e.class} #{e.message}")
-    # No batch finished: the schools with a request to send failed.
-    DeliverySignals.push_attempt_failed!(schools_for(Array(notification_list), Array(entries).map(&:last)),
+    # Count the requests that never completed (the failing batch and any not
+    # started) and any batch that already failed, never a batch that
+    # completed before the error.
+    unfinished_ids = Array(entries).map(&:last) - @completed_notification_ids
+    DeliverySignals.push_attempt_failed!(schools_for(Array(notification_list), unfinished_ids + @failed_notification_ids),
       provider: "ExpoPushNotificationService", reason: "network")
     true
   end
@@ -241,6 +245,7 @@ class ExpoPushNotificationService
 
         begin
           deliver_batch(batch, http, remaining)
+          @completed_notification_ids.concat(batch.map(&:last))
         rescue Timeout::Error => e
           @attempt_failure ||= "timeout"
           @failed_notification_ids.concat(batch.map(&:last))

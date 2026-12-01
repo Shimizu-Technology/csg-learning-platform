@@ -120,6 +120,23 @@ class ExpoPushNotificationServiceTest < ActiveSupport::TestCase
     assert_equal [ 1, 0 ], [ sending, idle ].map { |school| DeliverySignals.current(school.id).fetch("push") }
   end
 
+  test "a connection reset after a completed batch counts only the schools whose requests did not complete" do
+    schools = %w[expo-reset-a expo-reset-b expo-reset-c].map { |slug| School.create!(slug: slug, name: slug, time_zone: "UTC") }
+    record = Curriculum.create!(name: "Expo connection reset attribution")
+    notices = schools.map { |school| expo_notice(school, record, "one") }
+    responses = [ -> { expo_response(Net::HTTPOK, notices.first(1)) }, -> { raise Errno::ECONNRESET } ]
+
+    with_expo_batch_size(1) do
+      with_http_response(nil) do |connection|
+        connection.define_singleton_method(:request) { |_request| responses.shift.call }
+        assert ExpoPushNotificationService.system_notice(record, notices)
+      end
+    end
+
+    # Batches: [A] completed, [B] reset mid-request, [C] never started.
+    assert_equal [ 0, 1, 1 ], schools.map { |school| DeliverySignals.current(school.id).fetch("push") }
+  end
+
   test "recordings without an id never emit an empty recording route" do
     assert_equal "/recordings?cohort_id=2", ExpoPushNotificationService.mobile_learning_path("/recordings?cohort_id=2")
   end
