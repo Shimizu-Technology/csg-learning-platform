@@ -335,6 +335,11 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
         { "id" => "second", "s3_video_key" => second_key }
       ]
     })
+    assert_no_difference("S3ObjectGrant.count") do
+      post "/api/v1/content_blocks/#{@block.id}/video_presign",
+        params: { filename: "observer.mp4" }, headers: @headers, as: :json
+      assert_response :forbidden
+    end
     path = "/content_blocks/#{@block.id}/video_stream?cohort_id=#{@cohort.id}"
     with_fake_storage do |signed_keys|
       read(path)

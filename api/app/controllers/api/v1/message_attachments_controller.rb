@@ -13,12 +13,6 @@ module Api
 
       # POST /api/v1/message_attachments/presign
       def presign
-        if SchoolContext.enabled?
-          # TODO(#411): Issue a StorageGrant.issue!(..., expires_at:) bound to the
-          # channel or direct conversation once PR #411 merges and its API settles.
-          raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
-        end
-
         unless S3Service.configured?
           render json: { error: "S3 uploads are not configured" }, status: :service_unavailable
           return
@@ -40,6 +34,9 @@ module Api
 
         filename = params[:filename].to_s.presence || "attachment"
         key = attachment_key(destination, filename)
+        StorageGrant.issue!(context: current_school_context, actor: current_user, s3_key: key,
+          purpose: "message_attachment_upload", parent: destination, expires_at: S3Service::PRESIGN_EXPIRY.seconds.from_now,
+          content_type: content_type, max_size: MAX_MESSAGE_UPLOAD_SIZE)
         post = S3Service.generate_presigned_post(key, content_type, max_size: MAX_MESSAGE_UPLOAD_SIZE)
 
         render json: {
