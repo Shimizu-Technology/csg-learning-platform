@@ -70,6 +70,7 @@ export interface AlignmentDraft {
 }
 
 export interface LessonDraft {
+  video_layout?: LessonDetail["video_layout"]
   title: string
   required: boolean
   release_day: number
@@ -132,6 +133,7 @@ export function draftFromLesson(lesson: LessonDetail, keys: Map<number, string> 
   const blocks = [...lesson.content_blocks].sort((a, b) => a.position - b.position)
   return {
     title: lesson.title,
+    video_layout: lesson.video_layout,
     required: lesson.required !== false,
     release_day: lesson.release_day,
     blocks: blocks.map((block) => blockFromServer(block, keys.get(block.id))),
@@ -267,6 +269,7 @@ export function draftPayload(
       ...(block.id ? { id: block.id } : { client_id: block.key, metadata: block.metadata }),
       ...(JSON.stringify(block.metadata.video_versions) !== JSON.stringify(saved?.metadata.video_versions) ||
         block.metadata.video_versions_duration_seconds !== saved?.metadata.video_versions_duration_seconds ||
+        block.metadata.optional_extra !== saved?.metadata.optional_extra ||
         block.metadata.final_project !== saved?.metadata.final_project
         ? { metadata: { ...block.metadata } } : {}),
       block_type: block.block_type,
@@ -300,6 +303,7 @@ export function draftPayload(
   return {
     base_updated_at: options.baseUpdatedAt,
     title: draft.title.trim() || 'Untitled lesson',
+    ...(draft.video_layout ? { video_layout: draft.video_layout } : {}),
     required: draft.required,
     release_day: draft.release_day,
     blocks,
@@ -322,6 +326,13 @@ export function draftPayload(
  * server, so its id is queued for removal; otherwise the next save wouldn't
  * account for it.
  */
+function rewriteDraftMarkers(body: string, ids: Map<string, string | number>, fallback?: number) {
+  return body.replace(/(<div data-lesson-video=")draft-([\w-]+)("><\/div>)/g, (marker, start, key, end) => {
+    const id = ids.get(key) ?? fallback
+    return id === undefined ? marker : `${start}${typeof id === 'string' ? `draft-${id}` : id}${end}`
+  })
+}
+
 export function applySavedIds(draft: LessonDraft, sent: LessonDraft, saved: LessonDetail): LessonDraft {
   const savedBlocks = [...saved.content_blocks].sort((a, b) => a.position - b.position)
   const idsByKey = new Map<string, number>()
@@ -334,7 +345,11 @@ export function applySavedIds(draft: LessonDraft, sent: LessonDraft, saved: Less
   const createdThenDeleted = [...idsByKey].filter(([key]) => !current.has(key)).map(([, id]) => id)
   return {
     ...draft,
-    blocks: draft.blocks.map((block) => block.id === null && idsByKey.has(block.key) ? { ...block, id: idsByKey.get(block.key)! } : block),
+    blocks: draft.blocks.map((block) => ({
+      ...block,
+      id: block.id ?? idsByKey.get(block.key) ?? null,
+      body: rewriteDraftMarkers(block.body, idsByKey),
+    })),
     removed_block_ids: [...draft.removed_block_ids.filter((id) => !removed.has(id)), ...createdThenDeleted.filter((id) => !draft.removed_block_ids.includes(id))],
   }
 }
@@ -350,7 +365,7 @@ export function rekeyNewBlocks(draft: LessonDraft): LessonDraft {
   })
   return {
     ...draft,
-    blocks,
+    blocks: blocks.map((block) => ({ ...block, body: rewriteDraftMarkers(block.body, keys) })),
     alignments: draft.alignments.map((alignment) => alignment.block_key && keys.has(alignment.block_key) ? { ...alignment, block_key: keys.get(alignment.block_key)! } : alignment),
   }
 }

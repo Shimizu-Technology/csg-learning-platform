@@ -116,6 +116,7 @@ export type MarkdownEditorProps = {
   compactToolbar?: boolean
   describedBy?: string
   extensions?: AnyExtension[]
+  lessonVideoLabel?: (id: string) => string
   /** Composer footer, before the formatting buttons (Attach). */
   toolbarStart?: ReactNode
   /** After the formatting buttons (@ mention). */
@@ -419,6 +420,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     onLink: () => openLink(),
     extra: props.extensions,
     lessonHeadings: target === 'lesson',
+    lessonVideoLabel: (id) => propsRef.current.lessonVideoLabel?.(id) || `Lesson video ${id}`,
   }), []) // eslint-disable-line react-hooks/exhaustive-deps -- the editor is created once; refs carry later changes
 
   const initialDoc = useMemo<JSONContent>(() => {
@@ -880,6 +882,14 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       else textareaRef.current?.focus()
     })
   }
+
+  useLayoutEffect(() => {
+    const current = editorRef.current
+    if (!props.lessonVideoLabel || !current?.isInitialized || current.isDestroyed) return
+    current.view.dom.querySelectorAll<HTMLElement>('[data-video-placement]').forEach((chip) => {
+      chip.textContent = props.lessonVideoLabel?.(chip.dataset.videoPlacement || '') || 'Video removed'
+    })
+  }, [props.lessonVideoLabel])
 
   useImperativeHandle(ref, () => ({
     focus: () => {

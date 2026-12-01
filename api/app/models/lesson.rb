@@ -11,6 +11,8 @@ class Lesson < ApplicationRecord
     Enrollment.capture_missing_paused_libraries!(enrollments)
   end
 
+  validates :video_layout, inclusion: { in: %w[stacked playlist steps] }
+
   enum :lesson_type, { video: 0, exercise: 1, reading: 2, project: 3, checkpoint: 4 }
 
   belongs_to :curriculum_module, foreign_key: :module_id
@@ -88,7 +90,7 @@ class Lesson < ApplicationRecord
   end
 
   def completion_blocks
-    blocks = teaching_content_blocks
+    blocks = teaching_content_blocks.reject(&:optional_extra?)
     actionable_blocks = blocks.select { |block| block.exercise_like? || block.checkpoint? }
     actionable_blocks.presence || blocks.to_a
   end

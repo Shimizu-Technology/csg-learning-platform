@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
-import type { MarkdownEditorProps } from './MarkdownEditor'
+import { forwardRef } from 'react'
+import type { MarkdownEditorHandle, MarkdownEditorProps } from './MarkdownEditor'
 
 const MarkdownEditor = lazy(() => import('./MarkdownEditor/MarkdownEditor').then((module) => ({ default: module.MarkdownEditor })))
 
@@ -8,7 +9,7 @@ const MarkdownEditor = lazy(() => import('./MarkdownEditor/MarkdownEditor').then
  * read (lessons, updates) don't download the rich-text engine until someone
  * writes. The placeholder keeps the editor's size and shows the text.
  */
-export function LazyMarkdownEditor(props: MarkdownEditorProps) {
+export const LazyMarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function LazyMarkdownEditor(props, ref) {
   return (
     <Suspense
       fallback={(
@@ -21,7 +22,7 @@ export function LazyMarkdownEditor(props: MarkdownEditorProps) {
         </div>
       )}
     >
-      <MarkdownEditor {...props} />
+      <MarkdownEditor {...props} ref={ref} />
     </Suspense>
   )
-}
+})

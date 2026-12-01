@@ -17,3 +17,10 @@ describe('lesson markdown', () => {
     expect(html).toContain('bad image');
   });
 });
+
+it('hides lesson video placements in the stacked native lesson and keeps the instructions', () => {
+  const html = renderLessonMarkdown('## Step 1\n\n<div data-lesson-video="42"></div>\n\nNow try it.');
+  expect(html).toContain('Step 1');
+  expect(html).toContain('Now try it.');
+  expect(html).not.toContain('data-lesson-video');
+});

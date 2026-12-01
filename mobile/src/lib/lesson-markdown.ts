@@ -12,6 +12,7 @@ export function renderLessonMarkdown(body: string, { written = false }: { writte
   const renderer = new Renderer();
   // Raw HTML shows as typed. An HTML block reads as a paragraph of that text.
   renderer.html = ({ text, block }) => {
+    if (!written && /^<div data-lesson-video="\d+"><\/div>$/.test(text.trim())) return '';
     if (!block) return escapeHtml(text);
     const lines = escapeHtml(text.replace(/\n+$/, ''));
     return `<p>${written ? lines.replace(/\n/g, '<br>') : lines}</p>\n`;

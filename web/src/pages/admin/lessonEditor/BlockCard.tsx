@@ -1,7 +1,9 @@
-import { useCallback, useId, useState, type DragEvent, type KeyboardEvent } from 'react'
+import { useCallback, useId, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { ArrowDown, ArrowUp, Code2, Copy, GripVertical, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { Modal } from '../../../components/shared/Modal'
 import { LazyMarkdownEditor } from '../../../components/shared/LazyMarkdownEditor'
+import type { MarkdownEditorHandle } from '../../../components/shared/MarkdownEditor'
+import { lessonVideoMarker } from '../../../lib/lessonVideoMarkers'
 import { MarkdownRenderer } from '../../../components/shared/MarkdownRenderer'
 import { CodeEditor, detectLanguage } from '../../../components/shared/CodeEditor'
 import { videoVersions, type VideoVersion } from '../../../lib/videoVersions'
@@ -37,6 +39,7 @@ const renderLessonPreview = (markdown: string) => <MarkdownRenderer content={mar
 
 interface BlockCardProps {
   block: BlockDraft
+  lessonVideos?: BlockDraft[]
   solutionRevision: number
   index: number
   total: number
@@ -62,10 +65,17 @@ interface BlockCardProps {
 }
 
 export function BlockCard({
-  block, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
+  block, lessonVideos = [], solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
 }: BlockCardProps) {
   const id = useId()
+  const bodyEditor = useRef<MarkdownEditorHandle>(null)
+  const [showPlacementChoices, setShowPlacementChoices] = useState(false)
+  const placementChoices = lessonVideos.map((video, index) => ({
+    id: video.id ? String(video.id) : `draft-${video.key}`,
+    label: `Lesson video ${index + 1} of ${lessonVideos.length}: ${video.title.trim() || 'Untitled video'}`,
+  }))
+  const placementLabel = (id: string) => placementChoices.find((choice) => choice.id === id)?.label || 'Video removed'
   const [solutionOpen, setSolutionOpen] = useState(false)
   const Icon = BLOCK_ICONS[block.block_type]
   const label = BLOCK_LABELS[block.block_type]
@@ -218,7 +228,25 @@ export function BlockCard({
         {(block.block_type === 'text' || isExercise || block.block_type === 'checkpoint') && (
           <div>
             {block.block_type !== 'text' && <span id={`${id}-body-label`} className="mb-1.5 block text-sm font-semibold text-ink-secondary">{isExercise ? 'Instructions' : 'Instructions (optional)'}</span>}
+            {!readOnly && placementChoices.length > 0 && (block.block_type === 'text' || isExercise) && (
+              <div className="mb-2">
+                <Button variant="secondary" size="sm" aria-expanded={showPlacementChoices}
+                  onClick={() => setShowPlacementChoices((open) => !open)}>
+                  Insert video
+                </Button>
+                {showPlacementChoices && <ul className="mt-2 rounded-xl border border-line">
+                  {placementChoices.map((choice) => <li key={choice.id}>
+                    <button type="button" className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-surface-sunken" onClick={() => {
+                      bodyEditor.current?.insertMarkdown(`\n\n${lessonVideoMarker(choice.id)}\n\n`)
+                      setShowPlacementChoices(false)
+                    }}>{choice.label}</button>
+                  </li>)}
+                </ul>}
+              </div>
+            )}
             <LazyMarkdownEditor
+              ref={bodyEditor}
+              lessonVideoLabel={placementLabel}
               label={block.block_type === 'text' ? `Text block ${index + 1}` : `${label} instructions`}
               value={block.body}
               onChange={(markdown) => onChange({ body: markdown })}
@@ -234,6 +262,11 @@ export function BlockCard({
           </div>
         )}
 
+        {isVideo && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={block.metadata.optional_extra === true} disabled={readOnly}
+            onChange={(event) => onChange({ metadata: { ...block.metadata, optional_extra: event.target.checked } })} />
+          Optional extra
+        </label>}
         {isVideo && (
           <div className="grid grid-cols-1 gap-3">
             {videoVersions(block.metadata).length > 0 ? <p className="text-sm text-ink-secondary">Manage the versions below. Remove all versions before replacing the original upload.</p> : block.id !== null && !readOnly ? (

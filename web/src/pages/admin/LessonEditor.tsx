@@ -24,6 +24,7 @@ import { CopyForCohortAction } from './lessonEditor/CopyForCohortDialog'
 import type { CurriculumCopyResponse } from '../../types/api'
 import { MoveLessonDialog } from './lessonEditor/MoveLessonDialog'
 import { AddBlockMenu } from './lessonEditor/AddBlockMenu'
+import { LESSON_VIDEO_LAYOUTS } from '../../lib/lessonVideoMarkers'
 import { BlockCard } from './lessonEditor/BlockCard'
 import { Inspector, type InspectorTab, type RubricDraft } from './lessonEditor/Inspector'
 import { hasCheckPolicyEdits, type CheckPolicyEditors } from './lessonEditor/ExerciseCheckPolicyEditor'
@@ -846,12 +847,33 @@ function BlockLessonEditor({ lessonId, back, backupKey, isAdmin }: { lessonId: n
                     disabledReason={dirty || saving ? 'Save or discard your changes first' : null} />}
                 </div>
               )}
+              {blocks.filter((block) => block.block_type === 'video' || block.block_type === 'recording').length >= 2 && (
+                <fieldset className="mb-4 grid gap-2 sm:grid-cols-3">
+                  <legend className="mb-2 text-sm font-semibold">How should the videos show?</legend>
+                  {LESSON_VIDEO_LAYOUTS.map((layout) => (
+                    <label key={layout.value} className="flex min-h-11 items-start gap-2 rounded-xl border border-line p-3 text-sm">
+                      <input type="radio" name="lesson-video-layout" checked={(draft.video_layout || 'stacked') === layout.value}
+                        onChange={() => setDraft((current) => ({ ...current, video_layout: layout.value }))} />
+                      <span className="min-w-0">
+                        <span aria-hidden="true" className="mb-2 flex w-20 flex-col gap-0.5 rounded border border-line bg-surface-sunken p-1">
+                          {layout.value === 'steps' && <span className="h-1 w-2/3 rounded bg-line-strong" />}
+                          <span className="h-3 rounded bg-ink-muted/40" />
+                          <span className={`rounded ${layout.value === 'stacked' ? 'h-3 bg-ink-muted/40' : 'h-1 w-1/2 bg-line-strong'}`} />
+                        </span>
+                        <strong className="block">{layout.label}</strong>
+                        {layout.description}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
               <p className="mb-1 text-xs font-semibold text-ink-muted tabular-nums">{blocks.length} {blocks.length === 1 ? 'block' : 'blocks'} · students see them in this order</p>
               <AddBlockMenu label="Add block at the start" onAdd={(type) => add(0, type)} disabled={!canAdd} disabledReason="A lesson can have at most 20 blocks" />
               {blocks.map((block, index) => (
                 <Fragment key={block.key}>
                   <BlockCard
                     block={block}
+                    lessonVideos={blocks.filter((item) => item.block_type === 'video' || item.block_type === 'recording')}
                     solutionRevision={solutionRevision}
                     index={index}
                     total={blocks.length}

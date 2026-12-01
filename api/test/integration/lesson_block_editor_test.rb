@@ -21,6 +21,21 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     @enrollment = Enrollment.create!(user: @student, cohort: @cohort, status: :active)
   end
 
+  test "saves the layout, resolves a new video marker, and round-trips an optional extra" do
+    blocks = payload[:blocks]
+    blocks.find { |block| block[:id] == @text.id }[:body] = %(<div data-lesson-video="draft-new-video"></div>)
+    blocks << { client_id: "new-video", block_type: "video", title: "Follow-up", video_url: "https://example.invalid/follow-up",
+      metadata: { optional_extra: true } }
+
+    put_editor(@admin, payload(video_layout: "steps", blocks: blocks))
+    assert_response :success
+    assert_equal "steps", response.parsed_body.dig("lesson", "video_layout")
+    video = @lesson.content_blocks.find_by!(title: "Follow-up")
+    assert_equal %(<div data-lesson-video="#{video.id}"></div>), @text.reload.body
+    assert video.optional_extra?
+    assert_not_includes @lesson.reload.completion_block_ids, video.id
+  end
+
   test "version authoring persists the original duration without changing learner work" do
     key = "content_videos/11111111-1111-4111-8111-111111111111/original.mp4"
     other = "content_videos/22222222-2222-4222-8222-222222222222/alternate.mp4"

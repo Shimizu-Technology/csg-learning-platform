@@ -9285,6 +9285,8 @@ export interface components {
             /** @description Present for students with an enrollment. */
             cohort_id?: number;
             module_id: number;
+            /** @enum {string} */
+            video_layout?: "stacked" | "playlist" | "steps";
             title: string;
             lesson_type: string;
             position: number;
@@ -10823,6 +10825,8 @@ export interface components {
             lesson: {
                 /** @description The lesson's updated_at from the last read. A different value returns 409 stale_editor. */
                 base_updated_at: string;
+                /** @enum {string} */
+                video_layout?: "stacked" | "playlist" | "steps";
                 title?: string;
                 required?: boolean;
                 /** @description Must fall on one of the module's scheduled days. */

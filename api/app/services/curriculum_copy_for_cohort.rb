@@ -413,7 +413,7 @@ class CurriculumCopyForCohort
       row["rubric_id"] = @rubric_map.fetch(row["rubric_id"], row["rubric_id"])
       row["school_id"] = school_id
       row["curriculum_id"] = copy_curriculum_key
-      row["body"] = rewrite_links(row["body"])
+      row["body"] = rewrite_links(LessonVideoMarkers.remap(row["body"], @block_map))
       row["solution"] = rewrite_links(row["solution"])
     end
     @check_map = copy_rows(KnowledgeCheck, check_scope.where(content_block_id: @block_ids)) do |row|

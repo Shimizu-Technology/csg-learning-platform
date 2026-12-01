@@ -111,6 +111,7 @@ class AuthoringContentClone
       remap(r, "rubric_id", Rubric)
       r["school_id"] = school_id
       r["curriculum_id"] = curriculum_key
+      r["body"] = LessonVideoMarkers.remap(r["body"], @maps.fetch(ContentBlock))
       %w[body solution].each { |key| r[key] = rewrite_links(r[key]) }
     end
     copy(KnowledgeCheck, scope_for(KnowledgeCheck).where(content_block_id: block_ids)) do |r|

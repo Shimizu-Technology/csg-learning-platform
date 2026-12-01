@@ -25,7 +25,9 @@ type SourceReport = {
   retryAt?: number
 }
 
-export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsContext, onProgressUpdate, isCompleted, setIsCompleted }: ContentBlockRendererProps & { isCompleted: boolean; setIsCompleted: React.Dispatch<React.SetStateAction<boolean>> }) {
+export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsContext, onProgressUpdate, autoPlay, onVideoEnded, isCompleted, setIsCompleted }: ContentBlockRendererProps & { isCompleted: boolean; setIsCompleted: React.Dispatch<React.SetStateAction<boolean>> }) {
+  const endedRef = useRef(onVideoEnded)
+  useLayoutEffect(() => { endedRef.current = onVideoEnded }, [onVideoEnded])
   const userId = useAuthContext().user?.id
   const versions = useMemo(() => videoVersions(block.metadata), [block.metadata])
   const [selectedVersion, setSelectedVersion] = useState(() => rememberedVersion(block.id, versions))
@@ -296,7 +298,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     if (!vimeo) return
 
     const vimeoUrl = (vimeo.hash ? `https://vimeo.com/${vimeo.id}/${vimeo.hash}` : `https://vimeo.com/${vimeo.id}`) as VimeoUrl
-    const player = new Player(vimeoContainerRef.current, { url: vimeoUrl, width: 640, responsive: true })
+    const player = new Player(vimeoContainerRef.current, { url: vimeoUrl, width: 640, responsive: true, ...(autoPlay ? { autoplay: true } : {}) })
     vimeoPlayerRef.current = player
     linkedBaselineRef.current = null
     linkedAnchored.current = false
@@ -345,6 +347,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     player.on('ended', (event) => {
       sample(event, true)
       if (!source) void completeLegacyLinkedVideo()
+      endedRef.current?.()
     })
     if (initialVideoPosition > 0) {
       void player.ready().then(() => player.setCurrentTime(initialVideoPosition)).catch(() => undefined)
@@ -354,7 +357,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       vimeoPlayerRef.current = null
       void player.destroy().catch(() => undefined)
     }
-  }, [block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
+  }, [autoPlay, block.s3_video_key, block.video_url, completeLegacyLinkedVideo, initialVideoPosition, onPlaybackStateChange, sampleLinkedVideo, saveBlockProgress, source, userId])
 
   useEffect(() => {
     if (block.s3_video_key || !block.video_url || !getYouTubeId(block.video_url)) return
@@ -375,6 +378,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
         if (duration > 0) sampleLinkedVideo(duration, duration, false, rate, pause, true)
         else onPlaybackStateChange({ currentTime: linkedBaselineRef.current?.seconds ?? 0, playing: false })
         if (!source) void completeLegacyLinkedVideo()
+        endedRef.current?.()
       } else if (next === 2) {
         onPlaybackStateChange({ currentTime: linkedBaselineRef.current?.seconds ?? 0, playing: false })
         if (wasPlaying && linkedBaselineRef.current) {

@@ -38,6 +38,8 @@ export function VideoBlock({ controller, ...props }: ContentBlockRendererProps &
           onUserSeek={handleUserSeek}
           stopAtSeconds={selectedVideoSegment?.end_seconds ?? null}
           onStopAtReached={finishActiveVideoSegment}
+          onEnded={props.onVideoEnded}
+          autoPlay={props.autoPlay}
           trackProgress={!isStaff && !readOnly}
           enablePageShortcuts={props.enableVideoPageShortcuts}
           anchorProgress={!!sources?.default}
@@ -51,7 +53,7 @@ export function VideoBlock({ controller, ...props }: ContentBlockRendererProps &
             <div className="aspect-video rounded-xl overflow-hidden bg-media">
               <iframe
                 ref={ytIframeRef}
-                src={`https://www.youtube.com/embed/${ytId}?enablejsapi=1&origin=${typeof window === 'undefined' ? '' : window.location.origin}&start=${initialVideoPosition}`}
+                src={`https://www.youtube.com/embed/${ytId}?enablejsapi=1&origin=${typeof window === 'undefined' ? '' : window.location.origin}&start=${initialVideoPosition}${props.autoPlay ? '&autoplay=1' : ''}`}
                 className="w-full h-full"
                 title={block.title || "YouTube video"}
                 allowFullScreen
