@@ -1,4 +1,6 @@
 class ContentReport < ApplicationRecord
+  include LegacyCsgOwned
+
   enum :reason, { harassment: 0, spam: 1, inappropriate_content: 2, safety_concern: 3, other: 4 }, prefix: true
   enum :status, { pending: 0, reviewing: 1, actioned: 2, dismissed: 3 }, prefix: true
 
@@ -6,6 +8,10 @@ class ContentReport < ApplicationRecord
   belongs_to :reported_user, class_name: "User"
   belongs_to :message, optional: true
   belongs_to :reviewed_by, class_name: "User", optional: true
+  # The school whose content was reported; its admins moderate the report.
+  # Stamped on create under activation. Flag-off rows stay NULL until the
+  # ownership backfill (CSG).
+  belongs_to :school, optional: true
   # Admin alerts about this record (NotificationDeliveryService.admin_alert).
   has_many :notifications, as: :notifiable, dependent: :destroy
 
