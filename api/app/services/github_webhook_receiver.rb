@@ -157,7 +157,7 @@ class GithubWebhookReceiver
   end
 
   def apply_local_event(delivery)
-    school = FeatureSwitches.school(read_only: true)
+    school = FeatureSwitches.school(read_only: true) unless SchoolContext.enabled?
     case delivery.event
     when "check_run" then process_check_run(delivery, school: school)
     when "push" then process_push(delivery, school: school)
@@ -355,6 +355,8 @@ class GithubWebhookReceiver
       binding.repository_id == repository_id &&
       installation&.installation_id == installation_id &&
       installation.connection_state == "connected" &&
+      (!SchoolContext.enabled? || (installation.cohort_id == enrollment&.cohort_id &&
+        GithubSchoolScope.owns_enrollment?(enrollment.cohort, enrollment))) &&
       enrollment&.active? &&
       user.present? && !user.archived? && !user.invite_pending? &&
       binding.identity_current? &&
@@ -448,7 +450,9 @@ class GithubWebhookReceiver
   def webhooks_enabled_for?(cohort, school:)
     return false unless cohort
 
-    features = FeatureSwitches.for(cohort: cohort, school: school)
+    return false if SchoolContext.enabled? && !GithubSchoolScope.active_cohort?(cohort)
+
+    features = FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort, legacy: school, read_only: true))
     features["github_app"] == true && features["github_webhooks"] == true
   end
 

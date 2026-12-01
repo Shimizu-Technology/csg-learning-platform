@@ -19,17 +19,39 @@ class GithubIssueDeliveryDrain
   class ClaimAborted < StandardError
     attr_reader :outcome
 
-    def initialize(outcome)
+    def self.due_deliveries(now)
+    rows = GithubIssueDelivery.due(now)
+    return rows unless SchoolContext.enabled?
+
+    cohorts = GithubSchoolScope.active_cohorts
+      .where("settings->'features'->>'github_app' = 'true' AND settings->'features'->>'github_issue_delivery_v2' = 'true'")
+      .select { |cohort| GithubIssueDeliveryPlanner.enabled_for?(cohort) }
+    rows.where(enrollment_id: Enrollment.where(cohort_id: cohorts.map(&:id)).select(:id))
+  end
+
+  def initialize(outcome)
       @outcome = outcome
       super("Delivery claim aborted: #{outcome}")
     end
   end
 
   def self.preview(now = Time.current)
+    return { would_claim: due_deliveries(now).limit(BATCH_SIZE).count } if SchoolContext.enabled?
+
     school = FeatureSwitches.school(read_only: true)
     return { would_claim: 0, enabled: false } unless school["github_app"] == true && school["github_issue_delivery_v2"] == true
 
     { would_claim: GithubIssueDelivery.due(now).limit(BATCH_SIZE).count }
+  end
+
+  def self.due_deliveries(now)
+    rows = GithubIssueDelivery.due(now)
+    return rows unless SchoolContext.enabled?
+
+    cohorts = GithubSchoolScope.active_cohorts
+      .where("settings->'features'->>'github_app' = 'true' AND settings->'features'->>'github_issue_delivery_v2' = 'true'")
+      .select { |cohort| GithubIssueDeliveryPlanner.enabled_for?(cohort) }
+    rows.where(enrollment_id: Enrollment.where(cohort_id: cohorts.map(&:id)).select(:id))
   end
 
   def initialize(client: nil, batch_size: BATCH_SIZE, max_duration: DEFAULT_MAX_DURATION,
@@ -46,11 +68,11 @@ class GithubIssueDeliveryDrain
     metrics[:sent] ||= 0
     metrics[:failed] ||= 0
 
-    school = FeatureSwitches.school(read_only: true)
-    return metrics unless school["github_app"] == true && school["github_issue_delivery_v2"] == true
+    school = FeatureSwitches.school(read_only: true) unless SchoolContext.enabled?
+    return metrics if school && !(school["github_app"] == true && school["github_issue_delivery_v2"] == true)
 
     deadline = @max_duration ? @monotonic.call + @max_duration : nil
-    ids = GithubIssueDelivery.due(now).order(:id).limit(@batch_size).pluck(:id)
+    ids = self.class.due_deliveries(now).order(:id).limit(@batch_size).pluck(:id)
     ids.each do |id|
       break if deadline && @monotonic.call >= deadline
 
@@ -113,6 +135,11 @@ class GithubIssueDeliveryDrain
       return :skipped if !force && locked.next_retry_at.present? && locked.next_retry_at > claim_time
 
       cohort = enrollment.cohort
+      if SchoolContext.enabled?
+        return :skipped unless GithubSchoolScope.active_cohort?(cohort) &&
+          GithubSchoolScope.owns_enrollment?(cohort, enrollment) && GithubSchoolScope.owns_submission?(enrollment, submission) &&
+          locked.content_block_id == submission.content_block_id
+      end
       unless GithubIssueDeliveryPlanner.enabled_for?(cohort, school: school)
         locked.update!(status: "obsolete", next_retry_at: nil, claim_token: nil, claimed_until: nil,
           last_error: "GitHub issue delivery is disabled for this cohort")

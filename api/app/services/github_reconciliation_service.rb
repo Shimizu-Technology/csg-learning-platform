@@ -45,7 +45,9 @@ class GithubReconciliationService
   def self.enabled_for?(cohort, school: nil)
     return false unless cohort.present?
 
-    features = FeatureSwitches.for(cohort: cohort, school: school)
+    return false if SchoolContext.enabled? && !GithubSchoolScope.active_cohort?(cohort)
+
+    features = FeatureSwitches.for(cohort: cohort, school: GithubSchoolScope.features(cohort, legacy: school, read_only: true))
     features["github_app"] == true && features["github_reconciliation"] == true
   end
 
@@ -53,15 +55,15 @@ class GithubReconciliationService
     return false unless cohort.present?
     return true if cohort.status == "active"
 
-    school_today = now.in_time_zone(Rails.application.config.x.school.time_zone).to_date
+    school_today = LearningCalendar.today(at: now, school_id: cohort.school_id)
     cohort.upcoming? && cohort.start_date.present? && cohort.start_date <= school_today
   end
 
   # Strictly read-only preview for `scheduled:tick` dry-run: zero DB writes and
   # zero external GitHub HTTP calls.
   def self.preview(now = Time.current, max_bindings: MAX_BINDINGS)
-    school = FeatureSwitches.school(read_only: true)
-    unless school["github_app"] == true && school["github_reconciliation"] == true
+    school = FeatureSwitches.school(read_only: true) unless SchoolContext.enabled?
+    if school && !(school["github_app"] == true && school["github_reconciliation"] == true)
       return { would_claim: 0, staged_deliveries: 0, enabled: false }
     end
 
@@ -87,6 +89,12 @@ class GithubReconciliationService
   end
 
   def self.opted_in_active_cohort_ids(school:, now:)
+    if SchoolContext.enabled?
+      return GithubSchoolScope.active_cohorts
+        .where("settings->'features'->>'github_app' = 'true' AND settings->'features'->>'github_reconciliation' = 'true'")
+        .select { |cohort| cohort_active_on?(cohort, now) && enabled_for?(cohort) }.map(&:id)
+    end
+
     school_today = now.in_time_zone(Rails.application.config.x.school.time_zone).to_date
     Cohort.active(on: school_today)
       .where("settings->'features'->>'github_app' = 'true' AND settings->'features'->>'github_reconciliation' = 'true'")
@@ -98,10 +106,15 @@ class GithubReconciliationService
   # the cohort is active today with GitHub sync on, and at least one verified binding it would
   # reconcile covers the module. Module grading only promises hourly sync when this is true.
   def self.covers_module?(cohort, curriculum_module, now: Time.current)
-    school = FeatureSwitches.school(read_only: true)
+    school = GithubSchoolScope.features(cohort, read_only: true)
     return false unless school["github_app"] == true && school["github_reconciliation"] == true
     return false unless enabled_for?(cohort, school: school) && FeatureSwitches.for(cohort: cohort, school: school)["github_sync"] == true
-    return false unless Cohort.active(on: now.in_time_zone(Rails.application.config.x.school.time_zone).to_date).where(id: cohort.id).exists?
+    active = if SchoolContext.enabled?
+      cohort_active_on?(cohort, now)
+    else
+      Cohort.active(on: now.in_time_zone(Rails.application.config.x.school.time_zone)).where(id: cohort.id).exists?
+    end
+    return false unless active
 
     # The worker's own coverage rules: a module with a module-specific binding (verified or not)
     # is never synced by the enrollment's default binding.
@@ -192,7 +205,7 @@ class GithubReconciliationService
     return false unless installation&.connection_state == "connected" && installation.cohort_id == enrollment&.cohort_id
     return false unless enrollment && enrollment.status == "active" && (enrollment.access_expires_at.nil? || enrollment.access_expires_at > now)
     return false unless user.present? && !user.archived? && !user.invite_pending?
-    return false unless binding.identity_current?
+    return false unless GithubSchoolScope.owns_enrollment?(cohort, enrollment) && binding.identity_current?
     return false unless cohort_active_on?(cohort, now) && enabled_for?(cohort, school: school)
     return false if binding.curriculum_module && binding.curriculum_module.curriculum_id != cohort.curriculum_id
 
@@ -237,8 +250,8 @@ class GithubReconciliationService
     metrics[:checks_refreshed] ||= 0
     metrics[:suggestions_evaluated] ||= 0
 
-    school = FeatureSwitches.school(read_only: true)
-    return metrics unless school["github_app"] == true && school["github_reconciliation"] == true
+    school = FeatureSwitches.school(read_only: true) unless SchoolContext.enabled?
+    return metrics if school && !(school["github_app"] == true && school["github_reconciliation"] == true)
 
     opted_in_cohort_ids = self.class.opted_in_active_cohort_ids(school: school, now: now)
     return metrics if opted_in_cohort_ids.empty?
@@ -272,14 +285,14 @@ class GithubReconciliationService
     binding_id = binding_or_id.is_a?(GithubRepositoryBinding) ? binding_or_id.id : binding_or_id
     return :budget_exceeded if deadline && @monotonic.call >= deadline
 
-    resolved_school = school || FeatureSwitches.school(read_only: true)
+    resolved_school = (school || FeatureSwitches.school(read_only: true)) unless SchoolContext.enabled?
     claim = claim_binding!(binding_id, now: now, school: resolved_school)
     return claim unless claim.is_a?(Hash)
 
     execute_reconciliation!(
       claim: claim,
       now: now,
-      school: resolved_school,
+      school: GithubSchoolScope.features(claim.fetch(:binding).enrollment.cohort, legacy: resolved_school, read_only: true),
       deadline: deadline,
       metrics: metrics
     )
