@@ -50,7 +50,7 @@ export default function ObserverScreen() {
         <Button label="Profile" variant="quiet" onPress={() => router.push(nativePath('profile'))} />
         <Button label="Sign out" variant="quiet" onPress={() => void signOut()} />
       </View>
-      {path === 'profile' && <TimeZoneSettings />}
+      {path === 'profile' && <Page title="Profile" back="school" backLabel="Back to school"><TimeZoneSettings /></Page>}
       {path !== 'profile' && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
     </SafeAreaView>

@@ -166,10 +166,17 @@ export function learnerLocalTime(name: string, zone?: string | null, now = new D
   return clock === viewerClock ? null : `It's ${clock} for ${name}`
 }
 
+const timeZoneNames = new Map<string, string>()
+
 export function timeZoneName(zone: string) {
   if (zone === LEGACY_SCHOOL_TIME_ZONE) return 'Guam time'
-  return new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longGeneric' })
+  const cached = timeZoneNames.get(zone)
+  if (cached !== undefined) return cached
+
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longGeneric' })
     .formatToParts(new Date()).find((part) => part.type === 'timeZoneName')?.value ?? zone.split('/').pop()!.replaceAll('_', ' ')
+  timeZoneNames.set(zone, name)
+  return name
 }
 
 const commonTimeZones = [
@@ -177,11 +184,28 @@ const commonTimeZones = [
   'America/Chicago', 'America/New_York', 'Asia/Manila', 'Asia/Tokyo', 'Australia/Sydney', 'UTC',
 ]
 
+let searchableTimeZones: string[] | undefined
+
 export function matchingTimeZones(search: string) {
-  const supported = (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf?.('timeZone') ?? []
-  const query = search.trim().toLowerCase()
-  const zones = [...new Set([...commonTimeZones, ...supported, ...(isValidTimeZone(search.trim()) ? [search.trim()] : [])])]
-  return query ? zones.filter((zone) => `${zone} ${zone.replaceAll('_', ' ')} ${timeZoneName(zone)}`.toLowerCase().includes(query)) : commonTimeZones
+  const term = search.trim()
+  if (!term) return commonTimeZones
+
+  const query = term.toLowerCase()
+  if (!searchableTimeZones) {
+    const supported = (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf?.('timeZone') ?? []
+    searchableTimeZones = [...new Set([...commonTimeZones, ...supported])]
+  }
+  const exact = searchableTimeZones.find((zone) => zone.toLowerCase() === query) ?? canonicalZone(term)
+  if (exact) return [exact]
+
+  const matches: string[] = []
+  for (const zone of searchableTimeZones) {
+    if (`${zone.replaceAll('_', ' ')} ${timeZoneName(zone)}`.toLowerCase().includes(query) || zone.toLowerCase().includes(query)) {
+      matches.push(zone)
+      if (matches.length === 30) break
+    }
+  }
+  return matches
 }
 
 export function timeZoneOptionsLabel(zone: string) {

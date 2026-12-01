@@ -352,7 +352,7 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
   const saveTimeZone = useCallback(async (zone: string | null, source: 'auto' | 'manual', explicit: boolean, signal: AbortSignal) => {
     const response = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal)
     if (signal.aborted) return
-    if (!response.data) throw new Error(response.error || 'Could not save your time zone.')
+    if (!response.data) throw Object.assign(new Error(response.error || 'Could not save your time zone.'), { status: response.status })
     const preference = response.data
     setUser((current) => current && { ...current, ...preference })
   }, [])

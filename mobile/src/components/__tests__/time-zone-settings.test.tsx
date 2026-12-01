@@ -54,6 +54,7 @@ test('retains the learner’s manual zone on a different device and can return t
 });
 
 test('detects a changed device clock on foreground and preserves manual on later foregrounds', () => {
+  jest.useFakeTimers();
   let foreground: ((status: AppStateStatus) => void) | undefined;
   const remove = jest.fn();
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, handler) => {
@@ -69,13 +70,54 @@ test('detects a changed device clock on foreground and preserves manual on later
 
   const original = Intl.DateTimeFormat;
   jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => new original(locale, options ?? { timeZone: chicago }));
-  act(() => foreground?.('active'));
+  act(() => {
+    foreground?.('active');
+    jest.advanceTimersByTime(200);
+    foreground?.('active');
+    jest.advanceTimersByTime(399);
+  });
+  expect(save).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(1));
   expect(save).toHaveBeenCalledWith(chicago, 'auto', false, expect.anything());
   view.rerender({ source: 'manual' });
-  act(() => foreground?.('active'));
+  act(() => { foreground?.('active'); jest.advanceTimersByTime(400); });
   expect(save).toHaveBeenCalledTimes(1);
   view.unmount();
   expect(remove).toHaveBeenCalled();
+});
+
+test.each([503, 422])('limits passive retries for HTTP %s without blocking a different zone', async (status) => {
+  jest.useFakeTimers();
+  let foreground: ((status: AppStateStatus) => void) | undefined;
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, handler) => {
+    foreground = handler;
+    return { remove: jest.fn() };
+  });
+  let deviceZone = chicago;
+  const original = Intl.DateTimeFormat;
+  jest.spyOn(Intl, 'DateTimeFormat').mockImplementation((locale, options) => new original(locale, options ?? { timeZone: deviceZone }));
+  const save = jest.fn().mockRejectedValueOnce(Object.assign(new Error('Save failed'), { status })).mockResolvedValue(undefined);
+  const account = { id: 12, time_zone: mockGuam, time_zone_source: 'auto' as const };
+  const view = renderHook(() => useViewerTimeZone(account, 'learner', save));
+  await act(async () => { jest.advanceTimersByTime(400); });
+  await act(async () => {
+    foreground?.('active');
+    jest.advanceTimersByTime(400);
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    jest.advanceTimersByTime(60_000);
+    foreground?.('active');
+    jest.advanceTimersByTime(400);
+  });
+  expect(save).toHaveBeenCalledTimes(status === 422 ? 1 : 2);
+  deviceZone = 'America/Denver';
+  await act(async () => {
+    foreground?.('active');
+    jest.advanceTimersByTime(400);
+  });
+  expect(save).toHaveBeenLastCalledWith(deviceZone, 'auto', false, expect.anything());
+  view.unmount();
 });
 
 test('Leon sees the Chicago learner’s clock after the fall transition', () => {

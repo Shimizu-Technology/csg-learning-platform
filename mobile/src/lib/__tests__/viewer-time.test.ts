@@ -1,4 +1,4 @@
-import { configureSchoolTime, formatForViewer, resolveClassTimeZone, resolveTimeZone } from '../school-time'
+import { configureSchoolTime, formatForViewer, matchingTimeZones, resolveClassTimeZone, resolveTimeZone } from '../school-time'
 
 const guam = 'Pacific/Guam'
 const chicago = 'America/Chicago'
@@ -55,4 +55,11 @@ describe('school time with viewer-local time', () => {
     expect(formatForViewer(new Date('2027-11-07T22:00:00Z'), { classZone: guam, viewerZone: chicago, includeDateOutsideWeek: false }))
       .toBe('Sun 4:00 PM your time · Mon 8:00 AM class time (ChST)')
   })
+})
+
+
+test('limits broad time-zone searches and keeps exact IANA IDs accessible', () => {
+  expect(matchingTimeZones('a')).toHaveLength(30)
+  expect(matchingTimeZones('america/denver')).toEqual(['America/Denver'])
+  expect(matchingTimeZones('Mountain Time')).toContain('America/Denver')
 })

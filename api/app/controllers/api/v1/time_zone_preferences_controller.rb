@@ -13,6 +13,8 @@ module Api
           return render json: { error: "Choose a time zone or Automatic" }, status: :unprocessable_entity
         end
 
+        TZInfo::Timezone.get(zone) if zone
+
         saved = current_user.with_lock do
           # Passive device detection must preserve a manual choice made elsewhere.
           if source == "auto" && current_user.time_zone_source == "manual" && params[:explicit] != true
@@ -29,6 +31,8 @@ module Api
         else
           render json: { error: current_user.errors.full_messages.to_sentence }, status: :unprocessable_entity
         end
+      rescue TZInfo::InvalidTimezoneIdentifier
+        render json: { error: "Time zone must be an IANA time zone" }, status: :unprocessable_entity
       end
     end
   end

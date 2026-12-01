@@ -25,6 +25,10 @@ class TimeZonePreferencesTest < ActionDispatch::IntegrationTest
   test "passive detection cannot overwrite manual selection and the account can restore Automatic" do
     save("America/Chicago", "manual")
     assert_response :success
+    save("INVALID", "auto")
+    assert_response :unprocessable_entity
+    assert_equal "America/Chicago", @user.reload.time_zone
+
     save("America/Denver", "auto")
     assert_response :success
     assert_equal [ "America/Chicago", "manual" ], response.parsed_body.values_at("time_zone", "time_zone_source")
