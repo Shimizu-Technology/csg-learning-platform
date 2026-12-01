@@ -6,11 +6,13 @@ import {
   brand,
 } from './brand';
 import {
-  clearMaintenanceState,
+  clearMaintenanceStateIfEpoch,
   DEFAULT_MAINTENANCE_MESSAGE,
+  getMaintenanceEpoch,
   getMaintenanceState,
   isMaintenanceErrorPayload,
   maintenanceMessageFromPayload,
+  recordActiveMaintenanceHeader,
   setMaintenanceState,
 } from './maintenance-mode';
 import {
@@ -205,6 +207,7 @@ export class CsgApi {
     if (init.signal?.aborted) cancel();
     try {
       const token = await this.getToken({ skipCache: attempt > 0 });
+      const maintenanceEpoch = getMaintenanceEpoch();
       const response = await fetch(`${API_URL}${path}`, {
         ...init, signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.schoolHeaders(), ...(init.headers || {}) },
@@ -220,11 +223,9 @@ export class CsgApi {
       }
       const maintenanceHeader = response.headers?.get?.('X-Maintenance-Mode');
       if (maintenanceHeader === 'true') {
-        if (!getMaintenanceState().active) {
-          setMaintenanceState({ active: true, message: DEFAULT_MAINTENANCE_MESSAGE, endsAt: null, retryAfter: null });
-        }
+        recordActiveMaintenanceHeader(maintenanceEpoch);
       } else if (getMaintenanceState().active && path !== '/api/v1/maintenance' && path.startsWith('/api/v1/')) {
-        clearMaintenanceState();
+        clearMaintenanceStateIfEpoch(maintenanceEpoch);
       }
       if (response.status === 204) return undefined as T;
       return parse(response);

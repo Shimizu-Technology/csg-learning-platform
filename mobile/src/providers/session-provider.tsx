@@ -10,9 +10,10 @@ import { Alert, AppState } from 'react-native';
 
 import { ApiError, CsgApi } from '@/lib/api';
 import {
-  clearMaintenanceState,
+  clearMaintenanceStateIfEpoch,
+  getMaintenanceEpoch,
   getMaintenanceState,
-  setMaintenanceState,
+  setMaintenanceStateIfEpoch,
   subscribeMaintenance,
 } from '@/lib/maintenance-mode';
 import { clearSchoolInvitation, loadSchoolInvitation, peekSchoolInvitation, subscribeSchoolInvitation, type SchoolInvitation } from '@/lib/school-invitation';
@@ -219,6 +220,44 @@ export function SessionProvider({ children }: PropsWithChildren) {
     return () => { active = false; };
   }, [auth.demo, auth.signedIn, auth.subject]);
 
+  const isMaintenancePushError = (error: unknown) =>
+    error instanceof ApiError && error.status === 503 && error.code === 'maintenance';
+
+  const retryDeferredPushRegistration = useCallback((initialAllowImmediateRetry = true) => {
+    const scheduleRetry = (allowImmediateRetry: boolean) => {
+      if (!pushRegistrationPendingMaintenanceRef.current) return;
+      if (!auth.signedIn || auth.demo || userIdRef.current === null || userRoleRef.current === 'observer') return;
+      if (getMaintenanceState().active) return;
+
+      const generation = refreshGenerationRef.current;
+      const subject = authSubjectRef.current;
+      const isCurrent = () => refreshGenerationRef.current === generation && authSubjectRef.current === subject;
+      pushRegistrationPendingMaintenanceRef.current = false;
+
+      const retry = pushRegistrationRef.current.catch(() => undefined).then(async () => {
+        if (!isCurrent() || userRoleRef.current === 'observer') return;
+        if (getMaintenanceState().active) {
+          pushRegistrationPendingMaintenanceRef.current = true;
+          return;
+        }
+        try {
+          await registerPushNotifications(api, isCurrent);
+        } catch (pushError) {
+          if (isCurrent() && isMaintenancePushError(pushError)) {
+            pushRegistrationPendingMaintenanceRef.current = true;
+            if (allowImmediateRetry && !getMaintenanceState().active) {
+              queueMicrotask(() => scheduleRetry(false));
+            }
+          }
+          throw pushError;
+        }
+      });
+      pushRegistrationRef.current = retry.catch(() => undefined);
+    };
+
+    scheduleRetry(initialAllowImmediateRetry);
+  }, [api, auth.demo, auth.signedIn]);
+
   const runRefresh = useCallback(async (
     initialOverrideSelection?: ActiveSchool | null,
     switchingSchool = false,
@@ -384,6 +423,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       setSchoolSelectionRequired(false);
       setSchoolActionUnavailable(false);
       userIdRef.current = result.user.id;
+      userRoleRef.current = result.user.role;
       setUser(result.user);
       setEnrollments(result.enrollments || []);
       setSessionSubject(refreshSubject);
@@ -413,7 +453,17 @@ export function SessionProvider({ children }: PropsWithChildren) {
           return;
         }
         pushRegistrationPendingMaintenanceRef.current = false;
-        await registerPushNotifications(api, isCurrentRefresh);
+        try {
+          await registerPushNotifications(api, isCurrentRefresh);
+        } catch (pushError) {
+          if (isCurrentRefresh() && isMaintenancePushError(pushError)) {
+            pushRegistrationPendingMaintenanceRef.current = true;
+            if (!getMaintenanceState().active) {
+              queueMicrotask(() => retryDeferredPushRegistration(false));
+            }
+          }
+          throw pushError;
+        }
       });
       pushRegistrationRef.current = pushRegistration.catch(() => undefined);
     } catch (requestError) {
@@ -595,7 +645,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     };
 
     await executeRefresh(initialOverrideSelection);
-  }, [api, auth.demo, auth.signedIn, auth.subject]);
+  }, [api, auth.demo, auth.signedIn, auth.subject, retryDeferredPushRegistration]);
 
   const refresh = useCallback(async () => {
     await runRefresh();
@@ -605,27 +655,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
     if (!auth.loaded || !auth.signedIn) return;
     return subscribeSchoolInvitation(() => void refresh());
   }, [auth.loaded, auth.signedIn, refresh]);
-
-  const retryDeferredPushRegistration = useCallback(() => {
-    if (!pushRegistrationPendingMaintenanceRef.current) return;
-    if (!auth.signedIn || auth.demo || userIdRef.current === null || userRoleRef.current === 'observer') return;
-    if (getMaintenanceState().active) return;
-
-    const generation = refreshGenerationRef.current;
-    const subject = authSubjectRef.current;
-    const isCurrent = () => refreshGenerationRef.current === generation && authSubjectRef.current === subject;
-    pushRegistrationPendingMaintenanceRef.current = false;
-
-    const retry = pushRegistrationRef.current.catch(() => undefined).then(async () => {
-      if (!isCurrent() || userRoleRef.current === 'observer') return;
-      if (getMaintenanceState().active) {
-        pushRegistrationPendingMaintenanceRef.current = true;
-        return;
-      }
-      await registerPushNotifications(api, isCurrent);
-    });
-    pushRegistrationRef.current = retry.catch(() => undefined);
-  }, [api, auth.demo, auth.signedIn]);
 
   useEffect(() => {
     if (!auth.loaded || !auth.signedIn || auth.demo) return;
@@ -641,18 +670,20 @@ export function SessionProvider({ children }: PropsWithChildren) {
         return;
       }
       if (typeof api.maintenanceStatus !== 'function') return;
+      const startedEpoch = getMaintenanceEpoch();
       void api.maintenanceStatus()
         .then((status) => {
           if (status?.active) {
-            setMaintenanceState({
+            setMaintenanceStateIfEpoch(startedEpoch, {
               active: true,
               message: status.message,
               endsAt: status.ends_at,
               retryAfter: status.retry_after,
             });
           } else if (status) {
-            clearMaintenanceState();
-            retryDeferredPushRegistration();
+            if (clearMaintenanceStateIfEpoch(startedEpoch) && !getMaintenanceState().active) {
+              retryDeferredPushRegistration();
+            }
           }
         })
         .catch(() => undefined);
@@ -660,7 +691,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
     return () => {
       unsubscribeMaintenance();
-      appStateSubscription.remove();
+      appStateSubscription?.remove?.();
     };
   }, [api, auth.demo, auth.loaded, auth.signedIn, retryDeferredPushRegistration]);
 

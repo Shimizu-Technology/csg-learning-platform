@@ -209,7 +209,10 @@ class ApplicationController < ActionController::API
     return unless state.enabled?
 
     response.set_header("X-Maintenance-Mode", "true")
-    return if request.get? || request.head?
+    if request.get? || request.head?
+      MaintenanceMode::Request.read_only = true
+      return
+    end
     return if self.class.maintenance_webhook
 
     if maintenance_bypass_request?
@@ -240,8 +243,10 @@ class ApplicationController < ActionController::API
   end
 
   def cache_school_settings(&block)
-    SchoolContext::Request.set(context: nil, legacy_csg_cache: {}, resolved: false) do
-      SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
+    MaintenanceMode::Request.set(read_only: false) do
+      SchoolContext::Request.set(context: nil, legacy_csg_cache: {}, resolved: false) do
+        SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &block)
+      end
     end
   end
 

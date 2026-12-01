@@ -211,6 +211,96 @@ describe('MaintenanceBanner and 503 maintenance handling', () => {
     })
   })
 
+  it('ignores stale active /maintenance responses after a newer clear or newer active observation', async () => {
+    setMaintenanceState({
+      active: true,
+      message: 'Initial window.',
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+
+    let resolveStaleActiveAfterClear!: (value: { data: { active: boolean; message: string | null; ends_at: string | null; retry_after: number | null } | null }) => void
+    const pollBeforeClear = refreshMaintenanceStatus(
+      () => new Promise((resolve) => { resolveStaleActiveAfterClear = resolve }),
+      { force: true },
+    )
+
+    // Maintenance turns off while the earlier poll is still in flight.
+    clearMaintenanceState()
+    expect(getMaintenanceState().active).toBe(false)
+
+    // The stale poll resolves with active: true and must NOT re-activate maintenance.
+    resolveStaleActiveAfterClear({
+      data: { active: true, message: 'Stale window.', ends_at: '2026-12-02T22:30:00Z', retry_after: 300 },
+    })
+    await pollBeforeClear
+    expect(getMaintenanceState().active).toBe(false)
+
+    // Also verify a stale active poll cannot overwrite a newer active observation.
+    setMaintenanceState({
+      active: true,
+      message: 'Window v1.',
+      endsAt: '2026-12-02T22:30:00Z',
+      retryAfter: 300,
+    })
+    let resolveStaleActiveAfterUpdate!: (value: { data: { active: boolean; message: string | null; ends_at: string | null; retry_after: number | null } | null }) => void
+    const pollBeforeUpdate = refreshMaintenanceStatus(
+      () => new Promise((resolve) => { resolveStaleActiveAfterUpdate = resolve }),
+      { force: true },
+    )
+
+    setMaintenanceState({
+      active: true,
+      message: 'Window v2 extended.',
+      endsAt: '2026-12-02T23:30:00Z',
+      retryAfter: 600,
+    })
+
+    resolveStaleActiveAfterUpdate({
+      data: { active: true, message: 'Window v1.', ends_at: '2026-12-02T22:30:00Z', retry_after: 300 },
+    })
+    await pollBeforeUpdate
+    expect(getMaintenanceState()).toEqual({
+      active: true,
+      message: 'Window v2 extended.',
+      endsAt: '2026-12-02T23:30:00Z',
+      retryAfter: 600,
+    })
+  })
+
+  it('ignores a stale X-Maintenance-Mode: true header after a newer response clears maintenance', async () => {
+    setMaintenanceState({ active: true, message: 'Maint', endsAt: null, retryAfter: 300 })
+
+    let resolveStaleActive!: (response: Response) => void
+    let callCount = 0
+    const fetchMock = vi.fn().mockImplementation(() => {
+      callCount += 1
+      if (callCount === 1) {
+        return new Promise<Response>((resolve) => { resolveStaleActive = resolve })
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ user: { id: 4 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const olderRequest = api.getProfile()
+    await api.getProfile()
+    expect(getMaintenanceState().active).toBe(false)
+
+    resolveStaleActive(
+      new Response(JSON.stringify({ user: { id: 4 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Maintenance-Mode': 'true' },
+      }),
+    )
+    await olderRequest
+    expect(getMaintenanceState().active).toBe(false)
+  })
+
   it('preserves the platform-owner exemption in isMaintenanceWritePaused', () => {
     setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
     expect(isMaintenanceWritePaused()).toBe(true)

@@ -89,14 +89,25 @@ export function clearMaintenanceStateIfEpoch(expectedEpoch: number) {
   clearMaintenanceState()
 }
 
+export function setMaintenanceStateIfEpoch(
+  expectedEpoch: number,
+  next: Partial<MaintenanceState> & { active: boolean },
+): boolean {
+  if (observationEpoch !== expectedEpoch) return false
+  setMaintenanceState(next)
+  return true
+}
+
 /**
  * Record an active `X-Maintenance-Mode: true` header observation.
  * Always advances the observation epoch so older in-flight inactive responses
  * cannot clear maintenance, while preserving any existing message/endsAt/retryAfter
- * details when maintenance is already active. Returns true when this observation
- * transitioned maintenance from inactive to active.
+ * details when maintenance is already active. When expectedEpoch is provided,
+ * ignores stale observations from requests started before a newer state change.
+ * Returns true when this observation transitioned maintenance from inactive to active.
  */
-export function recordActiveMaintenanceHeader(): boolean {
+export function recordActiveMaintenanceHeader(expectedEpoch?: number): boolean {
+  if (expectedEpoch !== undefined && observationEpoch !== expectedEpoch) return false
   if (currentState.active) {
     observationEpoch += 1
     return false
@@ -201,7 +212,7 @@ export function refreshMaintenanceStatus(
     .then((response) => {
       if (response.data) {
         if (response.data.active) {
-          setMaintenanceState({
+          setMaintenanceStateIfEpoch(startedEpoch, {
             active: true,
             message: response.data.message,
             endsAt: response.data.ends_at,

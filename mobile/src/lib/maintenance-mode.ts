@@ -19,6 +19,7 @@ const INACTIVE_STATE: MaintenanceState = Object.freeze({
 });
 
 let currentState: MaintenanceState = INACTIVE_STATE;
+let observationEpoch = 0;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -38,6 +39,10 @@ export function getMaintenanceState(): MaintenanceState {
   return currentState;
 }
 
+export function getMaintenanceEpoch(): number {
+  return observationEpoch;
+}
+
 export function setMaintenanceState(next: Partial<MaintenanceState> & { active: boolean }) {
   const normalized: MaintenanceState = next.active
     ? {
@@ -47,19 +52,57 @@ export function setMaintenanceState(next: Partial<MaintenanceState> & { active: 
         retryAfter: typeof next.retryAfter === 'number' && Number.isFinite(next.retryAfter) && next.retryAfter > 0 ? next.retryAfter : null,
       }
     : INACTIVE_STATE;
+  if (normalized.active) {
+    observationEpoch += 1;
+  }
   if (sameState(currentState, normalized)) return;
+  if (!normalized.active) {
+    observationEpoch += 1;
+  }
   currentState = Object.freeze(normalized);
   emit();
 }
 
+export function setMaintenanceStateIfEpoch(
+  expectedEpoch: number,
+  next: Partial<MaintenanceState> & { active: boolean },
+): boolean {
+  if (observationEpoch !== expectedEpoch) return false;
+  setMaintenanceState(next);
+  return true;
+}
+
 export function clearMaintenanceState() {
   if (!currentState.active) return;
+  observationEpoch += 1;
   currentState = INACTIVE_STATE;
   emit();
 }
 
+export function clearMaintenanceStateIfEpoch(expectedEpoch: number): boolean {
+  if (observationEpoch !== expectedEpoch) return false;
+  clearMaintenanceState();
+  return true;
+}
+
+export function recordActiveMaintenanceHeader(expectedEpoch?: number): boolean {
+  if (expectedEpoch !== undefined && observationEpoch !== expectedEpoch) return false;
+  if (currentState.active) {
+    observationEpoch += 1;
+    return false;
+  }
+  setMaintenanceState({
+    active: true,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    endsAt: null,
+    retryAfter: null,
+  });
+  return true;
+}
+
 export function resetMaintenanceStateForTests() {
   currentState = INACTIVE_STATE;
+  observationEpoch = 0;
   emit();
 }
 

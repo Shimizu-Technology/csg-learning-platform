@@ -6,7 +6,7 @@ import { AppState, Text, type AppStateStatus } from 'react-native';
 
 import { ApiError } from '@/lib/api';
 import { activateUserConversationStorage, loadConversationDraft, saveConversationDraft } from '@/lib/conversation-storage';
-import { resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
+import { clearMaintenanceState, getMaintenanceState, resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
 import type { ActiveSchool } from '@/lib/school-context';
 import { serializeCachedSession, serializeCachedSessionUser } from '@/lib/session-access';
 import type { SessionEnrollment, SessionUser } from '@/lib/types';
@@ -114,6 +114,8 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   jest.restoreAllMocks();
   mockSession.mockReset();
+  mockReadSession.mockReset();
+  mockMaintenanceStatus.mockReset();
   mockUpdateTimeZone.mockReset();
   mockedRegisterPushNotifications.mockClear();
 });
@@ -609,6 +611,90 @@ test('skips push registration during maintenance and retries on foreground resum
 
     await waitFor(() => expect(mockMaintenanceStatus).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(1));
+  } finally {
+    appStateSpy.mockRestore();
+    resetMaintenanceStateForTests();
+  }
+});
+
+test('restores deferred push registration on 503 maintenance error in both initial and retry paths, and retries immediately when maintenance already cleared', async () => {
+  resetMaintenanceStateForTests();
+  mockAuthState.current.loaded = true;
+  mockSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+  mockedRegisterPushNotifications
+    // Initial registration hits 503 while maintenance turns active.
+    .mockImplementationOnce(async () => {
+      setMaintenanceState({ active: true, message: 'Maint 1', endsAt: null, retryAfter: 300 });
+      throw new ApiError('Maint 1', 503, 'maintenance', undefined, 300, null);
+    })
+    // First deferred retry hits another 503 while maintenance is already cleared (race).
+    .mockImplementationOnce(async () => {
+      throw new ApiError('Maint 2', 503, 'maintenance', undefined, 300, null);
+    })
+    // Immediate retry succeeds.
+    .mockResolvedValueOnce('ExponentPushToken[ok]');
+
+  try {
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(userA.id));
+    await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(1));
+    expect(getMaintenanceState().active).toBe(true);
+
+    // Clearing maintenance triggers retry #1 (which throws 503 while maintenance is inactive),
+    // which restores the pending flag and retries immediately once (#2).
+    await act(async () => {
+      clearMaintenanceState();
+    });
+
+    await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(3));
+  } finally {
+    resetMaintenanceStateForTests();
+  }
+});
+
+test('does not clear maintenance or retry push registration from a stale inactive status response after a newer active observation', async () => {
+  resetMaintenanceStateForTests();
+  const appStateListeners: ((state: AppStateStatus) => void)[] = [];
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    appStateListeners.push(listener);
+    return { remove: jest.fn() };
+  });
+
+  let resolveStatus!: (value: { active: boolean; message: string | null; ends_at: string | null; retry_after: number | null }) => void;
+
+  try {
+    setMaintenanceState({ active: true, message: 'Maint initial', endsAt: null, retryAfter: 300 });
+    mockAuthState.current.loaded = true;
+    mockSession.mockRejectedValueOnce(new ApiError('Maint initial', 503, 'maintenance', undefined, 300, null));
+    mockReadSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+    mockMaintenanceStatus.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStatus = resolve; }),
+    );
+
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+    await waitFor(() => expect(observedSession?.user?.id).toBe(userA.id));
+    expect(mockedRegisterPushNotifications).not.toHaveBeenCalled();
+
+    // Foreground triggers maintenanceStatus() poll.
+    await act(async () => {
+      appStateListeners.forEach((listener) => listener('active'));
+    });
+    await waitFor(() => expect(mockMaintenanceStatus).toHaveBeenCalledTimes(1));
+
+    // While the poll is in flight, a newer active observation arrives.
+    act(() => {
+      setMaintenanceState({ active: true, message: 'Maint extended', endsAt: '2026-12-02T23:30:00Z', retryAfter: 600 });
+    });
+
+    // Stale poll resolves inactive: must NOT clear maintenance or retry push registration.
+    await act(async () => {
+      resolveStatus({ active: false, message: null, ends_at: null, retry_after: null });
+    });
+
+    expect(getMaintenanceState().active).toBe(true);
+    expect(getMaintenanceState().message).toBe('Maint extended');
+    expect(mockedRegisterPushNotifications).not.toHaveBeenCalled();
   } finally {
     appStateSpy.mockRestore();
     resetMaintenanceStateForTests();

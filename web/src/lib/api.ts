@@ -412,7 +412,7 @@ async function fetchApi<T>(
 
       const maintenanceHeader = response.headers?.get?.('X-Maintenance-Mode');
       if (maintenanceHeader === 'true') {
-        const activated = recordActiveMaintenanceHeader();
+        const activated = recordActiveMaintenanceHeader(maintenanceEpoch);
         if (activated && endpoint !== '/api/v1/maintenance') {
           void refreshMaintenanceStatus(() => api.getMaintenanceStatus(), { minIntervalMs: 5_000 });
         }

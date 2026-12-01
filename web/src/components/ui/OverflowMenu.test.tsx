@@ -172,3 +172,51 @@ it('caps menu height strictly inside tight clipping bounds even below 88px', asy
   expect(menu.style.maxHeight).toBe('60px')
   vi.restoreAllMocks()
 })
+
+it('skips disabled items during initial focus and keyboard navigation while guarding activation', async () => {
+  const onDisabled = vi.fn()
+  const onEnabled = vi.fn()
+  await act(async () => root.render(
+    <MemoryRouter>
+      <OverflowMenu label="Lesson options" items={[
+        { key: 'publish', label: 'Publish', onSelect: onDisabled, disabled: true },
+        { key: 'preview', label: 'Preview', onSelect: onEnabled },
+        { key: 'delete', label: 'Delete', onSelect: onDisabled, disabled: true, tone: 'danger' },
+        { key: 'copy', label: 'Copy link', onSelect: onEnabled },
+        { key: 'archive', label: 'Archive', onSelect: onDisabled, disabled: true },
+      ]} />
+    </MemoryRouter>,
+  ))
+
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Lesson options"]')!
+  await act(async () => trigger.click())
+  await tick()
+
+  // Initial focus skips the disabled first item and lands on Preview.
+  expect(document.activeElement?.textContent).toBe('Preview')
+
+  // ArrowDown skips disabled Delete and lands on Copy link.
+  await key(document.activeElement!, 'ArrowDown')
+  expect(document.activeElement?.textContent).toBe('Copy link')
+
+  // ArrowDown wraps past disabled Archive and Publish back to Preview.
+  await key(document.activeElement!, 'ArrowDown')
+  expect(document.activeElement?.textContent).toBe('Preview')
+
+  // ArrowUp wraps to the last enabled item (Copy link).
+  await key(document.activeElement!, 'ArrowUp')
+  expect(document.activeElement?.textContent).toBe('Copy link')
+
+  // Home and End target the first and last enabled items only.
+  await key(document.activeElement!, 'Home')
+  expect(document.activeElement?.textContent).toBe('Preview')
+  await key(document.activeElement!, 'End')
+  expect(document.activeElement?.textContent).toBe('Copy link')
+
+  // Disabled items remain non-activatable.
+  const publishBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    .find((el) => el.textContent === 'Publish')!
+  expect(publishBtn.disabled).toBe(true)
+  await act(async () => publishBtn.click())
+  expect(onDisabled).not.toHaveBeenCalled()
+})

@@ -1500,13 +1500,16 @@ The private S3 prefix `learner-work-exports/` needs object read, write, and dele
 
 ## Writer-pause (maintenance) mode
 
-Writer-pause mode freezes database writes for non-owner users while keeping read endpoints, `/health`, `/api/v1/ready`, and `/api/v1/maintenance` online. It is backed by the singleton `platform_maintenance_states` row (`id = 1`) with a 5-second process-local cache (`MaintenanceMode::CACHE_TTL_SECONDS`). On database read errors other than a pre-migration missing table (`PG::UndefinedTable`), the API fails closed with a 1-second retry TTL: a cached ON state stays ON, and an empty cache or cached OFF state returns conservative writes-paused (`active: true, unknown: true` on `GET /api/v1/maintenance`, never 500) so mid-window deploys or cross-process enables cannot fail open under Neon load.
+Writer-pause mode freezes database writes for non-owner users while keeping read endpoints, `/health`, `/api/v1/ready`, and `/api/v1/maintenance` online. It is backed by the singleton `platform_maintenance_states` row (`id = 1`) with a 5-second process-local cache (`MaintenanceMode::CACHE_TTL_SECONDS`). Only a pre-migration missing table (`PG::UndefinedTable`) falls back to OFF; on any other database read error, the API fails closed with a 1-second retry TTL — a cached ON state stays ON, and a cold worker (empty cache) or cached OFF state returns conservative writes-paused (`active: true, unknown: true` on `GET /api/v1/maintenance`, never 500) so mid-window deploys or cross-process enables cannot fail open when the database is unreadable.
 
-### Operator runbook (on → suspend cron → verify → off → resume cron)
+### Operator runbook (suspend cron → on → verify → off → resume cron)
 
-Run these commands from a Render shell on `csg-learn-api` (or against the target `DATABASE_URL`). Wait for any in-flight `csg-learning-platform-scheduled-jobs` run to finish before starting.
+Run these commands from a Render shell on `csg-learn-api` (or against the target `DATABASE_URL`).
 
-1. **Enable writer-pause mode:**
+1. **Suspend the hourly Render cron and wait for any in-flight run to finish:**
+   In Render Dashboard → `csg-learning-platform-scheduled-jobs`, suspend the schedule **before** enabling writer-pause mode. Check the cron job's live run history and logs to confirm no `ScheduledTick` run is still in flight, and wait for any active run to finish before starting data work. Because `bundle exec rails scheduled:tick` checks `MaintenanceMode.status.enabled?` once at startup, suspending first prevents a run that started just before `maintenance:on` from writing concurrently during the window. The startup check remains a safety net that exits `0` with `[ScheduledTick] skipped_during_maintenance` without taking advisory locks, sending unlocks, or replaying GitHub deliveries if a tick is triggered after `maintenance:on`.
+
+2. **Enable writer-pause mode:**
 
    ```bash
    REASON="OK B production migration" \
@@ -1516,12 +1519,10 @@ Run these commands from a Render shell on `csg-learn-api` (or against the target
    bundle exec rails maintenance:on
    ```
 
-   Pass either `DURATION_MINUTES` or an explicit ISO-8601 `ENDS_AT` (not both). Re-running `maintenance:on` is idempotent and preserves `enabled_at`. Within 5 seconds, Puma refuses non-owner writes (`POST`, `PATCH`, `PUT`, `DELETE`) with `503 Service Unavailable`, `Retry-After`, `Cache-Control: no-store`, `X-Maintenance-Mode: true`, and `{ "error": "maintenance", ... }`, while GET endpoints serve read-only responses without writing `last_seen_at`, `joined_at`, `first_opened_at`, notification `read_at`, `HomeBaseToken#last_used_at`, or `SchoolAccessAudit` rows (skipped observer audits are logged with `[MaintenanceMode] observer_access_audit_skipped`).
-
-2. **Suspend the hourly Render cron:**
-   In Render Dashboard → `csg-learning-platform-scheduled-jobs`, suspend the schedule for the maintenance window. As a safety net if the cron is not suspended in time, `bundle exec rails scheduled:tick` checks `MaintenanceMode.status.enabled?` directly against PostgreSQL and exits `0` with `[ScheduledTick] skipped_during_maintenance` without taking advisory locks, sending unlocks, or replaying GitHub deliveries.
+   Pass either `DURATION_MINUTES` or an explicit ISO-8601 `ENDS_AT` (not both). Re-running `maintenance:on` is idempotent and preserves `enabled_at`. Within 5 seconds, Puma refuses non-owner writes (`POST`, `PATCH`, `PUT`, `DELETE`) with `503 Service Unavailable`, `Retry-After`, `Cache-Control: no-store`, `X-Maintenance-Mode: true`, and `{ "error": "maintenance", ... }`, while GET endpoints serve read-only responses without writing `last_seen_at`, `joined_at`, `first_opened_at`, notification `read_at`, `HomeBaseToken#last_used_at`, missing cohort workspaces, legacy paused libraries, or `SchoolAccessAudit` rows (skipped observer audits are logged with `[MaintenanceMode] observer_access_audit_skipped`). Authorized platform-owner writes still capture legacy paused libraries before schedule or lesson edits.
 
 3. **Verify the window before starting data work:**
+   - Re-confirm no `ScheduledTick` run is in flight in Render Dashboard → `csg-learning-platform-scheduled-jobs`.
    - Run `bundle exec rails maintenance:status` and confirm `status=ON`, `enabled: true`, and the expected `ends_at` / `updated_by`.
    - Confirm `GET /api/v1/maintenance` returns `200` with `"active": true`, and `/health` and `/api/v1/ready` stay `200`.
    - Confirm a non-owner write returns `503` with `"error": "maintenance"` and `Retry-After`.

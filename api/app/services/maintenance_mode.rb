@@ -93,28 +93,38 @@ module MaintenanceMode
     unknown: true
   ).freeze
 
+  class Request < ActiveSupport::CurrentAttributes
+    attribute :read_only
+  end
+
   @mutex = Mutex.new
   @cached_state = nil
   @cached_until = 0.0
   @cache_generation = 0
+  @load_sequence = 0
+  @last_published_sequence = 0
 
   class << self
     def current(refresh: false)
       now_mono = monotonic_now
       previous_state = nil
       generation = nil
+      load_seq = nil
       @mutex.synchronize do
         previous_state = @cached_state
         return previous_state if !refresh && previous_state && now_mono < @cached_until
 
         generation = @cache_generation
+        @load_sequence += 1
+        load_seq = @load_sequence
       end
 
       loaded, ttl = load_state_from_db(previous_state: previous_state)
       @mutex.synchronize do
-        if @cache_generation == generation
+        if @cache_generation == generation && load_seq > @last_published_sequence
           @cached_state = loaded
           @cached_until = monotonic_now + ttl
+          @last_published_sequence = load_seq
           loaded
         else
           @cached_state || loaded
@@ -124,6 +134,10 @@ module MaintenanceMode
 
     def enabled?
       current.enabled?
+    end
+
+    def read_only_request?
+      Request.read_only == true
     end
 
     def reset_cache!

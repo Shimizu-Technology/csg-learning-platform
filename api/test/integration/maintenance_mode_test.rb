@@ -640,6 +640,169 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     assert_equal "Concurrent enable", MaintenanceMode.current.reason
   end
 
+  test "concurrent cache misses under the same generation do not let an older OFF read overwrite a newer ON read" do
+    MaintenanceMode.reset_cache!
+    original_find_by = PlatformMaintenanceState.method(:find_by)
+    calls = 0
+
+    PlatformMaintenanceState.stub(:find_by, ->(*args, **kwargs) {
+      calls += 1
+      if calls == 1
+        # Simulate a second concurrent cache miss that starts after this one and
+        # finishes first with an ON record from PostgreSQL (same cache generation).
+        MaintenanceMode.current(refresh: true)
+        return nil
+      end
+      if calls == 2
+        return PlatformMaintenanceState.new(
+          id: PlatformMaintenanceState::SINGLETON_ID,
+          enabled: true,
+          reason: "Newer concurrent miss ON",
+          retry_after_seconds: 300,
+          updated_by: "leon",
+          enabled_at: Time.current,
+          updated_at: Time.current
+        )
+      end
+      original_find_by.call(*args, **kwargs)
+    }) do
+      state = MaintenanceMode.current
+      assert state.enabled?, "older cache-miss OFF read must not overwrite newer cache-miss ON read"
+      assert_equal "Newer concurrent miss ON", state.reason
+    end
+
+    assert MaintenanceMode.enabled?
+    assert_equal "Newer concurrent miss ON", MaintenanceMode.current.reason
+  end
+
+  test "legacy paused enrollment skips capture on GET during maintenance but captures before an exempt owner edit" do
+    curriculum = Curriculum.create!(name: "Maint Paused Curriculum", status: :active)
+    mod = CurriculumModule.create!(curriculum: curriculum, name: "Week 1", position: 0, day_offset: 0, schedule_days: "daily", total_days: 5)
+    lesson = Lesson.create!(
+      curriculum_module: mod,
+      title: "Paused Snapshot Lesson",
+      lesson_type: :reading,
+      position: 0,
+      release_day: 0,
+      published: true
+    )
+    lesson.update_columns(created_at: 40.days.ago)
+    cohort = Cohort.create!(
+      name: "Maint Paused Cohort",
+      curriculum: curriculum,
+      start_date: 30.days.ago.to_date,
+      status: :active
+    )
+
+    paused_student = User.create!(
+      clerk_id: "clerk_paused_maint",
+      email: "paused_maint@example.com",
+      first_name: "Paused",
+      last_name: "Student",
+      role: :student
+    )
+    ClerkIdentity.create!(
+      user: paused_student,
+      issuer: "https://test.clerk.invalid",
+      clerk_user_id: paused_student.clerk_id,
+      last_seen_at: 2.hours.ago
+    )
+    paused_student.update_column(:last_seen_at, 2.hours.ago)
+
+    enrollment = Enrollment.create!(
+      user: paused_student,
+      cohort: cohort,
+      status: :paused,
+      enrolled_at: 30.days.ago,
+      paused_at: 1.day.ago,
+      read_cutoff_at: 1.day.ago
+    )
+    # Simulate a legacy row paused before paused_lesson_ids existed.
+    enrollment.update_columns(paused_lesson_ids: nil, paused_library_cutoff_at: nil)
+    assignment = ModuleAssignment.create!(
+      enrollment: enrollment,
+      curriculum_module: mod,
+      unlocked: true
+    )
+    assignment.update_columns(created_at: 30.days.ago, updated_at: 30.days.ago, availability_changed_at: 30.days.ago)
+
+    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+
+    with_clerk_user(paused_student) do
+      assert_zero_sql_writes("GET /api/v1/lessons/:id (paused student)") do
+        get "/api/v1/lessons/#{lesson.id}", params: { cohort_id: cohort.id }, headers: auth_headers
+        assert_response :success
+      end
+    end
+    assert_nil enrollment.reload.paused_lesson_ids
+
+    # Exempt platform owner edit must still snapshot the legacy paused row before changing release_day.
+    with_clerk_user(@owner) do
+      patch "/api/v1/lessons/#{lesson.id}",
+        params: { release_day: 2, base_updated_at: lesson.reload.updated_at.iso8601(6) },
+        headers: auth_headers,
+        as: :json
+      assert_response :success
+    end
+
+    enrollment.reload
+    assert_not_nil enrollment.paused_lesson_ids
+    assert_includes enrollment.paused_lesson_ids, lesson.id
+    assert_not_nil enrollment.paused_library_cutoff_at
+  end
+
+  test "GET /api/v1/direct_conversations/available_users skips lazy workspace creation during maintenance" do
+    curriculum = Curriculum.create!(name: "Maint DM Curriculum", status: :active)
+    cohort_without_workspace = Cohort.create!(
+      name: "Maintenance No Workspace Cohort",
+      curriculum: curriculum,
+      start_date: Date.current - 7.days,
+      status: :active
+    )
+    cohort_without_workspace.workspace&.destroy!
+    cohort_without_workspace.reload
+    assert_nil cohort_without_workspace.workspace
+
+    Enrollment.create!(user: @student, cohort: cohort_without_workspace, status: :active, enrolled_at: 1.week.ago)
+    outsider = User.create!(
+      clerk_id: "clerk_outsider_maint",
+      email: "outsider_maint@example.com",
+      first_name: "Outside",
+      last_name: "Student",
+      role: :student
+    )
+    ClerkIdentity.create!(
+      user: outsider,
+      issuer: "https://test.clerk.invalid",
+      clerk_user_id: outsider.clerk_id,
+      last_seen_at: 2.hours.ago
+    )
+    outsider.update_column(:last_seen_at, 2.hours.ago)
+
+    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+
+    with_clerk_user(@student) do
+      assert_no_difference [ "Workspace.count", "Channel.count" ] do
+        assert_zero_sql_writes("GET /api/v1/direct_conversations/available_users") do
+          get "/api/v1/direct_conversations/available_users",
+            params: { cohort_id: cohort_without_workspace.id },
+            headers: auth_headers
+          assert_response :success
+        end
+      end
+      assert_equal [], response.parsed_body["users"]
+    end
+
+    with_clerk_user(outsider) do
+      assert_no_difference [ "Workspace.count", "Channel.count" ] do
+        get "/api/v1/direct_conversations/available_users",
+          params: { cohort_id: cohort_without_workspace.id },
+          headers: auth_headers
+        assert_response :forbidden
+      end
+    end
+  end
+
   test "scheduled:tick exits cleanly with a log line without running tasks while maintenance is on" do
     Rails.application.load_tasks unless Rake::Task.task_defined?("scheduled:tick")
     Rake::Task["scheduled:tick"].reenable

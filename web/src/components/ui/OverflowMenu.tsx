@@ -87,7 +87,8 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
 
   useEffect(() => {
     if (!open) return
-    const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') || [])
+    const menuItems = () =>
+      Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]):not([aria-disabled="true"])') || [])
     const frame = requestAnimationFrame(() => menuItems()[0]?.focus())
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node
@@ -115,7 +116,8 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
       const index = list.indexOf(document.activeElement as HTMLElement)
       const next = event.key === 'Home' ? 0
         : event.key === 'End' ? list.length - 1
-          : event.key === 'ArrowDown' ? (index + 1) % list.length : (index - 1 + list.length) % list.length
+          : event.key === 'ArrowDown' ? (index + 1) % list.length
+            : index < 0 ? list.length - 1 : (index - 1 + list.length) % list.length
       list[next]?.focus()
     }
     document.addEventListener('pointerdown', onPointerDown)
