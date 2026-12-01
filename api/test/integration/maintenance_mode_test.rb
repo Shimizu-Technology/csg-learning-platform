@@ -3,8 +3,11 @@ require "base64"
 require "openssl"
 require "rake"
 require "minitest/mock"
+require "stringio"
+require_relative "../support/github_app_fixtures"
 
 class MaintenanceModeTest < ActionDispatch::IntegrationTest
+  include GithubAppFixtures
   ENV_KEYS = %w[
     ACTIVE_SCHOOL_SLUGS
     PLATFORM_OWNER_USER_ID
@@ -261,15 +264,29 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "github webhook accepts and stages verified deliveries during maintenance without mutating domain tables" do
+  test "github webhook stages verified deliveries for eligible bindings and marks orphaned repos ignored during maintenance" do
     secret = "gh_maint_secret_123"
     ENV["GITHUB_APP_WEBHOOK_SECRET"] = secret
+
+    build_github_app_fixture
+    SchoolSetting.current.update!(features: { "github_app" => true, "github_webhooks" => true })
+    @cohort.update!(settings: { "features" => { "github_app" => true, "github_webhooks" => true } })
+    @binding.update!(
+      repository_id: 88_001,
+      github_user_id: "24680",
+      github_username: "app-learner",
+      verification_state: "verified",
+      verified_at: Time.current,
+      checked_at: Time.current
+    )
+    @installation.update!(installation_id: 99_001)
+
     MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
 
     payload = JSON.generate(
       action: "completed",
       installation: { id: 99_001 },
-      repository: { id: 88_001, full_name: "csg/student-repo" },
+      repository: { id: 88_001, full_name: "app-learner/prework-exercises" },
       check_run: {
         id: 77_001,
         name: "rspec",
@@ -305,6 +322,258 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal "staged", response.parsed_body["status"]
     assert_equal true, response.parsed_body["duplicate"]
+
+    # Delivery for a repo with no eligible binding is marked ignored immediately (not stuck staged forever)
+    orphan_payload = JSON.generate(
+      action: "completed",
+      installation: { id: 99_999 },
+      repository: { id: 88_999, full_name: "nobody/untracked-repo" },
+      check_run: {
+        id: 77_002,
+        name: "rspec",
+        status: "completed",
+        conclusion: "success",
+        head_sha: "b" * 40,
+        app: { slug: "github-actions" }
+      }
+    )
+    orphan_sig = "sha256=#{OpenSSL::HMAC.hexdigest('SHA256', secret, orphan_payload)}"
+    orphan_headers = {
+      "Content-Type" => "application/json",
+      "X-Hub-Signature-256" => orphan_sig,
+      "X-GitHub-Delivery" => "deliv-maint-orphan",
+      "X-GitHub-Event" => "check_run"
+    }
+
+    assert_no_difference "GithubCheckRun.count" do
+      assert_difference "GithubWebhookDelivery.count", 1 do
+        post "/api/v1/webhooks/github", params: orphan_payload, headers: orphan_headers
+        assert_response :ok
+        assert_equal "ignored", response.parsed_body["status"]
+        assert_equal false, response.parsed_body["duplicate"]
+      end
+    end
+
+    orphan_delivery = GithubWebhookDelivery.find_by!(delivery_id: "deliv-maint-orphan")
+    assert_equal "ignored", orphan_delivery.processing_state
+    assert_not_nil orphan_delivery.processed_at
+  end
+
+  test "db read errors keep last cached state instead of failing open, while PG::UndefinedTable defaults to off and ConnectionNotEstablished does not 500" do
+    # Cold boot with ConnectionNotEstablished does not 500 GET /api/v1/maintenance
+    MaintenanceMode.reset_cache!
+    PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise ActiveRecord::ConnectionNotEstablished, "pooler down" }) do
+      get "/api/v1/maintenance"
+      assert_response :ok
+      assert_equal false, response.parsed_body["active"]
+    end
+
+    # When maintenance is ON and cached, a subsequent statement timeout keeps ON (writes stay blocked with 503!)
+    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+    assert MaintenanceMode.enabled?
+
+    # Force cache expiry while keeping @cached_state intact (simulates 5s TTL expiration mid-window)
+    MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
+
+    timeout_error = ActiveRecord::StatementInvalid.new("PG::QueryCanceled: ERROR: canceling statement due to statement timeout")
+    PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise timeout_error }) do
+      assert MaintenanceMode.enabled?
+      with_clerk_user(@student) do
+        patch "/api/v1/profile", params: { handle: "timeoutleak" }, headers: auth_headers, as: :json
+        assert_response :service_unavailable
+        assert_equal "maintenance", response.parsed_body["error"]
+      end
+      get "/api/v1/maintenance"
+      assert_response :ok
+      assert_equal true, response.parsed_body["active"]
+    end
+
+    # ConnectionNotEstablished mid-window also keeps ON and does not 500 GET /api/v1/maintenance
+    MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
+    PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise ActiveRecord::ConnectionNotEstablished, "neon hiccup" }) do
+      assert MaintenanceMode.enabled?
+      get "/api/v1/maintenance"
+      assert_response :ok
+      assert_equal true, response.parsed_body["active"]
+    end
+
+    # Only PG::UndefinedTable (table missing, pre-migration) falls back to OFF
+    MaintenanceMode.instance_variable_set(:@cached_until, 0.0)
+    undefined_table_error = begin
+      begin
+        raise PG::UndefinedTable, 'ERROR: relation "platform_maintenance_states" does not exist'
+      rescue PG::UndefinedTable
+        raise ActiveRecord::StatementInvalid, "relation does not exist"
+      end
+    rescue ActiveRecord::StatementInvalid => wrapped
+      wrapped
+    end
+    PlatformMaintenanceState.stub(:find_by, ->(*_args, **_kwargs) { raise undefined_table_error }) do
+      refute MaintenanceMode.enabled?
+      get "/api/v1/maintenance"
+      assert_response :ok
+      assert_equal false, response.parsed_body["active"]
+    end
+  end
+
+  test "GET endpoints perform zero DB writes during maintenance while returning normal responses" do
+    curriculum = Curriculum.create!(name: "Maint Read Curriculum", status: :active)
+    mod = CurriculumModule.create!(curriculum: curriculum, name: "Module 1", position: 1)
+    lesson = Lesson.create!(curriculum_module: mod, title: "Lesson 1", position: 1, release_day: 0, published: true)
+    cohort = Cohort.create!(
+      name: "Maint Cohort",
+      curriculum: curriculum,
+      start_date: 1.week.ago.to_date,
+      status: :active,
+      course_delivery: :self_paced,
+      self_paced_access_months: 6,
+      self_paced_support_weeks: 4,
+      settings: { "features" => { "announcements" => true } }
+    )
+    enrollment = Enrollment.create!(user: @student, cohort: cohort, status: :active, joined_at: nil, first_opened_at: nil)
+    ModuleAssignment.create!(enrollment: enrollment, curriculum_module: mod, unlocked: true)
+    announcement = Announcement.create!(
+      title: "Maint Notice",
+      body: "Read-only during window",
+      audience: :cohort,
+      cohort: cohort,
+      author: @admin,
+      status: :published,
+      published_at: 1.hour.ago
+    )
+    notification = Notification.create!(
+      user: @student,
+      actor: @admin,
+      notifiable: announcement,
+      notification_type: :announcement,
+      title: announcement.title,
+      body: announcement.body,
+      path: "/announcements/#{announcement.id}",
+      read_at: nil
+    )
+    hb_token, raw_hb_token = HomeBaseToken.issue!(user: @admin)
+    hb_token.update_column(:last_used_at, 1.day.ago)
+    hb_last_used_before = hb_token.reload.last_used_at
+
+    # Ensure SchoolSetting row 1 exists before enabling maintenance
+    SchoolSetting.current.update!(features: { "announcements" => true })
+
+    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+
+    assert_zero_sql_writes("GET /api/v1/announcements/:id") do
+      with_clerk_user(@student) do
+        get "/api/v1/announcements/#{announcement.id}", headers: auth_headers
+        assert_response :ok
+        assert_equal announcement.id, response.parsed_body.dig("announcement", "id")
+      end
+    end
+    assert_nil notification.reload.read_at
+
+    assert_zero_sql_writes("GET /api/v1/cohorts/:id/home") do
+      with_clerk_user(@student) do
+        get "/api/v1/cohorts/#{cohort.id}/home", headers: auth_headers
+        assert_response :ok
+        assert_equal cohort.id, response.parsed_body.dig("home", "cohort", "id")
+      end
+    end
+    assert_nil enrollment.reload.joined_at
+
+    assert_zero_sql_writes("GET /api/v1/weekly_plan") do
+      with_clerk_user(@student) do
+        get "/api/v1/weekly_plan", params: { cohort_id: cohort.id }, headers: auth_headers
+        assert_response :ok
+        assert_equal true, response.parsed_body.dig("weekly_plan", "enrolled")
+      end
+    end
+    assert_nil enrollment.reload.joined_at
+    assert_nil enrollment.reload.first_opened_at
+
+    assert_zero_sql_writes("GET /api/v1/dashboard") do
+      with_clerk_user(@student) do
+        get "/api/v1/dashboard", params: { cohort_id: cohort.id }, headers: auth_headers
+        assert_response :ok
+        assert_equal true, response.parsed_body.dig("dashboard", "enrolled")
+      end
+    end
+    assert_nil enrollment.reload.joined_at
+    assert_nil enrollment.reload.first_opened_at
+
+    assert_zero_sql_writes("GET /api/v1/lessons/:id") do
+      with_clerk_user(@student) do
+        get "/api/v1/lessons/#{lesson.id}", params: { cohort_id: cohort.id }, headers: auth_headers
+        assert_response :ok
+        assert_equal lesson.id, response.parsed_body.dig("lesson", "id")
+      end
+    end
+    assert_nil enrollment.reload.first_opened_at
+
+    assert_zero_sql_writes("GET /api/v1/home_base/digest") do
+      get "/api/v1/home_base/digest", headers: { "Authorization" => "Bearer #{raw_hb_token}" }
+      assert_response :ok
+      assert_equal "true", response.headers["X-Maintenance-Mode"]
+      assert response.parsed_body.key?("generated_at")
+    end
+    assert_equal hb_last_used_before, hb_token.reload.last_used_at
+  end
+
+  test "observer GET under school activation skips SchoolAccessAudit writes and logs skip during maintenance" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: "Code School of Guam", time_zone: "UTC")
+    SchoolSetting.current.update!(school_id: school.id, features: { "grade_progress_csv" => true })
+    ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+
+    observer = User.create!(
+      clerk_id: "clerk_maint_observer",
+      email: "maint-observer@example.test",
+      first_name: "Olive",
+      last_name: "Observer",
+      role: :student
+    )
+    ClerkIdentity.create!(user: observer, issuer: "https://test.clerk.invalid", clerk_user_id: observer.clerk_id, last_seen_at: 2.hours.ago)
+    SchoolMembership.create!(school: school, user: observer, role: :observer, state: :active)
+
+    curriculum = Curriculum.create!(name: "Observer Maint Curriculum", status: :active, school_id: school.id)
+    cohort = Cohort.create!(
+      name: "Observer Maint Cohort",
+      curriculum: curriculum,
+      school_id: school.id,
+      start_date: 1.week.ago.to_date,
+      status: :active,
+      settings: { "features" => { "grade_progress_csv" => true } }
+    )
+
+    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+
+    log_io = StringIO.new
+    original_logger = Rails.logger
+    Rails.logger = ActiveSupport::Logger.new(log_io)
+    begin
+      assert_no_difference "SchoolAccessAudit.count" do
+        assert_zero_sql_writes("observer GET /api/v1/cohorts/:id/grade_progress") do
+          with_clerk_user(observer) do
+            get "/api/v1/cohorts/#{cohort.id}/grade_progress", headers: auth_headers.merge("X-School-Slug" => school.slug)
+            assert_response :ok
+          end
+        end
+      end
+    ensure
+      Rails.logger = original_logger
+    end
+
+    assert_includes log_io.string, "[MaintenanceMode] observer_access_audit_skipped"
+    assert_includes log_io.string, "kind=grade_progress_csv"
+  end
+
+  test "scheduled:tick exits cleanly with a log line without running tasks while maintenance is on" do
+    Rails.application.load_tasks unless Rake::Task.task_defined?("scheduled:tick")
+    Rake::Task["scheduled:tick"].reenable
+    MaintenanceMode.enable!(reason: "OK B", updated_by: "leon")
+
+    tick_constructed = false
+    ScheduledTick.stub(:new, ->(*_args, **_kwargs) { tick_constructed = true; raise "should not run" }) do
+      out, = capture_io { Rake::Task["scheduled:tick"].invoke }
+      assert_includes out, "[ScheduledTick] skipped_during_maintenance"
+    end
+    refute tick_constructed
   end
 
   test "action cable rejects non-owner token consumption without writing and suppresses non-owner typing" do
@@ -369,6 +638,17 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
 
   def auth_headers
     { "Authorization" => "Bearer test_token" }
+  end
+
+  def assert_zero_sql_writes(label)
+    writes = []
+    subscriber = ->(_name, _start, _finish, _id, payload) do
+      sql = payload[:sql].to_s.strip
+      next if payload[:name] == "SCHEMA"
+      writes << sql if sql.match?(/\A(INSERT|UPDATE|DELETE)\b/i)
+    end
+    ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") { yield }
+    assert_empty writes, "#{label} performed unexpected SQL writes during maintenance: #{writes.inspect}"
   end
 
   def with_clerk_user(user, &block)

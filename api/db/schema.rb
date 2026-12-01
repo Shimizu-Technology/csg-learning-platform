@@ -1841,7 +1841,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
     t.check_constraint "state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'paused'::character varying::text, 'revoked'::character varying::text])", name: "school_memberships_state_valid"
   end
 
-  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying::text, 'instructor'::character varying::text, 'admin'::character varying::text, 'observer'::character varying::text])", name: "school_memberships_observer_role_valid", validate: false
+  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying, 'observer'::character varying]::text[])", name: "school_memberships_observer_role_valid", validate: false
 
   create_table "school_settings", force: :cascade do |t|
     t.jsonb "features", default: {}, null: false
@@ -2059,7 +2059,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   end
 
   add_check_constraint "submission_grade_notification_intents", "attempts >= 0", name: "chk_grade_notification_intents_attempts_nonnegative", validate: false
-  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying::text, 'sent'::character varying::text, 'superseded'::character varying::text, 'ineligible'::character varying::text, 'abandoned'::character varying::text])", name: "chk_grade_notification_intents_status", validate: false
+  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'superseded'::character varying, 'ineligible'::character varying, 'abandoned'::character varying]::text[])", name: "chk_grade_notification_intents_status", validate: false
 
   create_table "submission_grade_suggestions", force: :cascade do |t|
     t.bigint "submission_id", null: false

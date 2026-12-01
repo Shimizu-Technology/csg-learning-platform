@@ -80,13 +80,13 @@ module MaintenanceMode
   class << self
     def current(refresh: false)
       now_mono = monotonic_now
-      unless refresh
-        @mutex.synchronize do
-          return @cached_state if @cached_state && now_mono < @cached_until
-        end
+      previous_state = nil
+      @mutex.synchronize do
+        previous_state = @cached_state
+        return previous_state if !refresh && previous_state && now_mono < @cached_until
       end
 
-      loaded, ttl = load_state_from_db
+      loaded, ttl = load_state_from_db(previous_state: previous_state)
       @mutex.synchronize do
         @cached_state = loaded
         @cached_until = monotonic_now + ttl
@@ -240,13 +240,36 @@ module MaintenanceMode
       end
     end
 
-    def load_state_from_db
+    def load_state_from_db(previous_state: nil)
       record = PlatformMaintenanceState.find_by(id: PlatformMaintenanceState::SINGLETON_ID)
       state = record ? state_from_record(record) : OFF_STATE
       [ state, CACHE_TTL_SECONDS ]
-    rescue ActiveRecord::StatementInvalid, ActiveRecord::NoDatabaseError => error
-      Rails.logger.warn("[MaintenanceMode] state_read_failed error_class=#{error.class.name} fallback=off")
-      [ OFF_STATE, FAIL_OPEN_TTL_SECONDS ]
+    rescue ActiveRecord::StatementInvalid => error
+      if undefined_table_error?(error)
+        Rails.logger.warn("[MaintenanceMode] state_read_failed error_class=#{error.class.name} reason=undefined_table fallback=off")
+        return [ OFF_STATE, FAIL_OPEN_TTL_SECONDS ]
+      end
+
+      keep_last_cached_state(error, previous_state)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::NoDatabaseError, ActiveRecord::ActiveRecordError => error
+      keep_last_cached_state(error, previous_state)
+    end
+
+    def undefined_table_error?(error)
+      current = error
+      while current
+        return true if defined?(PG::UndefinedTable) && current.is_a?(PG::UndefinedTable)
+
+        current = current.cause
+      end
+      false
+    end
+
+    def keep_last_cached_state(error, previous_state)
+      fallback = previous_state || OFF_STATE
+      label = previous_state ? (previous_state.enabled? ? "cached_on" : "cached_off") : "off"
+      Rails.logger.warn("[MaintenanceMode] state_read_failed error_class=#{error.class.name} fallback=#{label}")
+      [ fallback, FAIL_OPEN_TTL_SECONDS ]
     end
 
     def state_from_record(record)

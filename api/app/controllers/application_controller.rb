@@ -150,6 +150,15 @@ class ApplicationController < ActionController::API
   def record_observer_access!(cohort, kind:, row_count:)
     return unless current_school_observer?
 
+    if maintenance_read_only_request?
+      Rails.logger.warn(
+        "[MaintenanceMode] observer_access_audit_skipped actor_id=#{current_user&.id} " \
+        "school_id=#{current_school_context&.school_id} cohort_id=#{cohort&.id} " \
+        "kind=#{kind} row_count=#{row_count} request_id=#{request.request_id}"
+      )
+      return
+    end
+
     SchoolAccessAudit.create!(actor: current_user, school_id: current_school_context.school_id,
       cohort: cohort, export_kind: kind, row_count: row_count, request_id: request.request_id)
   end
@@ -209,6 +218,10 @@ class ApplicationController < ActionController::API
     end
 
     render_maintenance_mode(state)
+  end
+
+  def maintenance_read_only_request?
+    maintenance_read_only_auth?(current_user)
   end
 
   def maintenance_bypass_request?

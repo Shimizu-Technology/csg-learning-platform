@@ -2,10 +2,11 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, render, waitFor } from '@testing-library/react-native';
 import { useEffect } from 'react';
-import { Text } from 'react-native';
+import { AppState, Text, type AppStateStatus } from 'react-native';
 
 import { ApiError } from '@/lib/api';
 import { activateUserConversationStorage, loadConversationDraft, saveConversationDraft } from '@/lib/conversation-storage';
+import { resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
 import { serializeCachedSession, serializeCachedSessionUser } from '@/lib/session-access';
 import type { SessionEnrollment, SessionUser } from '@/lib/types';
 import { SessionProvider, useSession } from '../session-provider';
@@ -21,6 +22,8 @@ const mockAuthState = {
   },
 };
 const mockSession = jest.fn();
+const mockReadSession = jest.fn();
+const mockMaintenanceStatus = jest.fn();
 const mockUpdateTimeZone = jest.fn();
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
 
@@ -30,6 +33,8 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: mockSession,
+    readSession: mockReadSession,
+    maintenanceStatus: mockMaintenanceStatus,
     updateTimeZone: mockUpdateTimeZone,
     unregisterDevice: mockUnregisterDevice,
   })),
@@ -518,6 +523,7 @@ test('503 maintenance response keeps cached session, preserves conversation draf
   const maintenanceMessage = "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.";
   mockAuthState.current.loaded = true;
   mockSession.mockRejectedValue(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
+  mockReadSession.mockRejectedValue(new ApiError(maintenanceMessage, 503, 'maintenance', undefined, 300, null));
 
   render(<SessionProvider><SessionObserver /></SessionProvider>);
 
@@ -527,4 +533,36 @@ test('503 maintenance response keeps cached session, preserves conversation draf
   expect(observedSession?.error).toBe(maintenanceMessage);
   expect(await AsyncStorage.getItem('csg.session.user.account-a')).not.toBeNull();
   expect(await loadConversationDraft(userA.id, 'channel', 1)).toBe('Unsaved message during maintenance');
+});
+
+test('skips push registration during maintenance and retries on foreground resume once maintenance ends', async () => {
+  resetMaintenanceStateForTests();
+  let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+  const appStateSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    onAppStateChange = listener;
+    return { remove: jest.fn() };
+  });
+
+  try {
+    setMaintenanceState({ active: true, message: 'Maint', endsAt: null, retryAfter: 300 });
+    mockAuthState.current.loaded = true;
+    mockSession.mockRejectedValueOnce(new ApiError('Maint', 503, 'maintenance', undefined, 300, null));
+    mockReadSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+    mockMaintenanceStatus.mockResolvedValueOnce({ active: false, message: null, ends_at: null, retry_after: null });
+
+    render(<SessionProvider><SessionObserver /></SessionProvider>);
+
+    await waitFor(() => expect(observedSession?.user?.id).toBe(userA.id));
+    expect(mockedRegisterPushNotifications).not.toHaveBeenCalled();
+
+    await act(async () => {
+      onAppStateChange?.('active');
+    });
+
+    await waitFor(() => expect(mockMaintenanceStatus).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockedRegisterPushNotifications).toHaveBeenCalledTimes(1));
+  } finally {
+    appStateSpy.mockRestore();
+    resetMaintenanceStateForTests();
+  }
 });

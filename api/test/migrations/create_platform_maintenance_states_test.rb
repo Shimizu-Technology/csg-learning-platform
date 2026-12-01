@@ -2,11 +2,14 @@ require "test_helper"
 require Rails.root.join("db/migrate/20261202010000_create_platform_maintenance_states").to_s
 
 class CreatePlatformMaintenanceStatesTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
   test "round trip creates singleton platform_maintenance_states table with constraints" do
-    migration = CreatePlatformMaintenanceStates.new
+    migration = CreatePlatformMaintenanceStates.new.tap { |m| m.verbose = false }
     migration.migrate(:down)
+    reset_cache
     migration.migrate(:up)
-    PlatformMaintenanceState.reset_column_information
+    reset_cache
 
     row = PlatformMaintenanceState.create!(id: 1, enabled: false, retry_after_seconds: 300)
     assert_equal 1, row.id
@@ -29,6 +32,16 @@ class CreatePlatformMaintenanceStatesTest < ActiveSupport::TestCase
       end
     end
   ensure
+    unless ActiveRecord::Base.connection.table_exists?(:platform_maintenance_states)
+      CreatePlatformMaintenanceStates.new.tap { |m| m.verbose = false }.migrate(:up)
+    end
+    PlatformMaintenanceState.delete_all
+    reset_cache
+  end
+
+  private
+
+  def reset_cache
     ActiveRecord::Base.connection_handler.connection_pool_list.each do |pool|
       pool.with_connection(&:clear_cache!)
     end

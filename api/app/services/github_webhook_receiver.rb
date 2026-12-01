@@ -126,26 +126,29 @@ class GithubWebhookReceiver
 
   def process_delivery(delivery, duplicate:)
     if MaintenanceMode.enabled?
-      # GitHub does not automatically retry failed webhooks. Persist and stage
-      # the verified delivery in the unscoped github_webhook_deliveries intake
-      # table without touching domain tables; hourly GithubReconciliationService
-      # replays staged rows once maintenance ends.
+      # GitHub does not automatically retry failed webhooks. Persist verified
+      # deliveries in the unscoped github_webhook_deliveries intake table
+      # without touching domain tables: deliveries with an eligible binding or
+      # installation are staged for hourly GithubReconciliationService replay
+      # (up to 15 bindings/run and 50 deliveries/binding, plus backoff);
+      # deliveries with no eligible binding/installation are marked ignored
+      # immediately, matching live processing.
       outcome = nil
       GithubWebhookDelivery.transaction(requires_new: true) do
         delivery.lock!
         if delivery.settled?
           outcome = delivery.processing_state
         else
-          outcome = "staged"
+          outcome = stage_during_maintenance(delivery)
           delivery.update!(
             processing_state: outcome,
             attempts: delivery.attempts + 1,
             last_error: nil,
-            processed_at: nil
+            processed_at: outcome == "staged" ? nil : now
           )
         end
       end
-      Rails.logger.info("[MaintenanceMode] github_webhook_staged delivery_id=#{delivery.delivery_id} event=#{delivery.event} duplicate=#{duplicate}")
+      Rails.logger.info("[MaintenanceMode] github_webhook_#{outcome} delivery_id=#{delivery.delivery_id} event=#{delivery.event} duplicate=#{duplicate}")
       return Result.new(status: :ok, body: { status: outcome, delivery_id: delivery.delivery_id, event: delivery.event, duplicate: duplicate })
     end
 
@@ -178,6 +181,43 @@ class GithubWebhookReceiver
     )
   rescue ActiveRecord::ActiveRecordError
     # Database unavailable; original error propagates so caller does not return 200.
+  end
+
+  def stage_during_maintenance(delivery)
+    school = FeatureSwitches.school(read_only: true) unless SchoolContext.enabled?
+    case delivery.event
+    when "check_run"
+      data = delivery.payload["check_run"]
+      return "ignored" unless data.is_a?(Hash)
+
+      external_id = positive_integer(data["external_id"])
+      name = data["name"].to_s
+      status = data["status"].to_s
+      conclusion = data["conclusion"]
+      head_sha = delivery.head_sha
+      return "ignored" if external_id.nil? || name.blank? || head_sha.blank? || !GithubCheckRun::STATUSES.include?(status)
+      return "ignored" if conclusion.present? && !GithubCheckRun::CONCLUSIONS.include?(conclusion)
+
+      eligible_bindings(delivery, school: school).any? ? "staged" : "ignored"
+    when "push"
+      process_push(delivery, school: school)
+    when "installation"
+      return "ignored" unless %w[deleted suspend].include?(delivery.action) && delivery.installation_id.present?
+
+      opted_in_installations(delivery, school: school).any? ? "staged" : "ignored"
+    when "installation_repositories"
+      return "ignored" unless delivery.action == "removed" && delivery.installation_id.present?
+
+      removed_ids = Array(delivery.payload["repositories_removed_ids"]).filter_map { |id| positive_integer(id) }.uniq
+      return "ignored" if removed_ids.empty?
+
+      installations = opted_in_installations(delivery, school: school)
+      return "ignored" if installations.empty?
+
+      GithubRepositoryBinding.where(github_app_installation_id: installations.map(&:id), repository_id: removed_ids).exists? ? "staged" : "ignored"
+    else
+      "ignored"
+    end
   end
 
   def apply_local_event(delivery)

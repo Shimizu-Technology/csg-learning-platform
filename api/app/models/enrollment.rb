@@ -81,6 +81,7 @@ class Enrollment < ApplicationRecord
   def ensure_paused_library!
     return true unless paused? && paused_lesson_ids.nil?
     return true if @capturing_paused_library
+    return paused? && (access_expires_at.nil? || access_expires_at > Time.current) if MaintenanceMode.enabled?
 
     current = self.class.find(id)
     current.with_lock do
