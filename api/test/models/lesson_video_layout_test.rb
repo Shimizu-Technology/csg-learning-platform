@@ -1,0 +1,51 @@
+require "test_helper"
+require Rails.root.join("db/seeds/lesson_video_layout_fixture")
+
+class LessonVideoLayoutTest < ActiveSupport::TestCase
+  setup do
+    @curriculum = Curriculum.create!(name: "Synthetic video layout curriculum")
+    mod = @curriculum.modules.create!(name: "React", position: 0)
+    @lesson = LessonVideoLayoutFixture.build!(curriculum_module: mod)
+  end
+
+  test "four placed parts retain block identity and the recording is excluded from completion" do
+    videos = @lesson.content_blocks.select(&:video?)
+    assert_equal 4, videos.length
+    assert videos.all? { |video| @lesson.completion_block_ids.include?(video.id) }
+    assert_not_includes @lesson.completion_block_ids, @lesson.content_blocks.find_by!(block_type: :recording).id
+    assert_equal "stacked", Lesson.new.video_layout
+    assert_not @lesson.update(video_layout: "unknown")
+  end
+
+  test "marker remapping preserves inline, fenced, and HTML code" do
+    marker = %(<div data-lesson-video="41"></div>)
+    body = "Sample `#{marker}`
+
+```html
+#{marker}
+```
+
+<pre><code>#{marker}</code></pre>
+
+#{marker}"
+    expected = body.sub(/#{Regexp.escape(marker)}\z/, %(<div data-lesson-video="42"></div>))
+    assert_equal expected, LessonVideoMarkers.remap(body, { 41 => 42 })
+    drafts = body.gsub('="41"', '="draft-new-1"')
+    assert_equal drafts.sub(/<div data-lesson-video="draft-new-1"><\/div>\z/, %(<div data-lesson-video="42"></div>)),
+      LessonVideoMarkers.resolve_drafts(drafts, { "new-1" => 42 })
+  end
+
+  test "the curriculum copy rewrites all four placements to the copied videos" do
+    copied = AuthoringContentClone.new(source: @curriculum, name: "Video curriculum copy").call
+    lesson = copied.modules.sole.lessons.sole
+    assert_equal "steps", lesson.video_layout
+    videos = lesson.content_blocks.select(&:video?)
+    bodies = lesson.content_blocks.select(&:text?)
+    assert_equal 4, bodies.length
+    assert_empty videos.map(&:id) & @lesson.content_blocks.ids
+    bodies.zip(videos).each do |body, video|
+      assert_includes body.body, %(<div data-lesson-video="#{video.id}"></div>)
+    end
+    assert lesson.content_blocks.find_by!(block_type: :recording).optional_extra?
+  end
+end

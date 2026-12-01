@@ -38,7 +38,7 @@ module Api
         saved = ApplicationRecord.transaction do
           block.verified_s3_video_key = verify_new_video_key!(block.s3_video_key, current: nil)
           recheck_lesson_edit_access!(@lesson.curriculum_module.curriculum)
-          @lesson.with_authoring_lock do
+          @lesson.with_authoring_lock(check_teaching_content: true) do
             block.save || raise(ActiveRecord::Rollback)
             lesson_video_grants(@lesson).consume!(block.s3_video_key, block: block)
             true
@@ -51,6 +51,8 @@ module Api
         else
           render json: { errors: block.errors.full_messages }, status: :unprocessable_entity
         end
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       # PATCH /api/v1/content_blocks/:id
@@ -68,7 +70,7 @@ module Api
           key = block_params[:s3_video_key]
           verified_key = verify_new_video_key!(key, current: @content_block.s3_video_key, block: @content_block)
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
-          @content_block.lesson.with_authoring_lock do
+          @content_block.lesson.with_authoring_lock(check_teaching_content: true) do
             @content_block.reload(lock: SchoolContext.enabled? && key.present? && "FOR NO KEY UPDATE")
             old_s3_key = @content_block.s3_video_key
             @content_block.assign_attributes(block_params)
@@ -107,16 +109,18 @@ module Api
           S3ObjectCleanup.delete_if_unreferenced(old_s3_key, **(SchoolContext.enabled? ? { school_id: current_school_context.school_id } : {}))
         end
         render json: { content_block: block_json(@content_block) }
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       # DELETE /api/v1/content_blocks/:id
       def destroy
         ApplicationRecord.transaction do
           recheck_lesson_edit_access!(edited_lesson.curriculum_module.curriculum)
-          @content_block.lesson.with_authoring_lock { @content_block.destroy! }
+          @content_block.lesson.with_authoring_lock(check_teaching_content: true) { @content_block.destroy! }
         end
         head :no_content
-      rescue ActiveRecord::RecordNotDestroyed => error
+      rescue ActiveRecord::RecordNotDestroyed, ActiveRecord::RecordInvalid => error
         render json: { error: error.record.errors.full_messages.to_sentence.presence || "Failed to delete content block" }, status: :unprocessable_entity
       end
 

@@ -77,6 +77,10 @@ class CourseCheckout
     raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
 
     purchase = user.with_lock do
+      if SchoolContext.enabled? && CoursePurchase.where(user: user, cohort: cohort, status: "paid").where("terms_snapshot ? 'fulfillment_attention'").exists?
+        raise Unavailable, "This purchase needs staff review"
+      end
+
       raise Unavailable, "This course is already in your library" if user.enrollments.with_read_access.exists?(cohort: cohort)
       raise Unavailable, "This purchase needs staff review" if CoursePurchase.where(user: user, cohort: cohort, status: "disputed").exists?
 

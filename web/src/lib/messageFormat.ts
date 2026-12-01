@@ -44,6 +44,7 @@ export function editorJsonToMarkdown(node?: JSONContent, options: { lessonHeadin
     }
     case 'hardBreak':
       return '\n'
+    case 'lessonVideoPlacement':
     case 'rawMarkdown':
       // Markdown Rich mode can't edit (a table, raw HTML…) is kept byte for byte.
       return String(node.attrs?.markdown ?? '')

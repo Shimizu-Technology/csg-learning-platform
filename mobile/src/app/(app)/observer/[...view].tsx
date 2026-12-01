@@ -1,3 +1,5 @@
+import { showsTimeZoneSettings } from '@/lib/school-time';
+import { TimeZoneSettings } from '@/components/time-zone-settings';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -28,8 +30,9 @@ type Submission = { id: number; user_name: string; content_block_title: string; 
 const nativePath = (path: string) => `/observer/${path}` as Href;
 
 export default function ObserverScreen() {
+  const router = useRouter();
   const params = useLocalSearchParams<{ view: string[]; cohort_id?: string }>();
-  const { user, schoolScope, requestSchoolSelection, availableSchools, signOut } = useSession();
+  const { user, schoolScope, requestSchoolSelection, availableSchools, signOut, schoolActivationOn, deviceZone, updateTimeZone } = useSession();
   const brand = useSchoolBrand();
   const styles = useStyles();
   const view = Array.isArray(params.view) ? params.view : [params.view];
@@ -38,16 +41,19 @@ export default function ObserverScreen() {
   const back = cohortId ? `cohorts/${cohortId}` : 'school';
 
   if (user?.role !== 'observer') return null;
+  const showProfile = Boolean(updateTimeZone && showsTimeZoneSettings(schoolActivationOn === true, user.time_zone, deviceZone));
   return (
     <SafeAreaView style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} {...(path === 'profile' && showProfile ? { keyboardShouldPersistTaps: 'handled' as const } : {})}>
       <View style={styles.header}>
         <Text style={styles.heading}>{brand.schoolName}</Text>
         <Text style={styles.body}>View only</Text>
         {availableSchools.length > 1 && <Button label="Switch school" variant="secondary" onPress={requestSchoolSelection} />}
+        {showProfile && <Button label="Profile" variant="quiet" onPress={() => router.push(nativePath('profile'))} />}
         <Button label="Sign out" variant="quiet" onPress={() => void signOut()} />
       </View>
-      <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />
+      {path === 'profile' && showProfile && <Page title="Profile" back="school" backLabel="Back to school"><TimeZoneSettings /></Page>}
+      {(path !== 'profile' || !showProfile) && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
     </SafeAreaView>
   );

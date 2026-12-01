@@ -1,6 +1,8 @@
 module Api
   module V1
     class EnrollmentCertificatesController < ApplicationController
+      self.school_access = :required
+
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       before_action :set_owned_enrollment, only: [ :show, :update ]
@@ -48,11 +50,14 @@ module Api
       private
 
       def set_owned_enrollment
-        @enrollment = current_user.enrollments.find(params[:enrollment_id])
+        enrollments = current_user.enrollments
+        enrollments = enrollments.merge(Enrollment.for_school(context: current_school_context)) if current_school_context
+        @enrollment = enrollments.find(params[:enrollment_id])
       end
 
       def set_staff_enrollment
-        @enrollment = Enrollment.find(params[:enrollment_id])
+        enrollments = current_school_context ? Enrollment.for_school(context: current_school_context) : Enrollment.all
+        @enrollment = enrollments.find(params[:enrollment_id])
         require_cohort_access!(@enrollment.cohort, teacher: true)
       end
 

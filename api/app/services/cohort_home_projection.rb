@@ -79,7 +79,12 @@ class CohortHomeProjection
     enrollments = @cohort.roster(context: @context).includes(:user, :module_assignments).to_a
     active = enrollments.select(&:active?)
     attention = AttentionProjection.new(enrollment_scope: Enrollment.where(id: enrollments.map(&:id)), context: @context).call
-    students = attention[:enrollments]
+    class_zone = LearningCalendar.time_zone(school_id: @cohort.school_id)
+    by_id = enrollments.index_by(&:id)
+    students = attention[:enrollments].map do |student|
+      zone = SchoolTime.staff_learner_zone(by_id.fetch(student[:enrollment_id]).user, staff: @viewer, school_zone: class_zone)
+      zone ? student.merge(time_zone: zone) : student
+    end
     active_students = students.select { |row| active.any? { |enrollment| enrollment.id == row[:enrollment_id] } }
 
     {

@@ -20,10 +20,21 @@ class HomeBaseToken < ApplicationRecord
     token = includes(:user).find_by(token_digest: digest)
     matches = ActiveSupport::SecurityUtils.secure_compare(token&.token_digest || DUMMY_DIGEST, digest)
     return unless matches && token && plaintext.to_s.match?(/\Acsg_hb_[0-9a-f]{64}\z/)
-    return if token.revoked_at || !token.user.admin? || token.user.archived? || token.user.invite_pending?
-    return unless LegacyCsgMembership.authorize(token.user)&.admin?
+    return unless token.usable?
 
     token
+  end
+
+  def usable?
+    return false if revoked_at || user.nil? || user.archived? || user.invite_pending?
+
+    if SchoolContext.enabled?
+      return false unless School.csg
+
+      return user.school_memberships.active.admin.joins(:school).exists?(schools: { slug: SchoolContext.active_slugs })
+    end
+
+    user.admin? && LegacyCsgMembership.authorize(user)&.admin?
   end
 
   def revoke!
@@ -32,7 +43,19 @@ class HomeBaseToken < ApplicationRecord
 
   private
 
+  def owner_active_admin?
+    return false unless user.present? && !user.archived? && !user.invite_pending?
+
+    if SchoolContext.enabled?
+      return false unless School.csg
+
+      return user.school_memberships.active.admin.joins(:school).exists?(schools: { slug: SchoolContext.active_slugs })
+    end
+
+    user.admin?
+  end
+
   def active_admin_owner
-    errors.add(:user, "must be an accepted active admin") unless user&.admin? && !user.archived? && !user.invite_pending?
+    errors.add(:user, "must be an accepted active admin") unless owner_active_admin?
   end
 end

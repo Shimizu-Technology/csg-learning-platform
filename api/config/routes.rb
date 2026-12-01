@@ -108,6 +108,7 @@ Rails.application.routes.draw do
       post "message_attachments/presign", to: "message_attachments#presign"
       post "transcriptions", to: "transcriptions#create"
       patch "message_preferences", to: "message_preferences#update"
+      patch "time_zone_preferences", to: "time_zone_preferences#update"
       patch "editor_preferences", to: "editor_preferences#update"
       get "nudge_preferences", to: "nudge_preferences#show"
       patch "nudge_preferences", to: "nudge_preferences#update"

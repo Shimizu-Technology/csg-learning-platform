@@ -1,5 +1,6 @@
 import { brand } from '../lib/brand'
-import { configureSchoolTime } from '../lib/schoolTime'
+import { useViewerTimeZone } from '../lib/useViewerTimeZone'
+import { configureSchoolTime, configureViewerTime } from '../lib/schoolTime'
 import { applySchoolBrand, awaitSchoolBrandSession, isSchoolBrandPending, resetSchoolBrand, schoolBrandNeedsRecheck, SCHOOL_BRAND_HINT_KEY, useSchoolBrand } from '../lib/schoolBrand'
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
 import type { ReactNode } from 'react'
@@ -35,6 +36,8 @@ function forgetViewerSummaries() {
 }
 
 interface AuthContextType {
+  deviceZone?: string
+  updateTimeZone?: (zone: string | null, source: 'auto' | 'manual') => Promise<void>
   isSignedIn: boolean
   isLoading: boolean
   user: UserData | null
@@ -388,12 +391,24 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     resetRealtimeConnection()
   }, [clerkSignOut])
 
+  const saveTimeZone = useCallback(async (zone: string | null, source: 'auto' | 'manual', explicit: boolean, signal: AbortSignal) => {
+    const response = await api.updateTimeZone({ time_zone: zone, time_zone_source: source, explicit }, signal)
+    if (signal.aborted) return
+    if (!response.data) throw Object.assign(new Error(response.error || 'Could not save your time zone.'), { status: response.status })
+    const preference = response.data
+    setUser((current) => current && { ...current, ...preference })
+  }, [])
+  const currentUser = isSignedIn && clerkScopeRef.current === `clerk:${clerkUserId}` ? user : null
+  const timeZoneSettings = useViewerTimeZone(currentUser, clerkUserId, saveTimeZone)
+  configureViewerTime(currentUser)
+
   return (
     <AuthContext.Provider
       value={{
         isSignedIn: isSignedIn ?? false,
         isLoading: !isLoaded || isLoading || isSchoolBrandPending(),
         user,
+        ...timeZoneSettings,
         enrollments,
         schoolFeatures,
         schoolSlug,
