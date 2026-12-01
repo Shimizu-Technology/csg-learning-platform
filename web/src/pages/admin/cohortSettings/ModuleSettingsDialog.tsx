@@ -1,3 +1,4 @@
+import { QuietWindowWarning } from '../../../components/admin/QuietWindowWarning'
 import { useId } from 'react'
 import { CalendarDays, Github, Save, Trash2 } from 'lucide-react'
 import { Modal } from '../../../components/shared/Modal'
@@ -282,6 +283,7 @@ export function ModuleSettingsDialog({ settings }: { settings: CohortSettingsCon
                               </Button>
                             </div>
                           </div>
+                          <QuietWindowWarning cohortId={cohort.id} at={closeAt}>This deadline falls within the quiet window. You can still save it.</QuietWindowWarning>
                         </div>
                       )
                     })}

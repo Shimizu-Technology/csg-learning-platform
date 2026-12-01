@@ -4,6 +4,7 @@ import { BulkEnrollment } from '../../components/admin/BulkEnrollment'
 import { CohortEnrollment } from '../../components/admin/CohortEnrollment'
 import { CohortFilesPanel } from '../../components/admin/CohortFilesPanel'
 import { CohortHomePanel } from '../../components/admin/CohortHomePanel'
+import { CohortQuietWindowSettings } from '../../components/admin/CohortQuietWindowSettings'
 import { CohortScheduleManager } from '../../components/admin/CohortScheduleManager'
 import { CohortSetupChecklist } from '../../components/admin/CohortSetupChecklist'
 import { CohortTeachingTeam } from '../../components/admin/CohortTeachingTeam'
@@ -47,6 +48,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     user,
     enabled,
     visibleTabs,
+    canEditQuietWindow,
     activeTab,
     cohort,
     setCohort,
@@ -165,6 +167,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
           </ScrollableNavStrip>
         </nav>
 
+        {activeTab === 'settings' && canEditQuietWindow && <CohortQuietWindowSettings key={cohort.id} cohortId={cohort.id} />}
         {activeTab === 'settings' && user?.is_admin && (
           <CohortSettings
             onSaved={async () => {

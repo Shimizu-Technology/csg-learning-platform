@@ -25,11 +25,14 @@ class ScheduledTick
 
   SCHOOL_TASKS = %w[intervention_follow_ups daily_unlocks learner_nudges].freeze
 
+  DAILY_UNLOCK_TASK = Task.new(name: "daily_unlocks", daily_hour: daily_unlock_hour,
+    call: ->(now, last_date, metrics, school) { DailyUnlockNotifications.new.call(now: now, last_date: last_date, metrics: metrics, school_id: school&.id) })
+
   TASKS = [
     # Hourly: scheduled updates go out at the first tick at or after their time (U-3.6).
     Task.new(name: "scheduled_updates", daily_hour: nil, call: ->(now, _last_date, metrics) { ScheduledAnnouncementPublisher.new.call(now: now, metrics: metrics) }),
     Task.new(name: "intervention_follow_ups", daily_hour: 8, call: ->(now, _last_date, metrics, school) { InterventionFollowUpJob.perform_now(now, metrics: metrics, school_id: school&.id) }),
-    Task.new(name: "daily_unlocks", daily_hour: daily_unlock_hour, call: ->(now, last_date, metrics, school) { DailyUnlockNotifications.new.call(now: now, last_date: last_date, metrics: metrics, school_id: school&.id) }),
+    DAILY_UNLOCK_TASK,
     Task.new(name: "expo_push_receipts", daily_hour: nil, call: ->(_now, _last_date, metrics) { ExpoPushReceiptJob.new.drain_due(metrics: metrics) }),
     # Hourly, so a 24h or 48h reminder lands within the hour it becomes due;
     # it sends nothing 21:00-08:00 school time (W9.3).
@@ -137,18 +140,32 @@ class ScheduledTick
     else
       !state&.last_succeeded_at || state.last_succeeded_at.to_i / 3600 < @now.to_i / 3600
     end
+    daily_due = due
+    if task.equal?(DAILY_UNLOCK_TASK) && school
+      previous = state&.last_result&.fetch("deferred_cohorts", {}) || {}
+      held, released = DailyUnlockNotifications.quiet_plan(now: @now, school: school, pending: previous, daily_due: daily_due)
+      due ||= released.any?
+      unlock_options = { held: held, released: released, only_deferred: !daily_due && released.any? }
+    end
     status = due ? (@dry_run ? "would_run" : "run") : "skipped"
-    metrics.merge!(preview(task, state, school)) if @dry_run
+    metrics.merge!(preview(task, state, school, unlock_options || {})) if @dry_run
     if due && !@dry_run
-      # Existing two-argument extension callables remain supported.
-      arguments = [ @now, state&.last_school_date, metrics, school ]
-      argument_count = [ 2, 4 ].include?(task.call.arity) ? task.call.arity : 3
-      task.call.call(*arguments.take(argument_count))
+      if unlock_options
+        DailyUnlockNotifications.new.call(now: @now, last_date: state&.last_school_date, metrics: metrics,
+          school_id: school.id, **unlock_options)
+        metrics[:deferred_cohorts] = held if held.any?
+      else
+        # Existing two-argument extension callables remain supported.
+        arguments = [ @now, state&.last_school_date, metrics, school ]
+        argument_count = [ 2, 4 ].include?(task.call.arity) ? task.call.arity : 3
+        task.call.call(*arguments.take(argument_count))
+      end
     end
     result = { name: name, status: status, **metrics, duration_ms: ((monotonic - started) * 1000).round }
-    record_result(name, state, result, school_date: school_now.to_date, succeeded: due) unless @dry_run || !due
+    record_result(name, state, result, school_date: daily_due ? school_now.to_date : state&.last_school_date, succeeded: due) unless @dry_run || !due
     result
   rescue StandardError, NotImplementedError => error
+    metrics[:deferred_cohorts] = previous if previous.present?
     result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
     begin
       record_result(name, state, result, school_date: school_now&.to_date, succeeded: false) unless @dry_run
@@ -158,10 +175,10 @@ class ScheduledTick
     result
   end
 
-  def preview(task, state, school)
+  def preview(task, state, school, unlock_options)
     case task.name
     when "intervention_follow_ups" then InterventionFollowUpJob.preview(@now, school_id: school&.id)
-    when "daily_unlocks" then DailyUnlockNotifications.new.preview(now: @now, last_date: state&.last_school_date, school_id: school&.id)
+    when "daily_unlocks" then DailyUnlockNotifications.new.preview(now: @now, last_date: state&.last_school_date, school_id: school&.id, **unlock_options)
     when "scheduled_updates" then ScheduledAnnouncementPublisher.preview(@now)
     when "expo_push_receipts" then { would_claim: ExpoPushReceipt.due.limit(ExpoPushReceiptJob::BATCH_SIZE).count }
     when "learner_nudges" then LearnerNudges.preview(@now, school_id: school&.id)

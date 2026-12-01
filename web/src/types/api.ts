@@ -1373,3 +1373,5 @@ export type ReleaseCommunications = components['schemas']['ReleaseCommunications
 export type ReleaseCommunicationsDelivery = components['schemas']['ReleaseCommunicationsDelivery'];
 export type ReleaseCommunicationsUpcomingRelease = components['schemas']['ReleaseCommunicationsUpcomingRelease'];
 export type CohortReleaseCommunicationsResponse = components['schemas']['CohortReleaseCommunicationsResponse'];
+
+export type QuietWindow = { days: number[]; start_time: string; end_time: string; ends_next_day: boolean }

@@ -85,6 +85,7 @@ class Cohort < ApplicationRecord
   validates :seat_limit, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
   validates :course_delivery, inclusion: { in: %w[program guided self_paced] }
   before_validation :normalize_learner_pace_weeks
+  validate :validate_quiet_window, if: :will_save_change_to_settings?
   validate :learner_pace_weeks_are_valid
   after_create { @explicit_status = false }
   after_save { @explicit_status = false }
@@ -514,7 +515,19 @@ class Cohort < ApplicationRecord
     end
   end
 
+  def quiet_window
+    return unless SchoolContext.enabled? && settings.to_h["quiet_window"]
+
+    CohortQuietWindow.new(settings.fetch("quiet_window"), LearningCalendar.time_zone(school_id: school_id))
+  end
+
   private
+
+  def validate_quiet_window
+    CohortQuietWindow.normalize(settings.to_h["quiet_window"])
+  rescue ArgumentError => error
+    errors.add(:settings, error.message)
+  end
 
   def teaching_rows(rows, context)
     return rows unless context

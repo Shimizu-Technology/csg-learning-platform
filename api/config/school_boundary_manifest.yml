@@ -866,6 +866,27 @@ api/v1/cohorts#student_view:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_quiet_windows#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school cohort and assigned instructor or school admin"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/quiet_window(.:format)"
+  tests:
+    - test/integration/cohort_quiet_windows_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_quiet_windows#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school cohort and assigned instructor or school admin"
+  routes:
+    - "PATCH /api/v1/cohorts/:cohort_id/quiet_window(.:format)"
+    - "PUT /api/v1/cohorts/:cohort_id/quiet_window(.:format)"
+  tests:
+    - test/integration/cohort_quiet_windows_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohorts#update:
   observer: deny
   scope: school_scoped
