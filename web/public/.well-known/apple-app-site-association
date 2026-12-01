@@ -8,6 +8,7 @@
           "NOT /auth/*",
           "NOT /sign-in*",
           "NOT /sign-up*",
+          "/school-invitation",
           "/dashboard",
           "/lessons/*",
           "/modules/*",
