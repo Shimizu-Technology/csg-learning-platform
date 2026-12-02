@@ -27,13 +27,13 @@ class SchoolDirectory
         "(school_memberships.state = 'pending' AND school_memberships.invitation_dispatch->>'suppressed_at' IS NOT NULL) AS school_invitation_suppressed")
   end
 
-  def invite(email:, role:)
+  def invite(email:, role:, first_name: nil, last_name: nil)
     email = email.to_s.strip.downcase
     role = role.to_s
     with_inviter(role) do |school_id, actor_id|
       raise InvalidChange, "Role is not included in the list" unless SchoolMembership::ROLES.include?(role)
 
-      invite_membership(school_id, actor_id, email, role)
+      invite_membership(school_id, actor_id, email, role, first_name: first_name, last_name: last_name)
     end
   end
 
@@ -88,9 +88,13 @@ class SchoolDirectory
     end
   end
 
-  def invite_membership(school_id, actor_id, email, role)
+  def invite_membership(school_id, actor_id, email, role, first_name:, last_name:)
     user = User.where("LOWER(email) = ?", email).first ||
-      User.create_or_find_by!(email: email) { |account| account.clerk_id = "pending_#{SecureRandom.uuid}" }
+      User.create_or_find_by!(email: email) do |account|
+        account.clerk_id = "pending_#{SecureRandom.uuid}"
+        account.first_name = first_name
+        account.last_name = last_name
+      end
     user.lock!
     if user.archived?
       Rails.logger.info("[SchoolDirectory] invitation requested for archived account user_id=#{user.id} school_id=#{school_id} actor_id=#{actor_id}")

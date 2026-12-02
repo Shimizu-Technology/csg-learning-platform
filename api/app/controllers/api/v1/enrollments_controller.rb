@@ -171,6 +171,8 @@ module Api
         render json: { results: results }
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      rescue SchoolDirectory::RoleConflict => error
+        render json: { errors: [ error.message ] }, status: :unprocessable_entity
       end
 
       # PATCH /api/v1/enrollments/:id
@@ -234,9 +236,13 @@ module Api
         UserInvitationDispatchService::Result.new(status: "failed", error: "Invitation failed. Retry from the cohort roster.")
       end
 
-      def enrollable_school_users
+      def enrollable_school_users(include_archived_pending: false)
         learners = current_school_context.memberships.student.where(state: %w[active pending])
-        User.not_archived.where(id: learners.select(:user_id))
+        users = User.not_archived.where(id: learners.select(:user_id))
+        return users unless include_archived_pending
+
+        # Dispatch reports failures for archived invitees alongside the other rows.
+        users.or(User.where(id: learners.pending.select(:user_id)))
       end
 
       def dispatch_school_invitation(user_id)
@@ -264,8 +270,8 @@ module Api
         end
       end
 
-      # The whole batch rolls back if any identifier is invalid, foreign or
-      # ineligible. Only a new email without a user ID can provision a learner.
+      # The whole batch rolls back for invalid identifiers or ineligible rows.
+      # Only an email row without a user ID can provision a school membership.
       def scoped_bulk_enrollment(rows, dispatch_only:)
         with_school_admin_write do
           requested = rows.map do |row|
@@ -274,7 +280,8 @@ module Api
             [ row[:email].to_s.strip.downcase, row[:user_id] ]
           end
           emails = requested.map(&:first)
-          users = enrollable_school_users.where("LOWER(email) IN (?)", emails).order(:id).lock.index_by { |user| user.email.downcase }
+          users = enrollable_school_users(include_archived_pending: dispatch_only)
+            .where("LOWER(email) IN (?)", emails).order(:id).lock.index_by { |user| user.email.downcase }
           requested.each do |email, requested_id|
             next if requested_id.nil?
 
@@ -318,18 +325,12 @@ module Api
 
       def provision_bulk_learner(email, row)
         raise ActiveRecord::RecordNotFound unless email.match?(URI::MailTo::EMAIL_REGEXP)
-        raise ActiveRecord::RecordNotFound if User.where("LOWER(email) = ?", email).exists?
 
-        user = User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
+        membership = SchoolDirectory.new(current_school_context).invite(email: email, role: "student",
           first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip)
-        current_school_context.memberships.create!(user: user, role: :student, state: :pending)
-        user
-      rescue ActiveRecord::RecordNotUnique
-        raise ActiveRecord::RecordNotFound
-      rescue ActiveRecord::RecordInvalid => error
-        raise ActiveRecord::RecordNotFound if error.record.is_a?(User) && error.record.errors.of_kind?(:email, :taken)
+        raise ActiveRecord::RecordNotFound unless membership.active? || membership.pending?
 
-        raise
+        membership.user
       end
 
       # Call under the cohort lock. Modules are read once per curriculum, from
