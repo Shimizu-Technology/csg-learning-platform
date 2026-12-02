@@ -6,7 +6,7 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
     @student = user("student", :student)
     @other_admin = user("other", :admin)
     @curriculum = Curriculum.create!(name: "Digest curriculum")
-    @cohort = Cohort.create!(curriculum: @curriculum, name: "Digest cohort", start_date: Date.current, status: :active)
+    @cohort = Cohort.create!(curriculum: @curriculum, name: "Digest cohort", start_date: LearningCalendar.today, status: :active)
     @enrollment = Enrollment.create!(user: @student, cohort: @cohort)
     @channel = @cohort.channels.find_by!(name: "Class Chat")
     @conversation = DirectConversation.find_or_create_for!(workspace: @cohort.workspace, users: [ @admin, @student ])
@@ -97,169 +97,177 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
     assert @record.reload.last_used_at
   end
 
-  test "flag-on owner reads scoped CSG digest, multi-school digest, and explicit school selector without leakage" do
-    now = Time.current.change(usec: 0)
-    travel_to now do
-      csg = ensure_csg_school
-      actualize = School.create!(name: "Actualize", slug: "actualize", time_zone: "America/Chicago")
-      third = School.create!(name: "Third School", slug: "third-school", time_zone: "UTC")
+  # Fixed UTC instants covering behind-UTC date skew (America/Chicago and
+  # America/Los_Angeles are on the previous calendar day at 00:30 and 05:30 UTC)
+  # plus a normal hour (where CSG's school clock is ahead of UTC).
+  DIGEST_TIMEZONE_INSTANTS = {
+    "00:30 UTC" => Time.utc(2026, 12, 2, 0, 30),
+    "05:30 UTC" => Time.utc(2026, 12, 2, 5, 30),
+    "15:00 UTC" => Time.utc(2026, 12, 2, 15, 0)
+  }.freeze
 
-      # Pre-activation unowned legacy records (school_id: nil) must stay excluded under activation.
-      @conversation.messages.create!(author: @student, body: "Legacy unowned DM")
-      help_request(context_id: 99)
+  DIGEST_TIMEZONE_INSTANTS.each do |clock_label, now|
+    test "flag-on owner reads scoped CSG digest, multi-school digest, and explicit school selector without leakage at #{clock_label}" do
+      travel_to now do
+        csg = ensure_csg_school
+        actualize = School.create!(name: "Actualize", slug: "actualize", time_zone: "America/Chicago")
+        third = School.create!(name: "Third School", slug: "third-school", time_zone: "UTC")
 
-      with_activation("csg,actualize,third-school", owner_id: @admin.id) do
-        csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
-        actualize_membership = actualize.school_memberships.create!(user: @admin, role: :admin, state: :active)
-        third.school_memberships.create!(user: @admin, role: :instructor, state: :active)
+        # Pre-activation unowned legacy records (school_id: nil) must stay excluded under activation.
+        @conversation.messages.create!(author: @student, body: "Legacy unowned DM")
+        help_request(context_id: 99)
 
-        csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now, meeting_offset: 2.hours)
-        actualize_records = seed_school_digest_records(school: actualize, admin: @admin, prefix: "act", now: now, meeting_offset: 4.hours)
-        third_records = seed_school_digest_records(school: third, admin: @admin, prefix: "third", now: now, meeting_offset: 6.hours)
-        actualize_membership.update!(role: :observer)
+        with_activation("csg,actualize,third-school", owner_id: @admin.id) do
+          csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
+          actualize_membership = actualize.school_memberships.create!(user: @admin, role: :admin, state: :active)
+          third.school_memberships.create!(user: @admin, role: :instructor, state: :active)
 
-        # 1. Owner is active admin in CSG only (observer in Actualize, instructor in Third):
-        #    gets backward-compatible 8-key CSG-only payload with zero cross-school or unowned leakage.
-        get_digest
-        assert_response :success
-        assert_equal "no-store", response.headers["Cache-Control"]
-        assert_includes response.headers["Vary"].split(", "), "Authorization"
-        assert_includes response.headers["Vary"].split(", "), SchoolContext::SELECTOR_HEADER
-        assert @record.reload.last_used_at
-        refute data.key?("schools"), "single active admin school keeps top-level-only contract"
-        assert_digest_matches_school(data, csg_records, forbidden: [ actualize_records, third_records ])
-        assert_private_fields_absent
+          csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now, meeting_offset: 2.hours)
+          actualize_records = seed_school_digest_records(school: actualize, admin: @admin, prefix: "act", now: now, meeting_offset: 4.hours)
+          third_records = seed_school_digest_records(school: third, admin: @admin, prefix: "third", now: now, meeting_offset: 6.hours)
+          actualize_membership.update!(role: :observer)
 
-        # 2. Promoting owner to active admin in Actualize too (still instructor in Third):
-        #    top level stays CSG for existing consumers, optional `schools` lists CSG + Actualize only.
-        actualize_membership.update!(role: :admin, state: :active)
-        get_digest
-        assert_response :success
-        assert_digest_matches_school(data, csg_records, forbidden: [ actualize_records, third_records ])
-        schools = data.fetch("schools")
-        assert_equal %w[csg actualize], schools.map { |entry| entry.dig("school", "slug") }
-        assert_equal csg.id, schools[0].dig("school", "id")
-        assert_equal actualize.id, schools[1].dig("school", "id")
-        assert_equal "Actualize", schools[1].dig("school", "name")
-        assert_digest_matches_school(schools[0], csg_records, forbidden: [ actualize_records, third_records ])
-        assert_digest_matches_school(schools[1], actualize_records, forbidden: [ csg_records, third_records ])
-        assert_private_fields_absent
-
-        # 3. Explicit X-School-Slug returns only that single school (no `schools` key).
-        get "/api/v1/home_base/digest", headers: headers.merge(SchoolContext::SELECTOR_HEADER => "actualize")
-        assert_response :success
-        refute data.key?("schools")
-        assert_digest_matches_school(data, actualize_records, forbidden: [ csg_records, third_records ])
-
-        # 4. Explicit X-School-Slug for a school where owner is not an active admin is denied.
-        previous_used_at = now - 5.minutes
-        @record.update_column(:last_used_at, previous_used_at)
-        get "/api/v1/home_base/digest", headers: headers.merge(SchoolContext::SELECTOR_HEADER => "third-school")
-        assert_response :forbidden
-        assert_equal "school_access_required", data.fetch("code")
-        assert_equal previous_used_at, @record.reload.last_used_at
-      end
-    end
-  end
-
-  test "flag-on school B admin token never sees school A and cross-school selector is denied" do
-    now = Time.current.change(usec: 0)
-    travel_to now do
-      csg = ensure_csg_school
-      school_b = School.create!(name: "School B", slug: "school-b", time_zone: "America/Los_Angeles")
-      school_b_admin = user("schoolb_admin", :student)
-
-      with_activation("csg,school-b") do
-        csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
-        csg.school_memberships.create!(user: school_b_admin, role: :student, state: :active)
-        school_b.school_memberships.create!(user: school_b_admin, role: :admin, state: :active)
-
-        csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now)
-        school_b_records = seed_school_digest_records(school: school_b, admin: school_b_admin, prefix: "schoolb", now: now)
-
-        record_b, token_b = HomeBaseToken.issue!(user: school_b_admin)
-        headers_b = { "Authorization" => "Bearer #{token_b}" }
-
-        # Cross-school request naming School A (CSG) is forbidden and never records use.
-        [ "csg", "", "unknown-school" ].each do |selector|
-          get "/api/v1/home_base/digest", headers: headers_b.merge(SchoolContext::SELECTOR_HEADER => selector)
-          assert_response :forbidden, "expected 403 for selector #{selector.inspect}"
-          assert_equal "school_access_required", data.fetch("code")
+          # 1. Owner is active admin in CSG only (observer in Actualize, instructor in Third):
+          #    gets backward-compatible 8-key CSG-only payload with zero cross-school or unowned leakage.
+          get_digest
+          assert_response :success
           assert_equal "no-store", response.headers["Cache-Control"]
-          assert_nil record_b.reload.last_used_at
-        end
+          assert_includes response.headers["Vary"].split(", "), "Authorization"
+          assert_includes response.headers["Vary"].split(", "), SchoolContext::SELECTOR_HEADER
+          assert @record.reload.last_used_at
+          refute data.key?("schools"), "single active admin school keeps top-level-only contract"
+          assert_digest_matches_school(data, csg_records, forbidden: [ actualize_records, third_records ])
+          assert_private_fields_absent
 
-        # Default request without selector resolves only School B; zero School A leakage.
-        get "/api/v1/home_base/digest", headers: headers_b
-        assert_response :success
-        assert record_b.reload.last_used_at
-        refute data.key?("schools")
-        assert_digest_matches_school(data, school_b_records, forbidden: [ csg_records ])
-        refute_includes response.body, "Csg"
-        assert_private_fields_absent
+          # 2. Promoting owner to active admin in Actualize too (still instructor in Third):
+          #    top level stays CSG for existing consumers, optional `schools` lists CSG + Actualize only.
+          actualize_membership.update!(role: :admin, state: :active)
+          get_digest
+          assert_response :success
+          assert_digest_matches_school(data, csg_records, forbidden: [ actualize_records, third_records ])
+          schools = data.fetch("schools")
+          assert_equal %w[csg actualize], schools.map { |entry| entry.dig("school", "slug") }
+          assert_equal csg.id, schools[0].dig("school", "id")
+          assert_equal actualize.id, schools[1].dig("school", "id")
+          assert_equal "Actualize", schools[1].dig("school", "name")
+          assert_digest_matches_school(schools[0], csg_records, forbidden: [ actualize_records, third_records ])
+          assert_digest_matches_school(schools[1], actualize_records, forbidden: [ csg_records, third_records ])
+          assert_private_fields_absent
+
+          # 3. Explicit X-School-Slug returns only that single school (no `schools` key).
+          get "/api/v1/home_base/digest", headers: headers.merge(SchoolContext::SELECTOR_HEADER => "actualize")
+          assert_response :success
+          refute data.key?("schools")
+          assert_digest_matches_school(data, actualize_records, forbidden: [ csg_records, third_records ])
+
+          # 4. Explicit X-School-Slug for a school where owner is not an active admin is denied.
+          previous_used_at = now - 5.minutes
+          @record.update_column(:last_used_at, previous_used_at)
+          get "/api/v1/home_base/digest", headers: headers.merge(SchoolContext::SELECTOR_HEADER => "third-school")
+          assert_response :forbidden
+          assert_equal "school_access_required", data.fetch("code")
+          assert_equal previous_used_at, @record.reload.last_used_at
+        end
       end
     end
-  end
 
-  test "flag-on DM titles ignore unowned membership rows in top-level and multi-school entries with flat queries" do
-    now = Time.current.change(usec: 0)
-    travel_to now do
-      csg = ensure_csg_school
-      actualize = School.create!(name: "Actualize", slug: "actualize", time_zone: "America/Chicago")
-      ghost_csg = User.create!(clerk_id: "digest_ghost_csg", email: "ghost-csg@example.test", first_name: "Ghost", last_name: "Unowned", role: :student)
-      ghost_act = User.create!(clerk_id: "digest_ghost_act", email: "ghost-act@example.test", first_name: "Phantom", last_name: "Outsider", role: :student)
-      second_csg_student = User.create!(clerk_id: "digest_csg_two", email: "csg-two@example.test", first_name: "Second", last_name: "Learner", role: :student)
+    test "flag-on school B admin token never sees school A and cross-school selector is denied at #{clock_label}" do
+      travel_to now do
+        csg = ensure_csg_school
+        school_b = School.create!(name: "School B", slug: "school-b", time_zone: "America/Los_Angeles")
+        school_b_admin = user("schoolb_admin", :student)
 
-      with_activation("csg,actualize", owner_id: @admin.id) do
-        csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
-        actualize.school_memberships.create!(user: @admin, role: :admin, state: :active)
-        csg.school_memberships.create!(user: second_csg_student, role: :student, state: :active)
+        with_activation("csg,school-b") do
+          csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
+          csg.school_memberships.create!(user: school_b_admin, role: :student, state: :active)
+          school_b.school_memberships.create!(user: school_b_admin, role: :admin, state: :active)
 
-        csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now, meeting_offset: 2.hours)
-        actualize_records = seed_school_digest_records(school: actualize, admin: @admin, prefix: "act", now: now, meeting_offset: 4.hours)
+          csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now)
+          school_b_records = seed_school_digest_records(school: school_b, admin: school_b_admin, prefix: "schoolb", now: now)
 
-        # Attach leftover school_id = NULL membership rows to both CSG and Actualize conversations.
-        csg_dm = DirectConversation.find(csg_records[:conversation_id])
-        csg_dm.direct_conversation_members.create!(user: ghost_csg, school_id: nil)
+          record_b, token_b = HomeBaseToken.issue!(user: school_b_admin)
+          headers_b = { "Authorization" => "Bearer #{token_b}" }
 
-        act_dm = DirectConversation.find(actualize_records[:conversation_id])
-        act_dm.direct_conversation_members.create!(user: ghost_act, school_id: nil)
+          # Cross-school request naming School A (CSG) is forbidden and never records use.
+          [ "csg", "", "unknown-school" ].each do |selector|
+            get "/api/v1/home_base/digest", headers: headers_b.merge(SchoolContext::SELECTOR_HEADER => selector)
+            assert_response :forbidden, "expected 403 for selector #{selector.inspect}"
+            assert_equal "school_access_required", data.fetch("code")
+            assert_equal "no-store", response.headers["Cache-Control"]
+            assert_nil record_b.reload.last_used_at
+          end
 
-        # Add a second CSG DM whose only non-admin member row is unowned (school_id = NULL).
-        second_dm = DirectConversation.find_or_create_for!(workspace: csg_dm.workspace, users: [ @admin, second_csg_student ])
-        second_dm.messages.create!(author: second_csg_student, body: "Second CSG DM", school_id: csg.id)
-        second_dm.direct_conversation_members.where(user: second_csg_student).update_all(school_id: nil)
-
-        member_queries = []
-        listener = lambda do |*args|
-          sql = args.last[:sql]
-          member_queries << sql if sql.start_with?("SELECT \"direct_conversation_members\".*")
+          # Default request without selector resolves only School B; zero School A leakage.
+          get "/api/v1/home_base/digest", headers: headers_b
+          assert_response :success
+          assert record_b.reload.last_used_at
+          refute data.key?("schools")
+          assert_digest_matches_school(data, school_b_records, forbidden: [ csg_records ])
+          refute_includes response.body, "Csg"
+          assert_private_fields_absent
         end
+      end
+    end
 
-        ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { get_digest }
-        assert_response :success
+    test "flag-on DM titles ignore unowned membership rows in top-level and multi-school entries with flat queries at #{clock_label}" do
+      travel_to now do
+        csg = ensure_csg_school
+        actualize = School.create!(name: "Actualize", slug: "actualize", time_zone: "America/Chicago")
+        ghost_csg = User.create!(clerk_id: "digest_ghost_csg", email: "ghost-csg@example.test", first_name: "Ghost", last_name: "Unowned", role: :student)
+        ghost_act = User.create!(clerk_id: "digest_ghost_act", email: "ghost-act@example.test", first_name: "Phantom", last_name: "Outsider", role: :student)
+        second_csg_student = User.create!(clerk_id: "digest_csg_two", email: "csg-two@example.test", first_name: "Second", last_name: "Learner", role: :student)
 
-        # Top-level (CSG) titles only include school-owned members and never expose Ghost Unowned or Second Learner's unowned row.
-        top_dms = data.fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
-        assert_equal "Csg_student", top_dms.fetch(csg_dm.id).fetch("conversation")
-        assert_equal "", top_dms.fetch(second_dm.id).fetch("conversation")
+        with_activation("csg,actualize", owner_id: @admin.id) do
+          csg.school_memberships.create!(user: @admin, role: :admin, state: :active)
+          actualize.school_memberships.create!(user: @admin, role: :admin, state: :active)
+          csg.school_memberships.create!(user: second_csg_student, role: :student, state: :active)
 
-        # Multi-school `schools: [...]` entries enforce the same scoped title rule for every school.
-        schools = data.fetch("schools").index_by { |entry| entry.dig("school", "slug") }
-        csg_school_dms = schools.fetch("csg").fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
-        assert_equal "Csg_student", csg_school_dms.fetch(csg_dm.id).fetch("conversation")
-        assert_equal "", csg_school_dms.fetch(second_dm.id).fetch("conversation")
+          csg_records = seed_school_digest_records(school: csg, admin: @admin, prefix: "csg", now: now, meeting_offset: 2.hours)
+          actualize_records = seed_school_digest_records(school: actualize, admin: @admin, prefix: "act", now: now, meeting_offset: 4.hours)
 
-        act_school_dms = schools.fetch("actualize").fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
-        assert_equal "Act_student", act_school_dms.fetch(act_dm.id).fetch("conversation")
+          # Attach leftover school_id = NULL membership rows to both CSG and Actualize conversations.
+          csg_dm = DirectConversation.find(csg_records[:conversation_id])
+          csg_dm.direct_conversation_members.create!(user: ghost_csg, school_id: nil)
 
-        refute_includes response.body, "Ghost"
-        refute_includes response.body, "Unowned"
-        refute_includes response.body, "Phantom"
-        refute_includes response.body, "Outsider"
-        assert_equal 2, member_queries.size, "expected one flat title-member query per school, got #{member_queries.size}"
-        member_queries.each do |sql|
-          assert_includes sql, "\"direct_conversation_members\".\"school_id\"", "title query must scope by school_id: #{sql}"
+          act_dm = DirectConversation.find(actualize_records[:conversation_id])
+          act_dm.direct_conversation_members.create!(user: ghost_act, school_id: nil)
+
+          # Add a second CSG DM whose only non-admin member row is unowned (school_id = NULL).
+          second_dm = DirectConversation.find_or_create_for!(workspace: csg_dm.workspace, users: [ @admin, second_csg_student ])
+          second_dm.messages.create!(author: second_csg_student, body: "Second CSG DM", school_id: csg.id)
+          second_dm.direct_conversation_members.where(user: second_csg_student).update_all(school_id: nil)
+
+          member_queries = []
+          listener = lambda do |*args|
+            sql = args.last[:sql]
+            member_queries << sql if sql.start_with?("SELECT \"direct_conversation_members\".*")
+          end
+
+          ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { get_digest }
+          assert_response :success
+
+          # Top-level (CSG) titles only include school-owned members and never expose Ghost Unowned or Second Learner's unowned row.
+          top_dms = data.fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
+          assert_equal "Csg_student", top_dms.fetch(csg_dm.id).fetch("conversation")
+          assert_equal "", top_dms.fetch(second_dm.id).fetch("conversation")
+
+          # Multi-school `schools: [...]` entries enforce the same scoped title rule for every school.
+          schools = data.fetch("schools").index_by { |entry| entry.dig("school", "slug") }
+          csg_school_dms = schools.fetch("csg").fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
+          assert_equal "Csg_student", csg_school_dms.fetch(csg_dm.id).fetch("conversation")
+          assert_equal "", csg_school_dms.fetch(second_dm.id).fetch("conversation")
+
+          act_school_dms = schools.fetch("actualize").fetch("unread_direct_messages").index_by { |row| row.fetch("conversation_id") }
+          assert_equal "Act_student", act_school_dms.fetch(act_dm.id).fetch("conversation")
+
+          refute_includes response.body, "Ghost"
+          refute_includes response.body, "Unowned"
+          refute_includes response.body, "Phantom"
+          refute_includes response.body, "Outsider"
+          assert_equal 2, member_queries.size, "expected one flat title-member query per school, got #{member_queries.size}"
+          member_queries.each do |sql|
+            assert_includes sql, "\"direct_conversation_members\".\"school_id\"", "title query must scope by school_id: #{sql}"
+          end
         end
       end
     end
@@ -503,7 +511,10 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
     school.school_memberships.find_or_create_by!(user: student) { |m| m.role = :student; m.state = :active }
 
     curriculum = Curriculum.create!(name: "#{prefix.capitalize} Curriculum", school_id: school.id)
-    cohort = Cohort.create!(curriculum: curriculum, name: "#{prefix.capitalize} Cohort", start_date: Date.current, status: :active, school_id: school.id)
+    cohort = Cohort.create!(
+      curriculum: curriculum, name: "#{prefix.capitalize} Cohort",
+      start_date: now.in_time_zone(school.time_zone).to_date, status: :active, school_id: school.id
+    )
     CohortInstructorAssignment.create!(cohort: cohort, user: admin, school_id: school.id) if school.school_memberships.active.instructor.exists?(user_id: admin.id)
     workspace = Workspace.find_or_create_for_cohort!(cohort)
     enrollment = Enrollment.create!(user: student, cohort: cohort, school_id: school.id)
