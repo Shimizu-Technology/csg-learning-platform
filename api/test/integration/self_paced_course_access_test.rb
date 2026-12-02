@@ -12,7 +12,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     @instructor = user("instructor", :instructor)
     @student = user("student", :student)
     @cohort = Cohort.create!(
-      curriculum: @curriculum, name: "Python at your pace", start_date: Date.current,
+      curriculum: @curriculum, name: "Python at your pace", start_date: LearningCalendar.today,
       status: :active, cohort_type: :workshop, course_delivery: "self_paced",
       public_checkout_enabled: true, stripe_price_id: "price_test_python", public_price_cents: 14_900
     )
@@ -403,7 +403,8 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
     admin = user("meeting_admin", :admin)
     unassigned = user("meeting_unassigned", :instructor)
     enrollment = Enrollment.create!(user: @student, cohort: @cohort, access_expires_at: 12.months.from_now)
-    @cohort.update!(start_date: Date.current, end_date: Date.current + 28.days)
+    local_today = Time.current.in_time_zone("America/Chicago").to_date
+    @cohort.update!(start_date: local_today, end_date: local_today + 28.days)
 
     as_user(admin) do
       post "/api/v1/staff/private_meeting_configs", params: { cohort_id: @cohort.id, instructor_id: unassigned.id }, headers: auth_headers, as: :json
@@ -579,7 +580,7 @@ class SelfPacedCourseAccessTest < ActionDispatch::IntegrationTest
 
     # Wrong-cohort slot rejected even for an active self-paced learner in another cohort
     enrollment.update!(access_expires_at: 12.months.from_now)
-    other_cohort = Cohort.create!(curriculum: @curriculum, name: "Other Self-Paced", start_date: Date.current, status: :active, course_delivery: "self_paced")
+    other_cohort = Cohort.create!(curriculum: @curriculum, name: "Other Self-Paced", start_date: LearningCalendar.today, status: :active, course_delivery: "self_paced")
     other_cohort.cohort_instructor_assignments.create!(user: @instructor)
     other_config = PrivateMeetingConfig.create!(cohort: other_cohort, instructor: @instructor)
     other_start = 3.days.from_now.in_time_zone(other_config.timezone).change(hour: 10)

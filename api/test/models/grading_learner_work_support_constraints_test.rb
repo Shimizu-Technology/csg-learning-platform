@@ -21,8 +21,8 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
       @other_curriculum = Curriculum.create!(name: "Other Cur", school_id: @other_school.id)
       @second_csg_curriculum = Curriculum.create!(name: "CSG Cur 2", school_id: @csg.id)
 
-      @cohort = Cohort.create!(name: "CSG Cohort", curriculum: @curriculum, start_date: Date.current, status: :active, school_id: @csg.id)
-      @other_cohort = Cohort.create!(name: "Other Cohort", curriculum: @other_curriculum, start_date: Date.current, status: :active, school_id: @other_school.id)
+      @cohort = Cohort.create!(name: "CSG Cohort", curriculum: @curriculum, start_date: LearningCalendar.today(school_id: @csg.id), status: :active, school_id: @csg.id)
+      @other_cohort = Cohort.create!(name: "Other Cohort", curriculum: @other_curriculum, start_date: LearningCalendar.today(school_id: @other_school.id), status: :active, school_id: @other_school.id)
 
       @enrollment = Enrollment.create!(user: @student, cohort: @cohort, status: :active)
       @other_enrollment = Enrollment.create!(user: @other_student, cohort: @other_cohort, status: :active)
