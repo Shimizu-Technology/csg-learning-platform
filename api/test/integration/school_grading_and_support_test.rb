@@ -352,6 +352,13 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
 
     patch "/api/v1/submissions/#{@submission.id}/grade",
       params: { grade: "B", base_submission_updated_at: @submission.updated_at.iso8601(6), suggestion_decision: "accepted" },
+      headers: auth(@foreign_admin, "csg"), as: :json
+    assert_response :forbidden
+    assert_nil suggestion.reload.decided_by_id
+    assert_nil @submission.reload.graded_by_id
+
+    patch "/api/v1/submissions/#{@submission.id}/grade",
+      params: { grade: "B", base_submission_updated_at: @submission.updated_at.iso8601(6), suggestion_decision: "accepted" },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
     assert_equal [ @csg.id, "accepted", @instructor.id ], suggestion.reload.values_at(:school_id, :decision, :decided_by_id)
@@ -935,9 +942,16 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     digest = blocks.find { |b| b["id"] == @audit_block.id }.fetch("content_digest")
     patch "/api/v1/submission_audits/#{@audit_block.id}",
       params: { content_digest: digest },
+      headers: auth(@foreign_admin, "csg"), as: :json
+    assert_response :forbidden
+    refute SubmissionAuditReview.exists?(content_block_id: @audit_block.id)
+
+    patch "/api/v1/submission_audits/#{@audit_block.id}",
+      params: { content_digest: digest },
       headers: auth(@admin, "csg"), as: :json
     assert_response :ok
     review = SubmissionAuditReview.find_by!(content_block_id: @audit_block.id)
+    assert_equal @admin.id, review.reviewed_by_id
     assert_equal @csg.id, review.school_id
     assert_equal @curriculum.id, review.curriculum_id
 
@@ -1111,9 +1125,16 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
     assert_equal @curriculum.id, ext.curriculum_id
 
     patch "/api/v1/enrollments/#{@enrollment.id}/extensions/#{ext.id}",
-      params: { submissions_close_at: 7.days.from_now.iso8601, reason: "Extended illness" },
+      params: { submissions_close_at: 7.days.from_now.iso8601, reason: "Extended illness", granted_by_id: @foreign_admin.id },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
+
+    patch "/api/v1/enrollments/#{@enrollment.id}/extensions/#{ext.id}",
+      params: { submissions_close_at: 8.days.from_now.iso8601, reason: "Foreign grant" },
+      headers: auth(@foreign_instructor, "csg"), as: :json
+    assert_response :forbidden
+    assert_equal @instructor.id, ext.reload.granted_by_id
+    assert_equal "Extended illness", ext.reason
 
     delete "/api/v1/enrollments/#{@enrollment.id}/extensions/#{ext.id}",
       params: { reason: "Completed early" },
@@ -1261,10 +1282,18 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       headers: auth(@admin, "csg"), as: :json
     assert_response :not_found
 
+    owner_before = hr.reload.owner_id
     patch "/api/v1/help_requests/#{hr.id}",
       params: { help_request: { status: "acknowledged" } },
+      headers: auth(@foreign_admin, "csg"), as: :json
+    assert_response :forbidden
+    assert_equal owner_before, hr.reload.owner_id
+
+    patch "/api/v1/help_requests/#{hr.id}",
+      params: { help_request: { status: "acknowledged", owner_id: @foreign_admin.id } },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
+    assert_equal @instructor.id, hr.reload.owner_id
 
     # Interventions create, index (no cohort filter), show, update, notes
     post "/api/v1/interventions",
@@ -1314,6 +1343,12 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       params: { intervention: { status: "monitoring", action_summary: "Met with student" } },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
+
+    patch "/api/v1/interventions/#{intervention.id}",
+      params: { intervention: { owner_id: @foreign_admin.id } },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :not_found
+    assert_equal @instructor.id, intervention.reload.owner_id
 
     post "/api/v1/interventions/#{intervention.id}/notes",
       params: { note: { body: "Good progress" } },
@@ -1365,6 +1400,12 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
       params: { recovery_plan: { target_pace: "2w" } },
       headers: auth(@instructor, "csg"), as: :json
     assert_response :ok
+
+    patch "/api/v1/recovery_plans/#{rp.id}",
+      params: { recovery_plan: { owner_id: @foreign_admin.id } },
+      headers: auth(@admin, "csg"), as: :json
+    assert_response :not_found
+    assert_equal @instructor.id, rp.reload.owner_id
 
     post "/api/v1/recovery_plans/#{rp.id}/check_ins",
       params: { check_in: { body: "On track" } },
@@ -1433,6 +1474,29 @@ class SchoolGradingAndSupportTest < ActionDispatch::IntegrationTest
   # =========================================================================
   # 4. MEETINGS FAMILY + SCHOOL TIME ZONES
   # =========================================================================
+
+  test "a meeting config keeps a revoked host and can be disabled, but cannot be re-enabled without an eligible host" do
+    config = PrivateMeetingConfig.create!(cohort: @cohort, instructor: @instructor, enabled: true)
+    @csg.school_memberships.find_by!(user: @instructor).update!(state: :revoked)
+
+    config.update!(enabled: false)
+    assert_equal [ false, @instructor.id ], config.reload.values_at(:enabled, :instructor_id)
+    refute config.update(enabled: true)
+    assert_includes config.errors[:instructor], "must be an instructor or admin"
+  end
+
+  test "tagged attribution rejects a foreign-only user even when model validation is bypassed" do
+    assert_raises ActiveRecord::InvalidForeignKey do
+      Submission.transaction(requires_new: true) do
+        @submission.update_columns(graded_by_id: @foreign_admin.id)
+      end
+    end
+    assert_nil @submission.reload.graded_by_id
+
+    @submission.update_columns(graded_by_id: @instructor.id)
+    @csg.school_memberships.find_by!(user: @instructor).update!(state: :revoked)
+    assert_equal @instructor.id, @submission.reload.graded_by_id
+  end
 
   test "office_hours, staff_private_meeting_configs/slots/meetings, and private_meetings scope by school and use school time zone" do
     # DB defaults remain Pacific/Guam (not altered in Wave 2 PR 4)
