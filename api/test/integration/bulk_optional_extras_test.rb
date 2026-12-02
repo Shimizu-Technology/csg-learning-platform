@@ -105,6 +105,62 @@ class BulkOptionalExtrasTest < ActionDispatch::IntegrationTest
     assert_match(/after the preview/, response.parsed_body.dig("optional_extras", "skipped").sole["reason"])
   end
 
+  test "an untitled video has no title key, as the contract documents" do
+    untitled = @optional_lesson.content_blocks.create!(block_type: :recording, position: 1, video_url: "https://example.invalid/untitled")
+    get path, params: { module_id: @week_two.id }, headers: auth(@admin)
+    assert_response :ok
+    block = response.parsed_body.dig("optional_extras", "lessons").sole["blocks"].find { |item| item["id"] == untitled.id }
+    assert_equal({ "id" => untitled.id, "block_type" => "recording" }, block)
+    post path, params: { module_id: @week_two.id, block_ids: [ untitled.id ] }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert_not response.parsed_body.dig("optional_extras", "lessons").sole["blocks"].sole.key?("title")
+  end
+
+  test "lessons archived or moved after the preview, and videos no longer in the curriculum, are reported" do
+    moved = lesson(@week_one, "Moved later", 2)
+    moved.content_blocks.create!(block_type: :text, position: 0, body: "Reading")
+    moved_video = moved.content_blocks.create!(block_type: :video, position: 1, title: "Moved", video_url: "https://example.invalid/moved")
+    foreign_lesson = @foreign_curriculum.modules.create!(name: "Foreign week", position: 0, schedule_days: "daily")
+      .all_lessons.create!(title: "Foreign secret title", position: 0, release_day: 0, published: true)
+    foreign_video = foreign_lesson.content_blocks.create!(block_type: :video, position: 0, video_url: "https://example.invalid/foreign")
+    @mixed.update!(archived_at: Time.current)
+    moved.update_columns(module_id: @week_two.id)
+
+    post path, params: { module_id: @week_one.id, block_ids: [ @recording.id, moved_video.id, foreign_video.id, 999_999_999 ] }, headers: auth(@admin), as: :json
+    assert_response :ok
+    result = response.parsed_body.fetch("optional_extras")
+    assert_equal 0, result["video_count"]
+    assert_equal({ @mixed.id => BulkOptionalExtras::ARCHIVED, moved.id => BulkOptionalExtras::MOVED },
+      result["skipped"].to_h { |item| [ item["id"], item["reason"] ] })
+    assert_equal 2, result["unavailable_video_count"]
+    assert_not_includes response.body, "Foreign secret title"
+    assert_not @recording.reload.optional_extra?
+    assert_not moved_video.reload.optional_extra?
+    assert_not foreign_video.reload.optional_extra?
+  end
+
+  test "applying is one transaction: a collision saves nothing, a lesson that fails validation is skipped alone" do
+    service = BulkOptionalExtras.new(curriculum: @curriculum, filter: "class_recordings")
+    calls = 0
+    service.define_singleton_method(:recheck) do |lesson, requested|
+      calls += 1
+      raise ActiveRecord::Deadlocked, "synthetic" if calls == 2
+      super(lesson, requested)
+    end
+    result = service.apply!(block_ids: [ @recording.id, @bonus.id ])
+    assert_equal 0, result[:video_count]
+    assert_equal [ BulkOptionalExtras::BUSY ], result[:skipped].map { |item| item[:reason] }.uniq
+    assert_equal [ @mixed.id, @optional_lesson.id ], result[:skipped].map { |item| item[:id] }
+    assert_not @recording.reload.optional_extra?, "the first lesson rolled back with the second"
+
+    @bonus.update_columns(video_url: "not a link")
+    result = BulkOptionalExtras.new(curriculum: @curriculum, filter: "class_recordings").apply!(block_ids: [ @recording.id, @bonus.id ])
+    assert_equal [ @recording.id ], result[:lessons].flat_map { |item| item[:blocks].map { |block| block[:id] } }
+    assert_match(/\ANot changed: /, result[:skipped].sole[:reason])
+    assert @recording.reload.optional_extra?
+    assert_not @bonus.reload.optional_extra?
+  end
+
   test "only staff who may edit the curriculum's lessons, in its school, can preview or apply" do
     get path, headers: auth(@student)
     assert_response :forbidden

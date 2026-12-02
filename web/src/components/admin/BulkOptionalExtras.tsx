@@ -91,7 +91,7 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
     }
     const saved = result.data.optional_extras
     toast.success(nowOptional(saved.video_count))
-    if (saved.skipped.length) {
+    if (saved.skipped.length || saved.unavailable_video_count) {
       // Something changed since the preview: show what was changed and what was left alone.
       setPreview(saved)
       setApplied(true)
@@ -141,6 +141,11 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
           </ul>
         )}
 
+        {!loading && preview?.unavailable_video_count && (
+          <p className="rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-sm text-warning-ink">
+            {plural(preview.unavailable_video_count, 'video')} from the preview {preview.unavailable_video_count === 1 ? 'is' : 'are'} no longer in this curriculum, so {preview.unavailable_video_count === 1 ? 'it was' : 'they were'} left alone.
+          </p>
+        )}
         {!loading && preview && preview.skipped.length > 0 && (
           <section aria-label="Lessons left as they are" className="rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-sm text-warning-ink">
             <p className="flex items-center gap-2 font-semibold">

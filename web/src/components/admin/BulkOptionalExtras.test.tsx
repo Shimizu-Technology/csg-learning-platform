@@ -88,3 +88,16 @@ it('disables saving when nothing would change', async () => {
   await act(async () => button('Make videos optional').click())
   expect(button('Nothing to change').disabled).toBe(true)
 })
+
+it('says when previewed videos are no longer in the curriculum', async () => {
+  mocks.previewOptionalExtras.mockResolvedValue(preview('class_recordings'))
+  mocks.applyOptionalExtras.mockResolvedValue({ data: { optional_extras: {
+    filter: 'class_recordings', video_count: 1, lesson_count: 1, lessons: [lesson(11, 'Bonus class', [[4, 'Bonus']])], skipped: [], unavailable_video_count: 1,
+  } } })
+  await act(async () => root.render(<MemoryRouter><BulkOptionalExtrasAction curriculumId={7} scope="every module" /></MemoryRouter>))
+  await act(async () => button('Make videos optional').click())
+  await act(async () => button('Make 2 videos optional').click())
+  expect(document.querySelector('[role="status"]')?.textContent).toBe('1 video is now optional')
+  expect(document.body.textContent).toContain('1 video from the preview is no longer in this curriculum, so it was left alone.')
+  expect(button('Done')).toBeDefined()
+})

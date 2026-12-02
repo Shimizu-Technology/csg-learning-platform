@@ -8861,7 +8861,7 @@ export interface paths {
         put?: never;
         /**
          * Make previewed lesson videos optional extras (staff with lesson editing access)
-         * @description Changes only the listed blocks that are still candidates. Each lesson is changed under its authoring lock and the required-block guard is checked again; a lesson it would break is skipped whole and reported in skipped.
+         * @description Changes only the listed blocks that are still candidates, in one transaction with lessons locked in ascending id order. Each lesson is checked again under its lock; a lesson archived or moved since the preview, with nothing left to change, or that the required-block guard would break is skipped whole and reported in skipped. If the save collides with other writers nothing is saved and every lesson is reported as skipped.
          */
         post: operations["applyOptionalExtras"];
         delete?: never;
@@ -15324,6 +15324,8 @@ export interface components {
                 lesson_count: number;
                 lessons: components["schemas"]["OptionalExtrasLesson"][];
                 skipped: components["schemas"]["OptionalExtrasLesson"][];
+                /** @description Apply only: requested videos no longer in this curriculum, left alone. Omitted when none. */
+                unavailable_video_count?: number;
             };
         };
     };

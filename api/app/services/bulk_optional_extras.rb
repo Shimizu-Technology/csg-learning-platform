@@ -11,14 +11,25 @@
 #   REQUIRED_TEACHING_CONTENT_MESSAGE). A lesson the change would leave with
 #   none is skipped whole and reported, never partly changed.
 # - Applying only changes blocks the staff member saw in the preview
-#   (`block_ids`) that are still candidates. Each lesson is changed under its
-#   authoring lock, so the guard is checked against the blocks as they are at
-#   that moment, and an open lesson editor sees the lesson as changed.
+#   (`block_ids`) that are still candidates, in one transaction: the caller's
+#   edit-access recheck first, then every target lesson locked in ascending
+#   id order, then each lesson's blocks updated in ascending id order
+#   (ContentBlock's deadlock-avoidance rule). After the locks, each lesson is
+#   checked again: archived or moved since the preview, nothing left to
+#   change, or the guard would break all skip that lesson with a reason. A
+#   lesson whose blocks fail validation is rolled back to its savepoint and
+#   skipped. Changed lessons are touched, so an open lesson editor sees them
+#   as changed. If the transaction collides with other writers, nothing is
+#   saved and every lesson is reported as skipped. Requested videos that are
+#   no longer in this curriculum are only counted (`unavailable_video_count`),
+#   so nothing about another curriculum is shown.
 class BulkOptionalExtras
   FILTERS = %w[class_recordings all].freeze
   ALL_OPTIONAL = "Every block would be optional. A required lesson needs at least one required block.".freeze
-
-  class Skip < StandardError; end
+  NOTHING_LEFT = "Nothing to change. Someone changed these videos after the preview.".freeze
+  ARCHIVED = "This lesson was archived after the preview.".freeze
+  MOVED = "This lesson moved to another module after the preview.".freeze
+  BUSY = "Someone was saving these lessons at the same moment, so nothing was saved. Try again.".freeze
 
   def initialize(curriculum:, module_id: nil, filter: "class_recordings", context: nil)
     @curriculum = curriculum
@@ -43,48 +54,80 @@ class BulkOptionalExtras
     summary(changes, skipped)
   end
 
-  # `before_lock` runs inside each lesson's transaction before the lesson is
-  # locked (the caller's edit-access recheck).
+  # `before_lock` runs inside the transaction before any lesson is locked (the
+  # caller's edit-access recheck); if it raises, nothing is saved.
   def apply!(block_ids:, before_lock: nil)
     requested = Array(block_ids).map(&:to_i).to_set
     changes = []
     skipped = []
-    lessons.each do |lesson|
-      next unless lesson.content_blocks.any? { |block| requested.include?(block.id) }
-
-      begin
-        changed = nil
-        ApplicationRecord.transaction do
-          before_lock&.call
-          lesson.with_authoring_lock(check_teaching_content: true) do
-            lesson.content_blocks.reload
-            blocks = candidates(lesson).select { |block| requested.include?(block.id) }
-            raise Skip, "Nothing to change. Someone changed these videos after the preview." if blocks.empty?
-            raise Skip, ALL_OPTIONAL if breaks_guard?(lesson, blocks)
-
-            blocks.each { |block| block.update!(metadata: block.metadata.to_h.merge("optional_extra" => true)) }
-            changed = blocks
-          end
+    unavailable = 0
+    ApplicationRecord.transaction do
+      before_lock&.call
+      locked = targets(requested).lock("FOR NO KEY UPDATE").to_a
+      unavailable = requested.size - ContentBlock.where(id: requested.to_a, lesson_id: locked.map(&:id)).count
+      locked.each do |lesson|
+        blocks, reason = recheck(lesson, requested)
+        if reason
+          skipped << lesson_json(lesson, [], reason: reason)
+          next
         end
-        changes << lesson_json(lesson, changed)
-      rescue Skip => error
-        skipped << lesson_json(lesson, [], reason: error.message)
-      rescue ActiveRecord::RecordInvalid => error
-        reason = error.record.errors.full_messages.to_sentence.presence || error.message
-        skipped << lesson_json(lesson, [], reason: "Not changed: #{reason}")
+        begin
+          ApplicationRecord.transaction(requires_new: true) do
+            lesson.with_authoring_lock(check_teaching_content: true) do
+              blocks.each { |block| block.update!(metadata: block.metadata.to_h.merge("optional_extra" => true)) }
+            end
+          end
+          changes << lesson_json(lesson, blocks)
+        rescue ActiveRecord::RecordInvalid => error
+          reason = error.record.errors.full_messages.to_sentence.presence || error.message
+          skipped << lesson_json(lesson, [], reason: "Not changed: #{reason}")
+        rescue ActiveRecord::RecordNotFound
+          skipped << lesson_json(lesson, [], reason: NOTHING_LEFT)
+        end
       end
     end
-    summary(changes, skipped)
+    summary(changes, skipped, unavailable: unavailable)
+  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
+    summary([], targets(requested).map { |lesson| lesson_json(lesson, [], reason: BUSY) })
   end
 
   private
 
+  def modules
+    scope = @context ? @context.scope(@curriculum.modules) : @curriculum.modules
+    @module_id ? scope.where(id: @module_id) : scope
+  end
+
+  def lesson_scope
+    @context ? @context.scope(Lesson) : Lesson
+  end
+
   def lessons
-    modules = @context ? @context.scope(@curriculum.modules) : @curriculum.modules
-    modules = modules.where(id: @module_id) if @module_id
-    Lesson.where(module_id: modules.select(:id), archived_at: nil)
+    lesson_scope.where(module_id: modules.select(:id), archived_at: nil)
       .joins(:curriculum_module).includes(:curriculum_module, :content_blocks)
       .order("modules.position", :position, :id)
+  end
+
+  # Lessons anywhere in this curriculum holding a requested block, in
+  # ascending id order for locking. Archived ones and ones moved out of the
+  # chosen module are included so the recheck can say why they were left alone.
+  def targets(requested)
+    curriculum_modules = @context ? @context.scope(@curriculum.modules) : @curriculum.modules
+    lesson_scope.where(module_id: curriculum_modules.select(:id), id: ContentBlock.where(id: requested.to_a).select(:lesson_id))
+      .includes(:curriculum_module).order(:id)
+  end
+
+  # Under the lesson lock: the requested blocks still to change, or why not.
+  def recheck(lesson, requested)
+    return [ [], ARCHIVED ] if lesson.archived?
+    return [ [], MOVED ] if @module_id && lesson.module_id != @module_id
+
+    lesson.content_blocks.reload
+    blocks = candidates(lesson).select { |block| requested.include?(block.id) }.sort_by(&:id)
+    return [ [], NOTHING_LEFT ] if blocks.empty?
+    return [ [], ALL_OPTIONAL ] if breaks_guard?(lesson, blocks)
+
+    [ blocks, nil ]
   end
 
   def candidates(lesson)
@@ -107,19 +150,20 @@ class BulkOptionalExtras
       title: lesson.title,
       module: { id: lesson.module_id, name: lesson.curriculum_module.name },
       required: lesson.required?,
-      blocks: blocks.map { |block| { id: block.id, title: block.title.presence, block_type: block.block_type } },
+      blocks: blocks.map { |block| { id: block.id, title: block.title.presence, block_type: block.block_type }.compact },
       reason: reason
     }.compact
   end
 
-  def summary(changes, skipped)
+  def summary(changes, skipped, unavailable: nil)
     {
       filter: @filter,
       module_id: @module_id,
       video_count: changes.sum { |lesson| lesson[:blocks].length },
       lesson_count: changes.length,
       lessons: changes,
-      skipped: skipped
+      skipped: skipped,
+      unavailable_video_count: unavailable&.positive? ? unavailable : nil
     }.compact
   end
 end
