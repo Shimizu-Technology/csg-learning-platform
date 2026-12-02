@@ -19,6 +19,10 @@ const PATHS: Array<[string, 'public' | 'app']> = [
   ['/privacy', 'public'],
   ['/terms', 'public'],
   ['/account-deletion', 'public'],
+  ['/support', 'public'],
+  ['/support/', 'public'],
+  ['/support/extra', 'app'],
+  ['/support-old', 'app'],
   ['/dashboard', 'app'],
   ['/materials', 'app'],
   ['/sign-insurance', 'app'],
@@ -60,6 +64,15 @@ describe('surfaces', () => {
   it('matches the CSG site cream on public surfaces', () => {
     expect(SURFACE_THEME_COLORS.public.light).toBe('#faf7f0')
     expect(indexHtml).toContain("isPublic ? (dark ? '#11100d' : '#faf7f0') : (dark ? '#151a22' : '#ffffff')")
+  })
+
+  it('uses the Hafa Class surface on Support and restores the host brand on navigation', () => {
+    applySurface('/support')
+    expect(document.documentElement.dataset.publicBrand).toBe('hafa-class')
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe('#f4f7fa')
+    applySurface('/privacy')
+    expect(document.documentElement.dataset.publicBrand).toBeUndefined()
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(SURFACE_THEME_COLORS.public.light)
   })
 })
 

@@ -72,6 +72,8 @@ export function publicBrandForHost(hostname: string): Readonly<Brand> {
 export const hostPublicBrand = publicBrandForHost(typeof window === 'undefined' ? '' : window.location.hostname)
 export const isHafaClassHost = hostPublicBrand === hafaClassBrand
 export const HAFA_CLASS_BYLINE = 'by Shimizu Technology'
+export const HAFA_CLASS_SUPPORT_TITLE = `${hafaClassBrand.productName} support`
+export const HAFA_CLASS_SUPPORT_ICON = '/hafa-class/support-icon.png'
 export const HAFA_CLASS_DELETION_SUPPORT = 'Hafa Class support (Shimizu Technology)'
 
 /**
@@ -97,8 +99,12 @@ export type Surface = keyof typeof SURFACE_THEME_COLORS
 
 const PUBLIC_PATHS = [/^\/$/, /^\/sign-in(\/|$)/, /^\/sign-up(\/|$)/, /^\/courses(\/|$)/, /^\/certificates(\/|$)/, /^\/privacy(\/|$)/, /^\/terms(\/|$)/, /^\/account-deletion(\/|$)/]
 
+export function isSupportPath(pathname: string) {
+  return /^\/support\/?$/.test(pathname)
+}
+
 export function surfaceForPath(pathname: string): Surface {
-  return PUBLIC_PATHS.some((pattern) => pattern.test(pathname)) ? 'public' : 'app'
+  return isSupportPath(pathname) || PUBLIC_PATHS.some((pattern) => pattern.test(pathname)) ? 'public' : 'app'
 }
 
 /**
@@ -109,6 +115,8 @@ export function surfaceForPath(pathname: string): Surface {
 export function applySurface(pathname: string, doc: Document = document) {
   const surface = surfaceForPath(pathname)
   doc.documentElement.dataset.surface = surface
+  if (isHafaClassHost || isSupportPath(pathname)) doc.documentElement.dataset.publicBrand = 'hafa-class'
+  else delete doc.documentElement.dataset.publicBrand
   applyThemeColor(doc)
   return surface
 }

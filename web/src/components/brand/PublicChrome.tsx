@@ -5,8 +5,8 @@ import { Link } from 'react-router-dom'
 import { ArrowUpRight } from 'lucide-react'
 
 /** The public or legal page’s logo and product name, linking home. */
-export function BrandLink({ compact = false, displayBrand = hostPublicBrand }: { compact?: boolean; displayBrand?: Readonly<Brand> }) {
-  const { productName, schoolName, logoSrc } = displayBrand
+export function BrandLink({ compact = false, displayBrand = hostPublicBrand, logoSrc = displayBrand.logoSrc }: { compact?: boolean; displayBrand?: Readonly<Brand>; logoSrc?: string }) {
+  const { productName, schoolName } = displayBrand
   return (
     <Link
       to="/"
@@ -25,11 +25,11 @@ export function BrandLink({ compact = false, displayBrand = hostPublicBrand }: {
 }
 
 /** Header shared by the landing, catalog, and legal pages. */
-export function PublicHeader({ actions, displayBrand }: { actions?: ReactNode; displayBrand?: Readonly<Brand> }) {
+export function PublicHeader({ actions, displayBrand, logoSrc }: { actions?: ReactNode; displayBrand?: Readonly<Brand>; logoSrc?: string }) {
   return (
     <header className="border-b border-brand-line bg-brand-cream" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
       <div className="safe-px mx-auto flex min-h-[72px] max-w-[1200px] flex-wrap py-2 sm:py-0 items-center justify-between gap-3">
-        <BrandLink displayBrand={displayBrand} />
+        <BrandLink displayBrand={displayBrand} logoSrc={logoSrc} />
         {actions && <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">{actions}</div>}
       </div>
     </header>
@@ -52,6 +52,7 @@ export function PublicFooter({ displayBrand = hostPublicBrand }: { displayBrand?
           </a>
           <Link to="/privacy" className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink">Privacy</Link>
           <Link to="/terms" className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink">Terms</Link>
+          <Link to="/support" className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink">Support</Link>
         </nav>
         <ThemeChoice dense className="self-start sm:self-auto" />
       </div>

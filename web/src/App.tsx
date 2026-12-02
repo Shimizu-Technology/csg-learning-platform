@@ -72,6 +72,7 @@ import {
   TeamMemberDetail,
 } from './lib/routePreload'
 import { AccountDeletionPage, PrivacyPolicyPage, TermsPage } from './pages/Legal'
+import { SupportPage } from './pages/Support'
 import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } from './pages/student/StudentExperienceRoutes'
 import { CourseCatalog } from './pages/CourseCatalog'
 const ObserverWorkspace = lazy(() => import('./pages/observer/ObserverWorkspace').then((module) => ({ default: module.ObserverWorkspace })))
@@ -144,6 +145,7 @@ function AppRoutes() {
         <Route path="/privacy" element={<><MaintenanceBanner /><PrivacyPolicyPage /></>} />
         <Route path="/terms" element={<><MaintenanceBanner /><TermsPage /></>} />
         <Route path="/account-deletion" element={<><MaintenanceBanner /><AccountDeletionPage /></>} />
+        <Route path="/support" caseSensitive element={<><MaintenanceBanner /><SupportPage /></>} />
 
         {user?.role === 'observer' ? (
           <Route path="*" element={<ProtectedRoute><><MaintenanceBanner /><SuspendedRoute><ObserverWorkspace /></SuspendedRoute></></ProtectedRoute>} />

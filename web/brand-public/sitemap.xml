@@ -30,4 +30,7 @@
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
+  <url>
+    <loc>%%appUrl%%/support</loc>
+  </url>
 </urlset>
