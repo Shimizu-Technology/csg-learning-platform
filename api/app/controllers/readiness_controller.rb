@@ -3,7 +3,7 @@ class ReadinessController < ActionController::API
   SCHEDULER_MAX_AGE = 135.minutes
 
   def show
-    response.set_header("X-App-Revision", AppRevision.current) if request.get?
+    response.set_header("X-App-Revision", AppRevision.current)
     checks = { database: database_status }
     return render_unavailable(checks) unless checks[:database] == "ok"
 

@@ -21,7 +21,7 @@ class HealthTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "other endpoints and HEAD requests do not expose the revision" do
+  test "other endpoints do not expose the revision" do
     get "/api/v1/session"
     assert_response :unauthorized
     assert_nil response.headers["X-App-Revision"]
@@ -29,12 +29,6 @@ class HealthTest < ActionDispatch::IntegrationTest
     get "/up"
     assert_response :success
     assert_nil response.headers["X-App-Revision"]
-
-    [ "/health", "/api/v1/ready" ].each do |path|
-      head path
-      assert_response :success
-      assert_nil response.headers["X-App-Revision"]
-    end
   end
 
   test "health reports process liveness without touching the database" do
@@ -145,6 +139,10 @@ class HealthTest < ActionDispatch::IntegrationTest
     AppRevision.stub(:current, AppRevision.from_env(ENV)) do
       [ "/health", "/api/v1/ready" ].each do |path|
         get path
+        assert_response :success
+        assert_equal expected, response.headers["X-App-Revision"]
+
+        head path
         assert_response :success
         assert_equal expected, response.headers["X-App-Revision"]
       end
