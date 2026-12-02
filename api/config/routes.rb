@@ -229,6 +229,7 @@ Rails.application.routes.draw do
 
       # Generic video presign (staff, no content block needed)
       post "video_presign", to: "content_blocks#generic_video_presign"
+      post "video_upload_complete", to: "content_blocks#video_upload_complete"
 
       # Orphan S3 cleanup: called by the upload UI when a presigned PUT
       # succeeds but the follow-up DB write fails.

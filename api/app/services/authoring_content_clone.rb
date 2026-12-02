@@ -4,10 +4,11 @@
 class AuthoringContentClone
   attr_reader :module_map, :lesson_map
 
-  def initialize(source:, name:, module_id: nil, destination: nil, position: nil, context: SchoolContext.current)
+  def initialize(source:, name:, module_id: nil, destination: nil, position: nil, context: SchoolContext.current, verified_video_keys: [])
     @source, @name, @module_id, @destination, @position = source, name, module_id, destination, position
     @scoped = SchoolContext.enabled?
     @context = context if @scoped
+    @verified_video_keys = verified_video_keys
     @maps = {}
   end
 
@@ -21,12 +22,6 @@ class AuthoringContentClone
       KnowledgeCheck.where(content_block_id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
       ExerciseCheckPolicy.where(content_block_id: block_ids).where(mismatch, school_id, curriculum_id).exists? ||
       ObjectiveAlignment.where(lesson_id: lesson_ids).where(mismatch, school_id, curriculum_id).exists?
-  end
-
-  def self.deny_managed_video_references!(blocks)
-    blocks.each do |block|
-      S3ObjectCleanup.deny_school_video_copy!(block.s3_video_key, *block.video_version_keys)
-    end
   end
 
   def call
@@ -43,7 +38,7 @@ class AuthoringContentClone
         block_ids: raw_block_ids,
         cross_curriculum: @destination.nil? || @destination.id != @source.id
       )
-      self.class.deny_managed_video_references!(ContentBlock.where(id: raw_block_ids).select(:s3_video_key, :metadata))
+      S3ObjectCleanup.authorize_video_copy!(ContentBlock.where(id: raw_block_ids), context: @context, verified_keys: @verified_video_keys)
       module_ids = raw_module_ids
       lesson_ids = raw_lesson_ids
       block_ids = raw_block_ids

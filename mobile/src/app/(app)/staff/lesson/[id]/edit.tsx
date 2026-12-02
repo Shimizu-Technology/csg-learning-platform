@@ -17,7 +17,7 @@ import { demoLearningObjectives, demoLessonFor, demoRubrics } from '@/lib/demo-l
 import { appendCatalogItem, learningKeys } from '@/lib/learning';
 import { lessonForEditorInput } from '@/lib/lesson-editor';
 import type { LearningObjective, LessonDetail, LessonEditorInput, Rubric } from '@/lib/types';
-import { uploadVideoToStorage, type VideoUploadAsset } from '@/lib/video-upload';
+import { uploadVideoToStorage, type VideoUploadAsset, type VideoUploadProgress } from '@/lib/video-upload';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
@@ -27,7 +27,7 @@ export default function StaffLessonEditorScreen() {
   const { goBack } = useBackNavigation();
   const queryClient = useQueryClient();
   const auth = useCsgAuth();
-  const { api, user } = useSession();
+  const { school, api, user } = useSession();
   const canAuthor = isAuthoringAdmin(user);
   const validId = Number.isInteger(id) && id > 0;
   const queryKey = learningKeys.lesson(user?.id || 0, id);
@@ -82,7 +82,7 @@ export default function StaffLessonEditorScreen() {
 
   const retryCatalogs = () => { void Promise.all([objectiveQuery.refetch(), rubricQuery.refetch()]); };
 
-  const uploadVideo = async (asset: VideoUploadAsset, contentBlockId: number | undefined, onProgress: (percent: number, label: string) => void) => {
+  const uploadVideo = async (asset: VideoUploadAsset, contentBlockId: number | undefined, onProgress: VideoUploadProgress, signal: AbortSignal) => {
     if (!canAuthor) throw new Error(sharedLibraryReadOnlyNotice);
     if (auth.demo) {
       onProgress(12, 'Preparing secure upload…');
@@ -91,7 +91,7 @@ export default function StaffLessonEditorScreen() {
       await new Promise((resolve) => setTimeout(resolve, 180));
       return { s3_video_key: `content_videos/demo/${Date.now()}_${asset.name}`, s3_video_content_type: asset.mimeType, s3_video_size: asset.size };
     }
-    const s3Key = await uploadVideoToStorage({ api, asset, target: { kind: 'lesson', contentBlockId }, onProgress });
+    const s3Key = await uploadVideoToStorage({ api, asset, target: { kind: 'lesson', contentBlockId, lessonId: school?.id ? id : undefined }, onProgress, signal });
     return { s3_video_key: s3Key, s3_video_content_type: asset.mimeType, s3_video_size: asset.size };
   };
 

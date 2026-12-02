@@ -48,7 +48,7 @@ export async function uploadToS3(
       if (abortSignal?.aborted || (error instanceof DirectUploadError && !error.retryable)) throw error
       lastError = error
       if (attempt < DIRECT_UPLOAD_MAX_ATTEMPTS) {
-        await wait(750 * attempt * attempt, abortSignal)
+        await waitForUploadRetry(750 * attempt * attempt, abortSignal)
       }
     }
   }
@@ -223,7 +223,7 @@ async function uploadPartWithRetry(
       if (abortSignal?.aborted) throw error
       lastError = error
       if (attempt < MULTIPART_MAX_ATTEMPTS) {
-        await wait(750 * attempt * attempt, abortSignal)
+        await waitForUploadRetry(750 * attempt * attempt, abortSignal)
       }
     }
   }
@@ -268,7 +268,7 @@ function uploadPart(
   })
 }
 
-function wait(ms: number, abortSignal?: AbortSignal) {
+export function waitForUploadRetry(ms: number, abortSignal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (abortSignal?.aborted) {
       reject(new Error('Upload cancelled'))

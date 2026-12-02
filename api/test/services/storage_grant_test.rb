@@ -32,6 +32,77 @@ class StorageGrantTest < ActiveSupport::TestCase
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
   end
 
+  test "the editor orphan sweep prunes expired grants and queues scoped deletion" do
+    mod = @csg_curriculum.modules.create!(name: "Sweep", position: 0, schedule_days: "daily")
+    lesson = mod.all_lessons.create!(title: "Sweep", position: 0, release_day: 0)
+    issue = lambda do |expires_at|
+      StorageGrant.issue!(context: @csg_context, actor: @admin, s3_key: "content_videos/#{SecureRandom.uuid}/clip.mp4",
+        purpose: "lesson_video_new", parent: lesson, expires_at: expires_at)
+    end
+    expired = issue.call(2.hours.ago)
+    upload_in_flight = issue.call(15.minutes.ago)
+    attached = issue.call(2.hours.ago)
+    attached.update!(state: "completed", completed_at: 1.hour.ago)
+    draft = issue.call(2.hours.ago)
+    draft.update!(state: "uploaded", attach_until: 1.hour.from_now)
+
+    metrics = {}
+    assert_difference "PendingS3Deletion.count", 1 do
+      assert_difference "S3ObjectGrant.count", -1 do
+        S3ObjectGrant.sweep_expired_editor_uploads!(metrics: metrics)
+      end
+    end
+    assert_equal({ editor_grants_processed: 1, editor_keys_queued: 1, editor_grant_backlog: 0 }, metrics)
+    assert_equal @csg.id, PendingS3Deletion.find_by!(key: expired.s3_key).school_id
+    assert_equal %w[issued completed uploaded], [ upload_in_flight, attached, draft ].map { |grant| grant.reload.state }
+  end
+
+  test "a swept object is retained when a copied block still references it" do
+    mod = @csg_curriculum.modules.create!(name: "Copy sweep", position: 0, schedule_days: "daily")
+    lesson = mod.all_lessons.create!(title: "Copy sweep", position: 0, release_day: 0)
+    key = "content_videos/#{SecureRandom.uuid}/clip.mp4"
+    grant = StorageGrant.issue!(context: @csg_context, actor: @admin, s3_key: key,
+      purpose: "lesson_video_new", parent: lesson, expires_at: 2.hours.ago)
+    block = lesson.content_blocks.create!(block_type: :video, title: "Video", position: 0, s3_video_key: key)
+    copy = LessonDuplicate.new(lesson: lesson, user: @admin, context: @csg_context).duplicate!
+    block.update_column(:s3_video_key, nil)
+    assert_equal key, copy.content_blocks.sole.s3_video_key
+
+    now = Time.current
+    S3ObjectGrant.sweep_expired_editor_uploads!(now: now)
+    refute S3ObjectGrant.exists?(grant.id)
+    pending = PendingS3Deletion.find_by!(key: key)
+    configured = S3Service.method(:configured?)
+    delete = S3Service.method(:delete_object)
+    S3Service.define_singleton_method(:configured?) { true }
+    deletes = []
+    S3Service.define_singleton_method(:delete_object) { |object_key| deletes << object_key; true }
+
+    PendingS3Deletion.drain!(now: now + PendingS3Deletion::FIRST_RETRY)
+    assert_empty deletes
+    assert_equal "referenced", pending.reload.last_error
+    assert_equal key, copy.content_blocks.sole.reload.s3_video_key
+  ensure
+    S3Service.define_singleton_method(:configured?, configured) if configured
+    S3Service.define_singleton_method(:delete_object, delete) if delete
+  end
+
+  test "the editor orphan sweep is a no-op with activation off" do
+    mod = @csg_curriculum.modules.create!(name: "Disabled sweep", position: 0, schedule_days: "daily")
+    lesson = mod.all_lessons.create!(title: "Disabled sweep", position: 0, release_day: 0)
+    key = "content_videos/#{SecureRandom.uuid}/clip.mp4"
+    grant = StorageGrant.issue!(context: @csg_context, actor: @admin, s3_key: key,
+      purpose: "lesson_video_new", parent: lesson, expires_at: 2.hours.ago)
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+
+    metrics = {}
+    assert_no_difference [ "S3ObjectGrant.count", "PendingS3Deletion.count" ] do
+      S3ObjectGrant.sweep_expired_editor_uploads!(metrics: metrics)
+    end
+    assert_empty metrics
+    assert grant.reload.issued?
+  end
+
   test "binds school, actor, object, purpose, parent, expiration, and multipart ID and allows idempotent retry" do
     key = "recordings/cohort_#{@csg_cohort.id}/20261129230000_abcd1234_lesson.mp4"
     grant = StorageGrant.issue!(

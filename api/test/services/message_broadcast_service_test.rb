@@ -196,4 +196,86 @@ class MessageBroadcastServiceTest < ActiveSupport::TestCase
   ensure
     UserMessagesChannel.define_singleton_method(:broadcast_to, original_user_broadcast) if defined?(original_user_broadcast) && original_user_broadcast
   end
+
+  test "school attachment broadcasts stay flat as recipients grow and hide blocked attachments" do
+    activation = ENV["ACTIVE_SCHOOL_SLUGS"]
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "UTC")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    curriculum = Curriculum.create!(name: "Broadcast curriculum", school_id: school.id)
+    cohort = Cohort.create!(curriculum: curriculum, name: "Broadcast cohort", start_date: Date.current, status: :active, school_id: school.id)
+    workspace = Workspace.create!(name: "Broadcast workspace", slug: "broadcast-workspace", workspace_type: :cohort, cohort: cohort, school_id: school.id)
+    channel = workspace.channels.create!(name: "Class Chat", school_id: school.id)
+    make_recipient = lambda do |name|
+      user = User.create!(clerk_id: name, email: "#{name}@example.test", role: :student)
+      school.school_memberships.create!(user: user, role: :student, state: :active)
+      cohort.enrollments.create!(user: user, status: :active)
+      user
+    end
+    author = make_recipient.call("school-broadcast-author")
+    blocked = make_recipient.call("school-broadcast-blocked")
+    UserBlock.create!(blocker: blocked, blocked_user: author)
+    message = channel.messages.create!(author: author, body: "See the attachment", school_id: school.id)
+    key = "message_attachments/channel_#{channel.id}/#{SecureRandom.uuid}/example.png"
+    message.message_attachments.create!(s3_key: key, filename: "example.png", content_type: "image/png",
+      byte_size: 20, uploaded_by: author, school_id: school.id)
+
+    original_broadcast = UserMessagesChannel.method(:broadcast_to_user)
+    original_configured = S3Service.method(:configured?)
+    original_signer = S3Service.method(:generate_presigned_url)
+    messages = {}
+    signs = []
+    UserMessagesChannel.define_singleton_method(:broadcast_to_user) { |user, payload, **| messages[user.id] = payload.fetch(:message) }
+    S3Service.define_singleton_method(:configured?) { true }
+    S3Service.define_singleton_method(:generate_presigned_url) { |object_key, **| signs << object_key; "https://storage.example.test/#{object_key}" }
+
+    broadcast = -> { MessageBroadcastService.created(Message.find(message.id), raise_on_failure: true) }
+    broadcast.call
+    signs.clear
+    small = count_queries(&broadcast)
+    assert_equal [ key ], signs
+    assert_empty messages.fetch(blocked.id).fetch(:attachments)
+    assert_equal "https://storage.example.test/#{key}", messages.fetch(author.id).fetch(:attachments).sole.fetch(:url)
+
+    peers = 8.times.map { |index| make_recipient.call("school-broadcast-peer-#{index}") }
+    messages.clear
+    signs.clear
+    assert_equal small, count_queries(&broadcast)
+    assert_equal [ key ], signs
+    assert_equal 10, messages.size
+    peers.each { |peer| assert_equal "https://storage.example.test/#{key}", messages.fetch(peer.id).fetch(:attachments).sole.fetch(:url) }
+
+    membership = school.school_memberships.find_by!(user: author)
+    conversation = DirectConversation.find_or_create_for!(workspace: workspace,
+      users: [ author, blocked ], context: SchoolContext.from_membership(membership))
+    message = conversation.messages.create!(author: author, body: "See the DM attachment", school_id: school.id)
+    dm_key = "message_attachments/dm_#{conversation.id}/#{SecureRandom.uuid}/example.png"
+    message.message_attachments.create!(s3_key: dm_key, filename: "example.png", content_type: "image/png",
+      byte_size: 20, uploaded_by: author, school_id: school.id)
+    broadcast.call
+    signs.clear
+    small_dm = count_queries(&broadcast)
+    assert_equal [ dm_key ], signs
+    assert_empty messages.fetch(blocked.id).fetch(:attachments)
+
+    peers.each { |peer| conversation.direct_conversation_members.create!(user: peer, school_id: school.id) }
+    messages.clear
+    signs.clear
+    assert_equal small_dm, count_queries(&broadcast)
+    assert_equal [ dm_key ], signs
+    assert_equal 10, messages.size
+
+    messages.clear
+    S3Service.define_singleton_method(:generate_presigned_url) { |*, **| raise IOError, "signing unavailable" }
+    MessageBroadcastService.created(Message.find(message.id), raise_on_failure: false)
+    redacted = messages.fetch(blocked.id)
+    assert redacted.fetch(:blocked)
+    assert_empty redacted.fetch(:body)
+    assert_empty redacted.fetch(:attachments)
+    refute messages.key?(author.id)
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = activation
+    UserMessagesChannel.define_singleton_method(:broadcast_to_user, original_broadcast) if original_broadcast
+    S3Service.define_singleton_method(:configured?, original_configured) if original_configured
+    S3Service.define_singleton_method(:generate_presigned_url, original_signer) if original_signer
+  end
 end

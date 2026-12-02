@@ -40,6 +40,15 @@ describe('accessible cohorts bootstrap', () => {
   })
 })
 
+it('refreshes the session and replays editor video completion after a 401', async () => {
+  const fetchMock = successfulFetch().mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+  setAuthTokenGetter(async () => 'test-token')
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(api.completeEditorVideoUpload('content_videos/clip.mp4')).resolves.toMatchObject({ error: null })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
 describe('course-scoped response cache', () => {
   it('does not cache error-shaped dashboard or resources payloads with cohort query strings', async () => {
     const stored = new Map<string, string>()

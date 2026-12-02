@@ -135,6 +135,7 @@ export interface GradingQueueParams {
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 const REQUEST_TIMEOUT_MS = 12_000;
+const EDITOR_VIDEO_COMPLETION_PATH = '/api/v1/video_upload_complete';
 export const CURRICULUM_COPY_TIMEOUT_MS = 30_000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 const CACHE_FALLBACK_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
@@ -1831,13 +1832,15 @@ export const api = {
     fetchApi<ContentBlocksListResponse>(`/api/v1/lessons/${lessonId}/content_blocks`),
 
   // Content block video (S3)
+  completeEditorVideoUpload: (s3Key: string, signal?: AbortSignal) =>
+    fetchApi<null>(EDITOR_VIDEO_COMPLETION_PATH, { method: 'POST', body: JSON.stringify({ s3_key: s3Key }), signal }),
   presignGenericVideo: (filename: string, contentType: string, lessonId?: number) =>
-    fetchApi<{ upload_url: string; fields: Record<string, string>; s3_key: string }>(
+    fetchApi<{ upload_url: string; fields: Record<string, string>; s3_key: string; complete_upload?: boolean }>(
       `/api/v1/video_presign`,
       { method: 'POST', body: JSON.stringify({ filename, content_type: contentType, lesson_id: lessonId }) }
     ),
   presignContentBlockVideo: (blockId: number, filename: string, contentType: string) =>
-    fetchApi<{ upload_url: string; fields: Record<string, string>; s3_key: string }>(
+    fetchApi<{ upload_url: string; fields: Record<string, string>; s3_key: string; complete_upload?: boolean }>(
       `/api/v1/content_blocks/${blockId}/video_presign`,
       { method: 'POST', body: JSON.stringify({ filename, content_type: contentType }) }
     ),

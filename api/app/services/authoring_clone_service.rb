@@ -42,7 +42,8 @@ class AuthoringCloneService
       # Storage locks precede row locks, as in LessonDuplicate. One SQL call
       # locks all distinct keys; object checks are storage requests, not SQL.
       copying_content = @kind != "cohort" || @attributes["clone_curriculum"] == true
-      keys = copying_content ? video_keys(curriculum_id) : []
+      keys = copying_content ? video_keys(curriculum_id, source) : []
+      @verified_video_keys = keys
       if keys.any? && S3Service.configured?
         sql = ApplicationRecord.sanitize_sql_array([
           "SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) FROM unnest(ARRAY[?]::text[]) AS keys(key) ORDER BY key", keys
@@ -53,7 +54,7 @@ class AuthoringCloneService
         end
       end
       [ curriculum_id, destination_id ].uniq.sort.each { |id| lock_curriculum!(id) }
-      raise Conflict, "Content changed during the clone. Try again." if copying_content && (video_keys(curriculum_id) - keys).any?
+      raise Conflict, "Content changed during the clone. Try again." if copying_content && (video_keys(curriculum_id, source) - keys).any?
 
       source.reload
       raise Conflict, "The source moved to another curriculum. Reload and try again." if @kind != "curriculum" && source.curriculum_id != curriculum_id
@@ -61,12 +62,12 @@ class AuthoringCloneService
       tree = nil
       record = case @kind
       when "curriculum"
-        AuthoringContentClone.new(source: source, name: @attributes["name"].strip, context: @context).call
+        AuthoringContentClone.new(source: source, name: @attributes["name"].strip, context: @context, verified_video_keys: @verified_video_keys).call
       when "module"
         destination = curriculum_scope.find(destination_id)
         position = integer!("position")
         position_modules!(destination, position)
-        tree = AuthoringContentClone.new(source: source.curriculum, name: @attributes["name"].strip, module_id: source.id, destination: destination, position: position, context: @context)
+        tree = AuthoringContentClone.new(source: source.curriculum, name: @attributes["name"].strip, module_id: source.id, destination: destination, position: position, context: @context, verified_video_keys: @verified_video_keys)
         tree.call
       when "cohort"
         # Also blocks child-config FK inserts while its shape is copied.
@@ -147,13 +148,17 @@ class AuthoringCloneService
     value
   end
 
-  def video_keys(curriculum_id)
-    blocks = @scoped ? @context.scope(ContentBlock) : ContentBlock.all
-    keys = blocks.joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id })
-      .merge(module_scope)
-      .where.not(s3_video_key: [ nil, "" ]).distinct.order(:s3_video_key).pluck(:s3_video_key)
-    # The scoped tree checks these references under its row locks before copying.
-    @scoped ? keys.reject { |key| S3ObjectCleanup.managed_key?(key) } : keys
+  def video_keys(curriculum_id, source)
+    blocks = (@scoped ? @context.scope(ContentBlock) : ContentBlock.all)
+      .joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }).merge(module_scope)
+    if @scoped
+      blocks = blocks.where(modules: { id: source.id }) if source.is_a?(CurriculumModule)
+      records = blocks.to_a
+      S3ObjectCleanup.authorize_video_copy!(records, context: @context)
+      return records.flat_map { |block| S3ObjectCleanup.video_keys(block) }.uniq.sort
+    end
+
+    blocks.where.not(s3_video_key: [ nil, "" ]).distinct.order(:s3_video_key).pluck(:s3_video_key)
   end
 
   def clone_cohort(source)
@@ -176,7 +181,7 @@ class AuthoringCloneService
     # of the kickoff weekday. All dated events keep their weekday/wall time.
     days = (start_date.beginning_of_week(:monday) - source.start_date.beginning_of_week(:monday)).to_i
     tree = if @attributes["clone_curriculum"]
-      AuthoringContentClone.new(source: source.curriculum, name: "#{@attributes['name'].strip} curriculum", context: @context)
+      AuthoringContentClone.new(source: source.curriculum, name: "#{@attributes['name'].strip} curriculum", context: @context, verified_video_keys: @verified_video_keys)
     end
     curriculum = tree ? tree.call : source.curriculum
     map = tree&.module_map || {}

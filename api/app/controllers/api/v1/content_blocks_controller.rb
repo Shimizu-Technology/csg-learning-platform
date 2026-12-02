@@ -145,7 +145,7 @@ module Api
           upload_url: presigned.url,
           fields: presigned.fields,
           s3_key: s3_key
-        }
+        }.merge(SchoolContext.enabled? ? { complete_upload: true } : {})
       end
 
       # POST /api/v1/content_blocks/:id/video_presign
@@ -170,7 +170,24 @@ module Api
           upload_url: presigned.url,
           fields: presigned.fields,
           s3_key: s3_key
-        }
+        }.merge(SchoolContext.enabled? ? { complete_upload: true } : {})
+      end
+
+      # POST /api/v1/video_upload_complete
+      def video_upload_complete
+        return head :not_found unless SchoolContext.enabled?
+
+        key = params.require(:s3_key).to_s
+        grant = StorageGrant.verify!(context: current_school_context, actor: current_user, s3_key: key,
+          purposes: S3ObjectGrant::SINGLE_PART_EDITOR_PURPOSES, allow_states: %w[issued uploaded])
+        parent = StorageGrant.live_parent(grant)
+        raise StorageGrant::Denied.new("Storage grant target is no longer available", code: "storage_grant_parent_missing") unless parent
+
+        lesson = parent.is_a?(ContentBlock) ? parent.lesson : parent
+        return unless require_lesson_edit_access!(lesson.curriculum_module.curriculum).can_edit?
+
+        StorageGrant.complete_editor_upload!(context: current_school_context, actor: current_user, s3_key: key, parent: parent)
+        head :no_content
       end
 
       # GET /api/v1/content_blocks/:id/video_stream

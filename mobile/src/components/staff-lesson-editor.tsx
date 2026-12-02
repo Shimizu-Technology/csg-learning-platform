@@ -27,7 +27,7 @@ import { ApiError } from '@/lib/api';
 import { clearLessonEditorDraft, loadLessonEditorDraft, saveLessonEditorDraft } from '@/lib/curriculum-draft-storage';
 import { fieldsForLesson, lessonEditorFieldsMatch, lessonEditorInput, lessonEditorValidation, lessonPreviewForFields, lessonSubmissionOptions, type LessonEditorFields } from '@/lib/lesson-editor';
 import type { LearningObjective, LessonDetail, LessonEditorInput, Rubric } from '@/lib/types';
-import type { VideoUploadAsset } from '@/lib/video-upload';
+import type { VideoUploadAsset, VideoUploadProgress } from '@/lib/video-upload';
 
 interface StaffLessonEditorProps {
   lesson: LessonDetail;
@@ -44,7 +44,7 @@ interface StaffLessonEditorProps {
   onRetryCatalogs?: () => void;
   onCreateObjective?: (input: { code: string; title: string; description?: string; success_criteria: string }) => Promise<LearningObjective>;
   onCreateRubric?: (input: { title: string; description?: string; criteria: { title: string; description: string }[] }) => Promise<Rubric>;
-  onUploadVideo: (asset: VideoUploadAsset, contentBlockId: number | undefined, onProgress: (percent: number, label: string) => void) => Promise<{ s3_video_key: string; s3_video_content_type: string; s3_video_size: number }>;
+  onUploadVideo: (asset: VideoUploadAsset, contentBlockId: number | undefined, onProgress: VideoUploadProgress, signal: AbortSignal) => Promise<{ s3_video_key: string; s3_video_content_type: string; s3_video_size: number }>;
   onAbandonVideo: (s3Key: string) => Promise<void>;
   onScheduleVideoCleanup: (s3Key: string) => Promise<void>;
   onRetryVideoCleanups: () => Promise<void>;
@@ -292,7 +292,7 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
             uploadedAt={videoBlock?.s3_video_uploaded_at}
             uploadedBy={videoBlock?.s3_video_uploaded_by}
             onChange={updateVideo}
-            onUpload={(asset, onProgress) => onUploadVideo(asset, videoBlock?.id, onProgress)}
+            onUpload={(asset, onProgress, signal) => onUploadVideo(asset, videoBlock?.id, onProgress, signal)}
             onAbandon={onAbandonVideo}
             onCleanupDeferred={onScheduleVideoCleanup}
             onBusyChange={setVideoUploading}
