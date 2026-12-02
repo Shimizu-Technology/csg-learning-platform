@@ -1,5 +1,5 @@
 import { useAuthContext } from '../../contexts/AuthContext'
-import { clampPlaybackRate, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { clampPlaybackRate, readPlaybackRate, rememberPlaybackRate, subscribePlaybackRate } from '../../lib/playbackRate'
 import { connectYouTubePlayback } from '../../lib/youtubePlayback'
 import { videoVersions, rememberedVersion } from '../../lib/videoVersions'
 import { getYouTubeId, getVimeoEmbed } from '../../lib/videoUrls'
@@ -376,6 +376,11 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
       restoringRate = savedRate
       return player.setPlaybackRate(savedRate)
     }).catch(() => { restoringRate = undefined })
+    const unsubscribeRate = subscribePlaybackRate(userId, (saved) => {
+      if (!ready || disposed || saved === rate) return
+      restoringRate = saved
+      void player.setPlaybackRate(saved).catch(() => { restoringRate = undefined })
+    })
     player.on('timeupdate', sample)
     player.on('ended', (event) => {
       sample(event, true)
@@ -387,6 +392,7 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     }
     return () => {
       disposed = true
+      unsubscribeRate()
       vimeoPlayerRef.current = null
       void player.destroy().catch(() => undefined)
     }
