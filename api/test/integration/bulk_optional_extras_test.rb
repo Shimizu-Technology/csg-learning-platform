@@ -163,6 +163,29 @@ class BulkOptionalExtrasTest < ActionDispatch::IntegrationTest
     assert_not @bonus.reload.optional_extra?
   end
 
+  test "a busy answer whose recovery reads also time out still answers busy" do
+    service = BulkOptionalExtras.new(curriculum: @curriculum, filter: "class_recordings")
+    service.define_singleton_method(:recheck) { |*| raise ActiveRecord::Deadlocked, "synthetic" }
+    service.define_singleton_method(:unavailable_count) { |*| raise ActiveRecord::QueryCanceled, "synthetic" }
+    result = service.apply!(block_ids: [ @recording.id ])
+    assert result[:busy]
+    assert_equal [], result[:skipped]
+    assert_not @recording.reload.optional_extra?
+  end
+
+  test "block_ids must be video ids" do
+    [ [ true ], [ [ @recording.id ] ], [ { id: @recording.id } ], [ "1e3" ] ].each do |ids|
+      post path, params: { block_ids: ids }, headers: auth(@admin), as: :json
+      assert_response :unprocessable_entity, ids.inspect
+      assert_equal "Choose the videos from the preview.", response.parsed_body["error"]
+    end
+    assert_not @recording.reload.optional_extra?
+
+    post path, params: { block_ids: [ @recording.id.to_s ] }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert @recording.reload.optional_extra?
+  end
+
   test "one request changes at most MAX_VIDEOS videos" do
     get path, headers: auth(@admin)
     assert_equal BulkOptionalExtras::MAX_VIDEOS, response.parsed_body.dig("optional_extras", "max_video_count")

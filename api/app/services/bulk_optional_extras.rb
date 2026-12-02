@@ -100,11 +100,22 @@ class BulkOptionalExtras
     end
     summary(changes, skipped, unavailable: unavailable)
   rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled
-    lessons = targets(requested).to_a
-    summary([], lessons.map { |lesson| lesson_json(lesson, [], reason: BUSY) }, unavailable: unavailable_count(requested, lessons)).merge(busy: true)
+    busy_summary(requested)
   end
 
   private
+
+  # The busy answer's reads get the same timeouts; if they time out too, answer
+  # busy without the per-lesson list rather than waiting without a limit.
+  def busy_summary(requested)
+    ApplicationRecord.transaction do
+      set_timeouts!
+      lessons = targets(requested).to_a
+      summary([], lessons.map { |lesson| lesson_json(lesson, [], reason: BUSY) }, unavailable: unavailable_count(requested, lessons)).merge(busy: true)
+    end
+  rescue ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled
+    summary([], []).merge(busy: true)
+  end
 
   # Transaction-scoped, so they end with the transaction (PgBouncer-safe).
   def set_timeouts!

@@ -25,7 +25,9 @@ module Api
       # POST /api/v1/curricula/:curricula_id/optional_extras
       def create
         block_ids = params.require(:block_ids)
-        return render json: { error: "Choose the videos from the preview." }, status: :unprocessable_entity unless block_ids.is_a?(Array)
+        unless block_ids.is_a?(Array) && block_ids.all? { |id| id.is_a?(Integer) || (id.is_a?(String) && id.match?(/\A\d+\z/)) }
+          return render json: { error: "Choose the videos from the preview." }, status: :unprocessable_entity
+        end
         if block_ids.length > BulkOptionalExtras::MAX_VIDEOS
           return render json: { error: BulkOptionalExtras::TOO_MANY, code: "too_many_videos" }, status: :unprocessable_entity
         end

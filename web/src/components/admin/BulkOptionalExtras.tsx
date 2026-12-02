@@ -153,7 +153,7 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
           <ul aria-label={applied ? 'Videos now optional' : 'Videos that will become optional'} className="max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
             {preview.lessons.map((lesson) => (
               <li key={lesson.id} className="px-3 py-2 text-sm">
-                <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" className="font-semibold [overflow-wrap:anywhere]">{lesson.title}</RecordLink>
+                <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" touchTarget className="font-semibold [overflow-wrap:anywhere]">{lesson.title}</RecordLink>
                 <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">
                   {!moduleId && <><RecordLink record={{ type: 'module', id: lesson.module.id }} variant="plain" className="font-normal text-ink-muted">{lesson.module.name}</RecordLink>{' · '}</>}
                   {lesson.blocks.map((block) => block.title || 'Untitled video').join(', ')}
