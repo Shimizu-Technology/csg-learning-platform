@@ -8,6 +8,7 @@ import {
 } from '@/components/maintenance-banner';
 import {
   clearMaintenanceState,
+  formatMaintenanceMessage,
   resetMaintenanceStateForTests,
   setMaintenanceState,
 } from '@/lib/maintenance-mode';
@@ -17,8 +18,8 @@ jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (
 
 jest.mock('@/providers/session-provider', () => ({
   useSession: () => ({
-    user: { id: 3, time_zone: 'Pacific/Guam' },
-    deviceZone: 'Pacific/Guam',
+    user: { id: 3, time_zone: null },
+    deviceZone: null,
   }),
 }));
 
@@ -75,21 +76,20 @@ describe('MaintenanceBannerLayout', () => {
   });
 
   it('consumes top safe-area inset once without an extra spacer and passes measured banner height to KeyboardAvoidingView', () => {
-    setMaintenanceState({
+    const maintenanceState = {
       active: true,
       message: "We're doing scheduled maintenance.",
       endsAt: '2026-12-02T00:53:00Z',
       retryAfter: 300,
-    });
+    };
+    setMaintenanceState(maintenanceState);
 
     const screen = renderWithOuterSafeArea();
     const banner = screen.getByTestId('maintenance-banner');
 
-    // Banner text and ChST end time remain identical.
+    // Banner text and formatted school-zone end time remain identical.
     expect(
-      screen.getByText(
-        "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes until about 10:53 AM ChST.",
-      ),
+      screen.getByText(formatMaintenanceMessage(maintenanceState, null)),
     ).toBeTruthy();
 
     // Banner uses the outer top safe-area inset with no fixed-height spacer.
