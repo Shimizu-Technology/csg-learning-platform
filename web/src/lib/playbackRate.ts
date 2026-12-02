@@ -27,12 +27,40 @@ export function readPlaybackRate(userId?: number): number {
   }
 }
 
+const CHANGE_EVENT = 'csg:playback-rate-change'
+
 export function rememberPlaybackRate(userId: number | undefined, rate: number) {
   if (userId === undefined || !isPlaybackRate(rate)) return
   try {
     localStorage.setItem(storageKey(userId), String(rate))
   } catch {
     // Playback still works when browser storage is blocked.
+  }
+  // Players already on the page follow the new speed, even when storage is blocked.
+  window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: { userId, rate } }))
+}
+
+/**
+ * Calls `onChange` when this viewer picks a speed in another player on the
+ * page or in another tab. Another viewer's change on the same device is
+ * ignored, because each viewer has their own key.
+ */
+export function subscribePlaybackRate(userId: number | undefined, onChange: (rate: number) => void) {
+  if (userId === undefined) return () => {}
+  const local = (event: Event) => {
+    const detail = (event as CustomEvent<{ userId: number; rate: number }>).detail
+    if (detail?.userId === userId && isPlaybackRate(detail.rate)) onChange(detail.rate)
+  }
+  const otherTab = (event: StorageEvent) => {
+    if (event.key !== storageKey(userId)) return
+    const rate = Number(event.newValue)
+    if (isPlaybackRate(rate)) onChange(rate)
+  }
+  window.addEventListener(CHANGE_EVENT, local)
+  window.addEventListener('storage', otherTab)
+  return () => {
+    window.removeEventListener(CHANGE_EVENT, local)
+    window.removeEventListener('storage', otherTab)
   }
 }
 

@@ -501,6 +501,31 @@ describe('linked recording compatibility and recovery', () => {
     }
   })
 
+  it('follows a speed chosen in another player without saving Vimeo\'s rounded echo', async () => {
+    viewer.user = { id: 117 }
+    rememberPlaybackRate(117, 1)
+    vimeo.setPlaybackRate.mockClear()
+    const root = createRoot(document.createElement('div'))
+    try {
+      await act(async () => root.render(<ContentBlockRenderer block={block} cohortId={2} />))
+      vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 1 })
+      act(() => rememberPlaybackRate(117, 1.1))
+      expect(vimeo.setPlaybackRate).toHaveBeenLastCalledWith(1.1)
+      const heard: number[] = []
+      const listen = (event: Event) => heard.push((event as CustomEvent<{ rate: number }>).detail.rate)
+      window.addEventListener('csg:playback-rate-change', listen)
+      vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 1.125 })
+      window.removeEventListener('csg:playback-rate-change', listen)
+      expect(readPlaybackRate(117)).toBe(1.1)
+      expect(heard).toEqual([])
+      vimeo.handlers.get('playbackratechange')?.({ seconds: 0, duration: 60, playbackRate: 1.5 })
+      expect(readPlaybackRate(117)).toBe(1.5)
+    } finally {
+      act(() => root.unmount())
+      localStorage.clear()
+    }
+  })
+
   it.each(['event', 'snapshot', 'rejected'])('handles YouTube restore with %s before the first manual pick', async (ack) => {
     viewer.user = { id: 117 }
     rememberPlaybackRate(117, 1.75)
