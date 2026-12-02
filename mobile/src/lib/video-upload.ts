@@ -87,7 +87,8 @@ async function confirmEditorUpload(api: CsgApi, s3Key: string, signal?: AbortSig
     } catch (error) {
       const status = error instanceof ApiError ? error.status : undefined;
       if (status !== undefined && status >= 400 && status < 500 && !AMBIGUOUS_CLIENT_STATUSES.has(status)) {
-        await api.abandonUpload(s3Key).catch(() => undefined);
+        // After an ambiguous attempt the server may already hold the upload, so leave it for expiry.
+        if (attempt === 1) await api.abandonUpload(s3Key).catch(() => undefined);
         throw error;
       }
       if (signal?.aborted || attempt === MAX_COMPLETION_ATTEMPTS) throw error;

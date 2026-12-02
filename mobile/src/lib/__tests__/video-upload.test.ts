@@ -97,6 +97,20 @@ describe('lesson video storage upload', () => {
     expect(api.abandonUpload.mock.calls).toEqual([[scopedKey]]);
   });
 
+  it('keeps the upload when a rejection follows an ambiguous attempt', async () => {
+    jest.useFakeTimers();
+    const api = apiMock();
+    const error = new ApiError('Uploaded video could not be verified', 422, 'storage_grant_incomplete');
+    api.completeEditorVideoUpload.mockRejectedValueOnce(new ApiError('Connection lost')).mockRejectedValue(error);
+
+    const rejection = expect(scopedUpload(api)).rejects.toBe(error);
+    await jest.runAllTimersAsync();
+
+    await rejection;
+    expect(api.completeEditorVideoUpload).toHaveBeenCalledTimes(2);
+    expect(api.abandonUpload).not.toHaveBeenCalled();
+  });
+
   it.each([401, 408, 429])('retries a %i confirmation response without abandoning', async (status) => {
     jest.useFakeTimers();
     const api = apiMock();

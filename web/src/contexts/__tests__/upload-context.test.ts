@@ -205,6 +205,22 @@ describe('single-part editor uploads', () => {
     expect(vi.mocked(api.abandonUpload).mock.calls).toEqual([[key]])
   })
 
+  it('keeps the upload when a rejection follows an ambiguous attempt', async () => {
+    vi.useFakeTimers()
+    const error = 'Uploaded video could not be verified'
+    const complete = vi.mocked(api.completeEditorVideoUpload)
+      .mockResolvedValueOnce({ data: null, error: 'Bad gateway', status: 502 })
+      .mockResolvedValue({ data: null, error, status: 422 })
+    const pending = await startUpload()
+    await act(async () => {
+      await vi.runAllTimersAsync()
+      await expect(pending.result).resolves.toBeNull()
+    })
+    expect(complete).toHaveBeenCalledTimes(2)
+    expect(uploader.uploads[0]).toMatchObject({ status: 'error', error })
+    expect(api.abandonUpload).not.toHaveBeenCalled()
+  })
+
   it.each([401, 408, 429])('retries a %i confirmation response without abandoning', async (status) => {
     vi.useFakeTimers()
     const complete = vi.mocked(api.completeEditorVideoUpload)

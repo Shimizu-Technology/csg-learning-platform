@@ -427,7 +427,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 status: undefined,
               }))
               if (result.status !== undefined && result.status >= 400 && result.status < 500 && !AMBIGUOUS_CLIENT_STATUSES.has(result.status)) {
-                uploadedS3Key = s3Key
+                // After an ambiguous attempt the server may already hold the upload, so leave it for expiry.
+                if (attempt === 1) uploadedS3Key = s3Key
                 throw new Error(result.error || 'Video upload confirmation was rejected')
               }
               if (signal.aborted) throw new Error('Upload cancelled')
