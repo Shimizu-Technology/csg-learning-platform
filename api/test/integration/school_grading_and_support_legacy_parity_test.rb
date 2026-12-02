@@ -561,7 +561,8 @@ class SchoolGradingAndSupportLegacyParityTest < ActionDispatch::IntegrationTest
     ENV["OWNER_ADMIN_EMAILS"] = previous_emails
   end
 
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
   SEQUENCE_TABLES = %w[
     activity_events feedback_snippets help_request_replies help_requests
     knowledge_check_attempts notifications office_hours

@@ -7,7 +7,8 @@ require "test_helper"
 #   CAPTURE_HOME_BASE_DIGEST_GOLDENS=/absolute/path/to/home_base_digest_legacy.json \
 #     PARALLEL_WORKERS=1 RAILS_ENV=test bundle exec rails test test/integration/home_base_digest_legacy_parity_test.rb
 class HomeBaseDigestLegacyParityTest < ActionDispatch::IntegrationTest
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
 
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")

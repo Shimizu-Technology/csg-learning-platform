@@ -11,7 +11,8 @@ require "test_helper"
 # Point the output at api/test/fixtures in the PR worktree, update the baseline
 # SHA above, and drop the disposable database. CI reads the committed fixture.
 class SchoolRecordsAndDashboardLegacyParityTest < ActionDispatch::IntegrationTest
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
   SEQUENCE_TABLES = %w[activity_events notifications progresses].freeze
 
   setup do

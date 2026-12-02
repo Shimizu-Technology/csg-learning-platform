@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
 import MyWork from '@/app/(app)/my-work';
 import { themedAlert } from '@/lib/alerts';
 
@@ -64,7 +64,7 @@ describe('MyWork screen', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
     mockMyWork.mockResolvedValue({
       my_work: {
         cohort: { id: 4, name: 'Cohort 3' },
@@ -126,7 +126,10 @@ describe('MyWork screen', () => {
     mockCreateCohortDm.mockResolvedValue({ direct_conversation: { id: 55 } });
   });
 
-  afterEach(() => client.clear());
+  afterEach(() => {
+    cleanup();
+    client.clear();
+  });
 
   it('auto-selects Needs you, supports switching tabs, and opens DM from Ask about this feedback', async () => {
     const view = render(

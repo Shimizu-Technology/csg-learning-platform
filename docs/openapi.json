@@ -7667,6 +7667,115 @@
           }
         }
       }
+    },
+    "/api/v1/curricula/{curriculum_id}/optional_extras": {
+      "get": {
+        "operationId": "previewOptionalExtras",
+        "summary": "Preview making lesson videos optional extras in bulk (staff with lesson editing access)",
+        "description": "Changes nothing. Lists the videos that would become optional, by lesson, and the lessons skipped because a required lesson must keep at least one required block. Archived lessons and videos that are already optional are left out.",
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "module_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Limit to one module of the curriculum."
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "class_recordings",
+                "all"
+              ]
+            },
+            "description": "class_recordings (default): only videos with a video_url. all: every video and recording."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionalExtrasResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "applyOptionalExtras",
+        "summary": "Make previewed lesson videos optional extras (staff with lesson editing access)",
+        "description": "Changes only the listed blocks that are still candidates, in one transaction with lessons locked in ascending id order. Each lesson is checked again under its lock; a lesson archived or moved since the preview, with nothing left to change, or that the required-block guard would break is skipped whole and reported in skipped. If the save collides with other writers nothing is saved and every lesson is reported as skipped. At most max_video_count block_ids per request; more is refused with 422 and code too_many_videos.",
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "block_ids"
+                ],
+                "properties": {
+                  "block_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "module_id": {
+                    "type": "integer"
+                  },
+                  "filter": {
+                    "type": "string",
+                    "enum": [
+                      "class_recordings",
+                      "all"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionalExtrasResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -36689,6 +36798,133 @@
           "retry_after"
         ],
         "additionalProperties": false
+      },
+      "OptionalExtrasLesson": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "module",
+          "required",
+          "blocks"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "module": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "block_type"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "block_type": {
+                  "type": "string",
+                  "enum": [
+                    "video",
+                    "recording"
+                  ]
+                }
+              }
+            }
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why a skipped lesson was left alone."
+          }
+        }
+      },
+      "OptionalExtrasResponse": {
+        "type": "object",
+        "required": [
+          "optional_extras"
+        ],
+        "properties": {
+          "optional_extras": {
+            "type": "object",
+            "required": [
+              "filter",
+              "video_count",
+              "lesson_count",
+              "lessons",
+              "skipped"
+            ],
+            "properties": {
+              "filter": {
+                "type": "string",
+                "enum": [
+                  "class_recordings",
+                  "all"
+                ]
+              },
+              "module_id": {
+                "type": "integer"
+              },
+              "video_count": {
+                "type": "integer"
+              },
+              "lesson_count": {
+                "type": "integer"
+              },
+              "lessons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OptionalExtrasLesson"
+                }
+              },
+              "skipped": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OptionalExtrasLesson"
+                }
+              },
+              "unavailable_video_count": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Apply only: requested videos no longer in this curriculum, left alone. Omitted when none."
+              },
+              "busy": {
+                "type": "boolean",
+                "description": "Apply only: true when the save collided with other writers (deadlock, lock wait or statement timeout). Nothing was saved and every lesson is in skipped."
+              },
+              "max_video_count": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The most videos one request may change. Apply refuses more with 422 code too_many_videos."
+              }
+            }
+          }
+        }
       }
     },
     "responses": {

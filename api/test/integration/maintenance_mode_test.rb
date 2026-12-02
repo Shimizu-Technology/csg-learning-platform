@@ -80,7 +80,7 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     with_clerk_user(@student) do
       patch "/api/v1/profile", params: { handle: "samstudent" }, headers: auth_headers, as: :json
       assert_response :ok
-      assert_nil response.headers["X-Maintenance-Mode"]
+      assert_equal "false", response.headers["X-Maintenance-Mode"]
     end
 
     # Second read within CACHE_TTL_SECONDS hits the in-process cache (0 DB queries).
@@ -195,8 +195,28 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     with_clerk_user(@student) do
       patch "/api/v1/profile", params: { handle: "samback" }, headers: auth_headers, as: :json
       assert_response :ok
-      assert_nil response.headers["X-Maintenance-Mode"]
+      assert_equal "false", response.headers["X-Maintenance-Mode"]
       assert_equal "samback", @student.reload.handle
+    end
+  end
+
+  test "a revalidation after maintenance ends overrides a cached maintenance header" do
+    with_clerk_user(@student) do
+      get "/api/v1/notifications", headers: auth_headers
+      assert_response :ok
+      etag = response.headers["ETag"]
+      assert etag.present?, "API GETs carry an ETag, so clients revalidate them with If-None-Match"
+
+      MaintenanceMode.enable!(updated_by: "leon", reason: "test")
+      get "/api/v1/notifications", headers: auth_headers
+      assert_response :ok
+      assert_equal "true", response.headers["X-Maintenance-Mode"]
+      assert_equal "no-store", response.headers["Cache-Control"], "responses during maintenance must not be cached"
+
+      MaintenanceMode.disable!(updated_by: "leon")
+      get "/api/v1/notifications", headers: auth_headers.merge("If-None-Match" => etag)
+      assert_response :not_modified
+      assert_equal "false", response.headers["X-Maintenance-Mode"], "the 304 must replace a cached true"
     end
   end
 

@@ -482,6 +482,7 @@ jobs:
         run: npx expo install --check
 
       - name: Lint, typecheck, and test mobile client
+        timeout-minutes: 6
         run: npm run check
 
       - name: Export iOS JavaScript bundle

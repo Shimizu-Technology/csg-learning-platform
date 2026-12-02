@@ -45,6 +45,40 @@ describe('show under', () => {
     expect(showUnderValue(cleared, id)).toBe('top')
   })
 
+  it('moves a video between ATX, setext and HTML headings in CRLF bodies', () => {
+    const windowsHtml = html.replaceAll('\n', '\r\n')
+    const windowsMarkdown = [
+      '## Add a task', '', 'Type a task', 'and press Enter.', '', 'Then clear the input.', '',
+      'Check the list', '--------------', '', 'Look for the new task.', '', 'Done.',
+    ].join('\r\n')
+    const blocks = lesson()
+    blocks[2] = { ...blocks[2], body: windowsHtml }
+    blocks[3] = { ...blocks[3], body: windowsMarkdown }
+    const [video, , text, exercise] = blocks
+    const id = videoMarkerId(video)
+    const marker = '<div data-lesson-video="41"></div>'
+
+    expect(showUnderGroups(blocks)[1].headings.map(({ level, text }) => [level, text]))
+      .toEqual([[2, 'Add a task'], [2, 'Check the list']])
+
+    const atx = applyShowUnder(blocks, id, `${exercise.key}:0`)
+    expect(atx[3].body).toBe(windowsMarkdown.replace('and press Enter.', `and press Enter.\r\n\r\n${marker}`))
+    expect(showUnderValue(atx, id)).toBe(`${exercise.key}:0`)
+
+    const setext = applyShowUnder(atx, id, `${exercise.key}:1`)
+    expect(setext[3].body).toBe(windowsMarkdown.replace('Look for the new task.', `Look for the new task.\r\n\r\n${marker}`))
+    expect(showUnderValue(setext, id)).toBe(`${exercise.key}:1`)
+
+    const moved = applyShowUnder(setext, id, `${text.key}:0`)
+    expect(moved[3].body).toBe(windowsMarkdown)
+    expect(moved[2].body).toBe(windowsHtml.replace('Open App.jsx.</p>', `Open App.jsx.</p>\r\n${marker}`))
+    expect(showUnderValue(moved, id)).toBe(`${text.key}:0`)
+
+    const cleared = applyShowUnder(moved, id, 'top')
+    expect(cleared.map((block) => block.body)).toEqual(blocks.map((block) => block.body))
+    expect(showUnderValue(cleared, id)).toBe('top')
+  })
+
   it('uses a draft marker for an unsaved video and reports a hand-placed marker as text', () => {
     const blocks = lesson()
     const id = videoMarkerId(blocks[1])

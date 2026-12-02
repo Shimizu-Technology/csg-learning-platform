@@ -21,7 +21,8 @@ class SchoolTeachingSpineLegacyParityTest < ActionDispatch::IntegrationTest
   end
 
   GOLDENS = Rails.root.join("test/fixtures/school_teaching_spine_legacy.json")
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
   TRACKED_WRITES = {
     User => %i[id email invite_delivery_status], Enrollment => %i[id user_id cohort_id status joined_at],
     SchoolMembership => %i[id school_id user_id role state],

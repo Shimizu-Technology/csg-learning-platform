@@ -8,7 +8,8 @@ class Slice9LegacyParityTest < ActionDispatch::IntegrationTest
 
   # Captured on origin/main at 1fbd1c1a before the slice 9 changes.
   GOLDEN = Rails.root.join("test/fixtures/slice9_legacy.json")
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
 
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
