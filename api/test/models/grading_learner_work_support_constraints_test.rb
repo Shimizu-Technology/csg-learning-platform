@@ -340,7 +340,7 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
     end
   end
 
-  test "flag-off rollback lets a global admin without membership update rows tagged before rollback while activation enforces membership" do
+  test "tagged attribution requires membership in PostgreSQL and accepts the backfilled admin with activation off" do
     tagged = {}
     with_active_schools("csg") do
       @enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: true)
@@ -392,8 +392,21 @@ class GradingLearnerWorkSupportConstraintsTest < ActiveSupport::TestCase
       tagged[:extension].reload
     end
 
-    # Roll back activation: global admin with no school membership can update all 8 pre-tagged rows
     with_active_schools("") do
+      actor_columns = {
+        submission: :graded_by_id, audit: :reviewed_by_id, suggestion: :decided_by_id,
+        help_request: :owner_id, intervention: :owner_id, recovery_plan: :owner_id,
+        extension: :granted_by_id, pm_config: :instructor_id
+      }
+      actor_columns.each do |edge, column|
+        record = tagged.fetch(edge)
+        assert_db_constraint_violation do
+          record.update_columns(column => @unaffiliated_admin.id)
+        end
+        record.reload
+      end
+      @csg.school_memberships.create!(user: @unaffiliated_admin, role: :admin, state: :active)
+
       tagged[:submission].update!(grade: "A", graded_by_id: @unaffiliated_admin.id, graded_at: Time.current)
       assert_equal @unaffiliated_admin.id, tagged[:submission].reload.graded_by_id
       assert_equal @csg.id, tagged[:submission].school_id
