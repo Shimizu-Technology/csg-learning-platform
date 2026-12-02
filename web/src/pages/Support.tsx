@@ -10,15 +10,15 @@ const questions = [
   },
   {
     question: 'Why can’t I see my class?',
-    answer: 'Check the email from your invitation and the school shown in Profile. If your class is missing, ask your school to confirm your enrollment.',
+    answer: 'Check the email from your invitation and the school shown on the You tab in the mobile app (or in the sidebar on the web). If your class is missing, ask your school to confirm your enrollment.',
   },
   {
     question: 'How do I manage notifications?',
-    answer: 'Find Device notifications under Preferences in Profile. You can also manage them in iOS Settings.',
+    answer: 'In the mobile app, open You → Preferences → Device notifications (you can also manage them in iOS Settings). On the web, open Profile and settings → Notifications.',
   },
   {
     question: 'How do I delete my account?',
-    answer: 'In Profile, choose Request account deletion, or use the link below.',
+    answer: 'In the mobile app, open You → Privacy & safety → Request account deletion. On the web, open Profile and settings → Privacy & safety → Request account deletion, or use the link below.',
   },
 ]
 
@@ -31,7 +31,7 @@ export function SupportPage() {
       <main className="safe-px mx-auto w-full max-w-3xl flex-1 py-6 sm:py-8">
         <h1 className="font-display text-4xl font-medium tracking-[-0.02em] sm:text-5xl">{HAFA_CLASS_SUPPORT_TITLE}</h1>
         <p className="mt-3 text-base leading-relaxed text-ink-secondary">
-          For help with the app, email {operatorName}. After you sign in, you can find your school’s support contact under Help &amp; Support in Profile.
+          For help with the app, email {operatorName}. After you sign in, you can find your school’s support contact under You → Help &amp; support in the mobile app, or Profile and settings → Help &amp; support on the web.
         </p>
         <AnchorButton href={`mailto:${supportEmail}`} variant="primary" shape="brand" className="mt-4 max-w-full">
           <Mail className="size-4 shrink-0" aria-hidden="true" />

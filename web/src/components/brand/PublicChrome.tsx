@@ -40,21 +40,28 @@ export function PublicFooter({ displayBrand = hostPublicBrand }: { displayBrand?
   const { operatorName, schoolName, productName, siteUrl, siteHost } = displayBrand
   const neutral = displayBrand === hafaClassBrand
   const year = new Date().getFullYear()
+  const linkClass =
+    'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-md border border-brand-line bg-surface-raised px-3 hover:text-ink md:border-transparent md:bg-transparent md:px-2'
   return (
     <footer className="border-t border-brand-line bg-brand-cream" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      <div className="safe-px mx-auto flex max-w-[1200px] flex-col gap-4 py-8 text-sm text-ink-secondary sm:flex-row sm:items-center sm:justify-between">
-        <p>
+      <div className="safe-px mx-auto flex max-w-[1200px] flex-col gap-4 py-8 text-sm text-ink-secondary lg:flex-row lg:items-center lg:justify-between lg:gap-6">
+        <p className="min-w-0 leading-relaxed">
           © {year} {neutral ? operatorName : schoolName}. {productName} is {neutral ? 'a learning platform for schools.' : "the school's learning app."}
         </p>
-        <nav aria-label="Footer" className="-mx-2 flex flex-wrap items-center">
-          <a href={siteUrl} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 font-semibold text-ink hover:text-primary-soft-ink">
-            {siteHost} <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </a>
-          <Link to="/privacy" className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink">Privacy</Link>
-          <Link to="/terms" className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink">Terms</Link>
-          <Link to="/support" className="inline-flex min-h-11 items-center rounded-md px-2 hover:text-ink">Support</Link>
-        </nav>
-        <ThemeChoice dense className="self-start sm:self-auto" />
+        <div className="flex min-w-0 flex-col gap-4 md:flex-row md:items-center md:justify-between lg:shrink-0 lg:gap-4">
+          <nav
+            aria-label="Footer"
+            className="-my-0.5 flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:gap-1 lg:overflow-visible"
+          >
+            <a href={siteUrl} className={`${linkClass} gap-1 font-semibold text-ink hover:text-primary-soft-ink`}>
+              {siteHost} <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </a>
+            <Link to="/privacy" className={linkClass}>Privacy</Link>
+            <Link to="/terms" className={linkClass}>Terms</Link>
+            <Link to="/support" className={linkClass}>Support</Link>
+          </nav>
+          <ThemeChoice dense className="self-start md:self-auto" />
+        </div>
       </div>
     </footer>
   )

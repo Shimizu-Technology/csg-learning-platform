@@ -141,7 +141,11 @@ describe('selection controls (FilterChip, TabButton, SegmentButton, TextButton)'
     const html = renderToStaticMarkup(<SegmentedControl label="View"><SegmentButton selected>Inbox</SegmentButton></SegmentedControl>)
     expect(html).toContain('role="group"')
     expect(html).toContain('aria-label="View"')
+    expect(html).toContain('flex-wrap')
     noRedOrInverse(html)
+    const nowrapHtml = renderToStaticMarkup(<SegmentedControl label="Theme" wrap={false}><SegmentButton selected>Light</SegmentButton></SegmentedControl>)
+    expect(nowrapHtml).toContain('flex-nowrap')
+    expect(nowrapHtml).not.toContain('flex-wrap')
   })
 })
 
