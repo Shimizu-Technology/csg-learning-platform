@@ -10,7 +10,7 @@ class PrivateMeetingConfig < ApplicationRecord
 
   validates :cohort_id, uniqueness: true
   validates :instructor, presence: true
-  validate :instructor_is_staff
+  validate :instructor_is_staff, if: :checking_host_eligibility
 
   def timezone
     return super unless new_record? && !timezone_came_from_user?
@@ -31,6 +31,11 @@ class PrivateMeetingConfig < ApplicationRecord
 
   def set_default_timezone
     self.timezone = timezone unless timezone_came_from_user?
+  end
+
+  def checking_host_eligibility
+    new_record? || will_save_change_to_instructor_id? || will_save_change_to_school_id? ||
+      (enabled? && will_save_change_to_enabled?)
   end
 
   def instructor_is_staff

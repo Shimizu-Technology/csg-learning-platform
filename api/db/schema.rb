@@ -176,6 +176,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
     t.integer "visibility", default: 0, null: false
     t.bigint "workspace_id", null: false
     t.bigint "school_id"
+    t.virtual "legacy_workspace_key", type: :boolean, as: "\nCASE\n    WHEN (school_id IS NULL) THEN true\n    ELSE NULL::boolean\nEND", stored: true
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(name, ''::character varying))::text || ' '::text) || COALESCE(description, ''::text)))", name: "index_channels_search_document", using: :gin
     t.index ["cohort_id"], name: "index_channels_on_cohort_id"
     t.index ["school_id", "id"], name: "idx_channels_school_id_id", unique: true
@@ -2323,8 +2324,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
     t.datetime "updated_at", null: false
     t.integer "workspace_type", default: 0, null: false
     t.bigint "school_id"
+    t.virtual "legacy_school_key", type: :boolean, as: "(school_id IS NULL)", stored: true
     t.index ["cohort_id"], name: "index_workspaces_on_cohort_id"
     t.index ["cohort_id"], name: "index_workspaces_on_cohort_id_unique", unique: true, where: "(cohort_id IS NOT NULL)"
+    t.index ["id", "legacy_school_key"], name: "idx_workspaces_id_legacy_school", unique: true
     t.index ["school_id", "cohort_id", "id"], name: "idx_workspaces_school_id_cohort_id_id", unique: true
     t.index ["school_id", "id"], name: "idx_workspaces_school_id_id", unique: true
     t.index ["school_id", "slug"], name: "idx_workspaces_school_id_slug", unique: true, where: "(school_id IS NOT NULL)"
@@ -2365,6 +2368,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "channels", "workspaces"
   add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
+  add_foreign_key "channels", "workspaces", column: ["workspace_id", "legacy_workspace_key"], primary_key: ["id", "legacy_school_key"], name: "fk_channels_legacy_workspace", deferrable: :immediate, validate: false
   add_foreign_key "clerk_identities", "users"
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
@@ -2508,6 +2512,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "help_request_replies", "users", column: "author_id"
   add_foreign_key "help_requests", "cohorts"
   add_foreign_key "help_requests", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_help_requests_cohort_school", validate: false
+  add_foreign_key "help_requests", "school_memberships", column: ["school_id", "owner_id"], primary_key: ["school_id", "user_id"], name: "fk_help_requests_owner_membership", validate: false
   add_foreign_key "help_requests", "school_memberships", column: ["school_id", "student_id"], primary_key: ["school_id", "user_id"], name: "fk_help_requests_student_membership", validate: false
   add_foreign_key "help_requests", "users", column: "owner_id"
   add_foreign_key "help_requests", "users", column: "student_id"
@@ -2521,6 +2526,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "interventions", "help_requests"
   add_foreign_key "interventions", "help_requests", column: ["school_id", "help_request_id"], primary_key: ["school_id", "id"], name: "fk_interventions_help_request_school", validate: false
   add_foreign_key "interventions", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_interventions_created_by_membership", validate: false
+  add_foreign_key "interventions", "school_memberships", column: ["school_id", "owner_id"], primary_key: ["school_id", "user_id"], name: "fk_interventions_owner_membership", validate: false
   add_foreign_key "interventions", "users", column: "created_by_id"
   add_foreign_key "interventions", "users", column: "owner_id"
   add_foreign_key "knowledge_check_attempts", "enrollments"
@@ -2539,6 +2545,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "learner_extensions", "lessons", on_delete: :nullify
   add_foreign_key "learner_extensions", "modules"
   add_foreign_key "learner_extensions", "modules", column: ["school_id", "curriculum_id", "module_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_learner_extensions_module_school", deferrable: :immediate, validate: false
+  add_foreign_key "learner_extensions", "school_memberships", column: ["school_id", "granted_by_id"], primary_key: ["school_id", "user_id"], name: "fk_learner_extensions_granted_by_membership", validate: false
   add_foreign_key "learner_extensions", "users", column: "granted_by_id"
   add_foreign_key "learner_nudges", "enrollments", column: ["school_id", "enrollment_id"], primary_key: ["school_id", "id"], name: "fk_learner_nudges_enrollment_school", on_delete: :cascade, validate: false
   add_foreign_key "learner_nudges", "enrollments", on_delete: :cascade
@@ -2623,6 +2630,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "private_meeting_bookings", "users", column: "student_id"
   add_foreign_key "private_meeting_configs", "cohorts"
   add_foreign_key "private_meeting_configs", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_pm_configs_cohort_school", validate: false
+  add_foreign_key "private_meeting_configs", "school_memberships", column: ["school_id", "instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_pm_configs_instructor_membership", validate: false
   add_foreign_key "private_meeting_configs", "users", column: "instructor_id"
   add_foreign_key "private_meeting_slots", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_pm_slots_cohort_school", validate: false
   add_foreign_key "private_meeting_slots", "private_meeting_configs"
@@ -2651,6 +2659,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "recovery_plans", "interventions"
   add_foreign_key "recovery_plans", "interventions", column: ["school_id", "enrollment_id", "intervention_id"], primary_key: ["school_id", "enrollment_id", "id"], name: "fk_recovery_plans_intervention_school", validate: false
   add_foreign_key "recovery_plans", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_recovery_plans_created_by_membership", validate: false
+  add_foreign_key "recovery_plans", "school_memberships", column: ["school_id", "owner_id"], primary_key: ["school_id", "user_id"], name: "fk_recovery_plans_owner_membership", validate: false
   add_foreign_key "recovery_plans", "users", column: "created_by_id"
   add_foreign_key "recovery_plans", "users", column: "owner_id"
   add_foreign_key "rubric_criteria", "learning_objectives"
@@ -2682,6 +2691,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "submission_audit_reviews", "content_blocks"
   add_foreign_key "submission_audit_reviews", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_audit_reviews_content_block_school", validate: false
+  add_foreign_key "submission_audit_reviews", "school_memberships", column: ["school_id", "reviewed_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_audit_reviews_reviewed_by_membership", validate: false
   add_foreign_key "submission_audit_reviews", "users", column: "reviewed_by_id", on_delete: :nullify
   add_foreign_key "submission_criterion_results", "rubric_criteria", column: "rubric_criterion_id"
   add_foreign_key "submission_criterion_results", "rubric_criteria", column: ["school_id", "rubric_id", "rubric_criterion_id"], primary_key: ["school_id", "rubric_id", "id"], name: "fk_criterion_results_criterion_school", deferrable: :immediate, validate: false
@@ -2696,6 +2706,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "submission_grade_suggestions", "enrollments", on_delete: :cascade
   add_foreign_key "submission_grade_suggestions", "exercise_check_policies", column: ["school_id", "curriculum_id", "exercise_check_policy_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_grade_suggestions_exercise_check_policy_school", deferrable: :immediate, validate: false
   add_foreign_key "submission_grade_suggestions", "exercise_check_policies", on_delete: :nullify
+  add_foreign_key "submission_grade_suggestions", "school_memberships", column: ["school_id", "decided_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_grade_suggestions_decided_by_membership", validate: false
   add_foreign_key "submission_grade_suggestions", "submissions", column: ["school_id", "submission_id"], primary_key: ["school_id", "id"], name: "fk_submission_grade_suggestions_submission_school", on_delete: :cascade, validate: false
   add_foreign_key "submission_grade_suggestions", "submissions", on_delete: :cascade
   add_foreign_key "submission_grade_suggestions", "users", column: "decided_by_id", on_delete: :nullify
@@ -2704,6 +2715,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "submissions", "enrollments"
   add_foreign_key "submissions", "enrollments", column: ["school_id", "curriculum_id", "enrollment_id", "user_id"], primary_key: ["school_id", "curriculum_id", "id", "user_id"], name: "fk_submissions_enrollment_school", deferrable: :immediate, validate: false
   add_foreign_key "submissions", "rubrics", column: ["school_id", "curriculum_id", "rubric_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submissions_rubric_school", deferrable: :immediate, validate: false
+  add_foreign_key "submissions", "school_memberships", column: ["school_id", "graded_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submissions_graded_by_membership", validate: false
   add_foreign_key "submissions", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_submissions_user_membership", validate: false
   add_foreign_key "submissions", "users"
   add_foreign_key "submissions", "users", column: "graded_by_id"
