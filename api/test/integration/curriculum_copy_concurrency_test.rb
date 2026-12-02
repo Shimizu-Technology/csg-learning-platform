@@ -293,15 +293,12 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     Timeout.timeout(30) { started.pop }
 
     # A lock wait here would mean the copy blocks other cohorts' learners.
-    connection = ActiveRecord::Base.connection
-    connection.execute("SET lock_timeout = '2s'")
-    begin
-      %i[progress video_credit checkpoint submission].each do |kind|
+    %i[progress video_credit checkpoint submission].each do |kind|
+      ApplicationRecord.transaction do
+        ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '2s'")
         learner_write(kind, student: @other_student)
         assert_includes [ 200, 201 ], response.status, "#{kind}: #{response.body}"
       end
-    ensure
-      connection.execute("RESET lock_timeout")
     end
     assert @threads.last.alive?, "the copy was still holding its locks"
 

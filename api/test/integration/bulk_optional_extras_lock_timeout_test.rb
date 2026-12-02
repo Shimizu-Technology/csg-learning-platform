@@ -27,6 +27,8 @@ class BulkOptionalExtrasLockTimeoutTest < ActiveSupport::TestCase
   end
 
   test "a lesson locked by another save times out to busy with nothing saved, and a retry saves" do
+    connection = ApplicationRecord.lease_connection
+    original_lock_timeout = connection.select_value("SHOW lock_timeout")
     BulkOptionalExtras.lock_timeout = "300ms"
     holding = Queue.new
     release = Queue.new
@@ -58,6 +60,6 @@ class BulkOptionalExtrasLockTimeoutTest < ActiveSupport::TestCase
     assert_nil result[:busy]
     assert_equal 1, result[:video_count]
     assert @recording.reload.optional_extra?
-    assert_equal "0", ApplicationRecord.connection.select_value("SHOW lock_timeout"), "SET LOCAL ended with the transaction"
+    assert_equal original_lock_timeout, connection.select_value("SHOW lock_timeout"), "SET LOCAL ended with the transaction"
   end
 end
