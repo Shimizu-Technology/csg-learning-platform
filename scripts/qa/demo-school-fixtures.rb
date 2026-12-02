@@ -1,5 +1,7 @@
 # Standalone synthetic Actualize walkthrough. Only loaded by the local QA seed.
 # The school logo and accent come from local environment or asset directory settings.
+# QA_DEMO_USE_PROVISIONED_SCHOOL=1 reuses the pending admin and school created by
+# schools:provision and seeds the walkthrough with active-school ownership.
 require_relative "boot"
 
 # Nothing is written until the live connection passes the demo target check.
@@ -10,6 +12,9 @@ today = central.today
 out = {}
 
 ActiveRecord::Base.transaction do
+  provisioned_school = if ENV["QA_DEMO_USE_PROVISIONED_SCHOOL"] == "1"
+    School.find_by!(slug: DemoSchoolSeed::SLUG)
+  end
   people = {
     21 => [ "admin", "Admin", "1", "admin1" ],
     22 => [ "instructor", "Instructor", "1", "instructor1" ],
@@ -19,9 +24,15 @@ ActiveRecord::Base.transaction do
     26 => [ "student", "Odette", nil, "odette" ]
   }.map do |id, (role, first, last, handle)|
     key = role == "student" ? handle : role
-    user = User.create!(id: id, clerk_id: "qa_demo_#{key}", email: "#{handle}@example.com",
-      first_name: first, last_name: last, role: role, community_terms_accepted_at: Time.current,
-      community_terms_version: CommunityPolicy::VERSION, last_sign_in_at: 2.days.ago, last_seen_at: Time.current)
+    email = "#{handle}@example.com"
+    user = if provisioned_school && role == "admin"
+      provisioned_school.school_memberships.pending.admin.find_by!(user: User.find_by!(email: email)).user
+    else
+      User.new(id: id, email: email, skip_legacy_csg_membership_on_create: provisioned_school.present?)
+    end
+    user.update!(clerk_id: "qa_demo_#{key}", first_name: first, last_name: last, role: role,
+      community_terms_accepted_at: Time.current, community_terms_version: CommunityPolicy::VERSION,
+      last_sign_in_at: 2.days.ago, last_seen_at: Time.current)
     ClerkIdentity.create!(user: user, issuer: "https://test.clerk.invalid", clerk_user_id: user.clerk_id)
     user
   end
@@ -29,10 +40,17 @@ ActiveRecord::Base.transaction do
   _, instructor, wren, tamsin, bram, odette = people
   learners = { "wren" => wren, "tamsin" => tamsin, "bram" => bram, "odette" => odette }
 
-  DemoSchoolSeed.new(apply: true, confirm: ENV.fetch("QA_DEMO_SCHOOL"), members: people.index_with(&:role)).run
+  if provisioned_school
+    people.each do |user|
+      provisioned_school.school_memberships.find_or_initialize_by(user: user).update!(role: user.role, state: :active)
+    end
+  else
+    DemoSchoolSeed.new(apply: true, confirm: ENV.fetch("QA_DEMO_SCHOOL"), members: people.index_with(&:role)).run
+  end
+  ownership = provisioned_school ? { school_id: provisioned_school.id } : {}
 
   # Fictional Web Course.
-  curriculum = Curriculum.create!(name: "Fictional Web Course", status: :active, grading_scale: "pass_redo")
+  curriculum = Curriculum.create!(name: "Fictional Web Course", status: :active, grading_scale: "pass_redo", **ownership)
   rubric = curriculum.rubrics.create!(title: "Seedling list rubric", rubric_criteria_attributes: [
     { title: "Sorts correctly", description: "The seedlings print from shortest to tallest", position: 0 },
     { title: "Output is readable", description: "Each seedling is on its own line", position: 1 }
@@ -51,14 +69,18 @@ ActiveRecord::Base.transaction do
   l1_block = l1.content_blocks.create!(block_type: :text, position: 0, title: "Read", body: "# Read a seedling list\nA fictional list of seedling heights.")
   l2 = mods[5].lessons.create!(title: "Lesson 2: Sort a seedling list", position: 1, release_day: 1, required: true, lesson_type: :video)
   l2.content_blocks.create!(block_type: :text, position: 0, title: "Read", body: "# Sort a seedling list\nA fictional greenhouse keeps a list of seedling heights in centimeters.\n\nYou will sort the list from shortest to tallest, then print it.\n\nThe example below uses invented values.\n\n```ruby\nheights = [12, 7, 15, 9]\nputs heights.sort\n```")
+  legacy_key = "content_videos/#{SecureRandom.uuid}/walkthrough.mp4" unless provisioned_school
   rec = l2.content_blocks.create!(block_type: :recording, position: 1, title: "Walkthrough: sort a seedling list",
-    s3_video_key: "content_videos/#{SecureRandom.uuid}/walkthrough.mp4", s3_video_content_type: "video/mp4", s3_video_size: 1_000_000, s3_video_duration_seconds: 80,
+    s3_video_key: legacy_key, s3_video_content_type: "video/mp4", s3_video_size: 1_000_000, s3_video_duration_seconds: 80,
     metadata: { video_segments: [
       { label: "Start the seedling list", start_seconds: 0, end_seconds: 20, required: true },
       { label: "Loop through the list", start_seconds: 20, end_seconds: 50, required: true },
       { label: "Sort and print the list", start_seconds: 50, end_seconds: 60, required: true },
       { label: "Extra: sort by two fields", start_seconds: 60, end_seconds: 80, required: false }
     ] })
+  if provisioned_school
+    rec.update!(s3_video_key: "content_videos/block_#{rec.id}/#{Time.current.utc.strftime('%Y%m%d%H%M%S')}_#{SecureRandom.hex(4)}_walkthrough.mp4")
+  end
   exercise = l2.content_blocks.create!(block_type: :exercise, position: 2, title: "Seedling list project", rubric: rubric,
     submission_type: :repo_url_submission, body: "Sort the fictional seedling list from shortest to tallest and print it. Submit a link to your project.")
   l3 = mods[5].lessons.create!(title: "Lesson 3: Print the sorted list", position: 2, release_day: 2, required: true)
@@ -68,7 +90,7 @@ ActiveRecord::Base.transaction do
 
   # Demo Cohort A.
   cohort = Cohort.create!(name: "Demo Cohort A", curriculum: curriculum, start_date: today - 28, status: :active, cohort_type: :bootcamp,
-    course_delivery: "self_paced", requires_github: false,
+    course_delivery: "self_paced", requires_github: false, **ownership,
     settings: { "features" => { "student_experience_v2" => true, "private_meetings" => true, "announcements" => true,
                                 "knowledge_checks" => false, "github_sync" => false, "office_hours" => false, "help_requests" => true } })
   cohort.instructors << instructor
@@ -116,8 +138,10 @@ ActiveRecord::Base.transaction do
   end
 
   # Class update.
+  posted_at = 1.day.ago
   Announcement.create!(cohort: cohort, author: instructor, title: "Week 5 check-in", status: :published, audience: :cohort,
-    body: "Bring your seedling list questions to this week's meeting. Short fictional update, no deadline change.", created_at: 1.day.ago)
+    body: "Bring your seedling list questions to this week's meeting. Short fictional update, no deadline change.",
+    created_at: posted_at, published_at: posted_at, **ownership)
 
   out.merge!(cohort: cohort.id, lesson: l2.id, recording_block: rec.id, exercise_block: exercise.id, source: source,
              slots: slots.map { |s| s.starts_at.in_time_zone(central).iso8601 }, today_central: today.iso8601)
