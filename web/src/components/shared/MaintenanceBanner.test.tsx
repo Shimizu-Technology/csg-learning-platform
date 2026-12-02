@@ -107,6 +107,20 @@ describe('MaintenanceBanner and 503 maintenance handling', () => {
     expect(container?.querySelector('[data-testid="maintenance-banner"]')).not.toBeNull()
   })
 
+  it('clears active maintenance state when the API reports X-Maintenance-Mode: false', async () => {
+    setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ user: { id: 4 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Maintenance-Mode': 'false' },
+      }),
+    ))
+
+    const result = await api.getProfile()
+    expect(result.error).toBeNull()
+    expect(getMaintenanceState().active).toBe(false)
+  })
+
   it('clears active maintenance state once a normal API GET succeeds without X-Maintenance-Mode', async () => {
     setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 })
     const fetchMock = vi.fn().mockResolvedValue(

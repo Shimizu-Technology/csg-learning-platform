@@ -19,6 +19,7 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
     get_digest
     assert_response :success
     assert_equal "no-store", response.headers["Cache-Control"]
+    assert_equal "false", response.headers["X-Maintenance-Mode"]
     assert_includes response.headers["Vary"].split(", "), "Authorization"
     assert @record.reload.last_used_at
     assert_nil cursor.reload.last_read_at

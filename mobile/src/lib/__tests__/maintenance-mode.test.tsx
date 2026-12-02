@@ -73,6 +73,20 @@ describe('mobile 503 maintenance mode handling', () => {
     expect(canUseCachedSession(apiError)).toBe(true);
   });
 
+  it('clears maintenance state when the API reports X-Maintenance-Mode: false', async () => {
+    setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: (name: string) => (name.toLowerCase() === 'x-maintenance-mode' ? 'false' : null) },
+      json: async () => ({ user: { id: 12 } }),
+    }) as unknown as typeof fetch;
+
+    const client = new CsgApi(async () => 'token');
+    await client.profile();
+    expect(getMaintenanceState().active).toBe(false);
+  });
+
   it('clears maintenance state when a subsequent API read succeeds without X-Maintenance-Mode', async () => {
     setMaintenanceState({ active: true, message: null, endsAt: null, retryAfter: 300 });
     global.fetch = jest.fn().mockResolvedValue({
