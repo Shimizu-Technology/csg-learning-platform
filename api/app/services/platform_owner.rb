@@ -34,4 +34,18 @@ module PlatformOwner
   def owner?(user)
     user.is_a?(User) && user.persisted? && user.admin? && email?(user.email)
   end
+
+  # Platform owner bypass for maintenance (writer-pause) mode.
+  # When PLATFORM_OWNER_USER_ID is configured, only that exact account is exempt.
+  # Before activation configures PLATFORM_OWNER_USER_ID, falls back to the legacy
+  # OWNER_ADMIN_EMAILS admin gate so the platform owner can still verify the app.
+  def maintenance_exempt?(user)
+    return false unless user.is_a?(User) && user.persisted? && !user.archived?
+
+    if ENV["PLATFORM_OWNER_USER_ID"].to_s.present?
+      granted_to?(user)
+    else
+      owner?(user)
+    end
+  end
 end

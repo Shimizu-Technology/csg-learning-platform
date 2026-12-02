@@ -4,11 +4,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../lib/api'
+import { resetMaintenanceStateForTests, setMaintenanceState } from '../../lib/maintenance'
 import { withLeaveGuard } from '../../test/TestRouter'
 import type { LessonBlockEditorResponse, LessonUsage } from '../../types/api'
 import { LessonEditor } from './LessonEditor'
 
-const session = vi.hoisted(() => ({ user: { id: 1, role: 'admin', is_staff: true, is_admin: true } }))
+const session = vi.hoisted(() => ({ user: { id: 1, role: 'admin', is_staff: true, is_admin: true } as { id: number; role: string; is_staff: boolean; is_admin: boolean; maintenance_exempt?: boolean } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => session }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
 vi.mock('../../contexts/UploadContext', () => ({ useUpload: () => ({ uploads: [], completeDeferredUpload: vi.fn() }) }))
@@ -91,6 +92,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  resetMaintenanceStateForTests()
   await act(async () => root.unmount())
   document.querySelectorAll('[data-state="closing"]').forEach((ghost) => ghost.dispatchEvent(new Event('animationend', { bubbles: true })))
   container.remove()
@@ -1195,5 +1197,69 @@ describe('local backups without editing access', () => {
     await mount()
     expect(container.textContent).toContain('This browser kept changes you didn\'t save')
     expect(button('Restore changes')).toBeTruthy()
+  })
+})
+
+describe('maintenance mode save and publish guards', () => {
+  it('blocks every publish and save entry point while preserving the draft for non-exempt admins, and allows exempt platform owners', async () => {
+    vi.spyOn(api, 'getLessonBlockEditor').mockImplementation(async () => ({ data: response({ published: false }), error: null }))
+    const updateLesson = vi.spyOn(api, 'updateLesson').mockResolvedValue({ data: { lesson: response({ published: true }).lesson }, error: null })
+    setMaintenanceState({ active: true, message: "We're doing scheduled maintenance.", endsAt: null, retryAfter: 300 })
+
+    await mount()
+    await settle()
+
+    // Every Publish button (header + draft notice) is disabled during maintenance.
+    const publishButtons = Array.from(container.querySelectorAll('button')).filter((el) => el.textContent?.includes('Publish lesson'))
+    expect(publishButtons.length).toBe(2)
+    for (const btn of publishButtons) expect(btn.disabled).toBe(true)
+
+    // Overflow menu Publish item is also disabled.
+    const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="More lesson actions"]')
+    expect(moreBtn).toBeTruthy()
+    await click(moreBtn!)
+    const menuPublish = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((el) => el.textContent?.includes('Publish lesson'))
+    expect(menuPublish).toBeTruthy()
+    expect(menuPublish!.disabled).toBe(true)
+    expect(updateLesson).not.toHaveBeenCalled()
+
+    // Edit title, then press Cmd+S: runSave stays blocked, draft stays intact, and no API call fires.
+    const titleInput = container.querySelector<HTMLInputElement>('input[value="Make decisions"]')
+    expect(titleInput).toBeTruthy()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(titleInput, 'Make decisions edited')
+      titleInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    await settle()
+    expect(save).not.toHaveBeenCalled()
+    expect(titleInput!.value).toBe('Make decisions edited')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('scheduled maintenance')
+
+    // Platform owner exemption: Save and Publish remain enabled during maintenance.
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    session.user = { id: 1, role: 'admin', is_staff: true, is_admin: true, maintenance_exempt: true }
+    await mount()
+    await settle()
+
+    const ownerPublishButtons = Array.from(container.querySelectorAll('button')).filter((el) => el.textContent?.includes('Publish lesson'))
+    expect(ownerPublishButtons.length).toBe(2)
+    for (const btn of ownerPublishButtons) expect(btn.disabled).toBe(false)
+
+    const ownerTitleInput = container.querySelector<HTMLInputElement>('input[value="Make decisions"]')
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(ownerTitleInput, 'Owner verified edit')
+      ownerTitleInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true }))
+    })
+    await settle()
+    expect(save).toHaveBeenCalledTimes(1)
   })
 })

@@ -35,6 +35,13 @@ describe('inviteStatusPresentation', () => {
     }
   })
 
+  it('shows why an invite was not sent when the school no longer emails the address', () => {
+    const reason = 'This address bounced or reported an earlier email as spam, so this school no longer emails it. Check the address with the person, then try again.'
+    const presentation = inviteStatusPresentation({ invite_pending: true, invite_state: 'not_sent', invite_delivery_status: 'not_sent', invite_last_error: reason }, now)
+    expect(presentation).toEqual({ state: 'not_sent', tone: 'warning', label: 'Invite not sent', detail: reason, actionLabel: 'Retry invite' })
+    expect(inviteStatusPresentation({ invite_pending: true, invite_state: 'not_sent', invite_last_error: null }, now).detail).toBe('No invite email has been sent yet.')
+  })
+
   it('explains dates in Guam time and the failure reason', () => {
     expect(inviteStatusPresentation({ invite_pending: true, invite_state: 'sent', invite_sent_at: '2026-10-18T00:00:00Z', invite_expires_at: '2026-11-17T00:00:00Z' }, now).detail).toBe('Sent Oct 18, 2026 · link works until Nov 17, 2026')
     expect(inviteStatusPresentation({ invite_pending: true, invite_state: 'failed', invite_last_error: 'Invite email delivery failed' }, now).detail).toBe('Not delivered: Invite email delivery failed')

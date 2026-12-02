@@ -17,6 +17,10 @@ module QueryCounter
   end
 
   def capture_queries
+    # Give the in-process maintenance cache a full TTL window before measuring so
+    # an arbitrary 5-second expiry between "before" and "after" requests cannot
+    # add a sporadic +1 query, without hiding real uncached queries inside the block.
+    MaintenanceMode.current(refresh: true)
     ActiveRecord::Base.connection_pool.clear_query_cache
     queries = []
     callback = lambda do |*, payload|

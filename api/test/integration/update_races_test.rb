@@ -9,6 +9,7 @@ require "timeout"
 # checks what was posted and who was told.
 class UpdateRacesTest < ActionDispatch::IntegrationTest
   self.use_transactional_tests = false
+  teardown { NonTransactionalTestCleanup.clean_delivery_signals! }
   include NonTransactionalTestCleanup
   include RowLockRaceHelpers
 
