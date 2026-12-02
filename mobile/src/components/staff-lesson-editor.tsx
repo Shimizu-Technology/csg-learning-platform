@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { LessonContentBlockCard } from '@/components/lesson-content-block';
 import { LessonObjectives } from '@/components/lesson-objectives';
+import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { RubricPanel } from '@/components/rubric-panel';
 import { StaffCodeRunnerSettings } from '@/components/staff-code-runner-settings';
 import { StaffLearningDesignEditor } from '@/components/staff-learning-design-editor';
@@ -84,6 +85,7 @@ export function StaffLessonReadOnlyPreview({ lesson, onBack }: Pick<StaffLessonE
 function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload, objectiveCatalog = [], rubricCatalog = [], catalogLoading = false, catalogError = false, canCreateResources = false, onRetryCatalogs = () => undefined, onCreateObjective, onCreateRubric, onUploadVideo, onAbandonVideo, onScheduleVideoCleanup, onRetryVideoCleanups }: StaffLessonEditorProps) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const maintenanceBannerHeight = useMaintenanceBannerHeight();
   const [initialLesson] = useState(lesson);
   const initialFields = useMemo(() => fieldsForLesson(initialLesson), [initialLesson]);
   const [sourceLesson, setSourceLesson] = useState(initialLesson);
@@ -263,7 +265,7 @@ function AdminLessonEditor({ lesson, userId, onBack, onOpenWeb, onSave, onReload
     })() },
   ]);
 
-  return <SafeAreaView edges={['top', 'bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.safe}>
+  return <SafeAreaView edges={['top', 'bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.safe}>
     <View style={styles.header}><BackButton style={styles.headerButton} onPress={leave} /><View style={styles.headerCopy}><Text style={styles.headerKicker}>CURRICULUM EDITOR</Text><Text numberOfLines={1} style={styles.headerTitle}>{fields.title || 'Untitled lesson'}</Text></View><Button variant="primary" accessibilityRole="button" accessibilityLabel="Save lesson" disabled={!dirty || saving || videoUploading || !draftReady || legacyHtmlDraft} onPress={() => void save()} style={[styles.saveHeader, (!dirty || saving || videoUploading || !draftReady || legacyHtmlDraft) && styles.disabled]}><Save color={c.text.strong} size={17} /><Text style={styles.saveHeaderText}>{videoUploading ? 'Uploading' : saving ? 'Saving' : 'Save'}</Text></Button></View>
     <View style={styles.modeBar}><Pressable accessibilityRole="button" accessibilityState={{ selected: mode === 'edit' }} onPress={() => showMode('edit')} style={[styles.modeButton, mode === 'edit' && styles.modeButtonActive]}><Pencil color={mode === 'edit' ? c.selection.indicator : c.text.body} size={17} /><Text style={[styles.modeText, mode === 'edit' && styles.modeTextActive]}>Edit</Text></Pressable><Pressable accessibilityRole="button" accessibilityState={{ selected: mode === 'preview' }} disabled={videoUploading} onPress={() => showMode('preview')} style={[styles.modeButton, mode === 'preview' && styles.modeButtonActive, videoUploading && styles.disabled]}><Eye color={mode === 'preview' ? c.selection.indicator : c.text.body} size={17} /><Text style={[styles.modeText, mode === 'preview' && styles.modeTextActive]}>Preview draft</Text></Pressable><Text style={styles.draftStatus}>{draftStatus === 'loading' ? 'Loading draft…' : draftStatus === 'saving' ? 'Saving draft…' : draftStatus === 'error' ? 'Draft not saved' : dirty ? 'Saved on device' : 'Up to date'}</Text></View>
     <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
