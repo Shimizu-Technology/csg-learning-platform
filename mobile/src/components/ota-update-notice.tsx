@@ -7,7 +7,7 @@ import { fonts, typography } from '@/constants/csg-theme';
 import { useOtaUpdates } from '@/hooks/use-ota-updates';
 import * as Updates from 'expo-updates';
 import { themedAlert as Alert } from '@/lib/alerts';
-import { brand } from '@/lib/brand';
+import { platformBrand } from '@/lib/platform-brand';
 import { makeStyles } from '@/providers/theme-provider';
 
 const OtaReady = createContext(false);
@@ -41,7 +41,7 @@ function Notice({ ready }: { ready: boolean }) {
   return <View testID="ota-update-overlay" style={[styles.overlay, { marginTop: insets.top + 8, marginLeft: insets.left + 12, marginRight: insets.right + 12 }]}>
     <View accessibilityLiveRegion="polite" style={styles.content}>
       <Text accessibilityRole="header" style={styles.title}>Update ready</Text>
-      <Text style={styles.copy}>Finish any message, upload or submission first. {Platform.OS === 'ios' ? `Swipe ${brand.productName} away in the app switcher, then reopen it.` : `Close ${brand.productName} from recent apps, then reopen it.`}</Text>
+      <Text style={styles.copy}>Finish any message, upload or submission first. {/* The app switcher shows the installed app's name, not the school's product name. */}{Platform.OS === 'ios' ? `Swipe ${platformBrand.productName} away in the app switcher, then reopen it.` : `Close ${platformBrand.productName} from recent apps, then reopen it.`}</Text>
       <Button label="Later" variant="quiet" onPress={() => setDismissed(true)} />
     </View>
   </View>;
