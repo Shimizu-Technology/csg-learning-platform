@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { getNetworkStateAsync } from 'expo-network';
 import type { ReactElement } from 'react';
 
@@ -29,11 +29,14 @@ describe('Slice 4B high-value parity', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
     jest.mocked(useCsgAuth).mockReturnValue({ demo: false } as ReturnType<typeof useCsgAuth>);
   });
 
-  afterEach(() => client.clear());
+  afterEach(() => {
+    cleanup();
+    client.clear();
+  });
 
   function mount(ui: ReactElement) {
     return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);

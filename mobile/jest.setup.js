@@ -22,3 +22,70 @@ Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
     return Reflect.construct(target, args.length ? args : [undefined, { timeZone: 'Pacific/Guam' }], newTarget);
   },
 });
+
+// Track and tear down TanStack Query timers (e.g. Query/Mutation scheduleGc) so
+// post-unmount or post-destroy GC timeouts (5 min default, 7 days in ServerStateProvider)
+// never leak open handles after a test suite completes.
+const { timeoutManager } = require('@tanstack/react-query');
+
+const activeQueryTimeouts = new Set();
+const activeQueryIntervals = new Set();
+
+timeoutManager.setTimeoutProvider({
+  setTimeout(callback, delay) {
+    let id;
+    id = setTimeout(() => {
+      activeQueryTimeouts.delete(id);
+      callback();
+    }, delay);
+    if (id && typeof id === 'object' && typeof id.unref === 'function') {
+      id.unref();
+    }
+    activeQueryTimeouts.add(id);
+    return id;
+  },
+  clearTimeout(id) {
+    if (id !== undefined) {
+      activeQueryTimeouts.delete(id);
+      clearTimeout(id);
+    }
+  },
+  setInterval(callback, delay) {
+    const id = setInterval(callback, delay);
+    if (id && typeof id === 'object' && typeof id.unref === 'function') {
+      id.unref();
+    }
+    activeQueryIntervals.add(id);
+    return id;
+  },
+  clearInterval(id) {
+    if (id !== undefined) {
+      activeQueryIntervals.delete(id);
+      clearInterval(id);
+    }
+  },
+});
+
+function clearTrackedQueryTimers() {
+  for (const id of activeQueryTimeouts) {
+    clearTimeout(id);
+  }
+  activeQueryTimeouts.clear();
+  for (const id of activeQueryIntervals) {
+    clearInterval(id);
+  }
+  activeQueryIntervals.clear();
+}
+
+// Registered after @testing-library/react-native's afterEach(cleanupAsync) above,
+// so component unmount and any Query.destroy() -> Query.fetch() finally scheduleGc
+// microtasks have settled before timers are cleared.
+afterEach(async () => {
+  await Promise.resolve();
+  clearTrackedQueryTimers();
+});
+
+afterAll(async () => {
+  await Promise.resolve();
+  clearTrackedQueryTimers();
+});
