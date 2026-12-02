@@ -95,6 +95,7 @@ export type StudentContextEnrollment = components['schemas']['UserEnrollment'];
 export type TokenGetter = (options?: { skipCache?: boolean }) => Promise<string | null>;
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3000').replace(/\/$/, '');
+const EDITOR_VIDEO_COMPLETION_PATH = '/api/v1/video_upload_complete';
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 // Active ZIP export directories (downloading or open in the share sheet) are
 // excluded from pruning; Android post-share retention begins when sharing ends.
@@ -216,7 +217,9 @@ export class CsgApi {
         const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
         const maintenance = isMaintenanceErrorPayload(payload, response.status);
         const getRequest = !init.method || init.method === 'GET';
-        if (attempt === 0 && (response.status === 401 || (getRequest && RETRYABLE.has(response.status) && !maintenance))) {
+        // The upload flow treats every completion 4xx as a definitive rejection.
+        const retryUnauthorized = response.status === 401 && path !== EDITOR_VIDEO_COMPLETION_PATH;
+        if (attempt === 0 && (retryUnauthorized || (getRequest && RETRYABLE.has(response.status) && !maintenance))) {
           return this.request<T>(path, init, attempt + 1, timeoutMs, parse);
         }
         throw apiErrorFromPayload(payload, response.status, response.headers?.get?.('Retry-After'));
@@ -545,7 +548,7 @@ export class CsgApi {
   presignContentVideoUpload = (contentBlockId: number | undefined, filename: string, contentType: string, lessonId?: number) => this.request<{ upload_url: string; fields: Record<string, string>; s3_key: string; complete_upload?: boolean }>(contentBlockId ? `/api/v1/content_blocks/${contentBlockId}/video_presign` : '/api/v1/video_presign', { method: 'POST', body: JSON.stringify({ filename, content_type: contentType, lesson_id: contentBlockId ? undefined : lessonId }) });
   initiateMultipartUpload = (cohortId: number, filename: string, contentType: string, fileSize: number) => this.request<{ s3_key: string; upload_id: string }>('/api/v1/uploads/multipart/initiate', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId, filename, content_type: contentType, file_size: fileSize }) });
   initiateContentVideoMultipartUpload = (contentBlockId: number | undefined, filename: string, contentType: string, fileSize: number, lessonId?: number) => this.request<{ s3_key: string; upload_id: string }>('/api/v1/uploads/multipart/initiate', { method: 'POST', body: JSON.stringify({ ...(contentBlockId ? { content_block_id: contentBlockId } : {}), lesson_id: contentBlockId ? undefined : lessonId, filename, content_type: contentType, file_size: fileSize }) });
-  completeEditorVideoUpload = (s3Key: string) => this.request<void>('/api/v1/video_upload_complete', { method: 'POST', body: JSON.stringify({ s3_key: s3Key }) });
+  completeEditorVideoUpload = (s3Key: string, signal?: AbortSignal) => this.request<void>(EDITOR_VIDEO_COMPLETION_PATH, { method: 'POST', body: JSON.stringify({ s3_key: s3Key }), signal });
   multipartPartUrl = (s3Key: string, uploadId: string, partNumber: number) => this.request<{ upload_url: string }>('/api/v1/uploads/multipart/part_url', { method: 'POST', body: JSON.stringify({ s3_key: s3Key, upload_id: uploadId, part_number: partNumber }) });
   completeMultipartUpload = (s3Key: string, uploadId: string, parts: { part_number: number; etag: string }[]) => this.request<void>('/api/v1/uploads/multipart/complete', { method: 'POST', body: JSON.stringify({ s3_key: s3Key, upload_id: uploadId, parts }) });
   abortMultipartUpload = (s3Key: string, uploadId: string) => this.request<void>('/api/v1/uploads/multipart/abort', { method: 'DELETE', body: JSON.stringify({ s3_key: s3Key, upload_id: uploadId }) });

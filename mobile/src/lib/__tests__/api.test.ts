@@ -79,6 +79,16 @@ describe('CsgApi', () => {
     await expect(request).rejects.toMatchObject({ message, status: 422 });
   });
 
+  it('returns editor video completion rejections without replaying the request', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const api = new CsgApi(async () => 'session-token');
+
+    await expect(api.completeEditorVideoUpload('content_videos/clip.mp4')).rejects.toMatchObject({ status: 401, message: 'Unauthorized' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the existing private meeting endpoints without retrying conflicts', async () => {
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ cohorts: [], booking: { id: 4 } }), { status: 200 }));
     const api = new CsgApi(async () => 'session-token');

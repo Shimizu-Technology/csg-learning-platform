@@ -5,6 +5,7 @@ import {
   MULTIPART_UPLOAD_THRESHOLD,
   uploadMultipartToS3,
   uploadToS3,
+  waitForUploadRetry,
   formatFileSize,
   type MultipartUploadPart,
   type UploadProgress,
@@ -33,6 +34,7 @@ interface ActiveUpload {
 }
 
 export const MAX_CONCURRENT_VIDEO_UPLOADS = 2
+const MAX_COMPLETION_ATTEMPTS = 3
 
 interface UploadWaiter {
   resolve: (release: () => void) => void
@@ -331,8 +333,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     setUploads(uploadsRef.current)
 
     const result = trackUpload(async (): Promise<UploadResult | null> => {
-      // Track whether the S3 PUT actually completed so the catch handler can
-      // clean up an orphaned object if the subsequent DB write fails.
+      // Track the uploaded object when it is safe for the catch handler to abandon it.
       let uploadedS3Key: string | null = null
       let releaseUploadSlot: (() => void) | null = null
       let durationProbe: ReturnType<typeof probeRecordingDuration> | undefined
@@ -412,9 +413,27 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           }, abortController.signal)
           uploadedS3Key = s3Key
           if (requiresCompletion) {
-            const result = await api.completeEditorVideoUpload(s3Key)
-            if (abortController.signal.aborted) throw new Error("Upload cancelled")
-            if (result.error) throw new Error(result.error)
+            const { signal } = abortController
+            if (signal.aborted) throw new Error('Upload cancelled')
+
+            // The server may commit even if we lose the response. Leave the
+            // grant for expiry unless we receive a definitive outcome.
+            uploadedS3Key = null
+            for (let attempt = 1; ; attempt += 1) {
+              const result = await api.completeEditorVideoUpload(s3Key, signal).catch((error: unknown) => ({
+                error: error instanceof Error ? error.message : 'Failed to confirm video upload',
+                status: undefined,
+              }))
+              if (result.status !== undefined && result.status >= 400 && result.status < 500) {
+                uploadedS3Key = s3Key
+                throw new Error(result.error || 'Video upload confirmation was rejected')
+              }
+              if (signal.aborted) throw new Error('Upload cancelled')
+              if (result.error === null) break
+              if (attempt === MAX_COMPLETION_ATTEMPTS) throw new Error(result.error)
+              await waitForUploadRetry(250 * attempt, signal)
+              if (signal.aborted) throw new Error('Upload cancelled')
+            }
             updateUpload(id, { s3Key })
           }
         }
