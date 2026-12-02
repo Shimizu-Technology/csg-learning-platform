@@ -151,8 +151,9 @@ it('supports the keyboard: Down from search, Down/Up between lessons, Ctrl+Enter
   getPlan.mockResolvedValue({ data: course })
   await mount(); await click('Customize plan'); await milestone('Next', '2026-11-28'); await click('Add lessons')
   const search = dialog()!.querySelector<HTMLInputElement>('input[type="search"]')!
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)) })
-  expect(document.activeElement).toBe(search)
+  await vi.waitFor(() => {
+    expect(document.activeElement).toBe(search)
+  })
   const key = (target: Element, init: KeyboardEventInit) => act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })) })
   await key(search, { key: 'ArrowDown' })
   expect(document.activeElement).toBe(option('Variables'))
