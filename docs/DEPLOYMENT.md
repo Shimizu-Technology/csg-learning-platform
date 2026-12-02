@@ -1059,6 +1059,11 @@ acceptance are unchanged both before and after activating `csg`.
    bundle exec rails 'schools:readiness[csg]'
    ```
 
+   `activation` reports state (`ACTIVE` with `"Active (listed in ACTIVE_SCHOOL_SLUGS)"`
+   when `csg` is listed in `ACTIVE_SCHOOL_SLUGS`, `INACTIVE` with
+   `"Inactive (expected before activation)"` when unlisted, or `FAIL` on
+   misconfiguration).
+
 4. **Rollback (if needed):**
 
    Preview with `ROLLBACK=1 DRY_RUN=1 bundle exec rails schools:configure_csg_readiness`,

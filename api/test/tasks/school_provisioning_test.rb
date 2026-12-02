@@ -53,16 +53,44 @@ class SchoolProvisioningTest < ActiveSupport::TestCase
 
     assert_no_difference [ -> { School.count }, -> { SchoolCommunityPolicy.count }, -> { SchoolSetting.count }, -> { User.count }, -> { SchoolMembership.count } ] do
       readiness = JSON.parse(invoke("schools:readiness", INPUTS.fetch("SLUG"))).fetch("readiness")
-      %w[brand_fields time_zone policy_version_and_urls admin_membership activation].each do |item|
+      %w[brand_fields time_zone policy_version_and_urls admin_membership per_school_settings].each do |item|
         assert_equal "PASS", readiness.dig(item, "status"), item
       end
       assert_equal "pending", readiness.dig("admin_membership", "detail")
       assert_equal "SKIP", readiness.dig("logo_reachable", "status")
-      assert_equal "PASS", readiness.dig("per_school_settings", "status")
+      assert_equal(
+        { "status" => "INACTIVE", "detail" => "Inactive (expected before activation)" },
+        readiness.fetch("activation")
+      )
       school_id = School.find_by!(slug: INPUTS.fetch("SLUG")).id
       assert_empty SchoolSetting.find_by!(school_id: school_id).features
       assert_nil ENV["ACTIVE_SCHOOL_SLUGS"]
     end
+  end
+
+  test "schools:readiness reports activation state truthfully for inactive, active, and misconfigured flags" do
+    ENV.update(APPLY)
+    invoke("schools:provision")
+    slug = INPUTS.fetch("SLUG")
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
+    inactive = JSON.parse(invoke("schools:readiness", slug)).fetch("readiness")
+    assert_equal(
+      { "status" => "INACTIVE", "detail" => "Inactive (expected before activation)" },
+      inactive.fetch("activation")
+    )
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,#{slug}"
+    active = JSON.parse(invoke("schools:readiness", slug)).fetch("readiness")
+    assert_equal(
+      { "status" => "ACTIVE", "detail" => "Active (listed in ACTIVE_SCHOOL_SLUGS)" },
+      active.fetch("activation")
+    )
+
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg #{slug}"
+    misconfigured = JSON.parse(invoke("schools:readiness", slug)).fetch("readiness")
+    assert_equal "FAIL", misconfigured.dig("activation", "status")
+    assert_includes misconfigured.dig("activation", "detail"), "invalid slug(s)"
   end
 
   test "only allowlisted fields change and an existing membership is preserved" do

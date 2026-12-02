@@ -173,6 +173,11 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     assert_equal "PASS", readiness.dig("brand_fields", "status")
     assert_equal "PASS", readiness.dig("policy_version_and_urls", "status")
     assert_equal "SKIP", readiness.dig("logo_reachable", "status")
+    assert_equal(
+      { "status" => "INACTIVE", "detail" => "Inactive (expected before activation)" },
+      readiness.fetch("activation")
+    )
+    assert_equal readiness, report.fetch("readiness")
 
     brand_audit = SchoolAuditEvent.where(school_id: @csg.id, action: "school.brand_updated").order(:id).last
     policy_audit = SchoolAuditEvent.where(school_id: @csg.id, action: "school.policy_updated").order(:id).last
@@ -187,6 +192,49 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     assert_equal [ nil, "#9c292b" ], brand_audit.changeset.fetch("accent_color")
     assert_equal [ nil, SchoolAuditLedger::REDACTED ], brand_audit.changeset.fetch("support_email")
     assert_equal [ nil, CommunityPolicy::VERSION ], policy_audit.changeset.fetch("version")
+  end
+
+  test "schools:configure_csg_readiness and schools:readiness[csg] report consistent activation state with flag off and flag on" do
+    # Flag off: both tasks report INACTIVE.
+    dry_run_off = JSON.parse(invoke_task)
+    assert_equal(
+      { "status" => "INACTIVE", "detail" => "Inactive (expected before activation)" },
+      dry_run_off.dig("readiness", "activation")
+    )
+
+    # Flag on (ACTIVE_SCHOOL_SLUGS=csg, matching production): both tasks report ACTIVE, not FAIL.
+    ENV["ACTIVE_SCHOOL_SLUGS"] = School::CSG_SLUG
+    dry_run_on = JSON.parse(invoke_task)
+    assert_equal(
+      { "status" => "ACTIVE", "detail" => "Active (listed in ACTIVE_SCHOOL_SLUGS)" },
+      dry_run_on.dig("readiness", "activation")
+    )
+
+    ENV.update("APPLY" => "1", "DRY_RUN" => "0", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+    applied_on = JSON.parse(invoke_task)
+    assert_equal "applied", applied_on.fetch("status")
+    assert_equal(
+      { "status" => "ACTIVE", "detail" => "Active (listed in ACTIVE_SCHOOL_SLUGS)" },
+      applied_on.dig("readiness", "activation")
+    )
+
+    readiness_on = JSON.parse(invoke_task("schools:readiness", School::CSG_SLUG)).fetch("readiness")
+    assert_equal applied_on.fetch("readiness"), readiness_on
+    assert_equal(
+      { "status" => "ACTIVE", "detail" => "Active (listed in ACTIVE_SCHOOL_SLUGS)" },
+      readiness_on.fetch("activation")
+    )
+
+    # Flag off again after apply: both tasks agree on INACTIVE and keep all other checks identical.
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    repeat_off = JSON.parse(invoke_task)
+    readiness_off = JSON.parse(invoke_task("schools:readiness", School::CSG_SLUG)).fetch("readiness")
+    assert_equal repeat_off.fetch("readiness"), readiness_off
+    assert_equal(
+      { "status" => "INACTIVE", "detail" => "Inactive (expected before activation)" },
+      readiness_off.fetch("activation")
+    )
+    assert_equal readiness_on.except("activation"), readiness_off.except("activation")
   end
 
   test "apply is idempotent and reports already configured with no extra writes" do
