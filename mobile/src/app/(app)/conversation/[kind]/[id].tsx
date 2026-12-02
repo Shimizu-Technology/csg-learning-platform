@@ -32,7 +32,7 @@ import { VoiceDraftButton, VoiceDraftPanel } from '@/components/voice-draft-cont
 import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { useVoiceDraft } from '@/hooks/use-voice-draft';
 import { pendingAttachment, uploadAttachment } from '@/lib/attachments';
-import { subscribeToMessages, subscribeToStaffPresence, type CableSubscription } from '@/lib/cable';
+import { subscribeToMessages, subscribeToStaffPresence, type CableSubscription, type ConnectionStatus } from '@/lib/cable';
 import { applyMarkdownListEnter, directConversationPeer, isRecentlyOnline, PRESENCE_TICK_MS } from '@/lib/chat-helpers';
 import { canAutoReadConversation, createScrollGeneration, formatConversationDay, isDifferentConversationDay, isNearConversationBottom } from '@/lib/conversation-scroll';
 import { conversationDraftKey, loadConversationDraft, loadFailedMessages, retryableMessagesForStorage, saveConversationDraftWithRetry, saveFailedMessagesWithRetry } from '@/lib/conversation-storage';
@@ -53,7 +53,11 @@ import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useWorkspace } from '@/providers/workspace-provider';
 
-type ConnectionStatus = 'connecting' | 'connected' | 'offline';
+const disconnectedLabels = {
+  connecting: 'Connecting…',
+  offline: 'Reconnecting…',
+  paused: 'Paused during maintenance',
+} satisfies Record<Exclude<ConnectionStatus, 'connected'>, string>;
 type ConversationItem = { message: Message; previous?: Message };
 type PendingConversationDraft = { userId: number; kind: ConversationKind; id: number; body: string };
 
@@ -916,7 +920,7 @@ export default function ConversationScreen() {
               <Text maxFontSizeMultiplier={fontScaleLimits.utility} numberOfLines={1} style={styles.statusText}>
                 {status === 'connected'
                   ? (summary?.workspace_name || params.workspaceName || 'Connected')
-                  : status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+                  : disconnectedLabels[status]}
                 {status === 'connected' && dmPeerOnline ? <Text style={styles.activeNowText}> · Active now</Text> : null}
                 {status === 'connected' && kind === 'channel' && channelSummary?.visibility === 'staff_only' ? ' · Staff only' : ''}
               </Text>

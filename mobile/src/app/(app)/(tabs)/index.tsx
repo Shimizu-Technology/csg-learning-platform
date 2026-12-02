@@ -10,8 +10,8 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
 import { ArrowRight, BadgeCheck, BookOpen, CalendarCheck, CalendarClock, ClipboardCheck, Clock3, ExternalLink, FolderOpen, Hourglass, LifeBuoy, Mail, Megaphone, MessageSquare, RefreshCw, RotateCcw, Users, type LucideIcon } from 'lucide-react-native';
-import { useState } from 'react';
-import { Linking, Platform, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, Linking, Platform, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/button';
 
@@ -30,9 +30,14 @@ import { openAuthenticatedWebPage, openExternalPage } from '@/lib/external-links
 import { isStudentDashboard, learningKeys } from '@/lib/learning';
 import { lessonStatus } from '@/lib/learning-status';
 import { gradeLabel } from '@/lib/display-labels';
+import type { StaffDashboard, StudentDashboard } from '@/lib/types';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useCohort } from '@/providers/cohort-provider';
+
+function hasPendingPurchases(dashboard?: StudentDashboard | StaffDashboard) {
+  return Boolean(dashboard && isStudentDashboard(dashboard) && !dashboard.enrolled && dashboard.pending_purchases?.length);
+}
 
 export default function TodayScreen() {
   const styles = useStyles();
@@ -49,8 +54,22 @@ export default function TodayScreen() {
     queryKey: learningKeys.dashboard(user?.id || 0, selectedCohortId),
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ dashboard: user?.is_staff ? demoStaffDashboardForCohort(selectedCohortId) : demoDashboard }) : api.dashboard(signal, selectedCohortId),
     enabled: Boolean(user),
+    // Recheck restored pending purchases even while the snapshot is still fresh.
+    refetchOnMount: ({ state }) => hasPendingPurchases(state.data?.dashboard) ? 'always' : true,
   });
   const dashboard = query.data?.dashboard;
+  const refreshPendingPurchases = Boolean(user && !auth.demo && hasPendingPurchases(dashboard));
+  const { refetch: refetchDashboard } = query;
+  useEffect(() => {
+    if (!refreshPendingPurchases) return;
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && previousState !== 'active') void refetchDashboard({ cancelRefetch: false });
+      previousState = state;
+    });
+    return () => subscription.remove();
+  }, [refreshPendingPurchases, refetchDashboard]);
+
   const hasUpcomingMeeting = Boolean(dashboard && isStudentDashboard(dashboard) && dashboard.has_upcoming_private_meeting);
   const meetingsQuery = useQuery({
     queryKey: learningKeys.privateMeetings(user?.id || 0),

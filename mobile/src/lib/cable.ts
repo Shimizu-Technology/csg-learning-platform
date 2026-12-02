@@ -2,7 +2,7 @@ import type { MessageEvent, MessageTypingEvent, RealtimeMessageEvent } from './t
 import { ApiError, type CsgApi, websocketOrigin, websocketUrl } from './api';
 import { getMaintenanceState, isMaintenanceWritePaused, subscribeMaintenance } from './maintenance-mode';
 
-type Status = 'connecting' | 'connected' | 'offline';
+export type ConnectionStatus = 'connecting' | 'connected' | 'offline' | 'paused';
 
 interface CableEnvelope { type?: string; identifier?: string; message?: RealtimeMessageEvent }
 export type CableSubscription = (() => void) & {
@@ -65,7 +65,7 @@ export function parseCableEnvelope(raw: string): RealtimeMessageEvent | null {
 export function subscribeToUserMessages(
   api: CsgApi,
   onEvent: (event: RealtimeMessageEvent) => void,
-  onStatus: (status: Status) => void = () => undefined,
+  onStatus: (status: ConnectionStatus) => void = () => undefined,
 ) {
   let socket: WebSocket | null = null;
   let cancelled = false;
@@ -76,7 +76,7 @@ export function subscribeToUserMessages(
   const connect = async () => {
     if (cancelled) return;
     if (maintenance.pauseIfNeeded()) {
-      onStatus('offline');
+      onStatus('paused');
       return;
     }
     onStatus('connecting');
@@ -102,8 +102,11 @@ export function subscribeToUserMessages(
       };
     } catch (error) {
       if (cancelled) return;
+      if (maintenance.pauseIfNeeded(error)) {
+        onStatus('paused');
+        return;
+      }
       onStatus('offline');
-      if (maintenance.pauseIfNeeded(error)) return;
       attempts += 1;
       reconnectTimer = setTimeout(connect, Math.min(1_000 * 2 ** attempts, 30_000));
     }
@@ -217,7 +220,7 @@ export function subscribeToMessages(
   kind: 'channel' | 'dm',
   id: number,
   onEvent: (event: MessageEvent) => void,
-  onStatus: (status: Status) => void,
+  onStatus: (status: ConnectionStatus) => void,
   onTyping: (event: MessageTypingEvent) => void = () => undefined,
 ) {
   return subscribeToUserMessages(api, (event) => {
