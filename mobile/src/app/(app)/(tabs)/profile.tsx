@@ -504,7 +504,7 @@ function WorkArchive({ api }: { api: CsgApi }) {
     <Text style={styles.settingTitle}>Your work archive</Text>
     <Text style={styles.settingCopy}>Save a ZIP of your submissions, uploads, feedback, grades, and course progress.</Text>
     <Button variant="secondary" disabled={download.isPending} label={download.isPending ? 'Checking…' : queued ? 'Check download' : 'Download my work'} onPress={() => download.mutate()} />
-    {queued && <Text accessibilityLiveRegion="polite" style={styles.settingCopy}>We’ll notify you in Learn when your ZIP is ready.</Text>}
+    {queued && <Text accessibilityLiveRegion="polite" style={styles.settingCopy}>We’ll notify you here when your ZIP is ready.</Text>}
     {download.isError && <Text accessibilityRole="alert" style={styles.settingCopy}>{download.error instanceof Error ? download.error.message : 'Could not check your archive. Try again.'}</Text>}
   </View>;
 }
