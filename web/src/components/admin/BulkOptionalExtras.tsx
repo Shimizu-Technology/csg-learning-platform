@@ -5,6 +5,7 @@ import { plural } from '../../lib/recordUsage'
 import { useToast } from '../../contexts/ToastContext'
 import { Modal } from '../shared/Modal'
 import { Button } from '../ui/Button'
+import { RecordLink } from '../shared/RecordLink'
 
 const FILTERS: Array<{ value: OptionalExtrasFilter; label: string; description: string }> = [
   { value: 'class_recordings', label: 'Class recordings', description: 'Videos added with a link, such as a recorded class.' },
@@ -25,11 +26,23 @@ const nowOptional = (count: number) => count ? `${plural(count, 'video')} ${coun
  * Required lessons keep at least one required block; the server skips any
  * lesson that would lose it and the dialog says which.
  */
-export function BulkOptionalExtrasAction({ curriculumId, moduleId, scope }: { curriculumId: number; moduleId?: number; scope: string }) {
-  const toast = useToast()
+export function BulkOptionalExtrasAction(props: { curriculumId: number; moduleId?: number; scope: string }) {
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const filterName = useId()
   const [open, setOpen] = useState(false)
+  return <>
+    <Button ref={triggerRef} variant="secondary" size="sm" onClick={() => setOpen(true)}>
+      <PlayCircle className="h-4 w-4" aria-hidden="true" />Make videos optional
+    </Button>
+    {open && <BulkOptionalExtrasDialog {...props} onClose={() => {
+      setOpen(false)
+      requestAnimationFrame(() => triggerRef.current?.focus())
+    }} />}
+  </>
+}
+
+function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { curriculumId: number; moduleId?: number; scope: string; onClose: () => void }) {
+  const toast = useToast()
+  const filterName = useId()
   const [filter, setFilter] = useState<OptionalExtrasFilter>('class_recordings')
   const [preview, setPreview] = useState<OptionalExtrasResult | null>(null)
   const [loading, setLoading] = useState(false)
@@ -56,15 +69,13 @@ export function BulkOptionalExtrasAction({ curriculumId, moduleId, scope }: { cu
   }, [curriculumId, moduleId])
 
   useEffect(() => {
-    if (open) void load(filter)
-  }, [filter, load, open])
+    void load(filter)
+  }, [filter, load])
 
   const close = () => {
     if (saving) return
     request.current += 1
-    setOpen(false)
-    setPreview(null)
-    requestAnimationFrame(() => triggerRef.current?.focus())
+    onClose()
   }
 
   const apply = async () => {
@@ -86,17 +97,12 @@ export function BulkOptionalExtrasAction({ curriculumId, moduleId, scope }: { cu
       setApplied(true)
       return
     }
-    setOpen(false)
-    setPreview(null)
-    requestAnimationFrame(() => triggerRef.current?.focus())
+    onClose()
   }
 
   const count = preview?.video_count ?? 0
-  return <>
-    <Button ref={triggerRef} variant="secondary" size="sm" onClick={() => { setOpen(true); setFilter('class_recordings') }}>
-      <PlayCircle className="h-4 w-4" aria-hidden="true" />Make videos optional
-    </Button>
-    <Modal open={open} onClose={close} size="md" title="Make videos optional extras"
+  return (
+    <Modal open onClose={close} size="md" title="Make videos optional extras"
       subtitle={`In ${scope}. Students can still watch them, in an optional section, and they no longer count toward finishing a lesson.`}
       footer={applied ? <Button onClick={close}>Done</Button> : <>
         <Button variant="secondary" onClick={close} disabled={saving}>Cancel</Button>
@@ -125,9 +131,10 @@ export function BulkOptionalExtrasAction({ curriculumId, moduleId, scope }: { cu
           <ul aria-label={applied ? 'Videos now optional' : 'Videos that will become optional'} className="max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
             {preview.lessons.map((lesson) => (
               <li key={lesson.id} className="px-3 py-2 text-sm">
-                <p className="font-semibold [overflow-wrap:anywhere]">{lesson.title}</p>
+                <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" className="font-semibold [overflow-wrap:anywhere]">{lesson.title}</RecordLink>
                 <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">
-                  {moduleId ? '' : `${lesson.module.name} · `}{lesson.blocks.map((block) => block.title || 'Untitled video').join(', ')}
+                  {!moduleId && <><RecordLink record={{ type: 'module', id: lesson.module.id }} variant="plain" className="font-normal text-ink-muted">{lesson.module.name}</RecordLink>{' · '}</>}
+                  {lesson.blocks.map((block) => block.title || 'Untitled video').join(', ')}
                 </p>
               </li>
             ))}
@@ -142,12 +149,14 @@ export function BulkOptionalExtrasAction({ curriculumId, moduleId, scope }: { cu
             </p>
             <ul className="mt-1 space-y-1">
               {preview.skipped.map((lesson) => (
-                <li key={lesson.id} className="[overflow-wrap:anywhere]"><strong>{lesson.title}</strong>: {lesson.reason}</li>
+                <li key={lesson.id} className="[overflow-wrap:anywhere]">
+                  <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" className="font-bold text-warning-ink">{lesson.title}</RecordLink>: {lesson.reason}
+                </li>
               ))}
             </ul>
           </section>
         )}
       </div>
     </Modal>
-  </>
+  )
 }

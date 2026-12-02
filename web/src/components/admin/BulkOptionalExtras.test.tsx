@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ previewOptionalExtras: vi.fn(), applyOptionalExtras: vi.fn(), success: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api: mocks }))
+vi.mock('../shared/RecordLink', () => ({ RecordLink: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: mocks.success }) }))
 vi.mock('../shared/Modal', () => ({
   Modal: ({ open, children, title, footer }: { open: boolean; children: React.ReactNode; title: string; footer: React.ReactNode }) =>
@@ -37,7 +39,7 @@ it('summarizes the count before saving', () => {
 it('previews class recordings, names guarded lessons, and applies exactly the previewed videos', async () => {
   mocks.previewOptionalExtras.mockImplementation(async (_id: number, { filter }: { filter: string }) => preview(filter))
   mocks.applyOptionalExtras.mockResolvedValue({ data: { optional_extras: { filter: 'all', video_count: 3, lesson_count: 2, lessons: [], skipped: [] } } })
-  await act(async () => root.render(<BulkOptionalExtrasAction curriculumId={7} moduleId={3} scope="the Week 1 module" />))
+  await act(async () => root.render(<MemoryRouter><BulkOptionalExtrasAction curriculumId={7} moduleId={3} scope="the Week 1 module" /></MemoryRouter>))
   await act(async () => button('Make videos optional').click())
 
   expect(mocks.previewOptionalExtras).toHaveBeenLastCalledWith(7, { module_id: 3, filter: 'class_recordings' })
@@ -60,7 +62,7 @@ it('previews class recordings, names guarded lessons, and applies exactly the pr
 it('keeps the dialog open to show lessons skipped while saving, and shows errors', async () => {
   mocks.previewOptionalExtras.mockResolvedValue(preview('class_recordings'))
   mocks.applyOptionalExtras.mockResolvedValueOnce({ error: 'You no longer have lesson editing access.' })
-  await act(async () => root.render(<BulkOptionalExtrasAction curriculumId={7} scope="every module" />))
+  await act(async () => root.render(<MemoryRouter><BulkOptionalExtrasAction curriculumId={7} scope="every module" /></MemoryRouter>))
   await act(async () => button('Make videos optional').click())
   await act(async () => button('Make 2 videos optional').click())
   expect(document.querySelector('[role="alert"]')?.textContent).toBe('You no longer have lesson editing access.')
@@ -82,7 +84,7 @@ it('keeps the dialog open to show lessons skipped while saving, and shows errors
 
 it('disables saving when nothing would change', async () => {
   mocks.previewOptionalExtras.mockResolvedValue({ data: { optional_extras: { filter: 'class_recordings', video_count: 0, lesson_count: 0, lessons: [], skipped: [] } } })
-  await act(async () => root.render(<BulkOptionalExtrasAction curriculumId={7} scope="every module" />))
+  await act(async () => root.render(<MemoryRouter><BulkOptionalExtrasAction curriculumId={7} scope="every module" /></MemoryRouter>))
   await act(async () => button('Make videos optional').click())
   expect(button('Nothing to change').disabled).toBe(true)
 })
