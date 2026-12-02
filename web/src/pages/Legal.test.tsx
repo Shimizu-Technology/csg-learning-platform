@@ -67,3 +67,11 @@ it.each([
   expect(html).toContain('Community expectations')
   expect(html).not.toContain(`href="${location.origin}`)
 })
+
+it('dates the privacy policy separately from the terms', () => {
+  const privacy = renderToStaticMarkup(<MemoryRouter><PrivacyPolicyPage /></MemoryRouter>)
+  const terms = renderToStaticMarkup(<MemoryRouter><TermsPage /></MemoryRouter>)
+  expect(privacy).toContain('Effective and last updated December 3, 2026')
+  expect(privacy).toContain('approximate location (city or region) from your IP address')
+  expect(terms).toContain('Effective and last updated August 17, 2026')
+})
