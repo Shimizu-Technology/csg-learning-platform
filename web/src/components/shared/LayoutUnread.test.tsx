@@ -7,6 +7,8 @@ import { Layout } from './Layout'
 import type { ChannelMessageEvent } from '../../types/api'
 import { notifyUnreadChanged } from '../../lib/unread'
 import { applySchoolBrand, resetSchoolBrand } from '../../lib/schoolBrand'
+import { api } from '../../lib/api'
+import { clearMaintenanceState, setMaintenanceState } from '../../lib/maintenance'
 const fixture = vi.hoisted(() => ({
   user: { id: 1, role: 'student', is_staff: false, enrollments: [] },
   refresh: null as null | ((isCurrent: () => boolean) => void),
@@ -43,6 +45,26 @@ beforeEach(() => {
   window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as unknown as typeof window.matchMedia
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+it('pauses presence heartbeats during maintenance and resumes as soon as it clears', async () => {
+  vi.useFakeTimers()
+  const presence = vi.mocked(api.updatePresence).mockClear().mockImplementationOnce(async () => {
+    setMaintenanceState({ active: true, retryAfter: 45 })
+    return { data: null, error: 'Maintenance', status: 503, errorCode: 'maintenance' }
+  })
+
+  try {
+    await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
+    expect(presence).toHaveBeenCalledTimes(1)
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    expect(presence).toHaveBeenCalledTimes(1)
+
+    await act(async () => clearMaintenanceState())
+    expect(presence).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => clearMaintenanceState())
+  }
+})
 
 it('shows the school name in the narrow header for the branded experience and preserves the legacy header', async () => {
   fixture.features = { student_experience_v2: true }

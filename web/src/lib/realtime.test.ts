@@ -412,35 +412,48 @@ describe('shared Action Cable connection', () => {
   it('polls /api/v1/maintenance during maintenance and reconnects as soon as maintenance turns off', async () => {
     vi.useFakeTimers()
     const status = vi.fn()
-    vi.mocked(api.createCableToken)
-      .mockResolvedValueOnce({ data: null, error: 'Maintenance', errorCode: 'maintenance', retryAfter: 300 })
-      .mockResolvedValueOnce(tokenResponse('post-maint-token'))
-    const getStatus = vi.spyOn(api, 'getMaintenanceStatus')
-      .mockResolvedValueOnce({ data: { active: true, message: 'Maint', ends_at: null, retry_after: 300 }, error: null })
-      .mockResolvedValueOnce({ data: { active: false, message: null, ends_at: null, retry_after: null }, error: null })
+    vi.mocked(api.createCableToken).mockRestore()
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'maintenance', retry_after: 30 }), {
+        status: 503, headers: { 'Retry-After': '45' },
+      }))
+      .mockResolvedValueOnce(Response.json({ active: true, message: 'Maint', ends_at: null, retry_after: 45 }))
+      .mockResolvedValueOnce(Response.json({ active: false, message: null, ends_at: null, retry_after: null }))
+      .mockResolvedValueOnce(Response.json({ token: 'post-maint-token', expires_in: 90 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const posts = () => fetchMock.mock.calls.filter(([url, options]) => String(url).endsWith('/cable_token') && options?.method === 'POST')
+    const polls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/maintenance'))
 
-    await subscribeToUserMessages(vi.fn(), status)
+    const leave = await subscribeToUserMessages(vi.fn(), status)
+    await vi.advanceTimersByTimeAsync(0)
     expect(status).toHaveBeenCalledWith('disconnected')
-    expect(api.createCableToken).toHaveBeenCalledTimes(1)
+    expect(posts()).toHaveLength(1)
 
-    // First 10s poll sees maintenance still active: does not retry cable token yet.
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(getStatus).toHaveBeenCalledTimes(1)
-    expect(api.createCableToken).toHaveBeenCalledTimes(1)
+    // Leaving and reopening the last channel used to bypass the retry delay.
+    leave()
+    await subscribeToStaffPresence(vi.fn())
+    await vi.advanceTimersByTimeAsync(44_999)
+    expect(posts()).toHaveLength(1)
+    expect(polls()).toHaveLength(0)
 
-    // Second 10s poll sees maintenance off: reconnects immediately instead of waiting 300s.
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(getStatus).toHaveBeenCalledTimes(2)
-    expect(api.createCableToken).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(polls()).toHaveLength(1)
+    expect(posts()).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(polls()).toHaveLength(2)
+    expect(posts()).toHaveLength(2)
     expect(FakeWebSocket.instances).toHaveLength(1)
     expect(FakeWebSocket.instances[0].url).toContain('token=post-maint-token')
   })
 
   it('reconnects immediately when maintenance state clears externally', async () => {
     vi.useFakeTimers()
-    setMaintenanceState({ active: true, message: 'Maint', endsAt: null, retryAfter: 300 })
     vi.mocked(api.createCableToken)
-      .mockResolvedValueOnce({ data: null, error: 'Maintenance', errorCode: 'maintenance', retryAfter: 300 })
+      .mockImplementationOnce(async () => {
+        setMaintenanceState({ active: true, message: 'Maint', endsAt: null, retryAfter: 300 })
+        return { data: null, error: 'Maintenance', errorCode: 'maintenance', status: 503, retryAfter: 300 }
+      })
       .mockResolvedValueOnce(tokenResponse('external-clear-token'))
     vi.spyOn(api, 'getMaintenanceStatus').mockResolvedValue({
       data: { active: true, message: 'Maint', ends_at: null, retry_after: 300 },

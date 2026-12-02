@@ -24,7 +24,7 @@ import { CommandPalette } from './CommandPalette'
 import { CohortSwitcher } from './CohortSwitcher'
 import { AccountMenu } from './AccountMenu'
 import { MaintenanceBanner } from './MaintenanceBanner'
-import { useMaintenanceMode } from '../../lib/maintenance'
+import { getMaintenanceState, useMaintenanceMode } from '../../lib/maintenance'
 import { IconButton } from '../ui/Button'
 import { useKeyboardAwareViewport } from '../../lib/visualViewport'
 import { shellNavigation } from '../../lib/shellNavigation'
@@ -228,9 +228,14 @@ export function Layout({ children }: LayoutProps) {
   }, [user, summaryFreshness])
 
   useEffect(() => {
-    if (!user || maintenance.active) return
+    if (maintenance.active) {
+      lastPresenceUpdateAtRef.current = 0
+      return
+    }
+    if (!user) return
 
     const updatePresence = () => {
+      if (getMaintenanceState().active) return
       const now = Date.now()
       if (now - lastPresenceUpdateAtRef.current < 5_000) return
 

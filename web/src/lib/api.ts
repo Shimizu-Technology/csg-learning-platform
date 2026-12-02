@@ -9,6 +9,7 @@ import {
   maintenanceMessageFromBody,
   recordActiveMaintenanceHeader,
   refreshMaintenanceStatus,
+  maintenanceRetryAfterSeconds,
   setMaintenanceState,
 } from './maintenance';
 import type { GradingScale } from './gradingScale';
@@ -357,10 +358,13 @@ async function fetchApi<T>(
       if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
         const maintenance = isMaintenanceErrorBody(errorBody, response.status);
-        const retryAfterHeader = Number(response.headers?.get?.('Retry-After'));
-        const retryAfter = typeof errorBody.retry_after === 'number'
-          ? errorBody.retry_after
-          : Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined;
+        const header = response.headers?.get?.('Retry-After');
+        const retryAfterHeader = Number(header);
+        const retryAfter = maintenance
+          ? maintenanceRetryAfterSeconds(header, errorBody.retry_after)
+          : typeof errorBody.retry_after === 'number'
+            ? errorBody.retry_after
+            : Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined;
         const endsAt = typeof errorBody.ends_at === 'string' ? errorBody.ends_at : null;
         if (maintenance) {
           setMaintenanceState({
