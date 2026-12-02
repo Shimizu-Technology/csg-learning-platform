@@ -10768,6 +10768,8 @@ export interface components {
             is_admin: boolean;
             is_staff: boolean;
             maintenance_exempt?: boolean;
+            /** @description Included in school-scoped sessions. Indicates the configured platform owner account. */
+            is_platform_owner?: boolean;
             clerk_id: string;
             first_name: string | null;
             last_name: string | null;

@@ -2,6 +2,7 @@ module Api
   module V1
     class CohortsController < ApplicationController
       include CohortSchoolBoundary
+      include DeploymentGithubBoundary
       self.school_access = :required
       rescue_from ActiveRecord::InvalidForeignKey, with: :render_teaching_membership_violation
 
@@ -103,8 +104,8 @@ module Api
 
       # GET /api/v1/cohorts/:id/github_access
       def github_access
-        require_school_provider_binding!
-        students = @cohort.enrollments.joins(:user).includes(:user).merge(User.not_archived).map(&:user)
+        require_deployment_github!
+        students = @cohort.roster(context: current_school_context).includes(:user).map(&:user)
         result = GithubOrganizationAccessService.new(
           organization: @cohort.github_organization_name,
           token: ENV["GITHUB_ORGANIZATION_ADMIN_TOKEN"]
@@ -117,8 +118,8 @@ module Api
 
       # GET /api/v1/cohorts/:id/github_sync_health
       def github_sync_health
-        require_school_provider_binding!
-        render json: CohortGithubSyncHealth.new(@cohort).call
+        require_deployment_github!
+        render json: CohortGithubSyncHealth.new(@cohort, context: current_school_context).call
       end
 
       # GET /api/v1/cohorts/:id/student_view
@@ -155,9 +156,17 @@ module Api
         if ActiveModel::Type::Boolean.new.cast(cohort_params[:public_checkout_enabled]) && !cohort.setup_readiness(context: current_school_context).values.all?
           return render json: { errors: cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
         end
-        if with_school_admin_write { cohort.save }
+        saved = with_school_admin_write do
+          next false unless cohort.save
+
+          if current_school_context && !AppReviewIsolation.cohort?(cohort)
+            Workspace.find_or_create_for_cohort!(cohort, context: current_school_context)
+          end
+          true
+        end
+        if saved
           # Every new cohort starts with its curriculum's template files.
-          CohortFileImport.seed_new_cohort(cohort, actor: current_user) unless current_school_context
+          CohortFileImport.seed_new_cohort(cohort, actor: current_user, context: current_school_context)
           render json: { cohort: cohort_json(cohort) }, status: :created
         else
           render json: { errors: cohort.errors.full_messages }, status: :unprocessable_entity

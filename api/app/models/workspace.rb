@@ -189,32 +189,32 @@ class Workspace < ApplicationRecord
   end
 
   def self.find_or_create_for_cohort!(cohort, context: nil)
-    sid = nil
-    if SchoolContext.enabled?
-      context_sid = SchoolRecipients.school_id_for(context)
-      if context_sid
-        raise SchoolContext::Denied unless cohort.school_id == context_sid
+    context_sid = SchoolRecipients.school_id_for(context)
+    raise SchoolContext::Denied if context_sid && cohort.school_id != context_sid
 
-        sid = context_sid
-      elsif cohort.school_id.present?
-        sid = cohort.school_id
+    enforce_school = context_sid || SchoolContext.enabled?
+    sid = cohort.school_id if enforce_school || !cohort.legacy_csg?
+    if enforce_school && sid
+      # Serialize provisioning with channel and DM requests and the backfill.
+      return cohort.with_lock("FOR NO KEY UPDATE") do
+        workspace = cohort.workspace || create_cohort_workspace!(cohort, sid)
+        raise SchoolContext::Denied unless workspace.school_id == sid
+
+        workspace
       end
-    elsif !cohort.legacy_csg?
-      # Flag-off, a non-CSG cohort (provisioned before activation) still gets
-      # a workspace owned by its school, never a NULL-school row under it.
-      sid = cohort.school_id
     end
 
-    existing = cohort.workspace
-    if existing
-      raise SchoolContext::Denied if SchoolContext.enabled? && sid && existing.school_id != sid
+    cohort.workspace || create_cohort_workspace!(cohort, sid)
+  rescue ActiveRecord::RecordNotUnique
+    workspace = cohort.reload.workspace
+    raise unless workspace
+    raise SchoolContext::Denied if enforce_school && sid && workspace.school_id != sid
 
-      return existing
-    end
+    workspace
+  end
 
-    workspace = nil
-
-    transaction do
+  def self.create_cohort_workspace!(cohort, sid)
+    transaction(requires_new: true) do
       attributes = {
         cohort: cohort,
         name: cohort.name,
@@ -226,12 +226,10 @@ class Workspace < ApplicationRecord
       attributes[:school_id] = sid if sid
       workspace = create!(attributes)
       workspace.ensure_default_channels!
+      workspace
     end
-
-    workspace
-  rescue ActiveRecord::RecordNotUnique
-    cohort.reload.workspace || raise
   end
+  private_class_method :create_cohort_workspace!
 
   def self.build_community_slug(name, attempt: 0)
     base = name.to_s.parameterize.presence || "workspace"

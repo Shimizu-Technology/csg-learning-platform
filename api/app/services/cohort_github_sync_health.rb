@@ -1,6 +1,7 @@
 class CohortGithubSyncHealth
-  def initialize(cohort)
+  def initialize(cohort, context: nil)
     @cohort = cohort
+    @context = context
   end
 
   def call
@@ -8,7 +9,7 @@ class CohortGithubSyncHealth
     resolved = FeatureSwitches.for(cohort: @cohort, school: school)
     installations = @cohort.github_app_installations.order(:id).to_a
     connected_installations = installations.select { |row| row.connection_state == "connected" }
-    module_names = @cohort.curriculum.modules.order(:position).index_by(&:id)
+    module_names = @cohort.teaching_modules(context: @context).order(:position).index_by(&:id)
     module_github = (@cohort.settings || {})["module_github_config"] || {}
     github_modules = module_names.values.filter_map do |mod|
       cfg = module_github[mod.id.to_s] || {}
@@ -21,8 +22,8 @@ class CohortGithubSyncHealth
       }
     end
 
-    enrollments = @cohort.enrollments.active
-      .joins(:user).merge(User.not_archived)
+    enrollments = @cohort.roster(context: @context).active
+      .joins(:user)
       .includes(:user, github_repository_bindings: :github_reconciliation_state)
       .order("users.last_name ASC, users.first_name ASC, enrollments.id ASC")
       .to_a
@@ -35,9 +36,18 @@ class CohortGithubSyncHealth
     auto_sync_enabled = webhooks_enabled || reconciliation_enabled
     app_ready = app_configured && cohort_app_enabled && github_sync_enabled && connected_installations.any?
 
+    installation_ids = installations.map(&:id).to_set
     learners = enrollments.map do |enrollment|
+      bindings = enrollment.github_repository_bindings
+      if @context
+        bindings = bindings.select do |binding|
+          installation_ids.include?(binding.github_app_installation_id) &&
+            (binding.curriculum_module_id.nil? || module_names.key?(binding.curriculum_module_id))
+        end
+      end
       build_learner(
         enrollment,
+        bindings: bindings,
         module_names: module_names,
         github_modules: github_modules,
         app_ready: app_ready,
@@ -76,9 +86,9 @@ class CohortGithubSyncHealth
 
   private
 
-  def build_learner(enrollment, module_names:, github_modules:, app_ready:, cohort_app_enabled:, github_sync_enabled:, auto_sync_enabled:, app_configured:, has_connected_installation:)
+  def build_learner(enrollment, bindings:, module_names:, github_modules:, app_ready:, cohort_app_enabled:, github_sync_enabled:, auto_sync_enabled:, app_configured:, has_connected_installation:)
     user = enrollment.user
-    bindings = enrollment.github_repository_bindings.sort_by(&:id).map do |binding|
+    bindings = bindings.sort_by(&:id).map do |binding|
       binding.enrollment = enrollment
       serialized = GithubAppSerializer.binding(binding, include_reconciliation: true)
       serialized.merge(

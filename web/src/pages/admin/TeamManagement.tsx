@@ -53,7 +53,8 @@ interface EditDraft {
 }
 
 export function TeamManagement() {
-  const { user: currentUser, syncSession } = useAuthContext()
+  const { user: currentUser, schoolSlug, syncSession } = useAuthContext()
+  const schoolScoped = Boolean(schoolSlug)
   const toast = useToast()
   const fieldIdBase = useId()
   const [members, setMembers] = useState<TeamMember[]>([])
@@ -199,33 +200,35 @@ export function TeamManagement() {
 
   const saveEdit = async (confirmed = false) => {
     if (!editDraft || !editMember) return
-    if (editDraft.role !== editMember.role && !confirmed) {
+    const roleChanged = editDraft.role !== editMember.role
+    if (roleChanged && !confirmed) {
       setConfirmRoleChange(true)
       return
     }
     setSaving(true)
 
-    const res = await api.updateUser(editMember.id, {
+    const attributes = schoolScoped ? { role: editDraft.role } : {
       first_name: editDraft.first_name.trim() || undefined,
       last_name: editDraft.last_name.trim() || undefined,
       role: editDraft.role,
       github_username: editDraft.github_username.trim() || undefined,
-    })
-    if (res.error) {
+    }
+    const res = !schoolScoped || roleChanged ? await api.updateUser(editMember.id, attributes) : null
+    if (res?.error) {
       showNotification('error', `Failed to save: ${res.error}`)
     } else {
       if (editMember.archived_at) {
         const restore = await api.unarchiveUser(editMember.id)
         if (restore.error) {
-          showNotification('error', `Role saved, but account restoration failed: ${restore.error}`)
+          showNotification('error', `${res ? 'Role saved, but account restoration failed' : 'Account restoration failed'}: ${restore.error}`)
           setSaving(false)
           setConfirmRoleChange(false)
           return
         }
       }
-      showNotification('success', ['Team member updated', ...(res.data?.warnings || [])].join(' '))
+      showNotification('success', ['Team member updated', ...(res?.data?.warnings || [])].join(' '))
       closeEdit()
-      if (editMember.id === currentUser?.id && editDraft.role !== editMember.role) {
+      if (editMember.id === currentUser?.id && roleChanged) {
         await syncSession()
       } else {
         await loadTeam()
@@ -479,41 +482,43 @@ export function TeamManagement() {
       >
         {editDraft && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor={`${fieldIdBase}-edit-first-name`} className="block text-sm font-medium text-ink-secondary mb-1">First name</label>
-                <input
-                  id={`${fieldIdBase}-edit-first-name`}
-                  type="text"
-                  value={editDraft.first_name}
-                  onChange={(e) => setEditDraft({ ...editDraft, first_name: e.target.value })}
-                  className="app-control w-full"
-                  placeholder="First name"
-                />
+            {!schoolScoped && <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor={`${fieldIdBase}-edit-first-name`} className="block text-sm font-medium text-ink-secondary mb-1">First name</label>
+                  <input
+                    id={`${fieldIdBase}-edit-first-name`}
+                    type="text"
+                    value={editDraft.first_name}
+                    onChange={(e) => setEditDraft({ ...editDraft, first_name: e.target.value })}
+                    className="app-control w-full"
+                    placeholder="First name"
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`${fieldIdBase}-edit-last-name`} className="block text-sm font-medium text-ink-secondary mb-1">Last name</label>
+                  <input
+                    id={`${fieldIdBase}-edit-last-name`}
+                    type="text"
+                    value={editDraft.last_name}
+                    onChange={(e) => setEditDraft({ ...editDraft, last_name: e.target.value })}
+                    className="app-control w-full"
+                    placeholder="Last name"
+                  />
+                </div>
               </div>
               <div>
-                <label htmlFor={`${fieldIdBase}-edit-last-name`} className="block text-sm font-medium text-ink-secondary mb-1">Last name</label>
+                <label htmlFor={`${fieldIdBase}-edit-github`} className="block text-sm font-medium text-ink-secondary mb-1">GitHub username</label>
                 <input
-                  id={`${fieldIdBase}-edit-last-name`}
+                  id={`${fieldIdBase}-edit-github`}
                   type="text"
-                  value={editDraft.last_name}
-                  onChange={(e) => setEditDraft({ ...editDraft, last_name: e.target.value })}
+                  value={editDraft.github_username}
+                  onChange={(e) => setEditDraft({ ...editDraft, github_username: e.target.value })}
                   className="app-control w-full"
-                  placeholder="Last name"
+                  placeholder="e.g., octocat"
                 />
               </div>
-            </div>
-            <div>
-              <label htmlFor={`${fieldIdBase}-edit-github`} className="block text-sm font-medium text-ink-secondary mb-1">GitHub username</label>
-              <input
-                id={`${fieldIdBase}-edit-github`}
-                type="text"
-                value={editDraft.github_username}
-                onChange={(e) => setEditDraft({ ...editDraft, github_username: e.target.value })}
-                className="app-control w-full"
-                placeholder="e.g., octocat"
-              />
-            </div>
+            </>}
             <div>
               <label htmlFor={`${fieldIdBase}-edit-role`} className="block text-sm font-medium text-ink-secondary mb-1">Role</label>
               <select
@@ -530,7 +535,7 @@ export function TeamManagement() {
             {editMember && isLastAdmin(editMember) && <p className="text-sm text-ink-secondary">This is the last active admin who has accepted their invitation. Add another admin and have them sign in before changing this role.</p>}
             {editMember?.archived_at && <p className="text-sm text-ink-secondary">Saving also restores this archived account.</p>}
             <div className="flex items-center gap-2 pt-2">
-              <Button onClick={() => void saveEdit()} disabled={saving} className="flex-1">
+              <Button onClick={() => void saveEdit()} disabled={saving || (schoolScoped && editDraft.role === editMember?.role && !editMember?.archived_at)} className="flex-1">
                 <Check className="h-4 w-4" aria-hidden="true" />
                 {saving ? 'Saving...' : 'Save changes'}
               </Button>

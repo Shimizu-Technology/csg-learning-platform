@@ -16090,6 +16090,10 @@
           "maintenance_exempt": {
             "type": "boolean"
           },
+          "is_platform_owner": {
+            "type": "boolean",
+            "description": "Included in school-scoped sessions. Indicates the configured platform owner account."
+          },
           "clerk_id": {
             "type": "string"
           },

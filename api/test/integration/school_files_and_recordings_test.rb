@@ -66,6 +66,41 @@ class SchoolFilesAndRecordingsTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
+  test "a new school cohort gets only its curriculum's ready templates with school ownership" do
+    doc = @hafa_curriculum.curriculum_files.create!(kind: "doc", title: "Starter guide", doc_content: "# Welcome", ready: true)
+    link = @hafa_curriculum.curriculum_files.create!(kind: "link", title: "Starter links", external_url: "https://example.test/start", ready: true)
+    token = SecureRandom.uuid
+    upload = @hafa_curriculum.curriculum_files.create!(kind: "file", title: "Starter handout",
+      filename: "handout.pdf", content_type: "application/pdf", file_size: PDF_BYTES.bytesize,
+      s3_key: "curriculum_files/curriculum_#{@hafa_curriculum.id}/#{token}/handout.pdf",
+      upload_key: "curriculum_file_uploads/curriculum_#{@hafa_curriculum.id}/#{token}/handout.pdf",
+      upload_expires_at: 1.hour.from_now, ready: true)
+    @hafa_curriculum.curriculum_files.create!(kind: "doc", title: "Draft guide", doc_content: "# Draft", ready: false)
+    @csg_curriculum.curriculum_files.create!(kind: "doc", title: "Other school guide", doc_content: "# Other school", ready: true)
+
+    with_fake_storage do |store|
+      store.put(upload.s3_key, PDF_BYTES, "application/pdf")
+      post "/api/v1/cohorts",
+        params: { name: "New Hafa cohort", curriculum_id: @hafa_curriculum.id, start_date: Date.current },
+        headers: headers_for(@hafa_admin, "hafa"), as: :json
+      assert_response :created
+
+      cohort = Cohort.find(response.parsed_body.dig("cohort", "id"))
+      assert_equal @hafa.id, cohort.workspace.school_id
+      files = cohort.cohort_files.class_files.index_by(&:source_curriculum_file_id)
+      assert_equal [ doc.id, link.id, upload.id ].sort, files.keys.sort
+      files.each_value do |file|
+        assert file.ready?
+        assert_equal [ @hafa.id, @hafa_curriculum.id ], file.values_at(:school_id, :curriculum_id)
+      end
+      assert_equal doc.doc_content, files.fetch(doc.id).doc_content
+      assert_equal link.external_url, files.fetch(link.id).external_url
+      copy = files.fetch(upload.id)
+      assert_match %r{\Acohort_files/cohort_#{cohort.id}/shared/}, copy.s3_key
+      assert_equal PDF_BYTES, store.objects.fetch(copy.s3_key).fetch(:bytes)
+    end
+  end
+
   test "cohort files full lifecycle: grant, complete, retry, wrong recipient, stale grant, versions, docs, reviews, comments, copy, import, export, and foreign denials" do
     with_fake_storage do |store|
       # 1. Create + grant + complete + idempotent retry + wrong recipient + download + preview

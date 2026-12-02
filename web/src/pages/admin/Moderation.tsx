@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import { formatShortDateTime } from '../../lib/format'
 import { urlParsers, useUrlParam } from '../../lib/useUrlState'
 import { useToast } from '../../contexts/ToastContext'
+import { useAuthContext } from '../../contexts/AuthContext'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { RecordLink } from '../../components/shared/RecordLink'
@@ -32,6 +33,8 @@ const OUTCOMES: Record<string, string> = { actioned: 'Actioned', dismissed: 'Dis
 
 export function Moderation() {
   const toast = useToast()
+  const { user, schoolSlug } = useAuthContext()
+  const canManageDeletion = schoolSlug ? user?.is_platform_owner === true : user?.is_admin === true
   const location = useLocation()
   const [view, setView] = useUrlParam('view', SAFETY_VIEW)
   const [page, setPage] = useUrlParam('page', SAFETY_PAGE)
@@ -63,19 +66,19 @@ export function Moderation() {
     } else {
       const [reportResult, deletionResult] = await Promise.all([
         api.getContentReports({ view, page, per_page: PER_PAGE, user_id: userId }),
-        api.getDataDeletionRequests(),
+        canManageDeletion ? api.getDataDeletionRequests() : null,
       ])
-      if (!reportResult.data || !deletionResult.data) {
-        setError(reportResult.error || deletionResult.error || 'Could not load Safety.')
+      if (!reportResult.data || (canManageDeletion && !deletionResult?.data)) {
+        setError(reportResult.error || deletionResult?.error || 'Could not load Safety.')
       } else {
         setReports(reportResult.data.content_reports)
         setReportMeta(reportResult.data.meta)
         setPerson(reportResult.data.person ?? null)
-        setDeletionRequests(deletionResult.data.data_deletion_requests)
+        setDeletionRequests(deletionResult?.data?.data_deletion_requests ?? [])
       }
     }
     setLoading(false)
-  }, [view, page, personId])
+  }, [view, page, personId, canManageDeletion])
 
   useEffect(() => { void load() }, [load])
 
@@ -95,11 +98,11 @@ export function Moderation() {
   const hashDeletionId = /^#deletion-([0-9]+)$/.exec(location.hash)?.[1]
   const linkedDeletionShown = deletionRequests.some((request) => request.id === Number(hashDeletionId) && isOpen(request.status) === (view === 'open'))
   useEffect(() => {
-    if (loading || view === 'blocks' || !hashDeletionId || linkedDeletionShown) { setLinkedDeletion(null); return }
+    if (!canManageDeletion || loading || view === 'blocks' || !hashDeletionId || linkedDeletionShown) { setLinkedDeletion(null); return }
     let active = true
     void api.getDataDeletionRequest(Number(hashDeletionId)).then((result) => { if (active) setLinkedDeletion(result.data?.data_deletion_request ?? null) })
     return () => { active = false }
-  }, [loading, view, hashDeletionId, linkedDeletionShown])
+  }, [loading, view, hashDeletionId, linkedDeletionShown, canManageDeletion])
 
   useEffect(() => {
     if (loading || !/^#(?:report|deletion)-[0-9]+$/.test(location.hash)) return
@@ -150,7 +153,7 @@ export function Moderation() {
   const openDeletions = deletionRequests.filter((request) => isOpen(request.status))
   const resolvedDeletions = deletionRequests.filter((request) => !isOpen(request.status))
   const header = <>
-    <PageHeader eyebrow="Trust & safety" title="Safety" description="Review community reports, account-deletion requests and blocks. Nothing here deletes source evidence on its own." />
+    <PageHeader eyebrow="Trust & safety" title="Safety" description={canManageDeletion ? 'Review community reports, account-deletion requests and blocks. Nothing here deletes source evidence on its own.' : 'Review community reports and blocks.'} />
     <SegmentedControl label="Safety view">
       <SegmentButton dense selected={view === 'open'} onClick={() => changeView('open')}><Flag className="h-4 w-4" aria-hidden="true" />Open</SegmentButton>
       <SegmentButton dense selected={view === 'resolved'} onClick={() => changeView('resolved')}><History className="h-4 w-4" aria-hidden="true" />Resolved</SegmentButton>
@@ -193,7 +196,7 @@ export function Moderation() {
         {reportCard(linkedReport, true)}
       </section>}
 
-      {linkedDeletion && <section className="app-surface overflow-hidden" aria-label="Linked deletion request">
+      {canManageDeletion && linkedDeletion && <section className="app-surface overflow-hidden" aria-label="Linked deletion request">
         <p className="border-b border-line px-5 py-3 text-sm text-ink-secondary sm:px-6">{isOpen(linkedDeletion.status) ? 'The deletion request you opened:' : 'The deletion request you opened is already resolved:'}</p>
         {isOpen(linkedDeletion.status) ? openDeletionCard(linkedDeletion, true) : <ResolvedDeletion request={linkedDeletion} returnTo={returnTo} pinned />}
       </section>}
@@ -205,10 +208,10 @@ export function Moderation() {
           {reportMeta && <Pager meta={reportMeta} label="Open reports" previous="Earlier" next="Later" onPage={setPage} />}
         </section>
 
-        <section className="app-surface overflow-hidden" aria-labelledby="safety-open-deletions">
+        {canManageDeletion && <section className="app-surface overflow-hidden" aria-labelledby="safety-open-deletions">
           <SectionHeading id="safety-open-deletions" icon={Trash2} title="Account-deletion requests" detail={`${openDeletions.length} waiting for action. Mark complete only after the deletion or anonymization work is finished.`} />
           {openDeletions.length ? <div className="divide-y divide-line">{openDeletions.map((request) => openDeletionCard(request))}</div> : <EmptyState icon={CheckCircle2} title="No open deletion requests" description="Students can ask from their profile or the public deletion page. Admins get a notification for each one." />}
-        </section>
+        </section>}
       </> : <>
         <section className="app-surface overflow-hidden" aria-labelledby="safety-resolved-reports">
           <SectionHeading id="safety-resolved-reports" icon={History} title="Resolved reports" detail={reportMeta ? `${reportMeta.total_count} resolved, most recent first` : undefined} />
@@ -216,10 +219,10 @@ export function Moderation() {
           {reportMeta && <Pager meta={reportMeta} label="Resolved reports" onPage={setPage} />}
         </section>
 
-        <section className="app-surface overflow-hidden" aria-labelledby="safety-resolved-deletions">
+        {canManageDeletion && <section className="app-surface overflow-hidden" aria-labelledby="safety-resolved-deletions">
           <SectionHeading id="safety-resolved-deletions" icon={Trash2} title="Resolved deletion requests" detail={`${resolvedDeletions.length} completed or declined`} />
           {resolvedDeletions.length ? <ul className="divide-y divide-line">{resolvedDeletions.map((request) => <li key={request.id}><ResolvedDeletion request={request} returnTo={returnTo} /></li>)}</ul> : <EmptyState icon={Trash2} title="No resolved deletion requests" description="Completed and declined requests are kept here with their resolution note." />}
-        </section>
+        </section>}
       </>}
     </div>
   )

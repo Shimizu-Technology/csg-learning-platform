@@ -4,8 +4,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CourseOfferingSettings } from './CourseOfferingSettings'
-import type { CourseOfferingTerms } from '../../types/api'
-const api = vi.hoisted(() => ({ getCohortInstructorAssignments: vi.fn(), updateCohort: vi.fn(), getSetupReadiness: vi.fn(), verifyOfferingPrice: vi.fn() }))
+import { SetupWizard } from './SetupWizard'
+import type { CohortDetail, CourseOfferingTerms } from '../../types/api'
+const api = vi.hoisted(() => ({ getCohortInstructorAssignments: vi.fn(), getCurricula: vi.fn(), getUsers: vi.fn(), updateCohort: vi.fn(), getSetupReadiness: vi.fn(), verifyOfferingPrice: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api }))
 let root: Root, container: HTMLDivElement
 const stamp = { stripe_price_id: 'price_python', price_cents: 14900, verified_at: '2026-11-24T02:00:00Z' }
@@ -16,16 +17,22 @@ const cohort: CourseOfferingTerms & { id: number } = {
   offering_readiness: { curriculum_assigned: true, price_set: true, price_verified: true, support_instructor_set: true, published_content: true, cohort_active: true },
 }
 const onSaved = vi.fn()
+const schoolCheckoutEnabled = { enabled: true, stripe_configured: true, webhook_configured: true }
+const schoolCheckoutDisabled = { enabled: false, stripe_configured: false, webhook_configured: false }
 beforeEach(() => {
   vi.clearAllMocks()
   api.getCohortInstructorAssignments.mockResolvedValue({ data: { instructors: [{ id: 9, full_name: 'Assigned instructor' }] } })
-  api.getSetupReadiness.mockResolvedValue({ data: { readiness: { ...cohort.offering_readiness, catalog_copy: false, school_checkout_enabled: false },
-    school_checkout: { enabled: false, stripe_configured: true, webhook_configured: false }, errors: [] } })
+  api.getCurricula.mockResolvedValue({ data: { curricula: [] } })
+  api.getUsers.mockResolvedValue({ data: { users: [] } })
+  api.getSetupReadiness.mockResolvedValue({ data: { readiness: { ...cohort.offering_readiness, catalog_copy: false, school_checkout_enabled: true },
+    school_checkout: schoolCheckoutEnabled, errors: [] } })
   api.updateCohort.mockResolvedValue({ data: { cohort } })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
 afterEach(() => { act(() => root.unmount()); container.remove() })
 const render = async (value = cohort) => act(async () => root.render(<TestRouter><CourseOfferingSettings cohort={value} onSaved={onSaved} /></TestRouter>))
+const waitForReadiness = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+const checkoutToggle = () => container.querySelector<HTMLInputElement>('input[type="checkbox"]:not(#offering-unlisted)')
 it.each(['error', 'rejection'])('stages marketing independently of instructor loading (%s)', async failure => {
   if (failure === 'error') api.getCohortInstructorAssignments.mockResolvedValue({ error: 'Unavailable' })
   else api.getCohortInstructorAssignments.mockRejectedValue(new Error('Offline'))
@@ -36,19 +43,22 @@ it.each(['error', 'rejection'])('stages marketing independently of instructor lo
   expect(onDraftChange).toHaveBeenLastCalledWith({ public_title: 'Keep this draft' })
   expect(container.textContent).toContain('Course copy can still be saved')
   expect((container.querySelector('select') as HTMLSelectElement).disabled).toBe(true)
-  expect((container.querySelector('[type="checkbox"]') as HTMLInputElement).disabled).toBe(true)
+  await waitForReadiness()
+  expect(checkoutToggle()?.disabled).toBe(true)
 })
 it('shows readiness and keeps checkout off by default', async () => {
   await render()
   expect(container.textContent).toContain('Ready: Selected modules contain a published lesson with content')
-  expect((container.querySelector('[type="checkbox"]') as HTMLInputElement).checked).toBe(false)
+  await waitForReadiness()
+  expect(checkoutToggle()?.checked).toBe(false)
   expect(container.textContent).toContain('Existing purchasers keep their agreed access dates')
   expect(container.querySelectorAll('select option')).toHaveLength(2)
 })
 it('explains missing readiness and prevents checkout visibility', async () => {
   await render({ ...cohort, offering_readiness: { ...cohort.offering_readiness, published_content: false } })
   expect(container.textContent).toContain('Needed: Selected modules contain a published lesson with content')
-  expect((container.querySelector('[type="checkbox"]') as HTMLInputElement).disabled).toBe(true)
+  await waitForReadiness()
+  expect(checkoutToggle()?.disabled).toBe(true)
 })
 it('saves all offering terms and refreshes server readiness', async () => {
   await render()
@@ -100,14 +110,36 @@ it('leaves an archived checkout offering clean and stages only the edited price'
   expect(onDraftChange).toHaveBeenLastCalledWith({ public_price_cents: 29900 })
 })
 
-it('uses server catalog and school checks before enabling visibility', async () => {
-  await render()
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+it('F8 hides verification and publishing in both setup screens when school checkout is disabled', async () => {
+  const draft = { ...cohort, offering_price_verified: null }
+  api.getSetupReadiness.mockResolvedValue({ data: { readiness: { ...cohort.offering_readiness, price_verified: false, catalog_copy: false, school_checkout_enabled: false },
+    school_checkout: schoolCheckoutDisabled, errors: [] } })
+  await render(draft)
+  await waitForReadiness()
   expect(api.getSetupReadiness).toHaveBeenCalledWith(13, expect.objectContaining({ stripe_price_id: 'price_python' }))
   expect(container.textContent).toContain('Needed: Public title, description and image set')
   expect(container.textContent).toContain('Needed: School checkout is on')
-  expect(container.querySelector('#offering-school-checkout')?.textContent).toContain('The payment webhook needs to be configured.')
-  expect((container.querySelector('[type="checkbox"]') as HTMLInputElement).disabled).toBe(true)
+  expect(container.textContent).toContain('Paid checkout isn’t set up for this school.')
+  expect(container.textContent).not.toContain('Verify price in Stripe')
+  expect(checkoutToggle()).toBeNull()
+  await act(async () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+  expect(api.updateCohort.mock.calls[0][1]).not.toHaveProperty('public_checkout_enabled')
+
+  const wizardCohort: CohortDetail = {
+    ...draft, name: 'Synthetic cohort', students: [], modules: [], curriculum_id: 1, curriculum_name: 'Synthetic curriculum',
+    cohort_type: 'bootcamp', start_date: '2026-12-01', end_date: null, github_organization_name: null,
+    repository_name: null, requires_github: false, status: 'active', settings: {}, enrolled_count: 0, active_count: 0, announcements: [],
+  }
+  await act(async () => root.render(<TestRouter><SetupWizard cohort={wizardCohort} onSaved={onSaved} /></TestRouter>))
+  await waitForReadiness()
+  const step = (name: string) => [...container.querySelectorAll('nav button')].find(button => button.textContent === name) as HTMLButtonElement
+  await act(async () => step('Pricing').click())
+  expect(container.textContent).toContain('Paid checkout isn’t set up for this school.')
+  expect(container.textContent).not.toContain('Verify the saved price')
+  await act(async () => step('Publish').click())
+  expect(container.textContent).not.toContain('Publish course')
+  expect(api.verifyOfferingPrice).not.toHaveBeenCalled()
+  expect(api.updateCohort).toHaveBeenCalledOnce()
 })
 
 it('edits the remaining public marketing fields without implicitly writing checkout visibility', async () => {
@@ -122,7 +154,7 @@ it('edits the remaining public marketing fields without implicitly writing check
 })
 
 it('uses unsaved public copy to refresh readiness and enable checkout in this form', async () => {
-  api.getSetupReadiness.mockImplementation(async (_id, patch) => ({ data: { readiness: { ...cohort.offering_readiness, school_checkout_enabled: true, catalog_copy: Boolean(patch.public_title && patch.public_description && patch.public_image_url) }, errors: [] } }))
+  api.getSetupReadiness.mockImplementation(async (_id, patch) => ({ data: { readiness: { ...cohort.offering_readiness, school_checkout_enabled: true, catalog_copy: Boolean(patch.public_title && patch.public_description && patch.public_image_url) }, school_checkout: schoolCheckoutEnabled, errors: [] } }))
   await render()
   for (const [label, value] of [['Public title', 'Public course'], ['Description', 'Learn something'], ['Image URL (HTTPS)', 'https://example.test/course.png']]) {
     const control = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))!.querySelector('input,textarea')!
@@ -152,12 +184,12 @@ it('validates and stages seat limit and unlisted toggle for guided cohorts witho
   const unlistedBox = container.querySelector('#offering-unlisted') as HTMLInputElement
   await act(async () => { unlistedBox.click() })
   expect(onDraftChange).toHaveBeenLastCalledWith({ seat_limit: 20, unlisted: true })
-  expect(container.textContent).toContain('/courses/python-pilot')
+  expect(container.querySelector('a[href="/courses/python-pilot"]')).not.toBeNull()
 })
 
 it('requires a verified price and reports the live amount after verification', async () => {
   const draft = { ...cohort, offering_price_verified: null, offering_readiness: { ...cohort.offering_readiness, price_verified: false } }
-  api.getSetupReadiness.mockResolvedValue({ data: { readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true }, errors: [] } })
+  api.getSetupReadiness.mockResolvedValue({ data: { readiness: { ...cohort.offering_readiness, catalog_copy: true, school_checkout_enabled: true }, school_checkout: schoolCheckoutEnabled, errors: [] } })
   api.verifyOfferingPrice.mockResolvedValue({ data: { offering_price_verified: stamp } })
   await render(draft)
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
@@ -175,6 +207,7 @@ it('shows the exact Stripe failure and asks to save price edits before verificat
   const draft = { ...cohort, offering_price_verified: null }
   api.verifyOfferingPrice.mockResolvedValue({ error: 'Stripe price is $199.00 USD, but display price is $149.00 USD.' })
   await render(draft)
+  await waitForReadiness()
   const verify = [...container.querySelectorAll('button')].find(button => button.textContent === 'Verify price in Stripe')!
   await act(async () => verify.click())
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('Stripe price is $199.00 USD, but display price is $149.00 USD.')
@@ -187,6 +220,7 @@ it('shows the exact Stripe failure and asks to save price edits before verificat
 
 it('uses the trimmed Stripe Price ID in the readiness hint and saves it without whitespace', async () => {
   await render()
+  await waitForReadiness()
   const stripeId = container.querySelector<HTMLInputElement>('#offering-stripe-price')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(stripeId, 'price_replacement ')
@@ -200,6 +234,7 @@ it('uses the trimmed Stripe Price ID in the readiness hint and saves it without 
 
 it.each([['#offering-price', '199.00'], ['#offering-stripe-price', 'price_changed']])('clears the verified badge and prevents enabling checkout while editing %s', async (selector, value) => {
   await render()
+  await waitForReadiness()
   const control = container.querySelector<HTMLInputElement>(selector)!
   expect(container.textContent).toContain('Verified in Stripe')
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value); control.dispatchEvent(new Event('input', { bubbles: true })) })
