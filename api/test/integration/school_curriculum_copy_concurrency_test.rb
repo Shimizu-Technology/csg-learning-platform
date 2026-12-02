@@ -85,6 +85,7 @@ class SchoolCurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     Cohort.where(id: [ @cohort&.id, @second_cohort&.id ]).delete_all
     Curriculum.where(id: curricula).delete_all
     SchoolMembership.where(school_id: [ @school&.id, @other_school&.id ]).delete_all
+    SchoolAuditEvent.where(school_id: [ @school&.id, @other_school&.id, (School::CSG_ID if @created_csg) ].compact).delete_all
     School.where(id: [ @school&.id, @other_school&.id ]).delete_all
     School.where(id: School::CSG_ID).delete_all if @created_csg
     delete_test_users(@admin, @student)

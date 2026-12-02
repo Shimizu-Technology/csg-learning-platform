@@ -30,7 +30,9 @@ module SchoolInvitation
         reject!
       end
 
-      membership.update!(state: :active, invitation_dispatch: nil, updated_at: [ Time.current, membership.updated_at ].max)
+      SchoolAuditLedger.redeeming(user) do
+        membership.update!(state: :active, invitation_dispatch: nil, updated_at: [ Time.current, membership.updated_at ].max)
+      end
     end
   end
 

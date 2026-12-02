@@ -56,6 +56,10 @@ export function inviteStatusPresentation(member: InviteFields, now: Date = new D
     case 'expired':
       return { state, tone: 'warning', label: 'Invite expired', detail: expires ? `The link expired ${expires}. Send a new one.` : 'The link has expired. Send a new one.', actionLabel: 'Send new invite' }
     default:
+      // A reason with no send: the school's email to this address is suppressed (a bounce or spam report).
+      if (member.invite_last_error) {
+        return { state: 'not_sent', tone: 'warning', label: 'Invite not sent', detail: member.invite_last_error, actionLabel: 'Retry invite' }
+      }
       return { state: 'not_sent', tone: 'neutral', label: 'Invite not sent', detail: 'No invite email has been sent yet.', actionLabel: 'Send invite' }
   }
 }

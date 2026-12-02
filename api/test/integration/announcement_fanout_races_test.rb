@@ -5,6 +5,7 @@ require_relative "../support/job_adapter_helpers"
 
 class AnnouncementFanoutRacesTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
+  teardown { NonTransactionalTestCleanup.clean_delivery_signals! }
   include NonTransactionalTestCleanup
   include RowLockRaceHelpers
   include ActiveJob::TestHelper

@@ -1,10 +1,19 @@
 module Api
   module V1
     class CourseCheckoutWebhooksController < ApplicationController
+      # Stripe retries any non-2xx response with exponential backoff for up to
+      # 72 hours. Return 503 during maintenance (after signature verification)
+      # so no fulfillment writes run mid-window and no events are dropped.
+      self.maintenance_webhook = true
+
       def create
         return head :not_found unless CourseCheckout.webhook_ready?
 
         event = Stripe::Webhook.construct_event(request.raw_post, request.headers["Stripe-Signature"], ENV.fetch("STRIPE_WEBHOOK_SECRET"))
+        if MaintenanceMode.enabled?
+          Rails.logger.info("[MaintenanceMode] stripe_webhook_deferred event_type=#{event.type} status=503")
+          return render_maintenance_mode
+        end
         if %w[checkout.session.completed checkout.session.async_payment_succeeded].include?(event.type)
           CoursePurchaseFulfillment.fulfill!(event.data.object)
         elsif event.type == "checkout.session.async_payment_failed"

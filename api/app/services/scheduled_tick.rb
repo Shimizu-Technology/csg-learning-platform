@@ -59,8 +59,18 @@ class ScheduledTick
       hold_lock: false,
       call: ->(now, _last_date, metrics) { SubmissionGradeNotificationIntent.drain_pending!(now: now, metrics: metrics) }
     ),
+    # Hourly: bounded pruning of delivery signal, send budget and new-DM
+    # counters older than DeliveryCounter::RETENTION (W5-SIGNALS, W5-SEND-BUDGET).
+    Task.new(name: "delivery_counter_retention", daily_hour: nil, hold_lock: false,
+      call: ->(now, _last_date, metrics) { DeliveryCounter.prune!(now: now, metrics: metrics) }),
+    # Hourly: record deferred mail acceptances, then evaluate bounces and
+    # complaints whose acceptance was missing (or whose check failed) when
+    # their webhook arrived (W5-SEND-BUDGET).
     Task.new(name: "school_mail_acceptance_recovery", daily_hour: nil,
-      call: ->(_now, _last_date, metrics) { PendingSchoolMailAcceptance.drain!(metrics: metrics) }),
+      call: ->(now, _last_date, metrics) {
+        PendingSchoolMailAcceptance.drain!(metrics: metrics)
+        SendBudget.reconcile_reputation_events!(now: now, metrics: metrics)
+      }),
     # Hourly: drain durable Redo/close GitHub issue intents for opted-in cohorts (X-6.8).
     # Runs outside the global advisory-lock transaction with its own durable row/scope leases
     # and wall-clock budget so GitHub HTTP never pins a PgBouncer transaction.
@@ -80,7 +90,11 @@ class ScheduledTick
     started = monotonic
     results = []
     success = true
-    locked_tasks, unlocked_tasks = @tasks.partition(&:hold_lock)
+    locked_tasks, unlocked_tasks = @tasks.partition do |task|
+      # Activated follow-ups own their claim transaction and send after it
+      # commits. The global tick transaction would delay that commit.
+      task.hold_lock && !(SchoolContext.enabled? && task.name == "intervention_follow_ups")
+    end
     ran_locked = false
 
     if locked_tasks.any?
@@ -108,15 +122,18 @@ class ScheduledTick
 
     if ran_locked
       unlocked_tasks.each do |task|
-        result = run(task)
-        results << result
-        success = false if result[:status] == "error"
+        schools_for(task).each do |school|
+          result = run(task, school)
+          results << result
+          success = false if result[:status] == "error"
+        end
       end
     end
 
     success
   rescue StandardError, NotImplementedError => error
     results << { name: "tick", status: "error", error: error.class.name }
+    DeliverySignals.failure!(nil, :scheduled_task, detail: "tick #{error.class.name}") unless @dry_run
     false
   ensure
     @logger.info("[ScheduledTick] #{ { at: @now.iso8601, dry_run: @dry_run, catch_up_days: DailyUnlockNotifications::CATCH_UP_DAYS, tasks: results, duration_ms: ((monotonic - started) * 1000).round }.to_json }")
@@ -154,12 +171,22 @@ class ScheduledTick
     result
   rescue StandardError, NotImplementedError => error
     result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
+    DeliverySignals.failure!(signal_school_id(task, school), :scheduled_task, detail: "#{name} #{error.class.name}") unless @dry_run
     begin
       record_result(name, state, result, school_date: school_now&.to_date, succeeded: false) unless @dry_run
     rescue StandardError
       # A failed checkpoint must not prevent the remaining tasks from running.
     end
     result
+  end
+
+  # A per-school task's failure belongs to its school (CSG while the flag is
+  # off); every other task is the platform's.
+  def signal_school_id(task, school)
+    return school.id if school
+    return School::CSG_ID if SCHOOL_TASKS.include?(task.name) && !SchoolContext.enabled?
+
+    nil
   end
 
   def preview(task, state, school)
@@ -177,6 +204,9 @@ class ScheduledTick
   end
 
   def record_result(name, state, result, school_date:, succeeded:)
+    if state.nil? && SchoolContext.enabled? && name.start_with?("intervention_follow_ups")
+      state = ScheduledTaskRun.create_or_find_by!(name: name)
+    end
     state ||= ScheduledTaskRun.new(name: name)
     attributes = { last_attempted_at: @now, last_result: result }
     attributes.merge!(last_succeeded_at: @now, last_school_date: school_date) if succeeded

@@ -681,7 +681,7 @@ module Api
         end
 
         @lesson_enrollment = access.enrollment
-        @lesson_enrollment.record_first_course_open!
+        @lesson_enrollment.record_first_course_open! unless maintenance_read_only_request?
       end
 
       def authorize_student_preview_cohort!

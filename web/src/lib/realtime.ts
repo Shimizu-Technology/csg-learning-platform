@@ -1,4 +1,6 @@
 import { api } from './api'
+import { isVisiblePage } from './backgroundActivity'
+import { getMaintenanceState, refreshMaintenanceStatus, subscribeMaintenance } from './maintenance'
 import type { MessageTypingEvent } from '../types/api'
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || ''
@@ -29,6 +31,7 @@ export function isMessageTypingEvent(payload: unknown): payload is MessageTyping
 }
 
 const RECONNECT_DELAYS = [1000, 2500, 5000, 10000]
+const MAINTENANCE_POLL_MS = 10_000
 
 function cableUrl(token: string) {
   const base = API_BASE_URL || window.location.origin
@@ -110,9 +113,12 @@ class CableConnection {
   private socket: WebSocket | null = null
   private welcomed = false
   private stopped = false
+  private waitingForMaintenance = false
   private reconnectAttempts = 0
   private reconnectTimer?: number
+  private maintenancePollTimer?: number
   private heartbeatTimer?: number
+  private unsubscribeMaintenance?: () => void
 
   add(identifier: string, listener: Listener): RealtimeSubscription {
     let group = this.groups.get(identifier)
@@ -142,8 +148,17 @@ class CableConnection {
 
   async connect() {
     try {
-      const { data } = await api.createCableToken()
+      const response = await api.createCableToken()
       if (this.stopped) return
+      if (response.errorCode === 'maintenance') {
+        const fallbackDelayMs = Math.max((response.retryAfter ?? 60) * 1000, 30_000)
+        this.waitForMaintenanceEnd(fallbackDelayMs)
+        this.reportStatus('disconnected')
+        return
+      }
+      this.waitingForMaintenance = false
+      window.clearTimeout(this.maintenancePollTimer)
+      const { data } = response
       if (!data?.token) throw new Error('Missing Cable token')
 
       const socket = new WebSocket(cableUrl(data.token))
@@ -169,10 +184,71 @@ class CableConnection {
 
   dispose() {
     this.stopped = true
+    this.waitingForMaintenance = false
     window.clearTimeout(this.reconnectTimer)
+    window.clearTimeout(this.maintenancePollTimer)
+    this.unsubscribeMaintenance?.()
+    this.unsubscribeMaintenance = undefined
     this.closeSocket()
     for (const { listeners } of this.groups.values()) listeners.clear()
     this.groups.clear()
+  }
+
+  private waitForMaintenanceEnd(fallbackDelayMs: number) {
+    if (this.stopped) return
+    this.waitingForMaintenance = true
+    window.clearTimeout(this.reconnectTimer)
+    window.clearTimeout(this.maintenancePollTimer)
+
+    if (!this.unsubscribeMaintenance) {
+      this.unsubscribeMaintenance = subscribeMaintenance(() => {
+        if (!getMaintenanceState().active) this.resumeFromMaintenance()
+      })
+    }
+
+    if (typeof api.getMaintenanceStatus !== 'function') {
+      this.scheduleReconnect(fallbackDelayMs)
+      return
+    }
+
+    this.scheduleMaintenancePoll()
+  }
+
+  private scheduleMaintenancePoll() {
+    if (this.stopped || !this.waitingForMaintenance) return
+    window.clearTimeout(this.maintenancePollTimer)
+    this.maintenancePollTimer = window.setTimeout(() => {
+      void this.pollMaintenanceStatus()
+    }, MAINTENANCE_POLL_MS)
+  }
+
+  private async pollMaintenanceStatus() {
+    if (this.stopped || !this.waitingForMaintenance) return
+    if (typeof document !== 'undefined' && !isVisiblePage(document.visibilityState)) {
+      this.scheduleMaintenancePoll()
+      return
+    }
+
+    const state = await refreshMaintenanceStatus(() => api.getMaintenanceStatus(), {
+      minIntervalMs: 5_000,
+      force: true,
+    })
+    if (this.stopped || !this.waitingForMaintenance) return
+
+    if (!state.active) {
+      this.resumeFromMaintenance()
+    } else {
+      this.scheduleMaintenancePoll()
+    }
+  }
+
+  private resumeFromMaintenance() {
+    if (this.stopped || !this.waitingForMaintenance) return
+    this.waitingForMaintenance = false
+    window.clearTimeout(this.maintenancePollTimer)
+    window.clearTimeout(this.reconnectTimer)
+    this.reconnectAttempts = 0
+    void this.connect()
   }
 
   private send(command: string, identifier: string, data?: string) {
@@ -269,9 +345,9 @@ class CableConnection {
     this.reportStatus('disconnected')
   }
 
-  private scheduleReconnect() {
+  private scheduleReconnect(delayOverrideMs?: number) {
     if (this.stopped) return
-    const delay = RECONNECT_DELAYS[Math.min(this.reconnectAttempts++, RECONNECT_DELAYS.length - 1)]
+    const delay = delayOverrideMs ?? RECONNECT_DELAYS[Math.min(this.reconnectAttempts++, RECONNECT_DELAYS.length - 1)]
     this.reconnectTimer = window.setTimeout(() => void this.connect(), delay)
   }
 }

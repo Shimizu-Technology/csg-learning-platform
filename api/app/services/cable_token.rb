@@ -43,6 +43,9 @@ class CableToken
 
       user_id = payload.fetch("user_id")
       nonce = payload.fetch("nonce")
+      user = User.find_by(id: user_id)
+      return nil if user.nil?
+      return nil if MaintenanceMode.enabled? && !PlatformOwner.maintenance_exempt?(user)
 
       CableTokenNonce.transaction do
         record = CableTokenNonce.lock.find_by(nonce: nonce, user_id: user_id)
@@ -52,7 +55,7 @@ class CableToken
         record.update!(used_at: Time.current)
       end
 
-      User.find_by(id: user_id)
+      user
     rescue KeyError
       nil
     end
@@ -69,6 +72,7 @@ class CableToken
 
       user = User.find_by(id: user_id)
       return nil if user.nil? || user.archived?
+      return nil if MaintenanceMode.enabled? && !PlatformOwner.maintenance_exempt?(user)
 
       consumed = CableTokenNonce.transaction do
         User.where(id: user.id).lock.pluck(:id)

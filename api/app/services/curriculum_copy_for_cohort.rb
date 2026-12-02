@@ -395,9 +395,12 @@ class CurriculumCopyForCohort
   end
 
   def copy_content!(cohort)
-    @copy = Curriculum.create!(
-      @source.attributes.except("id", "course_package_key", "created_at", "updated_at").merge("name" => CurriculumName.stored_for_copy(@source.name))
-    )
+    attributes = @source.attributes.except("id", "course_package_key", "created_at", "updated_at").merge("name" => CurriculumName.stored_for_copy(@source.name))
+    # Flag off, the copy is owned like the cohort that moves onto it: a NULL
+    # cohort on a stamped curriculum gets a NULL copy, as any flag-off write
+    # would. (Flag on, the cohort and source schools already match.)
+    attributes["school_id"] = cohort[:school_id] unless @scoped || !attributes.key?("school_id")
+    @copy = Curriculum.create!(attributes)
     school_id = @copy.school_id
     copy_curriculum_key = school_id ? @copy.id : nil
 
@@ -678,9 +681,10 @@ class CurriculumCopyForCohort
       raise VerificationFailed, "#{@locked_cohort.name}'s enrollment set changed during the copy, so nothing was copied."
     end
     if @copy.school_id
-      stranded = Enrollment.where(cohort_id: @locked_cohort.id)
-        .where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", @copy.school_id, @copy.id)
-        .exists?
+      # Flag off, a CSG copy's NULL enrollments are legacy CSG: no keys to move.
+      keyed = Enrollment.where(cohort_id: @locked_cohort.id)
+      keyed = keyed.where.not(school_id: nil) if legacy_null_exempt?(@copy.school_id)
+      stranded = keyed.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", @copy.school_id, @copy.id).exists?
       if stranded
         raise VerificationFailed, "#{@locked_cohort.name} has enrollments that were not repointed to the copy, so nothing was copied."
       end
@@ -841,37 +845,58 @@ class CurriculumCopyForCohort
     blockers
   end
 
+  # Flag on, every row must carry the cohort's school and the source's keys.
+  # Flag off, NULL and CSG are one legacy scope (SchoolOwnership): rows created
+  # after the OK B stamp stay NULL by design and carry no keys, so only stamped
+  # rows must agree, cohort rows with the cohort's school and content rows with
+  # the source's (the copy takes the cohort's school; see copy_content!).
   def incomplete_ownership?(cohort, source)
     return false unless @scoped || cohort.school_id.present? || source.school_id.present?
 
     school_id = cohort.school_id
-    return true unless school_id && source.school_id == school_id
+    if @scoped
+      return true unless school_id && source.school_id == school_id
+    else
+      return true unless SchoolOwnership.same_school?(school_id, source.school_id)
+    end
+    content_school_id = @scoped ? school_id : source.school_id
+    keyed = ->(scope) { legacy_null_exempt?(school_id) ? scope.where.not(school_id: nil) : scope }
+    cohort_keys = [ "school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id ]
+    content_keys = [ "school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", content_school_id, source.id ]
+    content_school = [ "school_id IS DISTINCT FROM ?", content_school_id ]
 
     all_enrollments = Enrollment.where(cohort_id: cohort.id)
-    return true if all_enrollments.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if CohortModuleSchedule.where(cohort_id: cohort.id).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if CohortModuleSubmissionWindow.where(cohort_id: cohort.id).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if ModuleAssignment.where(enrollment_id: all_enrollments.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if LessonAssignment.where(enrollment_id: all_enrollments.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if keyed.(all_enrollments).where(*cohort_keys).exists?
+    return true if keyed.(CohortModuleSchedule.where(cohort_id: cohort.id)).where(*cohort_keys).exists?
+    return true if keyed.(CohortModuleSubmissionWindow.where(cohort_id: cohort.id)).where(*cohort_keys).exists?
+    return true if keyed.(ModuleAssignment.where(enrollment_id: all_enrollments.select(:id))).where(*cohort_keys).exists?
+    return true if keyed.(LessonAssignment.where(enrollment_id: all_enrollments.select(:id))).where(*cohort_keys).exists?
 
     all_modules = CurriculumModule.where(curriculum_id: source.id)
-    return true if all_modules.where("school_id IS DISTINCT FROM ?", school_id).exists?
+    return true if keyed.(all_modules).where(*content_school).exists?
 
     all_lessons = Lesson.where(module_id: all_modules.select(:id))
-    return true if all_lessons.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if keyed.(all_lessons).where(*content_keys).exists?
 
     all_blocks = ContentBlock.where(lesson_id: all_lessons.select(:id))
-    return true if all_blocks.where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if KnowledgeCheck.where(content_block_id: all_blocks.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if ExerciseCheckPolicy.where(content_block_id: all_blocks.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if LearningObjective.where(curriculum_id: source.id).where("school_id IS DISTINCT FROM ?", school_id).exists?
+    return true if keyed.(all_blocks).where(*content_keys).exists?
+    return true if keyed.(KnowledgeCheck.where(content_block_id: all_blocks.select(:id))).where(*content_keys).exists?
+    return true if keyed.(ExerciseCheckPolicy.where(content_block_id: all_blocks.select(:id))).where(*content_keys).exists?
+    return true if keyed.(LearningObjective.where(curriculum_id: source.id)).where(*content_school).exists?
 
     all_rubrics = Rubric.where(curriculum_id: source.id)
-    return true if all_rubrics.where("school_id IS DISTINCT FROM ?", school_id).exists?
-    return true if RubricCriterion.where(rubric_id: all_rubrics.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
-    return true if ObjectiveAlignment.where(lesson_id: all_lessons.select(:id)).where("school_id IS DISTINCT FROM ? OR curriculum_id IS DISTINCT FROM ?", school_id, source.id).exists?
+    return true if keyed.(all_rubrics).where(*content_school).exists?
+    return true if keyed.(RubricCriterion.where(rubric_id: all_rubrics.select(:id))).where(*content_keys).exists?
+    return true if keyed.(ObjectiveAlignment.where(lesson_id: all_lessons.select(:id))).where(*content_keys).exists?
 
     false
+  end
+
+  # Flag off, NULL rows are exempt from key checks only under a legacy-CSG
+  # owner (same_school? already put the cohort and source in one scope).
+  # Another school's rows must always carry its keys.
+  def legacy_null_exempt?(owner_school_id)
+    !@scoped && LegacyCsgOwned::LEGACY_SCHOOL_IDS.include?(owner_school_id)
   end
 
   # Rows with no enrollment, on this curriculum, for learners of the cohort

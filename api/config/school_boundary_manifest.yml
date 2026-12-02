@@ -2771,6 +2771,14 @@ api/v1/lessons#update_editor:
       guard: "Loads rubric criteria only within the authorized rubric curriculum and selected school."
     - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
       guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
+api/v1/maintenance#show:
+  observer: deny
+  scope: public
+  school_path: user
+  policy: "none (platform maintenance status)"
+  routes:
+    - "GET /api/v1/maintenance(.:format)"
+  reviewed_lookups: []
 api/v1/message_attachments#presign:
   observer: deny
   scope: school_scoped
@@ -3778,6 +3786,24 @@ api/v1/safety_user_blocks#index:
     - test/integration/school_safety_and_deletion_test.rb
     - test/integration/school_safety_and_deletion_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/school_audit_events#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "require_admin! reads only the selected school's ledger rows (CSG when the flag is off); all_schools=true requires PlatformOwner.granted_to? (exact PLATFORM_OWNER_USER_ID). Observers are denied."
+  tests: ["test/integration/school_audit_events_test.rb"]
+  routes:
+    - "GET /api/v1/school_audit_events(.:format)"
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "visible_actor_names: User.not_archived.where(id: ids)"
+      guard: "IDs come from ledger rows already limited to the selected school (all schools only for the platform owner). Names are read only for accounts that are not archived and, outside the owner view, hold an active membership in that school (the legacy CSG roster with the flag off); others show a neutral label. Only first and last name are read, never email."
 api/v1/school_identities#show:
   observer: deny
   scope: school_scoped
@@ -3786,6 +3812,26 @@ api/v1/school_identities#show:
   tests: ["test/integration/school_membership_authorization_test.rb", "test/integration/school_branding_test.rb"]
   routes:
     - "GET /api/v1/school_identity(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/school_sending#release:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_admin! (school admin) + SchoolSendHold.active_for(selected school)"
+  routes:
+    - "POST /api/v1/school_sending/release(.:format)"
+  tests:
+    - test/integration/school_sending_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/school_sending#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_staff! + selected school's holds, alerts and counters"
+  routes:
+    - "GET /api/v1/school_sending(.:format)"
+  tests:
+    - test/integration/school_sending_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/schools#index:
   observer: deny
@@ -3878,6 +3924,15 @@ api/v1/sessions#create:
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/sessions#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Read-only counterpart to sessions#create; resolves verified identity and selected-school role/enrollments without recording a new auth session or redeeming invitations (used during maintenance writer-pause)"
+  tests: ["test/integration/school_membership_authorization_test.rb"]
+  routes:
+    - "GET /api/v1/session(.:format)"
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/staff_private_meeting_configs#create:
   observer: deny

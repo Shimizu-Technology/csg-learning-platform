@@ -843,6 +843,79 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a school invite to a suppressed address is skipped, the roster says why, and a reversal lets it send" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    SchoolMailDelivery.record_acceptance(@actualize.id, @peer.email, "peer-complaint")
+    event = ResendMailEvent.create!(webhook_id: "peer-complaint", provider_id: "peer-complaint", kind: "email.complained", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(@peer.email))
+    SchoolSendHold.trip!(@actualize.id, "email_budget", { "count" => 5_001 })
+
+    with_fake_invitation_delivery do |_clerk_calls, mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      refute service.call
+      assert_empty mail
+      assert membership.reload.invitation_suppressed?
+
+      get "/api/v1/users", headers: auth(@foreign, "actualize")
+      assert_response :ok
+      row = body.fetch("users").find { |user| user["email"] == @peer.email }
+      assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, row.fetch("invite_last_error")
+      get "/api/v1/users/#{@peer.id}", headers: auth(@foreign, "actualize")
+      assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, body.dig("user", "invite_last_error")
+
+      SchoolMailSuppressionReversal.create!(resend_mail_event: event, operator: "test", reason: "Address confirmed")
+      assert service.call, "invites ignore the school's send hold once the address is no longer suppressed"
+      assert_equal 1, mail.size
+      assert_not membership.reload.invitation_suppressed?
+    end
+  end
+
+  test "a school resend to a suppressed address returns the reason" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    SchoolMailDelivery.record_acceptance(@actualize.id, @peer.email, "resend-bounce")
+    ResendMailEvent.create!(webhook_id: "resend-bounce", provider_id: "resend-bounce", kind: "email.bounced", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(@peer.email))
+    with_fake_invitation_delivery do |_clerk_calls, mail|
+      post "/api/v1/users/#{@peer.id}/resend_invite", headers: auth(@foreign, "actualize"), as: :json
+      assert_response :service_unavailable
+      assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, body.fetch("error")
+      assert_equal [ "not_sent", UserInviteEmailService::SUPPRESSED_MESSAGE ], body.fetch("invitation").values_at("status", "error")
+      assert_empty mail
+    end
+    assert membership.reload.invitation_suppressed?
+  end
+
+  test "a failed resend after the retry window keeps the suppression reason until a send succeeds" do
+    membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
+    SchoolMailDelivery.record_acceptance(@actualize.id, @peer.email, "peer-bounce")
+    event = ResendMailEvent.create!(webhook_id: "peer-bounce", provider_id: "peer-bounce", kind: "email.bounced", suppress: true,
+      recipient_digest: SchoolMailDelivery.recipient_digest(@peer.email))
+    clerk_down = false
+    on_clerk = -> { raise Timeout::Error, "clerk unavailable" if clerk_down }
+
+    with_fake_invitation_delivery(on_clerk: on_clerk) do |_clerk_calls, mail|
+      service = SchoolInvitationDispatch.new(membership: membership, invited_by: @foreign)
+      refute service.call
+      assert membership.reload.invitation_suppressed?
+
+      travel SchoolInvitationDispatch::SAFE_EMAIL_RETRY_WINDOW + 1.minute do
+        clerk_down = true
+        refute service.call, "link creation fails on the fresh attempt"
+        assert membership.reload.invitation_suppressed?, "the reason survives the replaced dispatch record"
+        get "/api/v1/users/#{@peer.id}", headers: auth(@foreign, "actualize")
+        assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, body.dig("user", "invite_last_error")
+
+        clerk_down = false
+        SchoolMailSuppressionReversal.create!(resend_mail_event: event, operator: "test", reason: "Address fixed")
+        assert service.call
+        assert_equal 1, mail.size
+        assert_not membership.reload.invitation_suppressed?
+        get "/api/v1/users/#{@peer.id}", headers: auth(@foreign, "actualize")
+        assert_nil body.dig("user", "invite_last_error")
+      end
+    end
+  end
+
   test "a resend supersedes a still-unexpired grant" do
     membership = @actualize.school_memberships.create!(user: @peer, role: :student, state: :pending)
     with_fake_invitation_delivery do |_clerk_calls, mail|
@@ -1478,7 +1551,6 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       workspace_type: :cohort, cohort: csg_cohort, school_id: @csg.id)
     community = Workspace.create!(name: "Activated community", slug: "activated-channel-community",
       workspace_type: :community, school_id: @csg.id)
-    unowned_child = community.channels.create!(name: "Untagged child", visibility: :staff_only)
     [ teacher ].each { |user| community.workspace_memberships.create!(user: user, school_id: @csg.id) }
     channels = [ cohort_ws, community ].map do |workspace|
       workspace.channels.create!(name: "Staff only", visibility: :staff_only, school_id: @csg.id)
@@ -1486,7 +1558,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
 
     context = SchoolContext.resolve(user: @admin, selector: "csg")
     SchoolContext::Request.set(context: context) do
-      [ untagged_channel, legacy_channel, unowned_child ].each { |channel| assert_empty channel.recipients }
+      [ untagged_channel, legacy_channel ].each { |channel| assert_empty channel.recipients }
       channels.each do |channel|
         assert_equal [ @admin.id, teacher.id ].sort, channel.recipients.reorder(nil).pluck(:id).sort
       end

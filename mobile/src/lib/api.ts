@@ -6,6 +6,16 @@ import {
   brand,
 } from './brand';
 import {
+  clearMaintenanceStateIfEpoch,
+  DEFAULT_MAINTENANCE_MESSAGE,
+  getMaintenanceEpoch,
+  getMaintenanceState,
+  isMaintenanceErrorPayload,
+  maintenanceMessageFromPayload,
+  recordActiveMaintenanceHeader,
+  setMaintenanceState,
+} from './maintenance-mode';
+import {
   normalizeSchoolSlug,
   parseSelectableSchools,
   SCHOOL_ACTION_UNAVAILABLE_CODE,
@@ -103,6 +113,8 @@ export class ApiError extends Error {
     readonly status?: number,
     readonly code?: string,
     readonly schools?: SelectableSchool[],
+    readonly retryAfter?: number,
+    readonly endsAt?: string | null,
   ) {
     super(message);
   }
@@ -110,13 +122,31 @@ export class ApiError extends Error {
 
 type ApiErrorPayload = {
   error?: string;
+  message?: string;
+  retry_after?: number;
+  ends_at?: string | null;
   errors?: string[];
   code?: string;
   schools?: unknown;
   available_schools?: unknown;
 };
 
-function apiErrorFromPayload(payload: ApiErrorPayload, status: number): ApiError {
+function apiErrorFromPayload(payload: ApiErrorPayload, status: number, retryAfterHeader?: string | null): ApiError {
+  if (isMaintenanceErrorPayload(payload, status)) {
+    const parsedHeader = retryAfterHeader ? Number(retryAfterHeader) : Number.NaN;
+    const retryAfter = typeof payload.retry_after === 'number' && Number.isFinite(payload.retry_after)
+      ? payload.retry_after
+      : Number.isFinite(parsedHeader) && parsedHeader > 0 ? parsedHeader : undefined;
+    const endsAt = typeof payload.ends_at === 'string' ? payload.ends_at : null;
+    setMaintenanceState({
+      active: true,
+      message: typeof payload.message === 'string' ? payload.message : DEFAULT_MAINTENANCE_MESSAGE,
+      endsAt,
+      retryAfter: retryAfter ?? null,
+    });
+    const message = maintenanceMessageFromPayload(payload);
+    return new ApiError(message, status, 'maintenance', undefined, retryAfter, endsAt);
+  }
   const schools = parseSelectableSchools(payload.schools ?? payload.available_schools);
   const rawMessage = payload.error || payload.errors?.join(', ') || `Request failed (${status})`;
   const message = payload.code === SCHOOL_ACTION_UNAVAILABLE_CODE
@@ -177,17 +207,25 @@ export class CsgApi {
     if (init.signal?.aborted) cancel();
     try {
       const token = await this.getToken({ skipCache: attempt > 0 });
+      const maintenanceEpoch = getMaintenanceEpoch();
       const response = await fetch(`${API_URL}${path}`, {
         ...init, signal: controller.signal,
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.schoolHeaders(), ...(init.headers || {}) },
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
+        const maintenance = isMaintenanceErrorPayload(payload, response.status);
         const getRequest = !init.method || init.method === 'GET';
-        if (attempt === 0 && (response.status === 401 || (getRequest && RETRYABLE.has(response.status)))) {
+        if (attempt === 0 && (response.status === 401 || (getRequest && RETRYABLE.has(response.status) && !maintenance))) {
           return this.request<T>(path, init, attempt + 1, timeoutMs, parse);
         }
-        throw apiErrorFromPayload(payload, response.status);
+        throw apiErrorFromPayload(payload, response.status, response.headers?.get?.('Retry-After'));
+      }
+      const maintenanceHeader = response.headers?.get?.('X-Maintenance-Mode');
+      if (maintenanceHeader === 'true') {
+        recordActiveMaintenanceHeader(maintenanceEpoch);
+      } else if (getMaintenanceState().active && path !== '/api/v1/maintenance' && path.startsWith('/api/v1/')) {
+        clearMaintenanceStateIfEpoch(maintenanceEpoch);
       }
       if (response.status === 204) return undefined as T;
       return parse(response);
@@ -223,7 +261,7 @@ export class CsgApi {
       if (!response.ok) {
         const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
         if (attempt === 0 && response.status === 401) return this.transcribeVoice(uri, surface, signal, attempt + 1);
-        throw apiErrorFromPayload(payload, response.status);
+        throw apiErrorFromPayload(payload, response.status, response.headers?.get?.('Retry-After'));
       }
       return response.json();
     } catch (error) {
@@ -378,9 +416,14 @@ export class CsgApi {
   staffPrivateMeetings = (params?: { cohort_id?: number; student_id?: number }, signal?: AbortSignal) => this.request<components['schemas']['StaffPrivateMeetingsResponse']>(`/api/v1/staff/private_meetings${queryString(params || {})}`, { signal });
   updateStaffPrivateMeeting = (bookingId: number, input: { slot_id?: number; zoom_url?: string | null; status?: 'canceled' }) => this.request<{ booking: components['schemas']['StaffPrivateMeetingBooking'] }>(`/api/v1/staff/private_meetings/${bookingId}`, { method: 'PATCH', body: JSON.stringify(input) });
 
+  maintenanceStatus = (signal?: AbortSignal) => this.request<components['schemas']['MaintenanceStatusResponse']>('/api/v1/maintenance', { signal });
   session = (schoolSlug?: string, schoolInvite?: string) => this.request<components['schemas']['SessionResponse'] & { available_schools?: SelectableSchool[] }>('/api/v1/sessions', {
     method: 'POST',
     headers: schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug, ...(schoolInvite ? { 'X-School-Invite': schoolInvite } : {}) } : undefined,
+  });
+  readSession = (schoolSlug?: string) => this.request<components['schemas']['SessionResponse'] & { available_schools?: SelectableSchool[] }>('/api/v1/session', {
+    method: 'GET',
+    headers: schoolSlug ? { [SCHOOL_SELECTOR_HEADER]: schoolSlug } : undefined,
   });
   schoolIdentity = () => this.request<components['schemas']['SchoolIdentityResponse']>('/api/v1/school_identity');
   mySchools = () => this.request<components['schemas']['MySchoolsResponse']>('/api/v1/my_schools');

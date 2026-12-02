@@ -10,7 +10,14 @@
         "operationId": "createPlatformObserverInvitation",
         "summary": "Request an observer invitation as the platform owner",
         "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
         ],
         "requestBody": {
           "required": true,
@@ -18,8 +25,15 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["email"],
-                "properties": { "email": { "type": "string", "format": "email" } }
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  }
+                }
               }
             }
           }
@@ -29,7 +43,9 @@
             "description": "Pending observer invitation acknowledged",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ObserverInvitationResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverInvitationResponse"
+                }
               }
             }
           }
@@ -2454,6 +2470,50 @@
         ]
       }
     },
+    "/api/v1/school_sending": {
+      "get": {
+        "summary": "The selected school's send hold, daily budget use, this hour's delivery failures and recent alerts (staff)",
+        "responses": {
+          "200": {
+            "description": "SchoolSendingResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/school_sending/release": {
+      "post": {
+        "summary": "Release the selected school's active send hold, named by hold_id (school admin)",
+        "responses": {
+          "200": {
+            "description": "SchoolSendingResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The named hold is no longer the school's active hold; the body carries the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchoolSendingConflict"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/lessons/{lesson_id}/block_editor": {
       "get": {
         "summary": "Read a lesson for the block editor (staff; saving needs lesson editing access)",
@@ -4118,7 +4178,7 @@
     "/api/v1/help_requests/{help_request_id}/replies": {
       "post": {
         "summary": "Reply to a help request (staff), or follow up on one (the learner who asked)",
-        "description": "Body: `{ \"reply\": { \"body\": string, \"resolve\": boolean, \"client_request_id\"?: string } }`. Without `resolve` the request stays active (an open request becomes acknowledged by the replier); with it the request is resolved. The learner is notified once, after the reply commits. `client_request_id` (8–64 letters, digits, `-` or `_`; one per reply attempt, reused on retry) makes a retry safe: if this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request. The learner who asked may follow up on their own open or acknowledged request, before or after staff reply (`resolve` is ignored): the reply has `from_student: true`, the status, owner and `staff_response` stay as they were, and the owner (every cohort staff member when nobody owns it) is notified; the learner's response omits staff-only fields. 403 for other roles, or a learner whose course no longer offers instructor help; 404 outside the staff member's cohorts or for another learner's request, 422 for a blank or too-long reply, a malformed client request id, or a new reply on a resolved or canceled request.",
+        "description": "Body: `{ \"reply\": { \"body\": string, \"resolve\": boolean, \"client_request_id\"?: string } }`. Without `resolve` the request stays active (an open request becomes acknowledged by the replier); with it the request is resolved. The learner is notified once, after the reply commits. `client_request_id` (8\u201364 letters, digits, `-` or `_`; one per reply attempt, reused on retry) makes a retry safe: if this author already saved a reply with that id on this request, that reply is returned with `replayed: true` and nobody is notified again, even when the first attempt resolved the request. The learner who asked may follow up on their own open or acknowledged request, before or after staff reply (`resolve` is ignored): the reply has `from_student: true`, the status, owner and `staff_response` stay as they were, and the owner (every cohort staff member when nobody owns it) is notified; the learner's response omits staff-only fields. 403 for other roles, or a learner whose course no longer offers instructor help; 404 outside the staff member's cohorts or for another learner's request, 422 for a blank or too-long reply, a malformed client request id, or a new reply on a resolved or canceled request.",
         "responses": {
           "201": {
             "description": "Reply saved",
@@ -7043,7 +7103,11 @@
             "allowEmptyValue": true,
             "schema": {
               "type": "string",
-              "enum": ["", "0", "1"],
+              "enum": [
+                "",
+                "0",
+                "1"
+              ],
               "default": "0"
             }
           }
@@ -7082,13 +7146,17 @@
             "name": "cohort_id",
             "in": "path",
             "required": true,
-            "schema": { "type": "integer" }
+            "schema": {
+              "type": "integer"
+            }
           },
           {
             "name": "module_id",
             "in": "path",
             "required": true,
-            "schema": { "type": "integer" }
+            "schema": {
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -7556,14 +7624,63 @@
           }
         }
       }
+    },
+    "/api/v1/maintenance": {
+      "get": {
+        "operationId": "getMaintenanceStatus",
+        "summary": "Check platform maintenance (writer-pause) status",
+        "description": "Public, read-only status endpoint used by web and mobile clients to show a maintenance banner.",
+        "responses": {
+          "200": {
+            "description": "Current platform maintenance status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Read current session without writing auth state",
+        "description": "Read-only counterpart to POST /api/v1/sessions so signed-in learners and staff can reload and keep reading during scheduled maintenance.",
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current session payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
       "ObserverInvitationResponse": {
         "type": "object",
-        "required": ["message"],
-        "properties": { "message": { "type": "string" } }
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
       },
       "ObserverCohortView": {
         "type": "object",
@@ -7927,15 +8044,22 @@
       },
       "CohortModuleGradebook": {
         "type": "object",
-        "required": ["students"],
+        "required": [
+          "students"
+        ],
         "properties": {
           "students": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["user_id", "statuses_without_attempt"],
+              "required": [
+                "user_id",
+                "statuses_without_attempt"
+              ],
               "properties": {
-                "user_id": { "type": "integer" },
+                "user_id": {
+                  "type": "integer"
+                },
                 "statuses_without_attempt": {
                   "type": "object",
                   "additionalProperties": {
@@ -15807,6 +15931,9 @@
           "is_staff": {
             "type": "boolean"
           },
+          "maintenance_exempt": {
+            "type": "boolean"
+          },
           "clerk_id": {
             "type": "string"
           },
@@ -15844,8 +15971,12 @@
           },
           "community_policy": {
             "anyOf": [
-              { "$ref": "#/components/schemas/CommunityPolicy" },
-              { "type": "null" }
+              {
+                "$ref": "#/components/schemas/CommunityPolicy"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "editor_preferences": {
@@ -16020,19 +16151,37 @@
       },
       "LearnerWorkExportStatus": {
         "type": "object",
-        "required": ["download_url", "pending"],
+        "required": [
+          "download_url",
+          "pending"
+        ],
         "additionalProperties": false,
         "properties": {
-          "download_url": { "type": ["string", "null"], "format": "uri" },
-          "pending": { "type": "boolean" }
+          "download_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "pending": {
+            "type": "boolean"
+          }
         }
       },
       "LearnerWorkExportQueued": {
         "type": "object",
-        "required": ["status"],
+        "required": [
+          "status"
+        ],
         "additionalProperties": false,
         "properties": {
-          "status": { "type": "string", "enum": ["queued"] }
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued"
+            ]
+          }
         }
       },
       "ProfileResponse": {
@@ -16445,6 +16594,22 @@
               "$ref": "#/components/schemas/SelectableSchool"
             },
             "description": "Included with code school_selection_required: the signed-in account's own active memberships in enabled schools."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable maintenance notice when error is maintenance."
+          },
+          "retry_after": {
+            "type": "integer",
+            "description": "Recommended seconds before retrying during maintenance."
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Optional ISO-8601 timestamp when scheduled maintenance is expected to end."
           }
         },
         "required": [
@@ -16486,6 +16651,219 @@
             "$ref": "#/components/schemas/ApiValidationError"
           }
         ]
+      },
+      "SchoolSendHold": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "email_budget",
+              "push_budget",
+              "announcement_budget",
+              "complaint_rate",
+              "bounce_rate"
+            ]
+          },
+          "reason_label": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "The sentence staff see wherever a send is refused."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "released_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "reason_label",
+          "message",
+          "created_at",
+          "released_at",
+          "released_by_name",
+          "release_note"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSending": {
+        "type": "object",
+        "properties": {
+          "enforced": {
+            "type": "boolean",
+            "description": "True when the school is in ACTIVE_SCHOOL_SLUGS. Otherwise sends are counted but never refused."
+          },
+          "hold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchoolSendHold"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "budgets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "enum": [
+                    "email",
+                    "push",
+                    "announcements"
+                  ]
+                },
+                "used": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "channel",
+                "used",
+                "limit"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "enum": [
+                    "email",
+                    "push",
+                    "message_fanout",
+                    "scheduled_task",
+                    "github"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "threshold": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "channel",
+                "count",
+                "threshold"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "recent_holds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchoolSendHold"
+            }
+          },
+          "recent_alerts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                },
+                "threshold": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "title",
+                "count",
+                "threshold",
+                "created_at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "enforced",
+          "hold",
+          "budgets",
+          "failures",
+          "recent_holds",
+          "recent_alerts"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSendingConflict": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "school_sending": {
+            "$ref": "#/components/schemas/SchoolSending"
+          }
+        },
+        "required": [
+          "error",
+          "school_sending"
+        ],
+        "additionalProperties": false
+      },
+      "SchoolSendingResponse": {
+        "type": "object",
+        "properties": {
+          "school_sending": {
+            "$ref": "#/components/schemas/SchoolSending"
+          }
+        },
+        "required": [
+          "school_sending"
+        ],
+        "additionalProperties": false
       },
       "ApiRateLimitError": {
         "type": "object",
@@ -22954,7 +23332,9 @@
           },
           "github_sync_module_ids": {
             "type": "array",
-            "items": { "type": "integer" },
+            "items": {
+              "type": "integer"
+            },
             "description": "Modules eligible for GitHub sync within the selected cohort and module filter."
           },
           "lesson": {
@@ -36270,6 +36650,43 @@
           "suggested_text",
           "duration_seconds",
           "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "MaintenanceStatusResponse": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "retry_after": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unknown": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active",
+          "message",
+          "ends_at",
+          "retry_after"
         ],
         "additionalProperties": false
       }

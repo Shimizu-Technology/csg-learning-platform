@@ -164,7 +164,7 @@ class DailyUnlockNotificationsTest < ActiveSupport::TestCase
     assert_equal 1, @sent.size
   end
 
-  test "queries stay flat as recipients grow apart from indexed mail tracking per send" do
+  test "queries stay flat as recipients grow apart from indexed mail tracking and the send budget per send" do
     School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
     DailyUnlockNotifications.new.call
     ScheduledNotificationAttempt.delete_all
@@ -177,9 +177,12 @@ class DailyUnlockNotificationsTest < ActiveSupport::TestCase
     assert_equal 10, @sent.size
     mail_lookup = /FROM "school_mail_deliveries" .*LIMIT (?:1|\$\d+)\z/
     mail_write = /INSERT INTO "school_mail_deliveries"/
-    size_without_mail_tracking = ->(queries) { queries.reject { |query| query.match?(mail_lookup) || query.match?(mail_write) }.size }
+    # Per send, SendBudget reads the hold and today's count, then adds the send to it.
+    send_budget = /delivery_counters/
+    size_without_mail_tracking = ->(queries) { queries.reject { |query| query.match?(mail_lookup) || query.match?(mail_write) || query.match?(send_budget) }.size }
     assert_equal 10, large.count { |query| query.include?("INNER JOIN resend_mail_events") }
     assert_equal 10, large.count { |query| query.match?(mail_write) }
+    assert_equal 20, large.count { |query| query.match?(send_budget) }
     assert_equal size_without_mail_tracking.call(small), size_without_mail_tracking.call(large), "1 recipient: #{small.size}; 10 recipients: #{large.size}\n#{large.join("\n")}"
   end
 
