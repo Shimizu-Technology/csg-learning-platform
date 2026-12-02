@@ -81,6 +81,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   CONTENT_REPORT_SCHOOL_VERSION = "20261201070000"
   COURSE_PURCHASE_SCHOOL_VERSION = "20261201080000"
   AUDIT_LEDGER_VERSION = "20261201100000"
+  CHANNEL_SCHOOL_VERSION = "20261201110000"
   MUTABLE_ATTRIBUTION_VERSION = "20261201140000"
   SEND_BUDGET_VERSION = "20261201150000"
 
@@ -90,7 +91,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION ]).freeze
 
   test "purchase school ownership explicitly rolls back and restores the unvalidated foreign key" do
     assert_migration_succeeds("db:schema:load")
@@ -108,6 +109,35 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         SELECT confrelid::regclass::text, convalidated
         FROM pg_constraint WHERE conrelid = 'course_purchases'::regclass AND conname = 'fk_course_purchases_school'
       SQL
+    end
+  end
+
+  test "channel ownership constraint rolls back by explicit version and reinstalls without validating old rows" do
+    assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{CHANNEL_SCHOOL_VERSION}")
+    with_probe_database do |db|
+      assert_equal 0, db.exec("SELECT 1 FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'").ntuples
+      assert_nil db.exec("SELECT to_regclass('idx_workspaces_id_legacy_school')").getvalue(0, 0)
+      db.exec(<<~SQL)
+        INSERT INTO schools (id, slug, name, time_zone, created_at, updated_at)
+        VALUES (2, 'actualize', 'Actualize', 'America/Chicago', NOW(), NOW());
+        INSERT INTO workspaces (id, name, slug, workspace_type, school_id, created_at, updated_at)
+        VALUES (21, 'Owned workspace', 'owned-workspace', 1, 2, NOW(), NOW());
+        INSERT INTO channels (workspace_id, name, created_at, updated_at)
+        VALUES (21, 'Existing unowned channel', NOW(), NOW());
+      SQL
+    end
+    assert_migration_succeeds("db:migrate:up", "VERSION=#{CHANNEL_SCHOOL_VERSION}")
+    with_probe_database do |db|
+      assert_equal [ "f", "t", "f" ], db.exec(<<~SQL).values.sole
+        SELECT convalidated, condeferrable, condeferred
+        FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'
+      SQL
+      assert_equal 1, db.exec("SELECT 1 FROM channels WHERE workspace_id = 21 AND school_id IS NULL").ntuples
+      assert_raises(PG::ForeignKeyViolation) { db.exec("ALTER TABLE channels VALIDATE CONSTRAINT fk_channels_legacy_workspace") }
+      db.exec("UPDATE channels SET school_id = 2 WHERE workspace_id = 21")
+      db.exec("ALTER TABLE channels VALIDATE CONSTRAINT fk_channels_legacy_workspace")
+      assert_equal "t", db.exec("SELECT convalidated FROM pg_constraint WHERE conname = 'fk_channels_legacy_workspace'").getvalue(0, 0)
     end
   end
 
