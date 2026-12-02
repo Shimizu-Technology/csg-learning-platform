@@ -88,6 +88,7 @@ export function PrivacyPolicyPage() {
         <li><strong>Learning records:</strong> lesson progress, submissions, grades, instructor feedback, checks, meeting bookings, help requests, follow-up plans, and recording progress.</li>
         <li><strong>Communications:</strong> messages, reactions, attachments, reports, moderation decisions, and notification preferences.</li>
         <li><strong>Device and diagnostics:</strong> push-notification tokens, app version, device identifiers used for notification registration, limited product analytics, and error diagnostics.</li>
+        <li><strong>Approximate location:</strong> we may infer an approximate location (city or region) from your IP address for security and basic analytics.</li>
         <li><strong>Optional media:</strong> photos or files you deliberately select, and microphone audio only when you choose voice transcription. A voice draft is editable and is not automatically sent as a message.</li>
       </ul>
 
