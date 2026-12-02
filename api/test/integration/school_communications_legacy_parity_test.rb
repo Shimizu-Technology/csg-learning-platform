@@ -5,7 +5,8 @@ require "test_helper"
 # Regenerate goldens from the base commit with scripts/qa/regenerate-comms-goldens.sh.
 class SchoolCommunicationsLegacyParityTest < ActionDispatch::IntegrationTest
   GOLDENS = Rails.root.join("test/fixtures/school_communications_legacy.json")
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
   TRACKED_WRITES = {
     Workspace => %i[id name workspace_type cohort_id],
     WorkspaceMembership => %i[id workspace_id user_id role],
