@@ -8,7 +8,6 @@ class BulkOptionalExtrasLockTimeoutTest < ActiveSupport::TestCase
   include NonTransactionalTestCleanup
 
   setup do
-    @threads = []
     @curriculum = Curriculum.create!(name: "Synthetic bulk optional lock")
     mod = @curriculum.modules.create!(name: "Week 1", position: 0, day_offset: 0, schedule_days: "weekdays")
     @lesson = mod.all_lessons.create!(title: "Recorded class", position: 0, release_day: 0)
@@ -18,7 +17,6 @@ class BulkOptionalExtrasLockTimeoutTest < ActiveSupport::TestCase
 
   teardown do
     BulkOptionalExtras.lock_timeout = "5s"
-    finish_test_threads(@threads)
     if @curriculum
       lessons = Lesson.where(module_id: @curriculum.modules.select(:id))
       ContentBlock.where(lesson_id: lessons.select(:id)).delete_all
@@ -32,26 +30,30 @@ class BulkOptionalExtrasLockTimeoutTest < ActiveSupport::TestCase
     BulkOptionalExtras.lock_timeout = "300ms"
     holding = Queue.new
     release = Queue.new
-    @threads << Thread.new do
-      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
-        ApplicationRecord.transaction do
-          Lesson.where(id: @lesson.id).lock("FOR NO KEY UPDATE").pluck(:id)
-          holding << :holding
-          Timeout.timeout(30) { release.pop }
+    begin
+      worker = Thread.new do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+          ApplicationRecord.transaction do
+            Lesson.where(id: @lesson.id).lock("FOR NO KEY UPDATE").pluck(:id)
+            holding << :holding
+            Timeout.timeout(30) { release.pop }
+          end
+          :released
         end
-        :released
       end
+      Timeout.timeout(30) { holding.pop }
+
+      result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
+      assert result[:busy]
+      assert_equal 0, result[:video_count]
+      assert_equal [ [ @lesson.id, BulkOptionalExtras::BUSY ] ], result[:skipped].map { |item| [ item[:id], item[:reason] ] }
+      assert_not @recording.reload.optional_extra?
+    ensure
+      release << :go
+      finish_test_threads(worker)
     end
-    Timeout.timeout(30) { holding.pop }
 
-    result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
-    assert result[:busy]
-    assert_equal 0, result[:video_count]
-    assert_equal [ [ @lesson.id, BulkOptionalExtras::BUSY ] ], result[:skipped].map { |item| [ item[:id], item[:reason] ] }
-    assert_not @recording.reload.optional_extra?
-
-    release << :go
-    assert_equal :released, Timeout.timeout(30) { @threads.last.value }
+    assert_equal :released, Timeout.timeout(30) { worker.value }
     result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
     assert_nil result[:busy]
     assert_equal 1, result[:video_count]

@@ -86,6 +86,14 @@ describe('placeVideoUnder on an HTML body', () => {
     expect(placed).toBe(`${marker('1')}\n<h2>A</h2><p>B</p>\n${marker('2')}`)
     expect(clearVideoPlacement(placed, '2')).toBe(body)
   })
+
+  it('clears a CRLF HTML marker and leaves the surrounding bytes intact', () => {
+    const before = '<h2>Check the list</h2>\r\n<p>Open the list.</p>'
+    const after = '\r\n\t<!-- Keep this comment. -->\r\n<p>Then add a task.</p>\r\n'
+    const body = `${before}\r\n${marker('7')}${after}`
+    expect(videoPlacementIn(body, '7')).toBe(0)
+    expect(clearVideoPlacement(body, '7')).toBe(`${before}${after}`)
+  })
 })
 
 describe('placeVideoUnder on a Markdown body', () => {
@@ -122,6 +130,19 @@ describe('placeVideoUnder on a Markdown body', () => {
     expect(videoPlacementIn(body, '7')).toBeNull()
     expect(videoPlacementIn(null, '7')).toBeNull()
     expect(placeVideoUnder(body, '7', 99)).toBe(body)
+  })
+
+  it('adds a CRLF blank line after a marker between adjacent headings', () => {
+    const placed = placeVideoUnder('## A\r\n### B', '7', 0)
+    expect(placed).toBe(`## A\r\n\r\n${marker('7')}\r\n\r\n### B`)
+    expect(lessonVideoIds(placed)).toEqual(['7'])
+    expect(clearVideoPlacement(placed, '7')).toBe('## A\r\n\r\n### B')
+  })
+
+  it('removes CRLF blank lines after a first marker and keeps the next block indented', () => {
+    const code = '    const x = 1\r\n    console.log(x)\r\n\r\nAfter the code.'
+    const body = `${marker('7')}\r\n \t\r\n${code}`
+    expect(clearVideoPlacement(body, '7')).toBe(code)
   })
 })
 

@@ -181,11 +181,12 @@ it('blocks an all-extra required draft and allows an optional lesson', () => {
 })
 
 
-it('preserves a code example split across HTML blocks and resolves the following placement', () => {
+it.each([['LF', '\n'], ['CRLF', '\r\n']])('preserves a %s code example split across HTML blocks and resolves the following placement', (_, newline) => {
   const draft = '<div data-lesson-video="draft-new-1"></div>'
-  const sample = (marker: string) => `Reading\n\n<div><pre><code>\nSample code\n\n${marker}\n\n</code></pre></div>`
+  const sample = (marker: string) => ['Reading', '', '<div><pre><code>', 'Sample code', '', marker, '', '</code></pre></div>'].join(newline)
   const example = sample(draft)
   const actual = '<div data-lesson-video="42"></div>'
-  expect(rewriteDraftVideoMarkers(`${example}\n\n${draft}`, () => 42)).toBe(`${example}\n\n${actual}`)
-  expect(lessonVideoIds(`${sample('<div data-lesson-video="41"></div>')}\n\n${actual}`)).toEqual(['42'])
+  const gap = newline.repeat(2)
+  expect(rewriteDraftVideoMarkers(`${example}${gap}${draft}`, () => 42)).toBe(`${example}${gap}${actual}`)
+  expect(lessonVideoIds(`${sample('<div data-lesson-video="41"></div>')}${gap}${actual}`)).toEqual(['42'])
 })

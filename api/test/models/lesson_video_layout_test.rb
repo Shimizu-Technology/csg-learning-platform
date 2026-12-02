@@ -74,4 +74,24 @@ class LessonVideoLayoutTest < ActiveSupport::TestCase
     resolved = LessonVideoMarkers.resolve_drafts(remapped, { "new-1" => 43 })
     assert_equal remapped.sub(%(="draft-new-1"), %(="43")), resolved
   end
+
+  test "remapping and resolving CRLF placements preserves the rest of the Markdown and HTML bodies" do
+    saved = %(<div data-lesson-video="41"></div>)
+    draft = %(<div data-lesson-video="draft-new-1"></div>)
+    endings = [ "<p>Keep this text.</p>", "" ]
+    markdown = [ "## Setup", "", "```html", saved, draft, "```", "", saved, "", draft, "", *endings ]
+    html = [ "<h2>Setup</h2>", "<pre>", saved, draft, "</pre>", saved, draft, *endings ]
+
+    [ markdown, html ].each do |lines|
+      body = lines.join("\r\n")
+      remapped = LessonVideoMarkers.remap(body, { 41 => 42 })
+      resolved = LessonVideoMarkers.resolve_drafts(remapped, { "new-1" => 43 })
+
+      expected = lines.dup
+      expected[expected.rindex(saved)] = %(<div data-lesson-video="42"></div>)
+      assert_equal expected.join("\r\n"), remapped
+      expected[expected.rindex(draft)] = %(<div data-lesson-video="43"></div>)
+      assert_equal expected.join("\r\n"), resolved
+    end
+  end
 end
