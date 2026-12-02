@@ -10,7 +10,9 @@ import type { ReactNode } from 'react'
 import { AnchorButton } from '../components/ui/Button'
 import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 
+// Display only. The community-terms acceptance gate keys on CommunityPolicy::VERSION (API), not these dates.
 const updatedAt = 'August 17, 2026'
+const privacyUpdatedAt = 'December 3, 2026'
 function useLegalContext() {
   const { isSignedIn, schoolSlug, user } = useAuthContext()
   const school = useSchoolBrand()
@@ -24,7 +26,7 @@ function useLegalContext() {
   }
 }
 
-function LegalShell({ brand, eyebrow, title, intro, children, published }: { brand: Readonly<Brand>; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean }) {
+function LegalShell({ brand, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {
   const { user, isSignedIn, isLoading } = useAuthContext()
   const { v2 } = useStudentExperience()
   const returnToToday = Boolean(!isLoading && isSignedIn && user && (user.is_staff || v2))
@@ -47,7 +49,7 @@ function LegalShell({ brand, eyebrow, title, intro, children, published }: { bra
           <p className="brand-eyebrow">{eyebrow}</p>
           <h1 className="mt-4 font-display text-4xl font-medium leading-tight tracking-[-0.02em] sm:text-5xl">{title}</h1>
           <p className="mt-5 max-w-2xl text-lg leading-8 text-ink-secondary">{intro}</p>
-          {!published && <p className="mt-4 text-sm font-semibold tabular-nums text-ink-secondary">Effective and last updated {updatedAt}</p>}
+          {!published && <p className="mt-4 text-sm font-semibold tabular-nums text-ink-secondary">Effective and last updated {lastUpdated}</p>}
         </header>
         <article className="prose prose-tokens max-w-none py-9 prose-headings:font-bold prose-headings:tracking-tight prose-a:text-primary-ink">
           {children}
@@ -78,7 +80,7 @@ export function PrivacyPolicyPage() {
   const href = publishedPolicyUrl(policy?.privacy_url)
   if (href) return <PublishedPolicy brand={brand} eyebrow="Privacy" title="Privacy policy" href={href} />
   return (
-    <LegalShell brand={brand} eyebrow="Privacy" title="Privacy policy" intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
+    <LegalShell brand={brand} eyebrow="Privacy" title="Privacy policy" lastUpdated={privacyUpdatedAt} intro={`This policy explains what ${brand.productName} handles, why it is needed for the classroom, and the choices available to students, instructors, and administrators.`}>
       <h2>Who operates {brand.productName}</h2>
       <p>{brand.operatorName} operates {brand.productName}{brand === hafaClassBrand ? ' for participating schools' : <>, on the web and in the {nonCsgSchool ? `${hafaClassBrand.productName} app` : `${brand.schoolName} mobile app`}, for {brand.schoolName}</>}. Privacy questions may be sent to <a href={mailtoHref(privacyEmail)}>{privacyEmail}</a>.</p>
 
@@ -88,6 +90,7 @@ export function PrivacyPolicyPage() {
         <li><strong>Learning records:</strong> lesson progress, submissions, grades, instructor feedback, checks, meeting bookings, help requests, follow-up plans, and recording progress.</li>
         <li><strong>Communications:</strong> messages, reactions, attachments, reports, moderation decisions, and notification preferences.</li>
         <li><strong>Device and diagnostics:</strong> push-notification tokens, app version, device identifiers used for notification registration, limited product analytics, and error diagnostics.</li>
+        <li><strong>Approximate location:</strong> we may infer an approximate location (city or region) from your IP address for security and basic analytics.</li>
         <li><strong>Optional media:</strong> photos or files you deliberately select, and microphone audio only when you choose voice transcription. A voice draft is editable and is not automatically sent as a message.</li>
       </ul>
 
