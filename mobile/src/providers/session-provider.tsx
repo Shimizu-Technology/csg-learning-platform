@@ -13,6 +13,8 @@ import {
   clearMaintenanceStateIfEpoch,
   getMaintenanceEpoch,
   getMaintenanceState,
+  maintenanceRetryDelayMs,
+  setMaintenanceExempt,
   setMaintenanceStateIfEpoch,
   subscribeMaintenance,
 } from '@/lib/maintenance-mode';
@@ -656,23 +658,40 @@ export function SessionProvider({ children }: PropsWithChildren) {
     return subscribeSchoolInvitation(() => void refresh());
   }, [auth.loaded, auth.signedIn, refresh]);
 
+  useLayoutEffect(() => {
+    setMaintenanceExempt(Boolean(auth.signedIn && user?.maintenance_exempt));
+    return () => setMaintenanceExempt(false);
+  }, [auth.signedIn, user?.maintenance_exempt]);
+
   useEffect(() => {
     if (!auth.loaded || !auth.signedIn || auth.demo) return;
 
-    const unsubscribeMaintenance = subscribeMaintenance(() => {
-      if (!getMaintenanceState().active) retryDeferredPushRegistration();
-    });
-
-    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active') return;
-      if (!getMaintenanceState().active) {
-        retryDeferredPushRegistration();
+    let disposed = false;
+    let foreground = AppState.currentState === 'active';
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let pollPending = false;
+    const cancelPoll = () => {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    };
+    const schedulePoll = () => {
+      const { active, retryAfter } = getMaintenanceState();
+      if (!foreground || !active) {
+        cancelPoll();
         return;
       }
-      if (typeof api.maintenanceStatus !== 'function') return;
+      if (pollPending || pollTimer !== undefined || typeof api.maintenanceStatus !== 'function') return;
+      pollTimer = setTimeout(pollMaintenance, maintenanceRetryDelayMs(retryAfter));
+    };
+
+    function pollMaintenance() {
+      cancelPoll();
+      if (!foreground || pollPending || !getMaintenanceState().active || typeof api.maintenanceStatus !== 'function') return;
+      pollPending = true;
       const startedEpoch = getMaintenanceEpoch();
       void api.maintenanceStatus()
         .then((status) => {
+          if (disposed) return;
           if (status?.active) {
             setMaintenanceStateIfEpoch(startedEpoch, {
               active: true,
@@ -686,10 +705,33 @@ export function SessionProvider({ children }: PropsWithChildren) {
             }
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          pollPending = false;
+          schedulePoll();
+        });
+    }
+
+    const unsubscribeMaintenance = subscribeMaintenance(() => {
+      if (!getMaintenanceState().active) retryDeferredPushRegistration();
+      schedulePoll();
     });
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      foreground = nextState === 'active';
+      if (!foreground) {
+        cancelPoll();
+      } else if (getMaintenanceState().active) {
+        pollMaintenance();
+      } else {
+        retryDeferredPushRegistration();
+      }
+    });
+    schedulePoll();
 
     return () => {
+      disposed = true;
+      foreground = false;
+      cancelPoll();
       unsubscribeMaintenance();
       appStateSubscription?.remove?.();
     };

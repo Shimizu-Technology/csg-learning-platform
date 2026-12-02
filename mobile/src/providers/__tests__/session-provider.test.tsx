@@ -617,6 +617,48 @@ test('skips push registration during maintenance and retries on foreground resum
   }
 });
 
+test.each([[5, 30_000], [45, 45_000], [600, 60_000]])(
+  'polls once in the foreground after a Retry-After of %ss and stops after maintenance clears',
+  async (retryAfter, delay) => {
+    resetMaintenanceStateForTests();
+    jest.useFakeTimers();
+    const appStateListeners: ((state: AppStateStatus) => void)[] = [];
+    const appState = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+      appStateListeners.push(listener);
+      return { remove: jest.fn() };
+    });
+    mockAuthState.current.loaded = true;
+    mockSession.mockResolvedValueOnce({ user: userA, enrollments: [] });
+    mockMaintenanceStatus
+      .mockResolvedValueOnce({ active: true, message: 'Maint', ends_at: null, retry_after: retryAfter })
+      .mockResolvedValueOnce({ active: false, message: null, ends_at: null, retry_after: null });
+
+    const view = render(<SessionProvider><SessionObserver /></SessionProvider>);
+    try {
+      await act(async () => {
+        appStateListeners.forEach((listener) => listener('active'));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      act(() => setMaintenanceState({ active: true, retryAfter }));
+      await act(async () => { await jest.advanceTimersByTimeAsync(delay - 1); });
+      expect(mockMaintenanceStatus).not.toHaveBeenCalled();
+
+      await act(async () => { await jest.advanceTimersByTimeAsync(1); });
+      expect(mockMaintenanceStatus).toHaveBeenCalledTimes(1);
+      expect(getMaintenanceState().active).toBe(true);
+
+      await act(async () => { await jest.advanceTimersByTimeAsync(delay * 2); });
+      expect(mockMaintenanceStatus).toHaveBeenCalledTimes(2);
+      expect(getMaintenanceState().active).toBe(false);
+    } finally {
+      view.unmount();
+      appState.mockRestore();
+      resetMaintenanceStateForTests();
+      jest.useRealTimers();
+    }
+  },
+);
+
 test('restores deferred push registration on 503 maintenance error in both initial and retry paths, and retries immediately when maintenance already cleared', async () => {
   resetMaintenanceStateForTests();
   mockAuthState.current.loaded = true;

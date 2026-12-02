@@ -16,7 +16,7 @@ import { fonts } from '@/constants/csg-theme';
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { CommunityStandardsGate } from '@/components/community-standards-gate';
 import { MaintenanceBannerLayout } from '@/components/maintenance-banner';
-import { useMaintenanceMode } from '@/lib/maintenance-mode';
+import { getMaintenanceState, useMaintenanceMode } from '@/lib/maintenance-mode';
 import { requiresStaff } from '@/lib/notification-path';
 
 // SDK 57 getRoutesCore supports initialRouteName (and the newer anchor alias).
@@ -68,11 +68,15 @@ export default function AppLayout() {
   const lastPresenceAtRef = useRef(0);
 
   useEffect(() => {
-    if (!loaded || !signedIn || demo || !user || user.role === 'observer' || maintenance.active || typeof api.presence !== 'function') return;
+    if (maintenance.active) {
+      lastPresenceAtRef.current = 0;
+      return;
+    }
+    if (!loaded || !signedIn || demo || !user || user.role === 'observer' || typeof api.presence !== 'function') return;
     let active = AppState.currentState === 'active';
     let controller: AbortController | null = null;
     const ping = () => {
-      if (!active) return;
+      if (!active || getMaintenanceState().active) return;
       const now = Date.now();
       if (now - lastPresenceAtRef.current < 30_000) return;
       lastPresenceAtRef.current = now;

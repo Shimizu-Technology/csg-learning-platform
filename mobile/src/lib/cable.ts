@@ -1,5 +1,6 @@
 import type { MessageEvent, MessageTypingEvent, RealtimeMessageEvent } from './types';
-import { CsgApi, websocketOrigin, websocketUrl } from './api';
+import { ApiError, type CsgApi, websocketOrigin, websocketUrl } from './api';
+import { getMaintenanceState, isMaintenanceWritePaused, subscribeMaintenance } from './maintenance-mode';
 
 type Status = 'connecting' | 'connected' | 'offline';
 
@@ -12,6 +13,34 @@ type NativeWebSocketConstructor = new (
   protocols?: string | string[],
   options?: { headers?: Record<string, string> },
 ) => WebSocket;
+
+function createMaintenanceWait(reconnect: () => void) {
+  let unsubscribe: (() => void) | undefined;
+  const cancel = () => {
+    unsubscribe?.();
+    unsubscribe = undefined;
+  };
+
+  return {
+    pauseIfNeeded(error?: unknown) {
+      const rejected = error instanceof ApiError && error.status === 503 && error.code === 'maintenance';
+      let wasWritePaused = isMaintenanceWritePaused();
+      if (rejected ? !getMaintenanceState().active : !wasWritePaused) return false;
+      // The session provider polls once for the whole app while writes are paused.
+      unsubscribe ??= subscribeMaintenance(() => {
+        const writePaused = isMaintenanceWritePaused();
+        const exemptionGranted = wasWritePaused && !writePaused;
+        wasWritePaused = writePaused;
+        // A server rejection takes precedence over an exemption already held by the client.
+        if (getMaintenanceState().active && !exemptionGranted) return;
+        cancel();
+        reconnect();
+      });
+      return true;
+    },
+    cancel,
+  };
+}
 
 export function parseCableEnvelope(raw: string): RealtimeMessageEvent | null {
   try {
@@ -46,6 +75,10 @@ export function subscribeToUserMessages(
 
   const connect = async () => {
     if (cancelled) return;
+    if (maintenance.pauseIfNeeded()) {
+      onStatus('offline');
+      return;
+    }
     onStatus('connecting');
     try {
       const { token } = await api.cableToken();
@@ -67,18 +100,24 @@ export function subscribeToUserMessages(
         attempts += 1;
         reconnectTimer = setTimeout(connect, Math.min(1_000 * 2 ** attempts, 30_000));
       };
-    } catch {
+    } catch (error) {
       if (cancelled) return;
       onStatus('offline');
+      if (maintenance.pauseIfNeeded(error)) return;
       attempts += 1;
       reconnectTimer = setTimeout(connect, Math.min(1_000 * 2 ** attempts, 30_000));
     }
   };
+  const maintenance = createMaintenanceWait(() => {
+    attempts = 0;
+    void connect();
+  });
   void connect();
 
   const subscription = (() => {
     cancelled = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    maintenance.cancel();
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ command: 'unsubscribe', identifier }));
     socket?.close();
   }) as CableSubscription;
@@ -107,7 +146,7 @@ export function subscribeToStaffPresence(
   const identifier = JSON.stringify({ channel: 'PresenceChannel' });
 
   const connect = async () => {
-    if (cancelled) return;
+    if (cancelled || maintenance.pauseIfNeeded()) return;
     try {
       const { token } = await api.cableToken();
       if (cancelled) return;
@@ -142,15 +181,20 @@ export function subscribeToStaffPresence(
         attempts += 1;
         reconnectTimer = setTimeout(connect, Math.min(1_000 * 2 ** attempts, 30_000));
       };
-    } catch {
-      if (cancelled) return;
+    } catch (error) {
+      if (cancelled || maintenance.pauseIfNeeded(error)) return;
       attempts += 1;
       reconnectTimer = setTimeout(connect, Math.min(1_000 * 2 ** attempts, 30_000));
     }
   };
+  const maintenance = createMaintenanceWait(() => {
+    attempts = 0;
+    void connect();
+  });
   const stop = () => {
     cancelled = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    maintenance.cancel();
     const activeSocket = socket;
     socket = null;
     if (activeSocket) {

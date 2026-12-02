@@ -12,6 +12,7 @@ import {
   getMaintenanceState,
   isMaintenanceErrorPayload,
   maintenanceMessageFromPayload,
+  maintenanceRetryAfterSeconds,
   recordActiveMaintenanceHeader,
   setMaintenanceState,
 } from './maintenance-mode';
@@ -134,10 +135,7 @@ type ApiErrorPayload = {
 
 function apiErrorFromPayload(payload: ApiErrorPayload, status: number, retryAfterHeader?: string | null): ApiError {
   if (isMaintenanceErrorPayload(payload, status)) {
-    const parsedHeader = retryAfterHeader ? Number(retryAfterHeader) : Number.NaN;
-    const retryAfter = typeof payload.retry_after === 'number' && Number.isFinite(payload.retry_after)
-      ? payload.retry_after
-      : Number.isFinite(parsedHeader) && parsedHeader > 0 ? parsedHeader : undefined;
+    const retryAfter = maintenanceRetryAfterSeconds(retryAfterHeader, payload.retry_after);
     const endsAt = typeof payload.ends_at === 'string' ? payload.ends_at : null;
     setMaintenanceState({
       active: true,

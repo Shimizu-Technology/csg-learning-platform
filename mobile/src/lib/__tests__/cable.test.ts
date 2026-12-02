@@ -1,7 +1,15 @@
 import { waitFor } from '@testing-library/react-native';
 
-import type { CsgApi } from '../api';
+import { ApiError, CsgApi } from '../api';
 import { parseCableEnvelope, subscribeToMessages, subscribeToStaffPresence, subscribeToUserMessages } from '../cable';
+import {
+  clearMaintenanceState,
+  getMaintenanceState,
+  resetMaintenanceStateForTests,
+  setMaintenanceExempt,
+  setMaintenanceState,
+  subscribeMaintenance,
+} from '../maintenance-mode';
 
 class MockWebSocket {
   static OPEN = 1;
@@ -58,6 +66,7 @@ describe('parseCableEnvelope', () => {
 
 describe('native Action Cable subscription', () => {
   const originalWebSocket = global.WebSocket;
+  const originalFetch = global.fetch;
 
   beforeEach(() => {
     MockWebSocket.instances = [];
@@ -66,6 +75,106 @@ describe('native Action Cable subscription', () => {
 
   afterEach(() => {
     global.WebSocket = originalWebSocket;
+    global.fetch = originalFetch;
+    resetMaintenanceStateForTests();
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['messages', subscribeToUserMessages],
+    ['staff presence', subscribeToStaffPresence],
+  ] as const)('waits across Retry-After windows and resumes %s when maintenance clears', async (_name, subscribe) => {
+    jest.useFakeTimers({ now: new Date('2026-12-02T12:00:00Z') });
+    const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: { get: (name: string) => name === 'Retry-After' ? new Date(Date.now() + 45_000).toUTCString() : null },
+        json: async () => ({ error: 'maintenance', retry_after: 30 }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ token: 'post-maintenance-token', expires_in: 90 }),
+      } as unknown as Response);
+    global.fetch = fetchMock;
+    const api = new CsgApi(async () => 'session-token');
+    const stop = subscribe(api, jest.fn());
+    await jest.advanceTimersByTimeAsync(0);
+    expect(getMaintenanceState()).toMatchObject({ active: true, retryAfter: 45 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/cable_token$/), expect.objectContaining({ method: 'POST' }));
+
+    // Switching screens or adding the other channel cannot start another POST.
+    stop();
+    const subscribeOther = subscribe === subscribeToUserMessages ? subscribeToStaffPresence : subscribeToUserMessages;
+    const stopWaiting = subscribe(api, jest.fn());
+    const stopOther = subscribeOther(api, jest.fn());
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    stopOther();
+
+    clearMaintenanceState();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(MockWebSocket.instances).toHaveLength(1);
+    stopWaiting();
+  });
+
+  it('wakes a waiting socket on an exemption grant during active maintenance', async () => {
+    jest.useFakeTimers();
+    setMaintenanceState({ active: true });
+    const api = cableApi();
+    const stop = subscribeToUserMessages(api, jest.fn());
+    const onMaintenanceChange = jest.fn();
+    const unsubscribe = subscribeMaintenance(onMaintenanceChange);
+
+    try {
+      setMaintenanceState({ active: true, retryAfter: 60 });
+      expect(api.cableToken).not.toHaveBeenCalled();
+      expect(onMaintenanceChange).toHaveBeenCalledTimes(1);
+
+      setMaintenanceExempt(false);
+      expect(onMaintenanceChange).toHaveBeenCalledTimes(1);
+      expect(api.cableToken).not.toHaveBeenCalled();
+
+      setMaintenanceExempt(true);
+      setMaintenanceExempt(true);
+      expect(onMaintenanceChange).toHaveBeenCalledTimes(2);
+      expect(api.cableToken).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(MockWebSocket.instances).toHaveLength(1);
+      expect(getMaintenanceState().active).toBe(true);
+    } finally {
+      unsubscribe();
+      stop();
+    }
+  });
+
+  it('keeps waiting after a server rejection when an exemption was already set', async () => {
+    jest.useFakeTimers();
+    const api = cableApi();
+    jest.mocked(api.cableToken).mockImplementationOnce(async () => {
+      setMaintenanceState({ active: true });
+      throw new ApiError('Maintenance', 503, 'maintenance');
+    });
+    setMaintenanceExempt(true);
+    const stop = subscribeToUserMessages(api, jest.fn());
+
+    try {
+      await jest.advanceTimersByTimeAsync(0);
+      setMaintenanceState({ active: true, retryAfter: 60 });
+      expect(api.cableToken).toHaveBeenCalledTimes(1);
+
+      clearMaintenanceState();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(api.cableToken).toHaveBeenCalledTimes(2);
+      expect(MockWebSocket.instances).toHaveLength(1);
+    } finally {
+      stop();
+    }
   });
 
   it('performs actions only on an open, active socket with the Action Cable payload', async () => {

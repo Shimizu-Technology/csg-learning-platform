@@ -8,6 +8,17 @@ export interface MaintenanceState {
   retryAfter: number | null;
 }
 
+export function maintenanceRetryAfterSeconds(header: string | null | undefined, fallback: number | undefined): number | undefined {
+  const value = header?.trim();
+  const seconds = value && /^\d+$/.test(value) ? Number(value) : (Date.parse(value ?? '') - Date.now()) / 1_000;
+  if (Number.isFinite(seconds)) return Math.max(0, seconds);
+  return typeof fallback === 'number' && Number.isFinite(fallback) && fallback >= 0 ? fallback : undefined;
+}
+
+export function maintenanceRetryDelayMs(retryAfter: number | null | undefined): number {
+  return Math.min(60_000, Math.max(30_000, (retryAfter ?? 30) * 1_000));
+}
+
 export const DEFAULT_MAINTENANCE_MESSAGE =
   "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now.";
 
@@ -19,6 +30,7 @@ const INACTIVE_STATE: MaintenanceState = Object.freeze({
 });
 
 let currentState: MaintenanceState = INACTIVE_STATE;
+let maintenanceExempt = false;
 let observationEpoch = 0;
 const listeners = new Set<() => void>();
 
@@ -41,6 +53,16 @@ export function getMaintenanceState(): MaintenanceState {
 
 export function getMaintenanceEpoch(): number {
   return observationEpoch;
+}
+
+export function setMaintenanceExempt(exempt: boolean) {
+  if (maintenanceExempt === exempt) return;
+  maintenanceExempt = exempt;
+  emit();
+}
+
+export function isMaintenanceWritePaused(): boolean {
+  return currentState.active && !maintenanceExempt;
 }
 
 export function setMaintenanceState(next: Partial<MaintenanceState> & { active: boolean }) {
@@ -102,6 +124,7 @@ export function recordActiveMaintenanceHeader(expectedEpoch?: number): boolean {
 
 export function resetMaintenanceStateForTests() {
   currentState = INACTIVE_STATE;
+  maintenanceExempt = false;
   observationEpoch = 0;
   emit();
 }
