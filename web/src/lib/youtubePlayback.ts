@@ -68,7 +68,8 @@ export function connectYouTubePlayback(
   const unsubscribeRate = subscribePlaybackRate(userId, (saved) => {
     if (!restored || !available.length) return
     const rate = nearestPlaybackRate(saved, available)
-    if (rate === observed || rate === requested) return
+    // Compare with a speed still on its way, so a quick change back is sent too.
+    if (rate === (requested ?? observed)) return
     requested = rate
     command('setPlaybackRate', rate)
   })

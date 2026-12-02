@@ -365,7 +365,9 @@ export function useVideoBlock({ block, cohortId, isStaff, readOnly, analyticsCon
     player.on('bufferend', () => { buffering = false })
     player.on('playbackratechange', ({ playbackRate }) => {
       rate = playbackRate
-      if (ready && !disposed && playbackRate !== restoringRate) rememberPlaybackRate(userId, playbackRate)
+      // Vimeo can report a restored speed slightly rounded: that echo isn't a new choice.
+      const echo = restoringRate !== undefined && Math.abs(playbackRate - restoringRate) < 0.05
+      if (ready && !disposed && !echo) rememberPlaybackRate(userId, playbackRate)
       restoringRate = undefined
     })
     void player.ready().then(() => {

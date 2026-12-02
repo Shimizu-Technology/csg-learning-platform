@@ -34,3 +34,21 @@ it('moves an open YouTube player to the viewer’s new speed from another player
   rememberPlaybackRate(17, 2)
   expect(rates()).toEqual([1.5])
 })
+
+it('sends a quick change back before YouTube confirms the first one', () => {
+  const iframe = document.createElement('iframe')
+  iframe.src = 'https://www.youtube.com/embed/synthetic?enablejsapi=1'
+  document.body.append(iframe)
+  const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const stop = connectYouTubePlayback(iframe, 7, 17)
+  window.dispatchEvent(new MessageEvent('message', {
+    origin: 'https://www.youtube.com', source: iframe.contentWindow,
+    data: JSON.stringify({ event: 'initialDelivery', info: { playbackRate: 1, availablePlaybackRates: [0.5, 1, 1.5, 2] } }),
+  }))
+  rememberPlaybackRate(17, 1.5)
+  rememberPlaybackRate(17, 1)
+  const rates = post.mock.calls.map(([message]) => JSON.parse(String(message)))
+    .filter((message) => message.func === 'setPlaybackRate').map((message) => message.args[0])
+  expect(rates).toEqual([1.5, 1])
+  stop()
+})
