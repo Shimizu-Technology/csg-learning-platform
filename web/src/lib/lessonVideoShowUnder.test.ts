@@ -108,7 +108,10 @@ describe('placeVideoUnder on a Markdown body', () => {
     const tight = placeVideoUnder(body, '8', 2)
     expect(tight).toContain(`## Show state\n\n${marker('8')}\n\n## Empty`)
     expect(lessonVideoIds(tight)).toEqual(['8'])
-    expect(showUnderHeadings(clearVideoPlacement(tight, '8')).map((heading) => heading.text)).toEqual(showUnderHeadings(body).map((heading) => heading.text))
+    // The documented exception: blocks on consecutive lines keep one blank line between them.
+    expect(clearVideoPlacement(tight, '8')).toBe(body.replace('## Show state\n## Empty', '## Show state\n\n## Empty'))
+    expect(placeVideoUnder('## A\n## B', '8', 0)).toBe(`## A\n\n${marker('8')}\n\n## B`)
+    expect(clearVideoPlacement(placeVideoUnder('## A\n## B', '8', 0), '8')).toBe('## A\n\n## B')
 
     const end = placeVideoUnder(body, '9', 3)
     expect(end).toBe(`${body}\n\n${marker('9')}`)
@@ -119,5 +122,63 @@ describe('placeVideoUnder on a Markdown body', () => {
     expect(videoPlacementIn(body, '7')).toBeNull()
     expect(videoPlacementIn(null, '7')).toBeNull()
     expect(placeVideoUnder(body, '7', 99)).toBe(body)
+  })
+})
+
+describe('code examples and edge cases', () => {
+  it('leaves Markdown markers inside a <pre> split by blank lines alone', () => {
+    const example = `<pre>\n\n${marker('7')}\n\n## Not a heading\n\n</pre>`
+    const body = `## Placement\n\n${example}\n\nAfter the example.`
+    expect(showUnderHeadings(body).map((heading) => heading.text)).toEqual(['Placement'])
+    expect(videoPlacementIn(body, '7')).toBeNull()
+    expect(clearVideoPlacement(body, '7')).toBe(body)
+    expect(lessonVideoIds(body)).toEqual([])
+
+    // The example is the intro, so the marker goes after its closing tag.
+    const placed = placeVideoUnder(body, '7', 0)
+    expect(placed).toBe(body.replace('</pre>', `</pre>\n\n${marker('7')}`))
+    expect(videoPlacementIn(placed, '7')).toBe(0)
+    expect(lessonVideoIds(placed)).toEqual(['7'])
+    expect(clearVideoPlacement(placed, '7')).toBe(body)
+  })
+
+  it('leaves markers in an open Markdown comment and in HTML code, textarea and comments alone', () => {
+    const comment = `## A\n\nIntro.\n\n<!--\n\n${marker('7')}\n\n-->\n\n${marker('7')}`
+    expect(clearVideoPlacement(comment, '7')).toBe(`## A\n\nIntro.\n\n<!--\n\n${marker('7')}\n\n-->`)
+    const html = `<h2>A</h2>\n<p>Use <code>${marker('7')}</code>.</p>\n<textarea>${marker('7')}</textarea>\n<!-- ${marker('7')} -->\n${marker('7')}`
+    expect(videoPlacementIn(html, '7')).toBe(0)
+    expect(clearVideoPlacement(html, '7')).toBe(html.slice(0, html.lastIndexOf(`\n${marker('7')}`)))
+    const onlyExamples = html.slice(0, html.lastIndexOf(`\n${marker('7')}`))
+    expect(videoPlacementIn(onlyExamples, '7')).toBeNull()
+    expect(clearVideoPlacement(onlyExamples, '7')).toBe(onlyExamples)
+  })
+
+  it('clears duplicate markers side by side without eating the next block', () => {
+    expect(clearVideoPlacement(`${marker('7')}\n\n${marker('7')}\n\nKeep this.`, '7')).toBe('Keep this.')
+    expect(clearVideoPlacement(`Intro.\n\n${marker('7')}\n\n${marker('7')}\n\nKeep this.`, '7')).toBe('Intro.\n\nKeep this.')
+    const html = `<h2>A</h2><p>B</p>\n${marker('7')}\n${marker('7')}<p>C</p>`
+    expect(clearVideoPlacement(html, '7')).toBe('<h2>A</h2><p>B</p><p>C</p>')
+  })
+
+  it('places after a marker that follows the intro across a comment', () => {
+    const body = `<h2>A</h2><p>B</p><!-- note -->${marker('1')}<p>C</p>`
+    const placed = placeVideoUnder(body, '2', 0)
+    expect(placed).toBe(body.replace(marker('1'), `${marker('1')}\n${marker('2')}`))
+    expect(clearVideoPlacement(placed, '2')).toBe(body)
+  })
+
+  it('keeps an out-of-range character reference as written', () => {
+    const body = '<h2>Big &#99999999; &#x110000; &#x1F600; &amp; small</h2><p>x</p>'
+    expect(() => showUnderHeadings(body)).not.toThrow()
+    expect(showUnderHeadings(body)[0].text).toBe('Big &#99999999; &#x110000; \u{1F600} & small')
+  })
+
+  it('refuses a marker id that is not a video id', () => {
+    const body = '## A\n\nIntro.'
+    for (const id of ['7"><script>', '', 'draft-', 'abc']) {
+      expect(placeVideoUnder(body, id, 0)).toBe(body)
+      expect(clearVideoPlacement(body, id)).toBe(body)
+    }
+    expect(placeVideoUnder(body, 'draft-a1_b', 0)).toContain('data-lesson-video="draft-a1_b"')
   })
 })

@@ -5,11 +5,45 @@ import DOMPurify from 'dompurify'
 import { isLessonHtml } from './lessonHtml'
 import { lessonVideoMarker, lessonVideoMarkerId } from './lessonVideoMarkers'
 
-function visitMarkers(parent: { children: RootContent[] }, onMarker: (id: string, nodes: RootContent[], index: number) => void) {
-  parent.children.forEach((node, index) => {
-    const id = node.type === 'html' ? lessonVideoMarkerId(node.value) : undefined
-    if (id && /^\d+$/.test(id)) onMarker(id, parent.children, index)
-    else if ('children' in node) visitMarkers(node as { children: RootContent[] }, onMarker)
+const htmlMarkup = /<!--[\s\S]*?-->|<!--|-->|<div data-lesson-video="(\d+|draft-[\w-]+)"><\/div>|<(?:"[^"]*"|'[^']*'|[^'">])*>/gi
+const protectedTag = /^<(pre|code|script|style|textarea)(?=\s|>)/i
+const closingTag = /^<\/([a-z]+)\s*>$/i
+
+/** Feeds HTML in document order and calls `replace` only for markers outside code, script, textarea and comments. */
+export function createMarkerScanner() {
+  let excluded: string | undefined
+  return (html: string, replace?: (id: string) => string | undefined) => html.replace(htmlMarkup, (tag, id?: string) => {
+    if (excluded === 'comment') {
+      if (tag === '-->') excluded = undefined
+    } else if (excluded) {
+      if (closingTag.exec(tag)?.[1].toLowerCase() === excluded) excluded = undefined
+    } else if (tag === '<!--') {
+      excluded = 'comment'
+    } else {
+      excluded = protectedTag.exec(tag)?.[1].toLowerCase()
+      if (id && replace) return replace(id) ?? tag
+    }
+    return tag
+  })
+}
+
+function visitHtml(parent: Root | RootContent, visit: (node: Extract<RootContent, { type: 'html' }>, nodes: RootContent[], index: number, block: boolean) => void) {
+  if (!('children' in parent)) return
+  const block = parent.type === 'root' || parent.type === 'blockquote' || parent.type === 'listItem'
+  const nodes = parent.children as RootContent[]
+  nodes.forEach((node, index) => {
+    if (node.type === 'html') visit(node, nodes, index, block)
+    else visitHtml(node, visit)
+  })
+}
+
+function visitMarkers(root: Root, onMarker: (id: string, nodes: RootContent[], index: number) => void) {
+  const scan = createMarkerScanner()
+  visitHtml(root, (node, nodes, index, block) => {
+    scan(node.value, block ? (id) => {
+      if (/^\d+$/.test(id) && lessonVideoMarkerId(node.value) === id) onMarker(id, nodes, index)
+      return undefined
+    } : undefined)
   })
 }
 
@@ -31,7 +65,7 @@ export function lessonVideoIds(body: string | null | undefined): string[] {
     const clean = DOMPurify.sanitize(body, { RETURN_DOM_FRAGMENT: true })
     clean.querySelectorAll('div[data-lesson-video]').forEach((element) => {
       const id = element.getAttribute('data-lesson-video')
-      if (id && /^\d+$/.test(id) && !element.closest('pre') && !element.hasChildNodes()) ids.push(id)
+      if (id && /^\d+$/.test(id) && !element.closest('pre, code, textarea') && !element.hasChildNodes()) ids.push(id)
     })
   } else {
     visitMarkers(unified().use(remarkParse).parse(body), (id) => ids.push(id))
@@ -40,27 +74,23 @@ export function lessonVideoIds(body: string | null | undefined): string[] {
 }
 
 
-const htmlMarkup = /<!--[\s\S]*?-->|<(pre|code|script|style|textarea)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)|<div data-lesson-video="draft-([\w-]+)"><\/div>|<(?:"[^"]*"|'[^']*'|[^'">])*>/gi
-
 export function rewriteDraftVideoMarkers(body: string, resolve: (key: string) => string | number | undefined) {
   if (!body.includes('data-lesson-video="draft-')) return body
-  const rewriteHtml = (html: string) => html.replace(htmlMarkup, (match, _protectedTag, key) => {
-    const id = key ? resolve(key) : undefined
-    return id === undefined ? match : lessonVideoMarker(id)
+  const scan = createMarkerScanner()
+  let offset = 0
+  let result = ''
+  visitHtml(unified().use(remarkParse).parse(body), (node, _nodes, _index, block) => {
+    if (!node.position) return
+    const from = node.position.start.offset ?? 0
+    const to = node.position.end.offset ?? from
+    const html = body.slice(from, to)
+    // Closing tags can be inline even when their opener was a block.
+    const rewritten = scan(html, block ? (id) => {
+      const resolved = id.startsWith('draft-') ? resolve(id.slice(6)) : undefined
+      return resolved === undefined ? undefined : lessonVideoMarker(resolved)
+    } : undefined)
+    result += body.slice(offset, from) + rewritten
+    offset = to
   })
-
-  const ranges: Array<{ start: number; end: number }> = []
-  function collect(node: Root | RootContent) {
-    if (node.type === 'html' && node.position) {
-      const { start, end } = node.position
-      const from = start.offset ?? 0
-      const to = end.offset ?? from
-      ranges.push({ start: from, end: to })
-    } else if (node.type === 'root' || node.type === 'blockquote' || node.type === 'list' || node.type === 'listItem') {
-      node.children.forEach((child) => collect(child as RootContent))
-    }
-  }
-  collect(unified().use(remarkParse).parse(body))
-  return ranges.reverse().reduce((result, { start, end }) =>
-    result.slice(0, start) + rewriteHtml(result.slice(start, end)) + result.slice(end), body)
+  return result + body.slice(offset)
 }

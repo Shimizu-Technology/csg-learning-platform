@@ -11,14 +11,30 @@
  *   <div data-lesson-video="2"></div>
  *   <p>Then add the input.</p>
  *
- * Markers that already follow the intro stay first, so a second video under
- * the same heading lands after them. When the heading is followed by another
- * heading, by bare text, or by the end of its parent, there is no intro and
- * the marker goes right after the heading (and any markers already there).
+ * Comments are skipped. Markers that already follow the intro stay first, so
+ * a second video under the same heading lands after them. When the heading
+ * is followed by another heading, by bare text, or by the end of its parent,
+ * there is no intro and the marker goes right after the heading (and any
+ * markers already there). A Markdown intro that opens a code example, script
+ * or comment split by blank lines runs until that example closes.
  *
- * HTML bodies get "\n" + marker, and clearing removes exactly that, so place,
- * move and clear leave the rest of an HTML body byte-identical. Markdown
- * bodies get the marker as its own HTML block, separated by blank lines.
+ * Markers inside code, scripts, textareas and comments are examples, not
+ * placements (createMarkerScanner, shared with the student renderer), so they
+ * are never offered, moved or removed here.
+ *
+ * Writing and clearing:
+ * - HTML bodies get "\n" + marker, and clearing removes exactly that. Place,
+ *   move and clear leave the rest of the body byte-identical.
+ * - Markdown bodies get the marker as its own block: "\n\n" + marker, plus
+ *   a blank line below it when the next block starts on the very next line.
+ *   The blank line above keeps it a separate block for the student renderer
+ *   and a chip in the editor. Clearing removes the marker and the blank line
+ *   above it (back to the end of the previous block), so place, move and
+ *   clear are byte-identical when blocks are separated by a blank line, as
+ *   they usually are. One exception: two blocks on consecutive lines, such as
+ *   "## A\n## B", keep one blank line between them after clearing. The
+ *   result is the same Markdown; a marker the editor wrote in that spot looks
+ *   identical, and removing its blank line could join two paragraphs.
  * Nothing new is stored: the markers are the ones the "Insert video" picker
  * writes, so the student layout, chips, copy and duplicate all keep working.
  */
@@ -27,8 +43,11 @@ import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import { isLessonHtml } from './lessonHtml'
 import { lessonVideoMarker, lessonVideoMarkerId } from './lessonVideoMarkers'
+import { createMarkerScanner } from './lessonVideoMarkdown'
 
 export type ShowUnderHeading = { level: 2 | 3; text: string; start: number; insertAt: number }
+
+const MARKER_ID = /^(?:\d+|draft-[\w-]+)$/
 
 type Token = { start: number; end: number; kind: 'open' | 'close' | 'leaf' | 'marker'; name: string }
 
@@ -71,7 +90,10 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 function htmlText(html: string) {
   return html.replace(/<[^>]*>/g, '')
     .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (entity, code: string) => {
-      if (code[0] === '#') return String.fromCodePoint(code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1)))
+      if (code[0] === '#') {
+        const point = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1))
+        return Number.isInteger(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity
+      }
       return ENTITIES[code.toLowerCase()] ?? entity
     })
     .replace(/\s+/g, ' ').trim()
@@ -89,13 +111,17 @@ function htmlHeadings(html: string): ShowUnderHeading[] {
     for (const item of tokens) {
       if (item.start < cursor) continue
       if (html.slice(cursor, item.start).trim()) break
+      if (item.kind === 'leaf' && !item.name) {
+        // A comment or doctype is not content: look past it without moving the marker.
+        cursor = item.end
+        continue
+      }
       if (item.kind === 'marker') insertAt = item.end
       else if (item.kind === 'close' || intro || HEADING.test(item.name)) break
-      else if (item.name || item.kind !== 'leaf') {
+      else {
         intro = true
         insertAt = elementEnd(tokens, tokens.indexOf(item))
       }
-      // A comment or doctype is not content: look past it without moving the marker.
       cursor = Math.max(item.end, insertAt)
     }
     headings.push({ level: token.name === 'h2' ? 2 : 3, text: htmlText(html.slice(token.start, headingEnd)), start: token.start, insertAt })
@@ -108,24 +134,69 @@ function mdText(node: RootContent): string {
   return 'children' in node ? (node.children as RootContent[]).map(mdText).join('') : ''
 }
 
-const isMdMarker = (node: RootContent | undefined) => node?.type === 'html' && Boolean(lessonVideoMarkerId(node.value))
 const parseMarkdown = (body: string) => unified().use(remarkParse).parse(body)
+type MdMarker = { id: string; node: RootContent; siblings: RootContent[]; index: number }
+
+/**
+ * One pass over a Markdown body in document order: its placement markers (the
+ * block-level HTML nodes that are exactly a marker, outside code and
+ * comments), and for each top-level node whether a code example or comment
+ * was open before and after it.
+ */
+function scanMarkdown(body: string) {
+  const root = parseMarkdown(body) as Root
+  const scan = createMarkerScanner()
+  const probe = lessonVideoMarker(0)
+  // Scanning a bare marker changes no state, and is only reported when nothing is open.
+  const open = () => {
+    let live = false
+    scan(probe, () => { live = true; return undefined })
+    return !live
+  }
+  const markers: MdMarker[] = []
+  const openBefore = new Map<RootContent, boolean>()
+  const openAfter = new Map<RootContent, boolean>()
+  const visit = (node: RootContent, siblings: RootContent[], index: number, block: boolean) => {
+    if (node.type === 'html') {
+      const id = lessonVideoMarkerId(node.value)
+      scan(node.value, block ? (found) => {
+        if (found === id) markers.push({ id, node, siblings, index })
+        return undefined
+      } : undefined)
+    } else if ('children' in node) {
+      const children = node.children as RootContent[]
+      children.forEach((child, at) => visit(child, children, at, node.type === 'blockquote' || node.type === 'listItem'))
+    }
+  }
+  root.children.forEach((node, index) => {
+    openBefore.set(node, open())
+    visit(node, root.children, index, true)
+    openAfter.set(node, open())
+  })
+  return { nodes: root.children, markers, openBefore, openAfter }
+}
 
 function markdownHeadings(body: string): ShowUnderHeading[] {
-  const nodes = parseMarkdown(body).children
+  const { nodes, markers, openBefore, openAfter } = scanMarkdown(body)
+  const live = new Set(markers.map((marker) => marker.node))
   const headings: ShowUnderHeading[] = []
   nodes.forEach((node, index) => {
-    if (node.type !== 'heading' || (node.depth !== 2 && node.depth !== 3)) return
+    if (node.type !== 'heading' || (node.depth !== 2 && node.depth !== 3) || openBefore.get(node)) return
     let last: RootContent = node
     let next = index + 1
-    while (isMdMarker(nodes[next])) last = nodes[next++]
+    while (nodes[next] && live.has(nodes[next])) last = nodes[next++]
     const intro = nodes[next]
     if (intro && intro.type !== 'heading') {
       last = intro
       next += 1
-      while (isMdMarker(nodes[next])) last = nodes[next++]
+      // A code example or comment split by blank lines is one intro.
+      while (openAfter.get(last) && nodes[next]) last = nodes[next++]
+      while (nodes[next] && live.has(nodes[next])) last = nodes[next++]
     }
-    headings.push({ level: node.depth, text: mdText(node).replace(/\s+/g, ' ').trim(), start: node.position?.start.offset ?? 0, insertAt: last.position?.end.offset ?? body.length })
+    headings.push({
+      level: node.depth, text: mdText(node).replace(/\s+/g, ' ').trim(), start: node.position?.start.offset ?? 0,
+      insertAt: last.position?.end.offset ?? body.length,
+    })
   })
   return headings
 }
@@ -136,39 +207,55 @@ export function showUnderHeadings(body: string | null | undefined): ShowUnderHea
   return isLessonHtml(body) ? htmlHeadings(body) : markdownHeadings(body)
 }
 
-/** Removes every placement of this video from the body. */
-export function clearVideoPlacement(body: string, id: string): string {
-  if (!body.includes(`data-lesson-video="${id}"`)) return body
-  if (isLessonHtml(body)) {
-    const marker = lessonVideoMarker(id)
-    // Placement writes "\n" + marker, so clearing removes that newline too.
-    return [...body.matchAll(HTML_TOKEN)].filter((match) => match[0] === marker).reverse()
-      .reduce((result, { index }) => {
-        const start = result[index - 1] === '\n' ? index - 1 : index
-        return result.slice(0, start) + result.slice(index + marker.length)
-      }, body)
-  }
-  const ranges: Array<[number, number]> = []
-  const visit = (children: RootContent[]) => children.forEach((node, index) => {
-    if (node.type === 'html' && lessonVideoMarkerId(node.value) === id && node.position) {
-      const previous = children[index - 1]?.position?.end.offset
-      const following = children[index + 1]?.position?.start.offset
-      ranges.push(previous !== undefined
-        ? [previous, node.position.end.offset ?? previous]
-        : [node.position.start.offset ?? 0, following ?? node.position.end.offset ?? 0])
-    } else if (node.type === 'blockquote' || node.type === 'list' || node.type === 'listItem') visit(node.children as RootContent[])
+/** The body with each live marker for `id` (outside code and comments) replaced by `mark`, or by `mark` only the first time. */
+function markHtml(body: string, id: string, first = false) {
+  let mark = '\u0000'
+  while (body.includes(mark)) mark += '\u0000'
+  let found = false
+  const marked = createMarkerScanner()(body, (match) => {
+    if (match !== id || (first && found)) return undefined
+    found = true
+    return mark
   })
-  visit((parseMarkdown(body) as Root).children)
-  return ranges.reverse().reduce((result, [start, end]) => result.slice(0, start) + result.slice(end), body)
+  return { marked, mark }
+}
+
+/** Removes every placement of this video from the body. Markers in code examples stay. */
+export function clearVideoPlacement(body: string, id: string): string {
+  if (!MARKER_ID.test(id) || !body.includes(`data-lesson-video="${id}"`)) return body
+  if (isLessonHtml(body)) {
+    // Placement writes "\n" + marker, so clearing removes that newline too.
+    const { marked, mark } = markHtml(body, id)
+    return marked.split(mark).reduce((result, part) => result.replace(/\n$/, '') + part)
+  }
+  // [start, end, first in its container]: a first marker also takes the blank lines after it.
+  const ranges = scanMarkdown(body).markers.flatMap(({ id: found, node, siblings, index }): Array<[number, number, boolean]> => {
+    if (found !== id || !node.position) return []
+    const start = node.position.start.offset ?? 0
+    const end = node.position.end.offset ?? start
+    const previous = siblings[index - 1]?.position?.end.offset
+    return [previous === undefined ? [start, end, true] : [previous, end, false]]
+  }).sort((a, b) => a[0] - b[0])
+  // Two markers side by side can claim the same newlines: merge before cutting.
+  const merged = ranges.reduce<Array<[number, number, boolean]>>((all, range) => {
+    const last = all.at(-1)
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1])
+    else all.push([...range])
+    return all
+  }, [])
+  return merged.reverse().reduce((result, [start, end, first]) => {
+    const cut = first ? end + (/^\s*/.exec(result.slice(end))?.[0].length ?? 0) : end
+    return result.slice(0, start) + result.slice(cut)
+  }, body)
 }
 
 /** Places the video under the heading at `headingIndex` (from showUnderHeadings). */
 export function placeVideoUnder(body: string, id: string, headingIndex: number): string {
   const heading = showUnderHeadings(body)[headingIndex]
-  if (!heading) return body
+  if (!heading || !MARKER_ID.test(id)) return body
+  const marker = lessonVideoMarker(id)
   const before = body.slice(0, heading.insertAt)
   const after = body.slice(heading.insertAt)
-  const marker = lessonVideoMarker(id)
   if (isLessonHtml(body)) return `${before}\n${marker}${after}`
   const gap = /^(?:\n[ \t]*\n|\s*$)/.test(after) ? '' : after.startsWith('\n') ? '\n' : '\n\n'
   return `${before}\n\n${marker}${gap}${after}`
@@ -177,28 +264,18 @@ export function placeVideoUnder(body: string, id: string, headingIndex: number):
 /**
  * Where a video is placed in one body: the index of the heading whose section
  * holds its first marker, "text" for a marker before the first heading, or
- * null when the body has no marker for it.
+ * null when the body has no marker for it (markers in code examples don't count).
  */
 export function videoPlacementIn(body: string | null | undefined, id: string): number | 'text' | null {
   if (!body?.includes(`data-lesson-video="${id}"`)) return null
-  const marker = lessonVideoMarker(id)
   let at = -1
   if (isLessonHtml(body)) {
-    at = [...body.matchAll(HTML_TOKEN)].find((match) => match[0] === marker)?.index ?? -1
+    const { marked, mark } = markHtml(body, id, true)
+    at = marked.indexOf(mark)
   } else {
-    const find = (children: RootContent[]): number | undefined => {
-      for (const node of children) {
-        if (node.type === 'html' && lessonVideoMarkerId(node.value) === id) return node.position?.start.offset
-        if (node.type === 'blockquote' || node.type === 'list' || node.type === 'listItem') {
-          const found = find(node.children as RootContent[])
-          if (found !== undefined) return found
-        }
-      }
-    }
-    at = find(parseMarkdown(body).children) ?? -1
+    at = scanMarkdown(body).markers.find((marker) => marker.id === id)?.node.position?.start.offset ?? -1
   }
   if (at < 0) return null
-  const headings = showUnderHeadings(body)
-  const index = headings.filter((heading) => heading.start < at).length - 1
+  const index = showUnderHeadings(body).filter((heading) => heading.start < at).length - 1
   return index >= 0 ? index : 'text'
 }
