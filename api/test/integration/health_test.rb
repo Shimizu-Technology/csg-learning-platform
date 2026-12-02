@@ -2,6 +2,41 @@ require "test_helper"
 require "minitest/mock"
 
 class HealthTest < ActionDispatch::IntegrationTest
+  setup { @original_render_commit = ENV["RENDER_GIT_COMMIT"] }
+  teardown { ENV["RENDER_GIT_COMMIT"] = @original_render_commit }
+
+  test "health and readiness report the short Render commit" do
+    assert_revision "abc123de", for_commit: "abc123def4567890abc123def4567890abc123de"
+  end
+
+  test "health and readiness report unknown for a missing or blank Render commit" do
+    [ nil, "", "  " ].each do |commit|
+      assert_revision "unknown", for_commit: commit
+    end
+  end
+
+  test "health and readiness reject invalid Render commits" do
+    [ "abc123deZ", "ABC123DE", "abc123d", "abc123de\n", "abc123de\xFF" ].each do |commit|
+      assert_revision "unknown", for_commit: commit
+    end
+  end
+
+  test "other endpoints and HEAD requests do not expose the revision" do
+    get "/api/v1/session"
+    assert_response :unauthorized
+    assert_nil response.headers["X-App-Revision"]
+
+    get "/up"
+    assert_response :success
+    assert_nil response.headers["X-App-Revision"]
+
+    [ "/health", "/api/v1/ready" ].each do |path|
+      head path
+      assert_response :success
+      assert_nil response.headers["X-App-Revision"]
+    end
+  end
+
   test "health reports process liveness without touching the database" do
     original_connection = ActiveRecord::Base.method(:connection)
     ActiveRecord::Base.define_singleton_method(:connection) do
@@ -92,6 +127,7 @@ class HealthTest < ActionDispatch::IntegrationTest
 
     assert_response :service_unavailable
     assert_equal "no-store", response.headers["Cache-Control"]
+    assert_equal AppRevision.current, response.headers["X-App-Revision"]
     assert_equal(
       { "status" => "unavailable", "checks" => { "database" => "failed" } },
       JSON.parse(response.body)
@@ -99,5 +135,19 @@ class HealthTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "sensitive"
   ensure
     ActiveRecord::Base.define_singleton_method(:connection, original_connection) if original_connection
+  end
+
+  private
+
+  def assert_revision(expected, for_commit:)
+    ENV["RENDER_GIT_COMMIT"] = for_commit
+
+    AppRevision.stub(:current, AppRevision.from_env(ENV)) do
+      [ "/health", "/api/v1/ready" ].each do |path|
+        get path
+        assert_response :success
+        assert_equal expected, response.headers["X-App-Revision"]
+      end
+    end
   end
 end

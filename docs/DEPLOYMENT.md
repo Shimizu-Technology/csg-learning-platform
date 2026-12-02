@@ -565,6 +565,11 @@ Render must use `/health`, never `/api/v1/ready`, for its automatic health
 check. Use `/api/v1/ready` for the GitHub backstop, deployment verification and
 incident diagnosis.
 
+Deploy checks compare `X-App-Revision` on `GET /health` with the first eight
+characters of the merge SHA to confirm which commit Render is serving. The
+Render cron logs `revision=` at the start of each scheduled tick. Both report
+`unknown` if Render supplies no valid commit SHA.
+
 ### Production monitoring
 
 The `Production Health` GitHub Actions workflow is configured for minute 17 of
