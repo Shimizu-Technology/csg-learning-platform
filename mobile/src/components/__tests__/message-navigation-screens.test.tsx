@@ -2,11 +2,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { useWorkspace, WorkspaceProvider } from '@/providers/workspace-provider';
-import { Alert, Keyboard, Pressable, Text } from 'react-native';
+import { Alert, Keyboard, KeyboardAvoidingView, Pressable, Text } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
 import ConversationScreen from '../../app/(app)/conversation/[kind]/[id]';
 import ThreadScreen from '../../app/(app)/thread/[id]';
+import { MaintenanceBannerLayout } from '@/components/maintenance-banner';
+import { clearMaintenanceState, resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
 import { messagingKeys, type ConversationSnapshot } from '@/lib/messaging-cache';
 import type { Message } from '@/lib/types';
 
@@ -37,7 +39,14 @@ jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
 jest.mock('expo-image-picker', () => ({}));
 jest.mock('@react-native-async-storage/async-storage', () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
+jest.mock('react-native-safe-area-context', () => {
+  const { View } = jest.requireActual('react-native');
+  return {
+    SafeAreaView: View,
+    SafeAreaProvider: View,
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  };
+});
 jest.mock('@/components/message-bubble', () => ({ MessageBubble: ({ message, onOpenAuthor, onLongPress }: { message: Message; onOpenAuthor?: (author: Message['author']) => void; onLongPress?: (message: Message) => void }) => { const { Text, Pressable } = require('react-native'); return <><Text>{message.body}</Text><Pressable accessibilityLabel={`Author ${message.id}`} onPress={() => onOpenAuthor?.(message.author)}><Text>Author</Text></Pressable><Pressable accessibilityLabel={`Actions ${message.id}`} onPress={() => onLongPress?.(message)}><Text>Actions</Text></Pressable></>; } }));
 jest.mock('@/components/voice-draft-controls', () => ({ VoiceDraftButton: () => null, VoiceDraftPanel: () => null }));
 jest.mock('@/components/message-formatting-toolbar', () => ({ FormattingToggleButton: () => null, MessageFormattingToolbar: () => null }));
@@ -559,5 +568,45 @@ it('sends a thread attachment with an autocompleted mention', async () => {
     await waitFor(() => expect(mockApi.sendMessage).toHaveBeenCalledWith('channel', 4, expect.objectContaining({ parent_message_id: 1, mention_user_ids: [42], attachments: [payload] })));
   } finally {
     alert.mockRestore();
+  }
+});
+
+it('includes the measured maintenance banner height in the DM KeyboardAvoidingView offset', async () => {
+  resetMaintenanceStateForTests();
+  mockParams = { kind: 'dm', id: '7' };
+  mockApi.directConversation.mockResolvedValue({
+    direct_conversation: { id: 7, workspace_id: 11, title: 'Native Instructor', participants: [{ id: 2, full_name: 'Native Instructor', role: 'instructor' }] },
+    messages: [message(1)],
+    pinned_messages: [],
+    meta: { oldest_message_id: 1, newest_message_id: 1, has_older: false, has_newer: false },
+  });
+
+  setMaintenanceState({
+    active: true,
+    message: "We're doing scheduled maintenance.",
+    endsAt: '2026-12-02T00:53:00Z',
+    retryAfter: 300,
+  });
+
+  try {
+    const screen = render(
+      <MaintenanceBannerLayout>
+        <ConversationScreen />
+      </MaintenanceBannerLayout>,
+      { wrapper: Wrapper },
+    );
+
+    const banner = await screen.findByTestId('maintenance-banner');
+    await waitFor(() => expect(screen.getByLabelText('Message composer')).toBeTruthy());
+
+    fireEvent(banner, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 440, height: 118 } } });
+    expect(screen.UNSAFE_getByType(KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(118);
+
+    act(() => {
+      clearMaintenanceState();
+    });
+    expect(screen.UNSAFE_getByType(KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(0);
+  } finally {
+    resetMaintenanceStateForTests();
   }
 });

@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthoredContent } from '@/components/authored-content';
 import { GradingReviewActions, type GradingOutcome } from '@/components/grading-review-actions';
 import { LearningCard, StatusBadge } from '@/components/learning-ui';
+import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { MessageCodeBlock } from '@/components/message-code-block';
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { VoiceDraftButton, VoiceDraftPanel } from '@/components/voice-draft-controls';
@@ -51,6 +52,7 @@ const GITHUB_NOTICE_LIFETIME_MS = 30_000;
 export default function StaffSubmissionScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const maintenanceBannerHeight = useMaintenanceBannerHeight();
   const { id, queue, cohort_id: cohortIdParam, student_id: studentIdParam } = useLocalSearchParams<{ id: string; queue?: string; cohort_id?: string; student_id?: string }>();
   const submissionId = Number(id);
   const requestedCohortId = Number(cohortIdParam) || undefined;
@@ -415,7 +417,7 @@ export default function StaffSubmissionScreen() {
   const githubMessage = githubNotice ? githubSaveMessages[githubNotice] : null;
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}><BackButton style={styles.back} /><View style={styles.headerCopy}><Text style={styles.kicker}>QUICK REVIEW</Text><Text numberOfLines={1} style={styles.headerTitle}>{submission.user_name}</Text><LearnerLocalTime name={submission.user_name} zone={submission.user_time_zone} /></View>{submission.grade && submission.grade !== 'R' ? <View style={styles.gradePill}><Text style={styles.gradePillText}>{submission.grade === 'P' ? 'PASSED' : `GRADE ${gradeLabel(submission.grade)}`}</Text></View> : <View style={styles.headerStatus}><StatusBadge status={submission.grade === 'R' ? 'redo' : 'awaiting_review'} short /></View>}</View>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flexRoot}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flexRoot}>
       <ScrollView ref={scrollRef} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         {queueNavigation}
         {githubMessage && <View style={styles.saved}><CheckCircle2 color={c.status.success.fg} size={18} /><Text accessibilityLiveRegion="polite" style={styles.savedText}>{githubMessage}</Text></View>}
