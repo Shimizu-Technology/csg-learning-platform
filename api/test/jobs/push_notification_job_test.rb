@@ -336,11 +336,12 @@ class PushNotificationJobTest < ActiveJob::TestCase
     deliveries = []
     web = WebPushNotificationService.method(:system_notice)
     expo = ExpoPushNotificationService.method(:system_notice)
-    WebPushNotificationService.define_singleton_method(:system_notice) { |record, rows| deliveries << [ :web, record.id, rows.pluck(:id) ] }
-    ExpoPushNotificationService.define_singleton_method(:system_notice) { |record, rows| deliveries << [ :expo, record.id, rows.pluck(:id) ] }
+    # The recipient query has no order, so compare the ids as sets.
+    WebPushNotificationService.define_singleton_method(:system_notice) { |record, rows| deliveries << [ :web, record.id, rows.pluck(:id).sort ] }
+    ExpoPushNotificationService.define_singleton_method(:system_notice) { |record, rows| deliveries << [ :expo, record.id, rows.pluck(:id).sort ] }
     assert_empty student.school_memberships
     PushNotificationJob.perform_now("Enrollment", enrollment.id, [ notification.id, observer_notification.id, dual_notification.id ])
-    legacy_ids = [ notification.id, dual_notification.id ]
+    legacy_ids = [ notification.id, dual_notification.id ].sort
     assert_equal [ [ :web, enrollment.id, legacy_ids ], [ :expo, enrollment.id, legacy_ids ] ], deliveries
   ensure
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
