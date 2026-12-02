@@ -1,7 +1,13 @@
+import { Platform } from 'react-native';
 import policy from '../../../api/config/web_handoff_policy.json';
+
+// App Store Guideline 3.1.1: iOS never hands off to the course catalog or checkout.
+const IOS_BLOCKED_PATH = /^\/courses(?:\/|$)/;
+
 export function canHandoff(path: unknown, user: { is_staff?: boolean; is_admin?: boolean } | null): path is string {
   if (!user || typeof path !== 'string') return false;
   const base = path.split(/[?#]/, 1)[0];
+  if (Platform.OS === 'ios' && IOS_BLOCKED_PATH.test(base)) return false;
   if (!(new RegExp(`^(?:${policy.path_pattern})$`).test(base) || new RegExp(`^(?:${policy.recording_pattern})$`).test(path))) return false;
   if (policy.admin_only_paths.includes(base) && !user.is_admin) return false;
   if (base.startsWith('/admin') && !user.is_staff) return false;

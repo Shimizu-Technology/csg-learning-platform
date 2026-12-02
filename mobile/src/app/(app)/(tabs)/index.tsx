@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
 import { ArrowRight, BadgeCheck, BookOpen, CalendarCheck, CalendarClock, ClipboardCheck, Clock3, ExternalLink, FolderOpen, Hourglass, LifeBuoy, Mail, Megaphone, MessageSquare, RefreshCw, RotateCcw, Users, type LucideIcon } from 'lucide-react-native';
 import { useState } from 'react';
-import { Linking, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Linking, Platform, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/button';
 
@@ -105,6 +105,8 @@ export default function TodayScreen() {
         setOpeningWebPath(null);
       }
     };
+    // App Store Guideline 3.1.1: no web purchase prompts or catalog links on iOS. Past receipts stay read-only in Profile.
+    const webPurchaseLinks = Platform.OS !== 'ios';
     const emailSupport = (subject: string) => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${encodeURIComponent(subject)}`).catch(() => Alert.alert('Contact support', `Email ${brand.supportEmail} for help.`));
 
     return (
@@ -121,15 +123,19 @@ export default function TodayScreen() {
                       <View style={styles.notOpenIcon}><Hourglass color={c.text.body} size={21} /></View>
                       <View style={styles.flex}>
                         <Text accessibilityRole="header" style={styles.cardTitle}>Confirming your enrollment in {purchase.course_name}</Text>
-                        <Text style={styles.notOpenCopy}>Your purchase is still being confirmed. Check its status on the web before trying another payment.</Text>
+                        <Text style={styles.notOpenCopy}>{webPurchaseLinks
+                          ? 'Your purchase is still being confirmed. Check its status on the web before trying another payment.'
+                          : 'Your enrollment is still being confirmed. Refresh in a moment, or contact support if it doesn’t appear.'}</Text>
                       </View>
                     </View>
-                    <Button
-                      label="Check enrollment on the web"
-                      loading={openingWebPath === statusPath}
-                      disabled={openingWebPath !== null}
-                      onPress={() => void openWeb(statusPath, `${brand.appUrl}${statusPath}`)}
-                    />
+                    {webPurchaseLinks && (
+                      <Button
+                        label="Check enrollment on the web"
+                        loading={openingWebPath === statusPath}
+                        disabled={openingWebPath !== null}
+                        onPress={() => void openWeb(statusPath, `${brand.appUrl}${statusPath}`)}
+                      />
+                    )}
                     <Pressable accessibilityRole="button" onPress={refresh} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
                       <RefreshCw color={c.text.strong} size={17} />
                       <Text style={styles.secondaryButtonText}>Refresh status</Text>
@@ -149,13 +155,13 @@ export default function TodayScreen() {
                 <View style={styles.flex}>
                   <Text accessibilityRole="header" style={styles.cardTitle}>No course yet</Text>
                   <Text style={styles.notOpenCopy}>
-                    {dashboard.catalog_enabled
+                    {dashboard.catalog_enabled && webPurchaseLinks
                       ? `Browse open courses on the web or contact ${brand.schoolName} for help getting started.`
                       : `Your account isn’t enrolled in a course yet. Contact ${brand.schoolName} if you expected to see your class here.`}
                   </Text>
                 </View>
               </View>
-              {dashboard.catalog_enabled && (
+              {dashboard.catalog_enabled && webPurchaseLinks && (
                 <Button
                   label="Browse courses on the web"
                   loading={openingWebPath === '/courses'}
