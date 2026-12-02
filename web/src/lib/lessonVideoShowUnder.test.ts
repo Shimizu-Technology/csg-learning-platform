@@ -182,6 +182,17 @@ describe('code examples and edge cases', () => {
     expect(placeVideoUnder(body, 'draft-a1_b', 0)).toContain('data-lesson-video="draft-a1_b"')
   })
 
+  it('treats many comments followed by text as content, in linear time', () => {
+    // A block of repeated comments ending in text used to backtrack exponentially in isComment.
+    const intro = `${'<!---->'.repeat(40)}x`
+    const body = `## A\n\n${intro}\n\nNext.`
+    const started = performance.now()
+    const placed = placeVideoUnder(body, '7', 0)
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(placed).toBe(body.replace(intro, `${intro}\n\n${marker('7')}`))
+    expect(clearVideoPlacement(placed, '7')).toBe(body)
+  })
+
   it('skips a Markdown comment when choosing the intro, without moving the marker past it', () => {
     const body = '## A\n\n<!-- note -->\n\nIntro.\n\nMore.'
     const placed = placeVideoUnder(body, '7', 0)

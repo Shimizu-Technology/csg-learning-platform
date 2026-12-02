@@ -181,7 +181,8 @@ function scanMarkdown(body: string) {
 }
 
 /** A whole comment in its own HTML block: not content, so it is never the intro. */
-const isComment = (node: RootContent | undefined) => node?.type === 'html' && /^\s*(?:<!--[\s\S]*?-->\s*)+$/.test(node.value)
+const isComment = (node: RootContent | undefined) =>
+  node?.type === 'html' && node.value.includes('<!--') && node.value.replace(/<!--[\s\S]*?-->/g, '').trim() === ''
 
 function markdownHeadings(body: string): Section[] {
   const { nodes, markers, openBefore, openAfter } = scanMarkdown(body)
