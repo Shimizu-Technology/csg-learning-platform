@@ -22,11 +22,11 @@
  * placements (createMarkerScanner, shared with the student renderer), so they
  * are never offered, moved or removed here.
  *
- * Writing and clearing:
- * - HTML bodies get "\n" + marker, and clearing removes exactly that. Place,
- *   move and clear leave the rest of the body byte-identical.
- * - Markdown bodies get the marker as its own block: "\n\n" + marker, plus
- *   a blank line below it when the next block starts on the very next line.
+ * Writing and clearing use the body's LF or CRLF line breaks.
+ * - HTML bodies get one line break plus the marker, and clearing removes
+ *   both. Place, move and clear leave the rest of the body byte-identical.
+ * - Markdown bodies get two line breaks before the marker and a blank line
+ *   after it when the next block starts on the very next line.
  *   The blank line above keeps it a separate block for the student renderer
  *   and a chip in the editor. Clearing removes the marker and the blank line
  *   above it (back to the end of the previous block), so place, move and
@@ -245,9 +245,9 @@ function markHtml(body: string, id: string, first = false) {
 export function clearVideoPlacement(body: string, id: string): string {
   if (!MARKER_ID.test(id) || !body.includes(`data-lesson-video="${id}"`)) return body
   if (isLessonHtml(body)) {
-    // Placement writes "\n" + marker, so clearing removes that newline too.
+    // Placement writes one line break before the marker, so clearing removes it too.
     const { marked, mark } = markHtml(body, id)
-    return marked.split(mark).reduce((result, part) => result.replace(/\n$/, '') + part)
+    return marked.split(mark).reduce((result, part) => result.replace(/\r?\n$/, '') + part)
   }
   // [start, end, first in its container]: a first marker also takes the blank lines after it.
   const ranges = scanMarkdown(body).markers.flatMap(({ id: found, node, siblings, index }): Array<[number, number, boolean]> => {
@@ -266,7 +266,7 @@ export function clearVideoPlacement(body: string, id: string): string {
   }, [])
   return merged.reverse().reduce((result, [start, end, first]) => {
     // Only the blank lines: the next line keeps its indentation (an indented code block stays one).
-    const cut = first ? end + (/^(?:[ \t]*\n)*/.exec(result.slice(end))?.[0].length ?? 0) : end
+    const cut = first ? end + (/^(?:[ \t]*\r?\n)*/.exec(result.slice(end))?.[0].length ?? 0) : end
     return result.slice(0, start) + result.slice(cut)
   }, body)
 }
@@ -278,9 +278,12 @@ export function placeVideoUnder(body: string, id: string, headingIndex: number):
   const marker = lessonVideoMarker(id)
   const before = body.slice(0, heading.insertAt)
   const after = body.slice(heading.insertAt)
-  if (isLessonHtml(body)) return `${before}\n${marker}${after}`
-  const gap = /^(?:\n[ \t]*\n|\s*$)/.test(after) ? '' : after.startsWith('\n') ? '\n' : '\n\n'
-  return `${before}\n\n${marker}${gap}${after}`
+  const nextNewline = /^\r?\n/.exec(after)?.[0]
+  const newline = nextNewline ?? /\r?\n/.exec(body)?.[0] ?? '\n'
+  if (isLessonHtml(body)) return `${before}${newline}${marker}${after}`
+  const blankLine = newline.repeat(2)
+  const gap = /^(?:\r?\n[ \t]*\r?\n|\s*$)/.test(after) ? '' : nextNewline ? newline : blankLine
+  return `${before}${blankLine}${marker}${gap}${after}`
 }
 
 /**
