@@ -16,7 +16,7 @@ class EditorUploadGrantConcurrencyTest < ActionDispatch::IntegrationTest
     token = "editor-upload-race-#{SecureRandom.hex(8)}"
     school = School.csg
     unless school
-      created_school = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Pacific/Guam")
+      created_school = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
       school = created_school
     end
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
