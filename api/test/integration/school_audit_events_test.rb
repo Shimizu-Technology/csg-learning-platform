@@ -458,6 +458,7 @@ class SchoolAuditEventsTest < ActionDispatch::IntegrationTest
   end
 
   test "observers, instructors and non-owner admins asking for all schools are denied" do
+    ObserverAcknowledgement.create!(school: @actualize, user: @observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     get "/api/v1/school_audit_events", headers: auth(@observer, "actualize")
     assert_response :forbidden
     assert_equal "observer_read_only", body["code"]

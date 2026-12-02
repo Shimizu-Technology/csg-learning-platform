@@ -63,6 +63,7 @@ class User < ApplicationRecord
   has_many :workspaces, through: :workspace_memberships
   # A school membership blocks hard deletion of the platform account.
   has_many :school_memberships, dependent: :restrict_with_error
+  has_many :observer_acknowledgements, dependent: :delete_all
   has_one :csg_membership, -> { where(school_id: School::CSG_ID) }, class_name: "SchoolMembership"
   has_many :message_attachments, foreign_key: :uploaded_by_id, dependent: :restrict_with_exception
   has_many :message_reactions, dependent: :destroy
@@ -235,6 +236,7 @@ class User < ApplicationRecord
     message_preferences.user_id
     mobile_push_tokens.user_id
     notifications.user_id
+    observer_acknowledgements.user_id
     push_subscriptions.user_id
     user_blocks.blocked_user_id
     user_blocks.blocker_id

@@ -111,6 +111,7 @@ class SchoolGithubBoundaryTest < ActionDispatch::IntegrationTest
   end
 
   test "all GitHub actions deny observers before record or provider access" do
+    ObserverAcknowledgement.create!(school: @csg, user: @observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     rows = @local
     installation = installations_path(rows[:cohort])
     binding = bindings_path(rows[:enrollment])

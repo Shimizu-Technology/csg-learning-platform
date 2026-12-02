@@ -196,9 +196,11 @@ export class CsgApi {
 
   async request<T>(path: string, init: RequestInit = {}, attempt = 0, timeoutMs = 12_000,
     parse: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>): Promise<T> {
-    // Session validation and device deregistration must remain available while
-    // stale. All application mutations wait for accessible-cohort revalidation.
-    if (init.method && !['GET', 'HEAD', 'OPTIONS'].includes(init.method.toUpperCase()) && path !== '/api/v1/sessions' && path.split('?')[0] !== '/api/v1/mobile_push_tokens') this.requireWritableContext();
+    // Session validation, observer acknowledgement and device deregistration
+    // are independent of a selected cohort's access.
+    if (init.method && !['GET', 'HEAD', 'OPTIONS'].includes(init.method.toUpperCase()) &&
+        path !== '/api/v1/sessions' && path !== '/api/v1/observer_acknowledgement/accept' &&
+        path.split('?')[0] !== '/api/v1/mobile_push_tokens') this.requireWritableContext();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const cancel = () => controller.abort();
@@ -433,6 +435,7 @@ export class CsgApi {
   activityEvents = (params?: { feed?: 'cohort' | 'school'; user_id?: number; cohort_id?: number; category?: string; before_id?: number }, signal?: AbortSignal) => this.request<ActivityEventsResponse>(`/api/v1/activity_events${queryString(params || {})}`, { signal });
   communityPolicy = () => this.request<components['schemas']['CommunityPolicyResponse']>('/api/v1/community_policy');
   acceptCommunityPolicy = (version: string) => this.request<components['schemas']['CommunityPolicyResponse']>('/api/v1/community_policy/accept', { method: 'POST', body: JSON.stringify({ version, accepted: true }) });
+  acceptObserverAcknowledgement = (version: string) => this.request<components['schemas']['ObserverAcknowledgementResponse']>('/api/v1/observer_acknowledgement/accept', { method: 'POST', body: JSON.stringify({ version, accepted: true }) });
   reportContent = (input: { message_id?: number; reported_user_id?: number; reason: ContentReport['reason']; details?: string }) => this.request<components['schemas']['ContentReportResponse']>('/api/v1/content_reports', { method: 'POST', body: JSON.stringify({ content_report: input }) });
   blockUser = (blockedUserId: number) => this.request<components['schemas']['BlockedUserResponse']>('/api/v1/user_blocks', { method: 'POST', body: JSON.stringify({ blocked_user_id: blockedUserId }) });
   blockedUsers = () => this.request<components['schemas']['BlockedUsersResponse']>('/api/v1/user_blocks');

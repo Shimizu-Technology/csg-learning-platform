@@ -18,9 +18,14 @@ const mockAuthState = {
 let mockCurrentSchoolSlug: string | null = null;
 const mockSetSchoolSlug = jest.fn((slug: string | null) => { mockCurrentSchoolSlug = slug; });
 const mockSession = jest.fn();
+const mockAcceptObserverAcknowledgement = jest.fn();
+const mockStack = jest.fn();
+let mockPathname = '/';
 const mockMySchools = jest.fn();
 const mockSchools = jest.fn();
 const mockDashboard = jest.fn();
+const mockAccessibleCohorts = jest.fn().mockResolvedValue({ cohorts: [] });
+const mockWorkspaces = jest.fn().mockResolvedValue({ workspaces: [] });
 const mockUnregisterDevice = jest.fn().mockResolvedValue(undefined);
 const mockClearZips = jest.fn().mockResolvedValue(undefined);
 
@@ -30,9 +35,10 @@ jest.mock('expo-notifications', () => ({
 }));
 jest.mock('expo-router', () => ({
   Redirect: () => null,
-  Stack: Object.assign(() => null, { Screen: () => null }),
+  Stack: Object.assign(() => { mockStack(); return null; }, { Screen: () => null }),
   useRouter: () => ({}),
-  usePathname: () => '/',
+  usePathname: () => mockPathname,
+  useGlobalSearchParams: () => ({}),
 }));
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('react-native-safe-area-context', () => {
@@ -80,9 +86,13 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api'),
   CsgApi: jest.fn().mockImplementation(() => ({
     session: (...args: unknown[]) => mockSession(...args),
+    acceptObserverAcknowledgement: (...args: unknown[]) => mockAcceptObserverAcknowledgement(...args),
     mySchools: (...args: unknown[]) => mockMySchools(...args),
     schools: (...args: unknown[]) => mockSchools(...args),
     dashboard: (...args: unknown[]) => mockDashboard(...args),
+    accessibleCohorts: () => mockAccessibleCohorts(),
+    workspaces: () => mockWorkspaces(),
+    setCohortContextReadOnly: jest.fn(),
     unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
     clearCohortFilesZips: (...args: unknown[]) => mockClearZips(...args),
     setSchoolSlug: (slug: string | null) => mockSetSchoolSlug(slug),
@@ -145,6 +155,10 @@ import { ServerStateProvider } from '../server-state-provider';
 import { SessionProvider, useSession } from '../session-provider';
 // eslint-disable-next-line import/first
 import { ThemeProvider, useTheme } from '../theme-provider';
+// eslint-disable-next-line import/first
+import { CohortProvider } from '../cohort-provider';
+// eslint-disable-next-line import/first
+import { WorkspaceProvider } from '../workspace-provider';
 
 const user = {
   id: 7,
@@ -280,6 +294,7 @@ function DashboardProbe() {
 beforeEach(async () => {
   await clearSchoolInvitation();
   mockCurrentSchoolSlug = null;
+  mockPathname = '/';
   observedSession = null;
   mockSqliteRows.clear();
   resetActiveSchoolScope();
@@ -296,14 +311,53 @@ beforeEach(async () => {
   };
   mockSetSchoolSlug.mockClear();
   mockSession.mockReset();
+  mockAcceptObserverAcknowledgement.mockReset();
+  mockStack.mockClear();
   mockMySchools.mockReset();
   mockSchools.mockReset();
   mockDashboard.mockReset();
+  mockAccessibleCohorts.mockClear();
+  mockWorkspaces.mockClear();
   mockUnregisterDevice.mockClear();
   mockClearZips.mockClear();
 });
 
 describe('multi-school session lifecycle, picker retry, and cache isolation', () => {
+  it('keeps a native observer deep link gated and refreshes a changed version before accepting', async () => {
+    mockPathname = '/observer/lessons/71';
+    let acknowledgement = { version: 'fixture-1', statements: ['Fixture acknowledgement.'], accepted: false, accepted_at: null as string | null };
+    mockSession.mockImplementation(async () => ({
+      ...actualizeSessionResponse,
+      user: { ...user, role: 'observer', community_policy: null, observer_acknowledgement: acknowledgement },
+    }));
+    mockAcceptObserverAcknowledgement
+      .mockImplementationOnce(async () => {
+        acknowledgement = { ...acknowledgement, version: 'fixture-2', statements: ['Updated fixture acknowledgement.'] };
+        throw new ApiError('Accept the current version', 422, 'observer_acknowledgement_version_mismatch');
+      })
+      .mockImplementationOnce(async () => {
+        acknowledgement = { ...acknowledgement, accepted: true, accepted_at: '2026-12-03T01:00:00Z' };
+        return { observer_acknowledgement: acknowledgement };
+      });
+    const screen = render(
+      <ThemeProvider><SessionProvider><CohortProvider><WorkspaceProvider><AppLayout /></WorkspaceProvider></CohortProvider></SessionProvider></ThemeProvider>,
+    );
+    expect(await screen.findByRole('header', { name: 'Student records access' })).toBeTruthy();
+    expect(screen.getByText('Fixture acknowledgement.')).toBeTruthy();
+    expect(mockStack).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByRole('button', { name: 'Agree and continue' }));
+    expect(await screen.findByText('Updated fixture acknowledgement.')).toBeTruthy();
+    expect(mockAcceptObserverAcknowledgement).toHaveBeenNthCalledWith(1, 'fixture-1');
+    expect(mockStack).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByRole('button', { name: 'Agree and continue' }));
+    await waitFor(() => expect(mockStack).toHaveBeenCalled());
+    expect(mockAcceptObserverAcknowledgement).toHaveBeenNthCalledWith(2, 'fixture-2');
+    expect(screen.queryByRole('header', { name: 'Student records access' })).toBeNull();
+    expect(mockAccessibleCohorts).not.toHaveBeenCalled();
+    expect(mockWorkspaces).not.toHaveBeenCalled();
+  });
+
   it('redeems the held link through sign-in and replaces the remembered school', async () => {
     mockAuthState.current = { ...mockAuthState.current, signedIn: false, subject: null };
     await AsyncStorage.setItem(activeSchoolStorageKey('account-multi'), JSON.stringify({ id: 1, slug: 'csg', explicit: true }));

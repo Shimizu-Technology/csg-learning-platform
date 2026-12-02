@@ -607,7 +607,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
         setAccessDenied(true);
       } else if (canUseCachedSession(requestError)) {
         setSessionRefreshFailed(true);
-        if (cachedUser) {
+        // An observer must confirm the school's current acknowledgement online.
+        if (cachedUser && cachedUser.role !== 'observer') {
           setActiveSchoolScope(fallbackSelection ?? expectedScope);
           activateUserConversationStorage(cachedUser.id);
           configureSchoolTime(cachedSession?.school);
@@ -622,7 +623,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
           setEnrollments(cachedSession?.enrollments || []);
           setSessionSubject(refreshSubject);
         } else {
-          if (cached) await AsyncStorage.removeItem(currentUserCacheKey).catch(() => undefined);
+          if (cached && !cachedUser) await AsyncStorage.removeItem(currentUserCacheKey).catch(() => undefined);
           if (!isCurrentRefresh()) return;
           resetSchoolBrand();
           confirmedBrandRef.current = false;

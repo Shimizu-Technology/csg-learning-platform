@@ -3,17 +3,22 @@ import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
+import type { components } from '../../types/api.generated'
+type FixtureUser = { role: string; email: string; is_staff: boolean; is_admin: boolean; community_policy?: null | { version: string; accepted: boolean }; observer_acknowledgement?: components['schemas']['ObserverAcknowledgement'] }
 const clerkSignOut = vi.hoisted(() => vi.fn())
+const acceptObserverAcknowledgement = vi.hoisted(() => vi.fn())
 const auth = vi.hoisted(() => ({
   isSignedIn: false,
   isLoading: false,
-  user: { role: 'student', email: 'student@example.com', is_staff: false, is_admin: false, community_policy: null as null | { version: string; accepted: boolean } } as null | { role: string; email: string; is_staff: boolean; is_admin: boolean; community_policy?: null | { version: string; accepted: boolean } },
+  user: { role: 'student', email: 'student@example.com', is_staff: false, is_admin: false, community_policy: null } as FixtureUser | null,
   accessDenied: false,
   sessionError: null as string | null,
   syncSession: vi.fn(),
   signOut: vi.fn(),
 }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
+vi.mock('../../lib/api', { spy: true })
+import { api } from '../../lib/api'
 import ProtectedRoute from './ProtectedRoute'
 import { SignInPage } from '../../pages/SignIn'
 vi.mock('@clerk/clerk-react', () => ({
@@ -65,6 +70,50 @@ it('passes signed-in email and sign-out action to CommunityStandardsGate', async
     expect(container.textContent).toContain('Use a different account')
     expect(container.textContent).not.toContain('Today')
   } finally { act(() => root.unmount()); container.remove(); auth.isSignedIn = false; auth.user = prevUser }
+})
+it('holds the observer deep link until the current acknowledgement is accepted', async () => {
+  const previousUser = auth.user
+  auth.isSignedIn = true
+  const acknowledgement = { version: 'fixture-2', statements: ['Fixture acknowledgement for this school.'], accepted: false, accepted_at: null }
+  auth.user = { role: 'observer', email: 'observer@example.test', is_staff: false, is_admin: false, observer_acknowledgement: acknowledgement }
+  vi.mocked(api.acceptObserverAcknowledgement).mockImplementation(acceptObserverAcknowledgement)
+  acceptObserverAcknowledgement
+    .mockResolvedValueOnce({ data: null, error: 'Could not connect' })
+    .mockResolvedValueOnce({ data: { observer_acknowledgement: { ...acknowledgement, accepted: true } } })
+  const openRecords = vi.fn()
+  function Records() {
+    openRecords()
+    return <p>Observer records</p>
+  }
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const destination = '/cohorts/6/roster'
+  const router = createMemoryRouter([{ path: destination, element: <ProtectedRoute><Records /></ProtectedRoute> }], { initialEntries: [destination] })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.querySelector('h1')?.textContent).toBe('Student records access')
+    expect(container.textContent).toContain(acknowledgement.statements[0])
+    expect(openRecords).not.toHaveBeenCalled()
+    const agree = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Agree and continue')
+    expect(agree).toBeDefined()
+    await act(async () => agree?.click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Could not connect')
+    expect(openRecords).not.toHaveBeenCalled()
+
+    auth.syncSession.mockImplementationOnce(async () => {
+      auth.user = { ...auth.user!, observer_acknowledgement: { ...acknowledgement, accepted: true } }
+      await router.navigate(destination, { replace: true })
+    })
+    await act(async () => agree?.click())
+    expect(acceptObserverAcknowledgement).toHaveBeenNthCalledWith(2, acknowledgement.version)
+    expect(container.textContent).toContain('Observer records')
+    expect(router.state.location.pathname).toBe(destination)
+  } finally {
+    act(() => root.unmount())
+    auth.isSignedIn = false
+    auth.user = previousUser
+    vi.mocked(api.acceptObserverAcknowledgement).mockRestore()
+  }
 })
 it('shows No access at the original URL for the wrong role, with Today and Back actions', async () => {
   auth.isSignedIn = true

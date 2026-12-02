@@ -57,6 +57,9 @@ Rails.application.routes.draw do
       resource :community_policy, only: :show do
         post :accept
       end
+      resource :observer_acknowledgement, only: :show do
+        post :accept
+      end
       resources :user_blocks, only: [ :index, :create, :destroy ], param: :blocked_user_id
       resources :content_reports, only: [ :index, :show, :create, :update ]
       # Admin-only, read-only: every block between two people (L-3.5).

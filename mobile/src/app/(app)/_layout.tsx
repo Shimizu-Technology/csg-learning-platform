@@ -15,6 +15,8 @@ import { useSession } from '@/providers/session-provider';
 import { fonts } from '@/constants/csg-theme';
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { CommunityStandardsGate } from '@/components/community-standards-gate';
+import { ObserverAcknowledgementGate } from '@/components/observer-acknowledgement-gate';
+import { ApiError } from '@/lib/api';
 import { MaintenanceBannerLayout } from '@/components/maintenance-banner';
 import { getMaintenanceState, useMaintenanceMode } from '@/lib/maintenance-mode';
 import { requiresStaff } from '@/lib/notification-path';
@@ -48,7 +50,7 @@ function InitialSchoolPicker() {
 export default function AppLayout() {
   const styles = useStyles();
   const { colors: c, dark } = useTheme();
-  useSchoolBrand();
+  const schoolBrand = useSchoolBrand();
   const { loaded, signedIn, demo } = useCsgAuth();
   const {
     api,
@@ -56,6 +58,8 @@ export default function AppLayout() {
     loading,
     error,
     accessDenied,
+    availableSchools,
+    schoolScope,
     schoolSelectionRequired,
     schoolActionUnavailable,
     refresh,
@@ -129,6 +133,32 @@ export default function AppLayout() {
           textStyle={styles.signOutText}
         />
       </View>
+    );
+  }
+  const acknowledgement = user.observer_acknowledgement;
+  if (user.role === 'observer' && !acknowledgement?.accepted) {
+    return (
+      <MaintenanceBannerLayout>
+        <ObserverAcknowledgementGate
+          key={`${user.id}:${schoolScope}:${acknowledgement?.version}`}
+          acknowledgement={acknowledgement}
+          accountEmail={user.email}
+          schoolName={schoolBrand.schoolName}
+          onSwitchSchool={availableSchools.length > 1 ? requestSchoolSelection : undefined}
+          onSignOut={signOut}
+          onContinue={async () => {
+            if (acknowledgement) {
+              try {
+                await api.acceptObserverAcknowledgement(acknowledgement.version);
+              } catch (failure) {
+                if (failure instanceof ApiError && failure.code === 'observer_acknowledgement_version_mismatch') await refresh();
+                throw failure;
+              }
+            }
+            await refresh();
+          }}
+        />
+      </MaintenanceBannerLayout>
     );
   }
   if (user.role === 'observer' && !pathname.startsWith('/observer/')) {

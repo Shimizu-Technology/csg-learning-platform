@@ -25,6 +25,7 @@ require Rails.root.join("db/migrate/20261201100000_create_school_audit_events").
 require Rails.root.join("db/migrate/20261201110000_require_school_for_channels_in_owned_workspaces").to_s
 require Rails.root.join("db/migrate/20261201140000_constrain_mutable_staff_attribution").to_s
 require Rails.root.join("db/migrate/20261201150000_create_school_delivery_signals_and_send_holds").to_s
+require Rails.root.join("db/migrate/20261203010000_create_observer_acknowledgements").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -34,6 +35,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      CreateObserverAcknowledgements,
       CreateSchoolDeliverySignalsAndSendHolds,
       ConstrainMutableStaffAttribution,
       RequireSchoolForChannelsInOwnedWorkspaces,

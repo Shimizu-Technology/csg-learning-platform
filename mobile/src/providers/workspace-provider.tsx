@@ -39,7 +39,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   const { api, user, schoolScope: sessionSchoolScope } = useSession();
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { selectedCohortId, selectCohort } = useCohort();
-  const userId = user?.id ?? null;
+  const userId = user?.role === 'observer' ? null : user?.id ?? null;
   const contextIdentity = userId ? `${schoolScope}:${userId}` : null;
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(auth.demo ? demoWorkspaces : []);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<number | null>(auth.demo ? demoWorkspaces[0]?.id ?? null : null);

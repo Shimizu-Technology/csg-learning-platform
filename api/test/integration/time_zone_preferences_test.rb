@@ -53,6 +53,7 @@ class TimeZonePreferencesTest < ActionDispatch::IntegrationTest
     school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: "CSG", time_zone: SchoolTime.configure.fetch(:time_zone))
     @school_slug = school.slug
     school.school_memberships.create!(user: @user, role: :observer, state: :active)
+    ObserverAcknowledgement.create!(school: school, user: @user, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     other = User.create!(clerk_id: "tz_other", email: "tz-other@example.invalid")
     save("America/Chicago", "manual", user_id: other.id, role: "admin")
     assert_response :success

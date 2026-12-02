@@ -112,12 +112,26 @@ class ApplicationController < ActionController::API
     Rails.root.join("config/school_boundary_manifest.yml"), aliases: true
   ).select { |_, entry| entry["observer"] == "own_account" }.keys.to_set.freeze
 
+  OBSERVER_ACKNOWLEDGEMENT_ACTIONS = YAML.safe_load_file(
+    Rails.root.join("config/school_boundary_manifest.yml"), aliases: true
+  ).select { |_, entry| entry["observer"] == "acknowledgement" }.keys.to_set.freeze
+
   def authorize_observer_request!
+    response.headers["Cache-Control"] = "private, no-store"
     # Session bootstrap establishes the role for clients and redeems a bound
     # invitation. It is separate from school data writes.
     return if controller_path == "api/v1/sessions" && %w[create show].include?(action_name)
+    return if OBSERVER_ACKNOWLEDGEMENT_ACTIONS.include?("#{controller_path}##{action_name}")
 
-    response.headers["Cache-Control"] = "private, no-store"
+    acknowledgement = ObserverAcknowledgement.status_for(current_school_context)
+    unless acknowledgement[:accepted]
+      return render json: {
+        error: "Accept the student records acknowledgement to continue",
+        code: "observer_acknowledgement_required",
+        observer_acknowledgement: acknowledgement
+      }, status: :forbidden
+    end
+
     return if observer_read_action?
     return if request.patch? && school_access == :account && OBSERVER_ACCOUNT_WRITES.include?("#{controller_path}##{action_name}")
 

@@ -137,6 +137,7 @@ class Slice9SchoolBoundaryTest < ActionDispatch::IntegrationTest
   test "observer access is denied before purchase and certificate writes" do
     observer = account("observer")
     @csg.school_memberships.create!(user: observer, role: :observer, state: :active)
+    ObserverAcknowledgement.create!(school: @csg, user: observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     headers = auth(observer, @csg)
     post "/api/v1/course_checkouts", params: { cohort_id: @csg_cohort.id }, headers: headers, as: :json
     assert_response :forbidden
