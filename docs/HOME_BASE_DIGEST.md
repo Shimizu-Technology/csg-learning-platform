@@ -86,7 +86,7 @@ and broad notification bodies are omitted to keep this small and avoid private n
 
 ## Local validation
 
-Use a dedicated local database, never the shared `api_development` default:
+Use a dedicated local database, never the default `csg_learning_development` database:
 
 ```sh
 export DATABASE_URL=postgresql://localhost/csg_home_base_digest_20261113_test

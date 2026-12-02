@@ -30,6 +30,17 @@ Monorepo: `api/` (Rails 8.1 API-only) + `web/` (React 19 + Vite + Tailwind v4)
 - Spacing: consistent `py-24 lg:py-32` for sections
 - Layout: mobile-first, collapsible sidebar, max-width containers
 
+## Local database
+
+- Default local PostgreSQL database names are `csg_learning_development` (override with `DEVELOPMENT_DATABASE_NAME`) and `csg_learning_test` (override with `TEST_DATABASE_NAME`).
+- Keep local database names unique per repository so `db:` tasks cannot collide with other apps on the same Postgres server.
+- `DATABASE_URL` takes precedence over `database.yml` defaults in every environment.
+- Agents running database commands or tests must set `DATABASE_URL` to a task-unique local database (for example, `DATABASE_URL=postgresql://localhost/csg_<task>_test`) and confirm the active database before any `db:` command:
+  ```bash
+  bin/rails runner 'puts ActiveRecord::Base.connection.current_database'
+  ```
+  Drop only the task-created database when finished.
+
 ## Roles
 
 | Role | Value | Access |
