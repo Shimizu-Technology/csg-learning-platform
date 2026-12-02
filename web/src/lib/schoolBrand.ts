@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { useSyncExternalStore } from 'react'
-import { brand, hostPublicBrand, surfaceForPath } from './brand'
+import { HAFA_CLASS_SUPPORT_ICON, brand, hostPublicBrand, isSupportPath, surfaceForPath } from './brand'
 import { schoolPalette } from './schoolPalette'
 import type { components } from '../types/api.generated'
 
@@ -203,7 +203,7 @@ if (typeof window !== 'undefined') {
   })
 }
 
-/** The school's tab icon on signed-in app pages; the build's icon everywhere else. */
+/** The school's tab icon on signed-in app pages and the platform's on Support. */
 const ICON_ATTRIBUTES = ['href', 'type', 'sizes'] as const
 type IconAttributes = Record<(typeof ICON_ATTRIBUTES)[number], string | null>
 const originalIcons = new WeakMap<HTMLLinkElement, IconAttributes>()
@@ -213,13 +213,15 @@ export function applySchoolFavicon(pathname: string, doc: Document = document) {
   const href = app && pending ? neutralIcon : app && brand.source === 'school'
     ? brand.logoSrc || initialTile(brand.schoolShortName || brand.schoolName, brand.accentColor ? schoolPalette(brand.accentColor).light.action : '#334155')
     : null
+  const icon = isSupportPath(pathname) ? { href: HAFA_CLASS_SUPPORT_ICON, type: 'image/png', sizes: '48x48' }
+    : href ? { href, type: null, sizes: null } : null
   doc.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]').forEach((link) => {
     let original = originalIcons.get(link)
     if (!original) {
       original = { href: link.getAttribute('href'), type: link.getAttribute('type'), sizes: link.getAttribute('sizes') }
       originalIcons.set(link, original)
     }
-    const next = href ? { href, type: null, sizes: null } : original
+    const next = icon ?? original
     for (const attribute of ICON_ATTRIBUTES) {
       const value = next[attribute]
       if (link.getAttribute(attribute) === value) continue

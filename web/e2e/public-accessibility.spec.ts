@@ -6,6 +6,7 @@ const publicRoutes = [
   { path: '/sign-in', heading: /Sign in and pick up where you left off/i },
   { path: '/sign-up', heading: /Create your account/i },
   { path: '/terms', heading: /Terms and Community Guidelines/i },
+  { path: '/support', heading: /^Hafa Class support$/ },
 ]
 
 async function expectNoSeriousAccessibilityViolations(page: Page) {

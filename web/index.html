@@ -60,7 +60,7 @@
       (function () {
         var root = document.documentElement;
         // Keep in sync with surfaceForPath() in src/lib/brand.ts (asserted in brand.test.ts).
-        var PUBLIC_SURFACE = /^\/((sign-in|sign-up|courses|certificates|privacy|terms|account-deletion)(\/.*)?)?$/;
+        var PUBLIC_SURFACE = /^\/((sign-in|sign-up|courses|certificates|privacy|terms|account-deletion)(\/.*)?|support\/?)?$/;
         var isPublic = PUBLIC_SURFACE.test(location.pathname);
         var neutral = root.dataset.publicBrand === 'hafa-class';
         root.setAttribute('data-surface', isPublic ? 'public' : 'app');
@@ -210,12 +210,18 @@
       (function () {
         var root = document.documentElement;
         var shell = document.getElementById('boot-shell');
+        var support = /^\/support\/?$/.test(location.pathname);
+        if (support) {
+          root.dataset.publicBrand = 'hafa-class';
+          document.title = 'Hafa Class support';
+          document.querySelector('meta[name="theme-color"]').content = root.dataset.theme === 'dark' ? '#101820' : '#f4f7fa';
+        }
         if (root.dataset.bootBrand !== 'school') {
           var neutral = root.dataset.publicBrand === 'hafa-class';
           var image = shell.querySelector('img');
           var name = shell.querySelector('.boot-name');
           var byline = shell.querySelector('.boot-sub');
-          image.src = neutral ? '/hafa-class/icon-192-PLACEHOLDER.png' : image.dataset.csgSrc;
+          image.src = support ? '/hafa-class/support-icon.png' : neutral ? '/hafa-class/icon-192-PLACEHOLDER.png' : image.dataset.csgSrc;
           name.textContent = neutral ? 'Hafa Class' : name.dataset.csgLabel;
           byline.textContent = neutral ? 'by Shimizu Technology' : byline.dataset.csgLabel;
           return;

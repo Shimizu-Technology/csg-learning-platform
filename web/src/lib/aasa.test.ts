@@ -18,7 +18,7 @@ it('claims no public Route in App, including any future public route', () => {
     ts.forEachChild(node, walk)
   }
   walk(source)
-  expect(publicPaths).toEqual(expect.arrayContaining(['/', '/privacy', '/terms', '/account-deletion', '/courses', '/courses/:slug']))
+  expect(publicPaths).toEqual(expect.arrayContaining(['/', '/privacy', '/terms', '/account-deletion', '/support', '/courses', '/courses/:slug']))
   for (const path of publicPaths) for (const url of [path, path.replace(/\/$/, '') + '/new-public-child']) expect(claims(url), url).toBe(false)
   expect(paths).not.toContain('/*')
 })
