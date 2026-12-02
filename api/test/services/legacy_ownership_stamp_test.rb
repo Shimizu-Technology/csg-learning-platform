@@ -1,11 +1,13 @@
 require "test_helper"
 require_relative "../support/legacy_ownership_seed"
+require_relative "../support/legacy_workspace_ownership_fixture"
 require_relative "../support/course_package_fixture"
 require_relative "../support/legacy_ownership_stamp_test_helpers"
 
 class LegacyOwnershipStampTest < ActiveSupport::TestCase
   include CoursePackageFixture
   include LegacyOwnershipStampTestHelpers
+  include LegacyWorkspaceOwnershipFixture
 
   setup do
     @activation = ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -137,8 +139,10 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
         now() + interval '5 days', now() + interval '5 days 30 minutes', 1, now(), now()) RETURNING id
     SQL
     foreign_channel = Channel.find_by!(cohort_id: other_cohort.id)
-    connection.execute("UPDATE workspaces SET school_id = #{s[:other].id} WHERE cohort_id = #{other_cohort.id}")
-    connection.execute("UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_channel.id}")
+    with_deferred_legacy_workspace_key do
+      connection.execute("UPDATE workspaces SET school_id = #{s[:other].id} WHERE cohort_id = #{other_cohort.id}")
+      connection.execute("UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_channel.id}")
+    end
     other_message = connection.select_value(<<~SQL)
       INSERT INTO messages (channel_id, author_id, body, school_id, created_at, updated_at)
       VALUES (#{foreign_channel.id}, #{s[:outsider].id}, 'hi', #{s[:other].id}, now(), now()) RETURNING id
@@ -254,10 +258,12 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     connection = ActiveRecord::Base.connection
     s = @seed
     foreign_channel = Channel.find_by!(cohort_id: Cohort.where(school_id: s[:other].id).select(:id))
-    connection.execute(<<~SQL)
-      UPDATE workspaces SET school_id = #{s[:other].id} WHERE cohort_id IN (SELECT id FROM cohorts WHERE school_id = #{s[:other].id});
-      UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_channel.id};
-    SQL
+    with_deferred_legacy_workspace_key do
+      connection.execute(<<~SQL)
+        UPDATE workspaces SET school_id = #{s[:other].id} WHERE cohort_id IN (SELECT id FROM cohorts WHERE school_id = #{s[:other].id});
+        UPDATE channels SET school_id = #{s[:other].id} WHERE id = #{foreign_channel.id};
+      SQL
+    end
     other_message_id = connection.select_value(<<~SQL)
       INSERT INTO messages (channel_id, author_id, body, school_id, created_at, updated_at)
       VALUES (#{foreign_channel.id}, #{s[:outsider].id}, 'hi', #{s[:other].id}, now(), now()) RETURNING id
@@ -355,7 +361,19 @@ class LegacyOwnershipStampTest < ActiveSupport::TestCase
     assert_nil s[:enrollment].reload.school_id
 
     unstamp(second, apply: true).run
-    assert_equal applied[:summary][:blocked], unstamp(first, apply: true).run[:summary][:unstamped]
+    remaining = OwnershipStampEntry.live.where(run_id: first[:summary][:run_id])
+    assert_equal [
+      [ "channels", s[:channel].id ],
+      [ "cohorts", s[:cohort].id ],
+      [ "curricula", s[:curriculum].id ],
+      [ "messages", s[:message].id ],
+      [ "workspaces", s[:channel].workspace_id ]
+    ], remaining.order(:table_name).pluck(:table_name, :row_id)
+    # The blocked summary counts independent blockers. With #466, the channel
+    # reverses in the workspace batch and is counted as a separate unstamped row.
+    remaining_count = remaining.count
+    assert_equal remaining_count, unstamp(first, apply: true).run[:summary][:unstamped]
+    assert_empty remaining
     assert_nil s[:message].reload.school_id
     assert_nil s[:curriculum].reload.school_id
   end
