@@ -16,7 +16,7 @@ class EditorUploadGrantConcurrencyTest < ActionDispatch::IntegrationTest
     token = "editor-upload-race-#{SecureRandom.hex(8)}"
     school = School.csg
     unless school
-      created_school = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+      created_school = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Pacific/Guam")
       school = created_school
     end
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg"
@@ -71,8 +71,13 @@ class EditorUploadGrantConcurrencyTest < ActionDispatch::IntegrationTest
     S3ObjectCleanup.define_singleton_method(:with_key_lock, key_lock) if key_lock
     grant&.destroy!
     curriculum&.destroy!
+    SchoolAuditEvent.where(subject_type: "SchoolMembership", subject_id: membership.id).delete_all if membership
     SchoolMembership.where(id: membership&.id).delete_all
     delete_test_users(actor)
-    School.where(id: created_school.id).delete_all if created_school
+    if created_school
+      # Audit rows reference the school, so a leftover row would keep this CSG row alive for later tests.
+      SchoolAuditEvent.where(school_id: created_school.id).delete_all
+      School.where(id: created_school.id).delete_all
+    end
   end
 end
