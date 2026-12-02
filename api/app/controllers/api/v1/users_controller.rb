@@ -347,7 +347,8 @@ module Api
         role = params[:role].to_s.strip.downcase.presence || "student"
         membership = directory.invite(email: email, role: role)
         if membership.nil? || membership.pending?
-          dispatch_school_invitation(membership) if membership
+          skip = ActiveModel::Type::Boolean.new.cast(params[:skip_invite])
+          dispatch_school_invitation(membership) if membership && !skip
           return acknowledge_school_invitation
         end
 

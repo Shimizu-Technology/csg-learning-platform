@@ -119,8 +119,8 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
   test "single and bulk enroll only same-school learners and reject mixed identifiers atomically" do
     a = member(@csg, :student)
     b = member(@csg, :student)
-    pending = member(@csg, :student, state: :pending)
-    [ @other_student, pending ].each do |user|
+    paused = member(@csg, :student, state: :paused)
+    [ @other_student, paused ].each do |user|
       post "#{path(@cohort)}/enrollments", params: { user_id: user.id }, headers: auth(@admin), as: :json
       assert_response :not_found
     end

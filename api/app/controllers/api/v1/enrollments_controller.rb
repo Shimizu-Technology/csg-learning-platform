@@ -16,21 +16,22 @@ module Api
       # GET /api/v1/cohorts/:cohort_id/enrollments
       def index
         enrollments = @cohort.roster(context: current_school_context).includes(:user)
+        pending_ids = current_school_context&.memberships&.pending&.where(user_id: enrollments.select(:user_id))&.pluck(:user_id)&.to_set
         render json: {
-          enrollments: enrollments.map { |e| enrollment_json(e) }
+          enrollments: enrollments.map { |e| enrollment_json(e, pending: pending_ids&.include?(e.user_id)) }
         }
       end
 
       # GET /api/v1/enrollments/:id
       def show
-        render json: { enrollment: enrollment_json(@enrollment, include_progress: true) }
+        pending = current_school_context&.memberships&.pending&.exists?(user_id: @enrollment.user_id)
+        render json: { enrollment: enrollment_json(@enrollment, include_progress: true, pending: pending) }
       end
 
       # POST /api/v1/cohorts/:cohort_id/enrollments
       def create
-        require_school_provider_binding! if send_invite?
         user, enrollment = with_school_admin_write do
-          users = current_school_context ? school_users(:student) : LegacyCsgMembership.csg_people(User.all)
+          users = current_school_context ? enrollable_school_users : LegacyCsgMembership.csg_people(User.all)
           user = users.find(params[:user_id])
           enrollment = nil
 
@@ -59,8 +60,9 @@ module Api
             )
             NotificationDeliveryService.system_notice(enrollment, [ notification ])
           end
+          pending = current_school_context&.memberships&.pending&.exists?(user_id: user.id)
           render json: {
-            enrollment: enrollment_json(enrollment),
+            enrollment: enrollment_json(enrollment, pending: pending),
             invitation: invitation && {
               status: invitation.status,
               error: invitation.error
@@ -87,8 +89,9 @@ module Api
         return render_rate_limit(10.minutes) if count + rows.size > 1000
         ApiRateLimits::STORE.increment(key, rows.size, expires_in: 10.minutes, initial: 0)
         if current_school_context
-          require_school_provider_binding! if inviting || dispatch_only
-          return render json: { results: scoped_bulk_enrollment(rows) }
+          results = scoped_bulk_enrollment(rows, dispatch_only: dispatch_only)
+          add_school_invitation_results(results) if inviting
+          return render json: { results: results }
         end
 
         users = User.where("LOWER(email) IN (?)", rows.filter_map { |row| row[:email].to_s.strip.downcase if row.is_a?(ActionController::Parameters) }).index_by { |user| user.email.downcase }
@@ -223,6 +226,7 @@ module Api
 
       def dispatch_invitation(user)
         return unless send_invite?
+        return dispatch_school_invitation(user.id) if current_school_context
         return UserInvitationDispatchService::Result.new(status: "not_needed", error: nil) unless user.invite_pending?
 
         UserInvitationDispatchService.new(user: user, invited_by: current_user).call
@@ -230,9 +234,39 @@ module Api
         UserInvitationDispatchService::Result.new(status: "failed", error: "Invitation failed. Retry from the cohort roster.")
       end
 
-      # Resolve every submitted identifier before writing. A missing, foreign,
-      # archived or inactive learner aborts the whole scoped batch.
-      def scoped_bulk_enrollment(rows)
+      def enrollable_school_users
+        learners = current_school_context.memberships.student.where(state: %w[active pending])
+        User.not_archived.where(id: learners.select(:user_id))
+      end
+
+      def dispatch_school_invitation(user_id)
+        membership = current_school_context.memberships.student.pending.find_by(user_id: user_id)
+        return UserInvitationDispatchService::Result.new(status: "not_needed", error: nil) unless membership
+
+        if SchoolInvitationDispatch.new(membership: membership, invited_by: current_user).call(resend: false, expected_role: "student")
+          UserInvitationDispatchService::Result.new(status: "sent", error: nil)
+        else
+          error = if membership.reload.invitation_suppressed?
+            UserInviteEmailService::SUPPRESSED_MESSAGE
+          else
+            "Invitation failed. Retry from the cohort roster."
+          end
+          UserInvitationDispatchService::Result.new(status: "failed", error: error)
+        end
+      end
+
+      def add_school_invitation_results(results)
+        results.each do |result|
+          next unless %w[enrolled already_enrolled].include?(result[:status])
+
+          invitation = dispatch_school_invitation(result.fetch(:user_id))
+          result.merge!({ invitation_status: invitation.status, error: invitation.error }.compact)
+        end
+      end
+
+      # The whole batch rolls back if any identifier is invalid, foreign or
+      # ineligible. Only a new email without a user ID can provision a learner.
+      def scoped_bulk_enrollment(rows, dispatch_only:)
         with_school_admin_write do
           requested = rows.map do |row|
             raise ActiveRecord::RecordNotFound unless row.is_a?(ActionController::Parameters)
@@ -240,13 +274,20 @@ module Api
             [ row[:email].to_s.strip.downcase, row[:user_id] ]
           end
           emails = requested.map(&:first)
-          users = school_users(:student).where("LOWER(email) IN (?)", emails).order(:id).lock.index_by { |user| user.email.downcase }
-          targets = requested.map do |email, requested_id|
-            user = users[email]
-            raise ActiveRecord::RecordNotFound unless user && (requested_id.nil? || user.id.to_s == requested_id.to_s)
+          users = enrollable_school_users.where("LOWER(email) IN (?)", emails).order(:id).lock.index_by { |user| user.email.downcase }
+          requested.each do |email, requested_id|
+            next if requested_id.nil?
 
-            user
+            user = users[email]
+            raise ActiveRecord::RecordNotFound unless user && user.id.to_s == requested_id.to_s
           end
+          unless dispatch_only
+            new_rows = emails.each_with_index.uniq { |email, _| email }.reject { |email, _| users.key?(email) }
+            new_rows.sort_by(&:first).each do |email, index|
+              users[email] = provision_bulk_learner(email, rows[index])
+            end
+          end
+          targets = emails.map { |email| users.fetch(email) { raise ActiveRecord::RecordNotFound } }
 
           @cohort.with_lock do
             seen = Set.new
@@ -256,9 +297,8 @@ module Api
 
               enrollment = @cohort.enrollments.find_or_initialize_by(user: user)
               created = enrollment.new_record?
-              if !created && !current_school_context.owns?(enrollment)
-                raise ActiveRecord::RecordNotFound
-              end
+              raise ActiveRecord::RecordNotFound if dispatch_only && created
+              require_owned_teaching_record!(enrollment)
 
               if created
                 enrollment.save!
@@ -276,6 +316,22 @@ module Api
         end
       end
 
+      def provision_bulk_learner(email, row)
+        raise ActiveRecord::RecordNotFound unless email.match?(URI::MailTo::EMAIL_REGEXP)
+        raise ActiveRecord::RecordNotFound if User.where("LOWER(email) = ?", email).exists?
+
+        user = User.create!(email: email, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
+          first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip)
+        current_school_context.memberships.create!(user: user, role: :student, state: :pending)
+        user
+      rescue ActiveRecord::RecordNotUnique
+        raise ActiveRecord::RecordNotFound
+      rescue ActiveRecord::RecordInvalid => error
+        raise ActiveRecord::RecordNotFound if error.record.is_a?(User) && error.record.errors.of_kind?(:email, :taken)
+
+        raise
+      end
+
       # Call under the cohort lock. Modules are read once per curriculum, from
       # the cohort's current one, never the one it had when the request began.
       def assign_bulk_content_defaults(enrollment)
@@ -290,11 +346,12 @@ module Api
         ModuleAssignment.insert_all(rows) if rows.any?
       end
 
-      def enrollment_json(enrollment, include_progress: false)
+      def enrollment_json(enrollment, include_progress: false, pending: false)
+        name = pending ? enrollment.user.email.split("@").first : enrollment.user.full_name
         if current_school_observer?
           return {
             id: enrollment.id, cohort_id: enrollment.cohort_id, status: enrollment.status,
-            user: { id: enrollment.user_id, full_name: enrollment.user.full_name }
+            user: { id: enrollment.user_id, full_name: name }
           }
         end
 
@@ -302,7 +359,7 @@ module Api
           id: enrollment.id,
           user_id: enrollment.user_id,
           cohort_id: enrollment.cohort_id,
-          user_name: enrollment.user.full_name,
+          user_name: name,
           user_email: enrollment.user.email,
           status: enrollment.status,
           invited_at: enrollment.invited_at,
