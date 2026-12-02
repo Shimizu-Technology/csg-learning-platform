@@ -2,7 +2,8 @@ require "test_helper"
 
 class SchoolFilesAndRecordingsLegacyParityTest < ActionDispatch::IntegrationTest
   GOLDENS = Rails.root.join("test/fixtures/school_files_and_recordings_legacy.json")
-  VOLATILE_HEADERS = %w[date x-request-id x-runtime].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[date x-request-id x-runtime x-maintenance-mode].freeze
   PDF_BYTES = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n".b
   MD_BYTES = "# Notes\n\nLegacy CSG bytes.\n".b
   ZIP_BYTES = "PK\x03\x04\x14\x00\x00\x00\x08\x00zip".b

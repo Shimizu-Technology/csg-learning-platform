@@ -152,7 +152,8 @@ class SchoolCurriculumAuthoringLegacyParityTest < ActionDispatch::IntegrationTes
 
   private
 
-  VOLATILE_HEADERS = %w[x-request-id x-runtime date].freeze
+  # x-maintenance-mode reports the platform maintenance switch on every response; maintenance_mode_test covers it.
+  VOLATILE_HEADERS = %w[x-request-id x-runtime date x-maintenance-mode].freeze
 
   def legacy_responses(requests, selector: nil)
     captured = nil

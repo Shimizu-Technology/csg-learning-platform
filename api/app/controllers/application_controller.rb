@@ -209,9 +209,16 @@ class ApplicationController < ActionController::API
 
   def enforce_maintenance_mode!
     state = MaintenanceMode.current
-    return unless state.enabled?
+    # Always state the mode. iOS and browsers merge a 304's headers into the
+    # cached response, so a copy cached during maintenance keeps "true" unless
+    # the revalidation says otherwise.
+    unless state.enabled?
+      response.set_header("X-Maintenance-Mode", "false")
+      return
+    end
 
     response.set_header("X-Maintenance-Mode", "true")
+    response.set_header("Cache-Control", "no-store")
     if request.get? || request.head?
       MaintenanceMode::Request.read_only = true
       return
