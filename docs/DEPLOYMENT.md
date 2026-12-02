@@ -737,6 +737,57 @@ Rules for future migration PRs:
   Leon's approval; see `docs/SCHOOLS.md`.
 
 
+### Hafa Class OK B channel ownership cutover
+
+Keep `ACTIVE_SCHOOL_SLUGS` empty throughout this sequence. Before scheduling
+the cutover, use an approved production SQL session to check workspace ownership
+in a read-only transaction.
+
+```sql
+BEGIN READ ONLY;
+SELECT COUNT(*) AS owned_workspaces FROM workspaces WHERE school_id IS NOT NULL;
+COMMIT;
+```
+
+Normal flag-off CSG workspace creation and the default production seed path
+leave workspace ownership NULL. The opt-in App Review sandbox writes CSG
+ownership explicitly, and a pre-provisioned non-CSG cohort can get an owned
+workspace with activation off. The query establishes the live count.
+
+Hold automatic deploys that include #466 until its step below. The Render build
+runs `db:prepare` before the replacement Puma is serving. When owned workspaces
+exist, old Puma processes can submit NULL-school inserts that the new constraint
+rejects and return HTTP 500. A zero count is only a snapshot, and the stamp
+step creates owned workspaces. Pause and drain channel writers before stamping
+and keep them paused through the #466 migration and Puma replacement. This
+includes any jobs or operator tasks that create channels.
+
+1. Run the CSG membership backfill from #453.
+2. Stamp legacy ownership with #467.
+3. Settle pending NULL-school pushes with #465.
+4. Run the ownership validation plan and validate the existing constraints
+   with zero violations.
+5. Release #466 and apply migration `20261201110000`. Check that all channel
+   writers use the release that stamps on save. Run the query below, require
+   zero violators, then validate the new foreign key.
+6. Enable the approved school slugs and resume channel writes.
+
+```sql
+SELECT COUNT(*) AS violators
+FROM channels c
+JOIN workspaces w ON w.id = c.workspace_id
+WHERE c.school_id IS NULL AND w.school_id IS NOT NULL;
+
+ALTER TABLE channels VALIDATE CONSTRAINT fk_channels_legacy_workspace;
+```
+
+If the stamp has to run again after #466 is installed, defer
+`fk_channels_legacy_workspace` in the transaction that stamps the workspace
+and its channels. Stamp the workspace first and set the constraint back to
+`IMMEDIATE` before committing. The migration rewrites both tables and builds
+a workspace index. It uses a 2-second lock timeout and 30-second statement
+timeout. Measure production-sized rewrite timing before the cutover.
+
 ### Rails Console (Production)
 
 Open the Shell for `csg-learn-api`. Its configured service root is `api`.

@@ -2,7 +2,10 @@
 # built: CSG's school_id plus the derived curriculum keys, parents before
 # children, only on rows still NULL. Learner work stays NULL, as rows the stamp
 # skips do. Rows created afterwards stay NULL, as flag-off writes do.
+require_relative "legacy_workspace_ownership_fixture"
+
 module LegacyCsgStamp
+  include LegacyWorkspaceOwnershipFixture
   CSG = School::CSG_ID
 
   STATEMENTS = [
@@ -41,6 +44,8 @@ module LegacyCsgStamp
     User.where.not(id: SchoolMembership.where(school_id: school_id).select(:user_id)).find_each do |user|
       SchoolMembership.create!(school_id: school_id, user: user, role: user.role, state: "active")
     end
-    STATEMENTS.each { |sql| ActiveRecord::Base.connection.execute(format(sql, school: Integer(school_id))) }
+    with_deferred_legacy_workspace_key do |connection|
+      STATEMENTS.each { |sql| connection.execute(format(sql, school: Integer(school_id))) }
+    end
   end
 end
