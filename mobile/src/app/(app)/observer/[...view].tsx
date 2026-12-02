@@ -68,7 +68,7 @@ function isViewOnly(error: unknown) {
 }
 
 function Read<T>({ endpoint, back, children }: { endpoint: string; back: string; children: (data: T) => ReactNode }) {
-  const { api } = useSession();
+  const { api, refresh } = useSession();
   const [result, setResult] = useState<{ data: T } | { error: unknown }>();
   useEffect(() => {
     const controller = new AbortController();
@@ -78,6 +78,9 @@ function Read<T>({ endpoint, back, children }: { endpoint: string; back: string;
     return () => controller.abort();
   }, [api, endpoint]);
   if (!result) return <LoadingState label="Loading…" />;
+  if ('error' in result && result.error instanceof ApiError && result.error.code === 'observer_acknowledgement_required') {
+    return <><Body>{result.error.message}</Body><Button variant="secondary" label="Refresh access" onPress={() => void refresh()} /></>;
+  }
   if ('error' in result) return isViewOnly(result.error)
     ? <ViewOnly back={back} />
     : <Body>This information could not be loaded.</Body>;

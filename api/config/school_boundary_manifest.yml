@@ -3248,6 +3248,26 @@ api/v1/objective_alignments#update:
     - *clerk_legacy_subject
     - lookup: "scoped_lesson_blocks: current_school_context.scope(lesson.content_blocks).where(curriculum_id: lesson.curriculum_id)"
       guard: "Reads content blocks only within the authorized lesson, curriculum, and selected school."
+api/v1/observer_acknowledgements#accept:
+  observer: acknowledgement
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + observer membership in the selected school + current version + ObserverAcknowledgement receipt and audit transaction"
+  routes:
+    - "POST /api/v1/observer_acknowledgement/accept(.:format)"
+  tests:
+    - test/integration/school_observer_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/observer_acknowledgements#show:
+  observer: acknowledgement
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + observer membership in the selected school + receipt scoped to school, viewer and current version"
+  routes:
+    - "GET /api/v1/observer_acknowledgement(.:format)"
+  tests:
+    - test/integration/school_observer_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/office_hours#create:
   observer: deny
   scope: school_scoped

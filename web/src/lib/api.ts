@@ -1220,6 +1220,10 @@ export const api = {
     fetchApi<components['schemas']['CommunityPolicyResponse']>('/api/v1/community_policy/accept', {
       method: 'POST', body: JSON.stringify({ version, accepted: true }),
     }),
+  acceptObserverAcknowledgement: (version: string) =>
+    fetchApi<components['schemas']['ObserverAcknowledgementResponse']>('/api/v1/observer_acknowledgement/accept', {
+      method: 'POST', body: JSON.stringify({ version, accepted: true }),
+    }),
   reportContent: (data: { message_id?: number; reported_user_id?: number; reason: string; details?: string }) =>
     fetchApi<components['schemas']['ContentReportResponse']>('/api/v1/content_reports', {
       method: 'POST', body: JSON.stringify({ content_report: data }),

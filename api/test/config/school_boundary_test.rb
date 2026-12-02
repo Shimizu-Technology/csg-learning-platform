@@ -36,6 +36,14 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     end
   end
 
+  test "only acknowledgement routes bypass the observer acknowledgement gate" do
+    exemptions = manifest.select { |_action, entry| entry["observer"] == "acknowledgement" }
+    assert_equal({
+      "api/v1/observer_acknowledgements#accept" => [ "POST /api/v1/observer_acknowledgement/accept(.:format)" ],
+      "api/v1/observer_acknowledgements#show" => [ "GET /api/v1/observer_acknowledgement(.:format)" ]
+    }, exemptions.transform_values { |entry| entry.fetch("routes") })
+  end
+
   test "every routed endpoint has a valid boundary entry" do
     parsed = YAML.parse_file(MANIFEST_PATH)
     assert_kind_of Psych::Nodes::Mapping, parsed.root
@@ -46,7 +54,7 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
     assert_inventory_matches "school boundary entries", route_signatures.keys, manifest.keys
     manifest.each do |key, entry|
       assert_kind_of Hash, entry, "Invalid school boundary entry for #{key}"
-      assert_includes %w[read deny own_account], entry["observer"], "Missing observer policy for #{key}"
+      assert_includes %w[read deny own_account acknowledgement], entry["observer"], "Missing observer policy for #{key}"
       assert_includes SCOPES, entry["scope"], "Unknown scope for #{key}"
       assert_includes SCHOOL_PATHS, entry["school_path"], "Unknown school path for #{key}"
       assert_present_string entry["policy"], "Missing policy for #{key}"

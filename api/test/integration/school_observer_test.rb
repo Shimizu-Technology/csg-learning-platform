@@ -18,6 +18,7 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
       privacy_url: "https://example.test/privacy", terms_url: "https://example.test/terms",
       deletion_url: "https://example.test/deletion")
     @observer = person("observer", @school, :observer)
+    ObserverAcknowledgement.create!(school: @school, user: @observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     @learner = person("learner", @school, :student)
     @admin = person("admin", @school, :admin)
     @headers = headers_for(@observer)
@@ -46,6 +47,103 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify) if @verify
     ENV["ACTIVE_SCHOOL_SLUGS"] = @activation
     ENV["PLATFORM_OWNER_USER_ID"] = @owner_id
+  end
+
+  test "an observer needs the current acknowledgement before access and a repeat acceptance keeps one receipt and audit event" do
+    observer = person("first-visit", @school, :observer)
+    headers = headers_for(observer).merge("X-Request-Id" => "observer-acknowledgement-test")
+    path = "/api/v1/observer_acknowledgement"
+    version = ObserverAcknowledgement::VERSION
+    ObserverAcknowledgement.create!(school: @school, user: observer, version: "older-version", accepted_at: 1.day.ago)
+
+    get "/api/v1/session", headers: headers
+    assert_response :ok
+    assert_nil body.dig("user", "community_policy")
+    status = body.fetch("user").fetch("observer_acknowledgement")
+    assert_equal({ "version" => version, "accepted" => false, "accepted_at" => nil,
+      "statements" => ObserverAcknowledgement::STATEMENTS }, status)
+
+    get path, headers: headers
+    assert_response :ok
+    assert_equal status, body.fetch("observer_acknowledgement")
+    assert_match(/no-store/, response.headers["Cache-Control"])
+
+    get "/api/v1/cohorts/#{@cohort.id}/enrollments", headers: headers
+    assert_response :forbidden
+    assert_equal "observer_acknowledgement_required", body.fetch("code")
+    assert_equal status, body.fetch("observer_acknowledgement")
+    refute body.key?("enrollments")
+    patch "/api/v1/editor_preferences", headers: headers, params: { mode: "rich" }, as: :json
+    assert_response :forbidden
+    assert_equal "observer_acknowledgement_required", body.fetch("code")
+
+    receipts = ObserverAcknowledgement.where(school: @school, user: observer, version: version)
+    events = SchoolAuditEvent.where(action: "observer_acknowledgement.accepted", actor_id: observer.id)
+    assert_no_difference [ "receipts.count", "events.count" ] do
+      [ { version: "older-version", accepted: true }, { version: version, accepted: false } ].each do |params|
+        post "#{path}/accept", headers: headers, params: params, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "observer_acknowledgement_version_mismatch", body.fetch("code")
+      end
+    end
+
+    accepted_status = nil
+    assert_difference [ "receipts.count", "events.count" ], 1 do
+      post "#{path}/accept", headers: headers, params: { version: version, accepted: true }, as: :json
+      assert_response :ok
+      accepted_status = body.fetch("observer_acknowledgement")
+      assert_equal true, accepted_status.fetch("accepted")
+      assert_in_delta receipts.sole.accepted_at, Time.iso8601(accepted_status.fetch("accepted_at")), 0.001
+
+      post "#{path}/accept", headers: headers, params: { version: version, accepted: true }, as: :json
+      assert_response :ok
+      assert_equal accepted_status, body.fetch("observer_acknowledgement")
+    end
+    event = events.sole
+    assert_equal [ @school.id, observer.id, "user", "ObserverAcknowledgement", receipts.sole.id, "observer-acknowledgement-test" ],
+      event.attributes.values_at("school_id", "actor_id", "actor_kind", "subject_type", "subject_id", "request_id")
+    assert_equal({ "version" => version }, event.details)
+
+    get "/api/v1/cohorts/#{@cohort.id}/enrollments", headers: headers
+    assert_response :ok
+    get "/api/v1/session", headers: headers
+    assert_response :ok
+    assert_equal accepted_status, body.dig("user", "observer_acknowledgement")
+  end
+
+  test "an acknowledgement applies only to its school" do
+    @foreign_school.school_memberships.create!(user: @observer, role: :observer, state: :active)
+    other_headers = headers_for(@observer, @foreign_school.slug)
+    get "/api/v1/cohorts", headers: other_headers
+    assert_response :forbidden
+    assert_equal "observer_acknowledgement_required", body.fetch("code")
+
+    post "/api/v1/observer_acknowledgement/accept", headers: other_headers,
+      params: { version: ObserverAcknowledgement::VERSION, accepted: true, school_id: @school.id }, as: :json
+    assert_response :ok
+    assert ObserverAcknowledgement.exists?(school: @foreign_school, user: @observer, version: ObserverAcknowledgement::VERSION)
+    get "/api/v1/cohorts", headers: other_headers
+    assert_response :ok
+    assert_equal [ @foreign_cohort.id ], body.fetch("cohorts").pluck("id")
+  end
+
+  test "learner and staff sessions keep the community policy in scoped and legacy mode" do
+    [ "csg,actualize", "" ].each do |activation|
+      ENV["ACTIVE_SCHOOL_SLUGS"] = activation
+      [ @learner, @admin ].each do |member|
+        headers = headers_for(member)
+        get "/api/v1/session", headers: headers
+        assert_response :ok
+        assert_equal CommunityPolicy::VERSION, body.dig("user", "community_policy", "version")
+        refute body.fetch("user").key?("observer_acknowledgement")
+
+        get "/api/v1/observer_acknowledgement", headers: headers
+        assert_response :not_found
+        post "/api/v1/observer_acknowledgement/accept", headers: headers,
+          params: { version: ObserverAcknowledgement::VERSION, accepted: true }, as: :json
+        assert_response :not_found
+      end
+    end
   end
 
   test "observer can bootstrap and switch schools without global role elevation or enrollments" do
@@ -83,6 +181,7 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
 
   test "dual member can manage account preferences without a school selector" do
     @foreign_school.school_memberships.create!(user: @learner, role: :observer, state: :active)
+    ObserverAcknowledgement.create!(school: @foreign_school, user: @learner, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     account_headers = headers_for(@learner).except("X-School-Slug")
     token = @learner.mobile_push_tokens.create!(token: "ExponentPushToken[observer-test]", platform: "ios", last_seen_at: Time.current)
 

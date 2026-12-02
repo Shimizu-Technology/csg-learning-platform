@@ -106,7 +106,7 @@ module Api
       end
 
       def user_json(user)
-        {
+        payload = {
           id: user.id,
           clerk_id: user.clerk_id,
           email: user.email,
@@ -126,6 +126,10 @@ module Api
           time_zone: user.time_zone,
           time_zone_source: user.time_zone_source
         }
+        if current_school_observer?
+          payload[:observer_acknowledgement] = ObserverAcknowledgement.status_for(current_school_context)
+        end
+        payload
       end
     end
   end

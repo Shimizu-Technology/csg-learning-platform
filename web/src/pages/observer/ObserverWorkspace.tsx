@@ -120,6 +120,7 @@ function ViewOnly({ back }: { back: string }) {
 }
 
 function Read<T>({ endpoint, back, children }: { endpoint: string; back: string; children: (data: T) => React.ReactNode }) {
+  const { syncSession } = useAuthContext()
   const [response, setResponse] = useState<ApiResponse<T>>()
   useEffect(() => {
     const controller = new AbortController()
@@ -129,6 +130,9 @@ function Read<T>({ endpoint, back, children }: { endpoint: string; back: string;
     return () => controller.abort()
   }, [endpoint])
   if (!response) return <LoadingSpinner message="Loading…" fullScreen={false} />
+  if (response.errorCode === 'observer_acknowledgement_required') return (
+    <p role="status">{response.error} <button type="button" className={linkStyle} onClick={() => void syncSession()}>Refresh access</button></p>
+  )
   if (response.status === 404 || response.errorCode === 'observer_read_only') return <ViewOnly back={back} />
   if (!response.data) return <p role="status">This information could not be loaded.</p>
   return children(response.data)

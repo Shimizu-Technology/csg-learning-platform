@@ -593,6 +593,7 @@ class MaintenanceModeTest < ActionDispatch::IntegrationTest
     )
     ClerkIdentity.create!(user: observer, issuer: "https://test.clerk.invalid", clerk_user_id: observer.clerk_id, last_seen_at: 2.hours.ago)
     SchoolMembership.create!(school: school, user: observer, role: :observer, state: :active)
+    ObserverAcknowledgement.create!(school: school, user: observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
 
     curriculum = Curriculum.create!(name: "Observer Maint Curriculum", status: :active, school_id: school.id)
     cohort = Cohort.create!(

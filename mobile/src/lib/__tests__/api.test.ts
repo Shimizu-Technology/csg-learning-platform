@@ -489,10 +489,15 @@ test('stale cohort context cannot authorize writes and unlocks only after revali
     await api.accessibleCohorts();
     await api.session();
     await api.unregisterDevice('old-token');
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    api.setSchoolSlug('actualize');
+    await api.acceptObserverAcknowledgement('fixture-1');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('/api/v1/observer_acknowledgement/accept'),
+      expect.objectContaining({ method: 'POST', body: '{"version":"fixture-1","accepted":true}',
+        headers: expect.objectContaining({ 'X-School-Slug': 'actualize' }) }));
     api.setCohortContextReadOnly(false);
     await api.request('/api/v1/progress', { method: 'POST' });
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   } finally { fetchMock.mockRestore(); }
 });
 

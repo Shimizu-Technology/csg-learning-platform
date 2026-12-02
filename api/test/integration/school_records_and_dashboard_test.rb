@@ -208,6 +208,7 @@ class SchoolRecordsAndDashboardTest < ActionDispatch::IntegrationTest
 
   test "observers keep their read families and are refused the rest" do
     csg = @csg_tree
+    ObserverAcknowledgement.create!(school: @csg, user: @observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     headers = auth(@observer, "csg")
 
     get "/api/v1/dashboard", headers: headers

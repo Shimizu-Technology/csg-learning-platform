@@ -32,6 +32,7 @@ class MessageSourceCardsPerViewerTest < ActionDispatch::IntegrationTest
     { @admin => :admin, @teacher => :instructor, @outsider => :instructor, @student => :student, @other_student => :student, @classmate => :student, @dual => :student }
       .each { |user, role| @csg.school_memberships.create!(user: user, role: role, state: :active) }
     @csg.school_memberships.create!(user: @observer, role: :observer, state: :active)
+    ObserverAcknowledgement.create!(school: @csg, user: @observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     @hafa.school_memberships.create!(user: @hafa_admin, role: :admin, state: :active)
     @hafa.school_memberships.create!(user: @dual, role: :admin, state: :active)
 

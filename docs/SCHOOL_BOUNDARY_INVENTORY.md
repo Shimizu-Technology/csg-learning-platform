@@ -373,6 +373,8 @@ instructor assignment. That bypass must become school-aware.
 | `nudge_preferences#show` | `GET nudge_preferences` | signed-in | `authenticate_user! + current_user` | Own nudge preferences | `platform_global` |
 | `nudge_preferences#update` | `PATCH nudge_preferences` | signed-in | `authenticate_user! + current_user` | Own nudge preferences | `platform_global` |
 | `objective_alignments#update` | `PATCH/PUT lessons/:lesson_id/objective_alignments` | staff | `require_staff! + require_lesson_edit_access!` | Lesson and its curriculum objectives | `cohort_gated` |
+| `observer_acknowledgements#show` | `GET observer_acknowledgement` | observer | Active observer membership in the selected school | Current copy and receipt status for that school and viewer | `school_scoped` |
+| `observer_acknowledgements#accept` | `POST observer_acknowledgement/accept` | observer | Active observer membership in the selected school and current version | Writes one school-and-viewer receipt and audit event per version | `school_scoped` |
 | `office_hours#create` | `POST cohorts/:cohort_id/office_hours` | staff | `authorize_cohort_teacher! + require_feature!` | Office hour under a taught cohort | `cohort_gated` |
 | `office_hours#destroy` | `DELETE cohorts/:cohort_id/office_hours/:id` | staff | `authorize_cohort_teacher! + require_feature!` | Office hour under a taught cohort | `cohort_gated` |
 | `office_hours#index` | `GET cohorts/:cohort_id/office_hours` | signed-in | `authorize_cohort_read! + require_feature!` | Cohort office hours | `cohort_gated` |
@@ -563,6 +565,7 @@ Solid Cache table. The school column describes the proposed ownership path.
 | `modules` | `CurriculumModule` | Course | Curriculum | Derive. |
 | `notifications` | `Notification` | Mixed | Recipient user, optional polymorphic notifiable and actor | Derive from typed targets where durable; tag school-generated notices with durable school context. |
 | `objective_alignments` | `ObjectiveAlignment` | Course | Lesson → module → curriculum, objective and optional block | Derive via lesson; enforce aligned records in same course. |
+| `observer_acknowledgements` | `ObserverAcknowledgement` | School | Required school and user foreign keys | Direct school key. Scope to the active observer's school and user. |
 | `office_hours` | `OfficeHour` | Cohort | Cohort and optional creator | Derive. |
 | `ownership_stamp_entries` | `OwnershipStampEntry` | Global | Operator ledger: one row per row the OK B stamp wrote (table name, row ID) | Stays global; the stamped row carries the school. |
 | `ownership_stamp_runs` | `OwnershipStampRun` | Global | Operator ledger: one row per stamp or unstamp apply | Stays global. |
