@@ -24,6 +24,7 @@ require Rails.root.join("db/migrate/20261201010000_create_school_mail_delivery_t
 require Rails.root.join("db/migrate/20261201011000_create_school_mail_suppression_reversals").to_s
 require Rails.root.join("db/migrate/20261201080000_add_school_to_course_purchases").to_s
 require Rails.root.join("db/migrate/20261201100000_create_school_audit_events").to_s
+require Rails.root.join("db/migrate/20261201140000_constrain_mutable_staff_attribution").to_s
 require Rails.root.join("db/migrate/20261201150000_create_school_delivery_signals_and_send_holds").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
@@ -85,6 +86,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   def roll_back_school_ownership
     [
       CreateSchoolDeliverySignalsAndSendHolds,
+      ConstrainMutableStaffAttribution,
       CreateSchoolAuditEvents,
       AddSchoolToCoursePurchases,
       AddSchoolToContentReports,

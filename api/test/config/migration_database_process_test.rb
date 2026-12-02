@@ -81,6 +81,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   CONTENT_REPORT_SCHOOL_VERSION = "20261201070000"
   COURSE_PURCHASE_SCHOOL_VERSION = "20261201080000"
   AUDIT_LEDGER_VERSION = "20261201100000"
+  MUTABLE_ATTRIBUTION_VERSION = "20261201140000"
   SEND_BUDGET_VERSION = "20261201150000"
 
   WAVE2_VERSIONS = %w[
@@ -89,7 +90,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, SEND_BUDGET_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION ]).freeze
 
   test "purchase school ownership explicitly rolls back and restores the unvalidated foreign key" do
     assert_migration_succeeds("db:schema:load")
@@ -107,6 +108,52 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         SELECT confrelid::regclass::text, convalidated
         FROM pg_constraint WHERE conrelid = 'course_purchases'::regclass AND conname = 'fk_course_purchases_school'
       SQL
+    end
+  end
+
+  test "mutable staff membership keys round trip with explicit version and leave validated user keys alone" do
+    assert_migration_succeeds("db:schema:load")
+    version = MUTABLE_ATTRIBUTION_VERSION
+    with_probe_database do |db|
+      attribution_keys = ->(parent) {
+        db.exec_params(<<~SQL, [ parent ]).values
+          SELECT conrelid::regclass::text, conname, convalidated, condeferrable,
+                 condeferred, confmatchtype, pg_get_constraintdef(c.oid)
+          FROM pg_constraint c
+          WHERE contype = 'f' AND confrelid = $1::regclass
+            AND (conrelid::regclass::text, (
+              SELECT a.attname FROM pg_attribute a
+              WHERE a.attrelid = c.conrelid AND a.attnum = c.conkey[array_upper(c.conkey, 1)]
+            )) IN (
+              ('submissions', 'graded_by_id'),
+              ('submission_audit_reviews', 'reviewed_by_id'),
+              ('submission_grade_suggestions', 'decided_by_id'),
+              ('help_requests', 'owner_id'),
+              ('interventions', 'owner_id'),
+              ('recovery_plans', 'owner_id'),
+              ('learner_extensions', 'granted_by_id'),
+              ('private_meeting_configs', 'instructor_id')
+            )
+          ORDER BY 1, 2
+        SQL
+      }
+      member_keys = attribution_keys.call("school_memberships")
+      user_keys = attribution_keys.call("users")
+      assert_equal 8, member_keys.size
+      assert_equal 8, user_keys.size
+      assert_equal %w[f f f s], member_keys.map { |row| row[2, 4] }.uniq.sole
+      assert_equal [ "t" ], user_keys.map { |row| row[2] }.uniq
+      member_keys.each do |row|
+        assert_match(/FOREIGN KEY \(school_id, \w+\) REFERENCES school_memberships\(school_id, user_id\)/, row.last)
+      end
+
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+      assert_empty attribution_keys.call("school_memberships")
+      assert_equal user_keys, attribution_keys.call("users")
+
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+      assert_equal member_keys, attribution_keys.call("school_memberships")
+      assert_equal user_keys, attribution_keys.call("users")
     end
   end
 
@@ -544,6 +591,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
 
   test "grading index and column rollbacks fail fast before dropping indexes or columns" do
     assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{MUTABLE_ATTRIBUTION_VERSION}")
 
     with_probe_database do |db|
       _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021100")
@@ -629,7 +677,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   end
 
   test "grading index migration rolls back on held lock and retries cleanly via db:prepare" do
-    grading_versions = %w[20261130021000 20261130021100 20261130021200]
+    grading_versions = [ *%w[20261130021000 20261130021100 20261130021200], MUTABLE_ATTRIBUTION_VERSION ]
     assert_migration_succeeds("db:schema:load")
     rollback_wave2_from(grading_versions.first)
 
@@ -645,7 +693,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
         assert_nil locked.exec("SELECT to_regclass('idx_enrollments_school_cohort_id_user')").getvalue(0, 0)
       end
       assert_includes assert_migration_succeeds("db:prepare"), "ADVISORY LOCKS DISABLED"
-      assert_equal 3, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{grading_versions.join(',')}}" ]).ntuples
+      assert_equal grading_versions.size, lock.exec_params("SELECT 1 FROM schema_migrations WHERE version = ANY($1)", [ "{#{grading_versions.join(',')}}" ]).ntuples
     end
   end
 
