@@ -580,6 +580,254 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert @actualize.school_memberships.find_by!(user: @foreign).admin?
   end
 
+  test "activated cohort add saves a pending student and honors the invite checkbox" do
+    cohort = Cohort.create!(name: "Activated enrollment", curriculum: Curriculum.create!(name: "Activated curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    headers = auth(@admin, "csg")
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      [ true, false ].each do |send_invite|
+        email = "single-#{send_invite}@example.test"
+        post "/api/v1/users", params: { email: email, role: "student", skip_invite: true }, headers: headers, as: :json
+        assert_response :accepted
+        assert_equal({ "message" => "School invitation request received" }, body)
+
+        get "/api/v1/users", params: { role: "student" }, headers: headers
+        user_id = body.fetch("users").find { |user| user["email"] == email }.fetch("id")
+        post "/api/v1/cohorts/#{cohort.id}/enrollments", params: { user_id: user_id, send_invite: send_invite }, headers: headers, as: :json
+        assert_response :created
+        assert_equal user_id, cohort.enrollments.find(body.dig("enrollment", "id")).user_id
+        if send_invite
+          assert_equal({ "status" => "sent", "error" => nil }, body.fetch("invitation"))
+        else
+          refute body.key?("invitation")
+        end
+      end
+
+      get "/api/v1/cohorts/#{cohort.id}", headers: headers
+      assert_response :ok
+      assert_equal({ "single-false@example.test" => "not_sent", "single-true@example.test" => "sent" },
+        body.dig("cohort", "students").map { |row| row.values_at("email", "invite_delivery_status") }.to_h)
+      email = "single-true@example.test"
+      invite = assert_school_enrollment_invite(clerk_calls, mail, email)
+      @new_identities["verified-cohort-student"] = { email: email, email_verified: true }
+      post "/api/v1/sessions", headers: { "Authorization" => "Bearer verified-cohort-student", "X-School-Slug" => "csg", "X-School-Invite" => invite }
+      assert_response :ok
+      assert_equal cohort.id, body.fetch("enrollments").sole.dig("cohort", "id")
+      assert User.find_by!(email: email).csg_membership.active?
+    end
+  end
+
+  test "activated bulk enrolls a new roster without delivery and dispatches the same invitation once" do
+    cohort = Cohort.create!(name: "Activated bulk", curriculum: Curriculum.create!(name: "Bulk curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    headers = auth(@admin, "csg")
+    url = "/api/v1/cohorts/#{cohort.id}/enrollments/bulk"
+    email = "bulk-learner@example.test"
+    rows = [ { email: " #{email.upcase} " } ]
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      post url, params: { rows: rows, dispatch_only: true, send_invite: true }, headers: headers, as: :json
+      assert_response :not_found
+      refute User.exists?(email: email)
+
+      post url, params: { rows: rows, send_invite: false }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal [ "enrolled", nil ], body.fetch("results").sole.values_at("status", "invitation_status")
+      learner = User.find_by!(email: email)
+      assert cohort.enrollments.exists?(user: learner)
+      assert learner.csg_membership.pending?
+      assert_empty clerk_calls
+      assert_empty mail
+
+      2.times do
+        post url, params: { rows: rows, dispatch_only: true, send_invite: true }, headers: headers, as: :json
+        assert_response :ok
+        assert_equal [ "already_enrolled", "sent" ], body.fetch("results").sole.values_at("status", "invitation_status")
+      end
+
+      assert_school_enrollment_invite(clerk_calls, mail, email)
+    end
+  end
+
+  test "activated direct bulk enrolls and reuses an invitation sent by the school directory" do
+    cohort = Cohort.create!(name: "Activated direct bulk", curriculum: Curriculum.create!(name: "Direct bulk curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    headers = auth(@admin, "csg")
+    email = "already-invited@example.test"
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      post "/api/v1/users", params: { email: email, role: "student" }, headers: headers, as: :json
+      assert_response :accepted
+      travel UserInvitationDispatchService::QUEUE_DEDUPLICATION_WINDOW + 1.minute do
+        post "/api/v1/cohorts/#{cohort.id}/enrollments/bulk", params: { rows: [ { email: email } ], send_invite: true }, headers: headers, as: :json
+        assert_response :ok
+        assert_equal [ "enrolled", "sent" ], body.fetch("results").sole.values_at("status", "invitation_status")
+        assert cohort.enrollments.exists?(user: User.find_by!(email: email))
+      end
+      assert_school_enrollment_invite(clerk_calls, mail, email)
+    end
+  end
+
+  test "activated bulk enrolls a foreign-only email just like a new email and invites each once" do
+    cohort = Cohort.create!(name: "Cross-school bulk", curriculum: Curriculum.create!(name: "Cross-school curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    headers = auth(@admin, "csg")
+    url = "/api/v1/cohorts/#{cohort.id}/enrollments/bulk"
+    new_email = "new-cross-school-bulk@example.test"
+    foreign_membership = @foreign.school_memberships.sole
+    foreign_account = @foreign.attributes
+    rows = [ { email: @foreign.email, first_name: "Do not overwrite" }, { email: new_email, first_name: " New ", last_name: " Learner " } ]
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      assert_difference "User.count", 1 do
+        assert_difference [ "SchoolMembership.count", "Enrollment.count" ], 2 do
+          post url, params: { rows: rows, send_invite: true }, headers: headers, as: :json
+        end
+      end
+      assert_response :ok
+      newcomer = User.find_by!(email: new_email)
+      assert_equal [ "New", "Learner" ], [ newcomer.first_name, newcomer.last_name ]
+      assert_equal foreign_account, @foreign.reload.attributes
+      assert_equal [ @actualize.id, "admin", "active" ], foreign_membership.reload.values_at(:school_id, :role, :state)
+
+      results = body.fetch("results")
+      assert_equal 2, results.length
+      [ @foreign, newcomer ].zip(results).each_with_index do |(user, result), index|
+        membership = @csg.school_memberships.find_by!(user: user)
+        assert_equal [ "student", "pending" ], membership.values_at(:role, :state)
+        assert membership.current_invitation_sent_at
+        enrollment = cohort.enrollments.find_by!(user: user)
+        assert_equal({ "row" => index + 1, "email" => user.email, "user_id" => user.id, "enrollment_id" => enrollment.id,
+          "status" => "enrolled", "invitation_status" => "sent" }, result)
+      end
+
+      post url, params: { rows: rows, dispatch_only: true, send_invite: true }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal [ [ "already_enrolled", "sent" ] ] * 2, body.fetch("results").map { |row| row.values_at("status", "invitation_status") }
+      assert_equal [ @foreign.email, new_email ], clerk_calls.pluck(:email)
+      assert_equal [ @foreign.email, new_email ], mail.pluck(:to)
+      assert_equal [ [ { name: "school_slug", value: "csg" } ] ] * 2, mail.pluck(:tags)
+    end
+
+    # A pending learner's stored name stays hidden from this school until they accept.
+    @foreign.update_columns(first_name: "Stored", last_name: "Name")
+    enrollment = cohort.enrollments.find_by!(user: @foreign)
+    patch "/api/v1/enrollments/#{enrollment.id}", params: { status: enrollment.status }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "foreign-admin", body.dig("enrollment", "user_name")
+
+    # Revoking the invitation keeps the enrollment row; the name stays hidden.
+    @csg.school_memberships.find_by!(user: @foreign).update_columns(state: "revoked")
+    get "/api/v1/enrollments/#{enrollment.id}", headers: headers
+    assert_response :ok
+    assert_equal "foreign-admin", body.dig("enrollment", "user_name")
+    patch "/api/v1/enrollments/#{enrollment.id}", params: { status: enrollment.reload.status }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "foreign-admin", body.dig("enrollment", "user_name")
+  end
+
+  test "activated bulk re-invites revoked members and supersedes earlier invitations" do
+    cohort = Cohort.create!(name: "Returning bulk", curriculum: Curriculum.create!(name: "Returning curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    learner, membership = pending_legacy_csg_invite("returning-bulk", status: :sent)
+    old_token = SchoolInvitation.issue(membership)
+    membership.update!(role: :instructor, state: :revoked, invitation_dispatch: { "id" => "old-invite" })
+
+    assert_no_difference [ "User.count", "SchoolMembership.count" ] do
+      post "/api/v1/cohorts/#{cohort.id}/enrollments/bulk", params: { rows: [ { email: learner.email } ] }, headers: auth(@admin, "csg"), as: :json
+    end
+    assert_response :ok
+    assert_equal "enrolled", body.fetch("results").sole.fetch("status")
+    assert cohort.enrollments.exists?(user: learner)
+    assert_equal [ "student", "pending", nil ], membership.reload.values_at(:role, :state, :invitation_dispatch)
+    assert_equal "not_sent", learner.reload.invite_delivery_status
+    assert_raises SchoolContext::Denied do
+      SchoolInvitation.redeem!(user: learner, selector: "csg", token: old_token, active_slugs: [ "csg" ])
+    end
+  end
+
+  test "activated bulk puts an archived learner's local membership back into pending" do
+    cohort = Cohort.create!(name: "Archived bulk", curriculum: Curriculum.create!(name: "Archived curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    learner = User.create!(email: "archived-bulk@example.test", clerk_id: "archived-bulk", archived_at: 1.day.ago)
+    membership = @csg.school_memberships.create!(user: learner, role: :student, state: :active)
+    url = "/api/v1/cohorts/#{cohort.id}/enrollments/bulk"
+    headers = auth(@admin, "csg")
+    rows = [ { email: learner.email } ]
+
+    assert_no_difference [ "User.count", "SchoolMembership.count" ] do
+      post url, params: { rows: rows }, headers: headers, as: :json
+    end
+    assert_response :ok
+    assert_equal "enrolled", body.fetch("results").sole.fetch("status")
+    assert cohort.enrollments.exists?(user: learner)
+    assert membership.reload.pending?
+    assert learner.reload.archived?
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      post url, params: { rows: rows, dispatch_only: true, send_invite: true }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal [ "already_enrolled", "failed" ], body.fetch("results").sole.values_at("status", "invitation_status")
+      assert_empty clerk_calls
+      assert_empty mail
+    end
+  end
+
+  test "activated bulk rolls back with a clear batch error for staff and observer role conflicts" do
+    cohort = Cohort.create!(name: "Role conflict bulk", curriculum: Curriculum.create!(name: "Role conflict curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    observer = account("school-observer-bulk", role: :student)
+    observer_membership = @csg.school_memberships.create!(user: observer, role: :observer, state: :active)
+    staff_membership = @csg.school_memberships.find_by!(user: @peer)
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      [ staff_membership, observer_membership ].each do |membership|
+        state_before = membership.attributes
+        assert_no_difference [ "User.count", "SchoolMembership.count", "Enrollment.count" ] do
+          rows = [ { email: "a-new-role-conflict-bulk@example.test" }, { email: membership.user.email } ]
+          post "/api/v1/cohorts/#{cohort.id}/enrollments/bulk", params: { rows: rows, send_invite: true }, headers: auth(@admin, "csg"), as: :json
+        end
+        assert_response :unprocessable_entity
+        assert_equal [ "This school membership already exists. Change its role explicitly in Team." ], body.fetch("errors")
+        assert_equal state_before, membership.reload.attributes
+      end
+      assert_empty clerk_calls
+      assert_empty mail
+    end
+  end
+
+  test "activated enrollment cannot invite across schools and rolls back a mixed bulk batch" do
+    csg_cohort = Cohort.create!(name: "Invite boundary", curriculum: Curriculum.create!(name: "CSG curriculum", school_id: @csg.id),
+      start_date: Date.current, school_id: @csg.id)
+    foreign_cohort = Cohort.create!(name: "Foreign roster", curriculum: Curriculum.create!(name: "Foreign curriculum", school_id: @actualize.id),
+      start_date: Date.current, school_id: @actualize.id)
+    local = User.create!(email: "local-pending@example.test", clerk_id: "pending_local")
+    @csg.school_memberships.create!(user: local, role: :student, state: :pending)
+    foreign = User.create!(email: "foreign-pending@example.test", clerk_id: "pending_foreign")
+    @actualize.school_memberships.create!(user: foreign, role: :student, state: :pending)
+    headers = auth(@admin, "csg")
+
+    with_fake_invitation_delivery do |clerk_calls, mail|
+      assert_no_difference [ "User.count", "SchoolMembership.count", "Enrollment.count" ] do
+        [ [ foreign_cohort, local ], [ csg_cohort, foreign ] ].each do |cohort, learner|
+          url = "/api/v1/cohorts/#{cohort.id}/enrollments"
+          post url, params: { user_id: learner.id, send_invite: true }, headers: headers, as: :json
+          assert_response :not_found
+          post "#{url}/bulk", params: { rows: [ { email: local.email }, { email: learner.email, user_id: learner.id } ], send_invite: true }, headers: headers, as: :json
+          assert_response :not_found
+        end
+        post "/api/v1/cohorts/#{csg_cohort.id}/enrollments/bulk",
+          params: { rows: [ { email: "a-brand-new@example.test" }, { email: local.email }, { email: foreign.email, user_id: foreign.id } ], send_invite: true },
+          headers: headers, as: :json
+        assert_response :not_found
+      end
+      assert_empty clerk_calls
+      assert_empty mail
+      assert_nil foreign.school_memberships.sole.current_invitation_sent_at
+    end
+  end
+
   test "activated invite sends Clerk and school-branded mail then redeems exactly one new membership" do
     @actualize.update!(support_email: "school-help@example.test", email_sender_name: "Actualize via Hafa Class")
     email = "new-school-instructor@example.test"
@@ -1570,6 +1818,25 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
   def pending_legacy_csg_invite(name, status:)
     account = User.create!(clerk_id: "pending_#{name}", email: "#{name}@example.test", invite_delivery_status: status)
     [ account, @csg.school_memberships.create!(user: account, role: :student, state: :pending) ]
+  end
+
+  def assert_school_enrollment_invite(clerk_calls, mail, email)
+    message = mail.sole
+    assert_equal email, message.fetch(:to)
+    assert_equal [ { name: "school_slug", value: "csg" } ], message.fetch(:tags)
+    assert_includes message.fetch(:html), "added you as a student"
+    clerk_call = clerk_calls.sole
+    assert_equal email, clerk_call.fetch(:email)
+    redirect = URI.parse(clerk_call.fetch(:redirect_url))
+    query = URI.decode_www_form(redirect.query).to_h
+    assert_equal "/sign-in", redirect.path
+    assert_equal "csg", query.fetch("school")
+    assert query.fetch("invite").present?
+    membership = User.find_by!(email: email).csg_membership
+    assert membership.pending?
+    assert membership.current_invitation_sent_at
+    assert_equal "not_sent", membership.user.invite_delivery_status
+    query.fetch("invite")
   end
 
   def with_fake_invitation_delivery(on_clerk: nil, on_mail: nil)

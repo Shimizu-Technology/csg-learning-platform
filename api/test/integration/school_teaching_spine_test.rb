@@ -119,8 +119,8 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
   test "single and bulk enroll only same-school learners and reject mixed identifiers atomically" do
     a = member(@csg, :student)
     b = member(@csg, :student)
-    pending = member(@csg, :student, state: :pending)
-    [ @other_student, pending ].each do |user|
+    paused = member(@csg, :student, state: :paused)
+    [ @other_student, paused ].each do |user|
       post "#{path(@cohort)}/enrollments", params: { user_id: user.id }, headers: auth(@admin), as: :json
       assert_response :not_found
     end
@@ -133,7 +133,7 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
 
     url = "#{path(@cohort)}/enrollments/bulk"
     same = { email: b.email, user_id: b.id }
-    [ { email: @other_student.email }, { email: a.email, user_id: @other_student.id } ].each do |foreign|
+    [ { email: @other_student.email, user_id: @other_student.id }, { email: a.email, user_id: @other_student.id } ].each do |foreign|
       assert_no_difference [ "Enrollment.count", "ModuleAssignment.count", "Notification.count", "User.count" ] do
         post url, params: { rows: [ same, foreign ] }, headers: auth(@admin), as: :json
         assert_response :not_found

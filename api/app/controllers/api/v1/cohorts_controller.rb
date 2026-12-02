@@ -861,17 +861,21 @@ module Api
           enrollments = cohort.roster(context: current_school_context).includes(:user, module_assignments: :curriculum_module).to_a
           # The one "last active" staff see everywhere (LearnerActivity).
           last_active = LearnerActivity.for_all(enrollments)
-          pending_learners = current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))&.pluck(:user_id)&.to_set
+          pending_learners = current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))&.index_by(&:user_id)
           class_zone = LearningCalendar.time_zone(school_id: cohort.school_id)
           json[:students] = enrollments.map { |e|
-            zone = SchoolTime.staff_learner_zone(e.user, staff: current_user, school_zone: class_zone) if current_school_staff?
+            pending = pending_learners&.[](e.user_id)
+            sent_at = pending&.current_invitation_sent_at
+            expires_at = sent_at && sent_at + User::INVITE_LINK_LIFETIME
+            delivery_status = pending ? (sent_at ? "sent" : "not_sent") : "accepted"
+            zone = SchoolTime.staff_learner_zone(e.user, staff: current_user, school_zone: class_zone) if current_school_staff? && !pending
             {
               **(zone ? { time_zone: zone } : {}),
               enrollment_id: e.id,
               user_id: e.user.id,
-              full_name: e.user.full_name,
+              full_name: pending ? e.user.email.split("@").first : e.user.full_name,
               email: e.user.email,
-              github_username: e.user.github_username,
+              github_username: pending ? nil : e.user.github_username,
               status: e.status,
               enrolled_at: e.enrolled_at,
               invited_at: e.invited_at,
@@ -879,12 +883,12 @@ module Api
               last_sign_in_at: current_school_context ? nil : e.user.last_sign_in_at,
               last_seen_at: current_school_context ? nil : e.user.last_seen_at,
               last_active_at: last_active[e.id],
-              invite_pending: current_school_context ? pending_learners.include?(e.user_id) : (e.user.clerk_id&.start_with?("pending_") || false),
-              invite_delivery_status: current_school_context ? (pending_learners.include?(e.user_id) ? "not_sent" : "accepted") : e.user.invite_delivery_status,
-              invite_state: current_school_context ? (pending_learners.include?(e.user_id) ? "not_sent" : "accepted") : e.user.invite_state,
-              invite_sent_at: current_school_context ? nil : e.user.invite_sent_at,
-              invite_expires_at: current_school_context ? nil : e.user.invite_expires_at,
-              invite_last_error: current_school_context ? nil : e.user.invite_last_error,
+              invite_pending: current_school_context ? pending.present? : (e.user.clerk_id&.start_with?("pending_") || false),
+              invite_delivery_status: current_school_context ? delivery_status : e.user.invite_delivery_status,
+              invite_state: current_school_context ? (expires_at && expires_at <= Time.current ? "expired" : delivery_status) : e.user.invite_state,
+              invite_sent_at: current_school_context ? sent_at : e.user.invite_sent_at,
+              invite_expires_at: current_school_context ? expires_at : e.user.invite_expires_at,
+              invite_last_error: current_school_context ? (UserInviteEmailService::SUPPRESSED_MESSAGE if pending&.invitation_suppressed? && !sent_at) : e.user.invite_last_error,
               module_assignments: e.checked_teaching_assignments(e.module_assignments, context: current_school_context).map { |assignment|
                 {
                   id: assignment.id,

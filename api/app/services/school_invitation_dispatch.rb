@@ -9,8 +9,8 @@ class SchoolInvitationDispatch
     @invited_by = invited_by
   end
 
-  def call
-    claim = claim_dispatch
+  def call(resend: true, expected_role: nil)
+    claim = claim_dispatch(resend: resend, expected_role: expected_role)
     return claim if claim == true || claim == false
 
     user = @membership.user
@@ -36,14 +36,15 @@ class SchoolInvitationDispatch
 
   private
 
-  def claim_dispatch
+  def claim_dispatch(resend:, expected_role:)
     user = @membership.user
     user.with_lock do
       @membership.with_lock do
         return false unless @membership.pending?
+        return false if expected_role && @membership.role != expected_role
 
         LegacyCsgMembership.supersede_invite!(user, school_id: @membership.school_id)
-        return true if recently_sent?
+        return true if already_sent?(resend: resend)
 
         now = Time.current
         revision = @membership.updated_at.utc.iso8601(6)
@@ -139,9 +140,12 @@ class SchoolInvitationDispatch
     ActiveSupport::MessageEncryptor.new(key, cipher: "aes-256-gcm")
   end
 
-  def recently_sent?
+  def already_sent?(resend:)
     sent_at = @membership.current_invitation_sent_at
-    sent_at && sent_at >= UserInvitationDispatchService::QUEUE_DEDUPLICATION_WINDOW.ago
+    return false unless sent_at
+    return sent_at > User::INVITE_LINK_LIFETIME.ago unless resend
+
+    sent_at >= UserInvitationDispatchService::QUEUE_DEDUPLICATION_WINDOW.ago
   end
 
   def clerk_invitation_url(user, redirect_url)
