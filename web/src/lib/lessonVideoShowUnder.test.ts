@@ -181,4 +181,21 @@ describe('code examples and edge cases', () => {
     }
     expect(placeVideoUnder(body, 'draft-a1_b', 0)).toContain('data-lesson-video="draft-a1_b"')
   })
+
+  it('skips a Markdown comment when choosing the intro, without moving the marker past it', () => {
+    const body = '## A\n\n<!-- note -->\n\nIntro.\n\nMore.'
+    const placed = placeVideoUnder(body, '7', 0)
+    expect(placed).toBe(body.replace('Intro.', `Intro.\n\n${marker('7')}`))
+    expect(videoPlacementIn(placed, '7')).toBe(0)
+    expect(clearVideoPlacement(placed, '7')).toBe(body)
+
+    const noIntro = '## A\n\n<!-- note -->\n\n## B'
+    expect(placeVideoUnder(noIntro, '7', 0)).toBe(`## A\n\n${marker('7')}\n\n<!-- note -->\n\n## B`)
+    const second = `## A\n\nIntro.\n\n<!-- note -->\n\n${marker('1')}\n\nMore.`
+    expect(placeVideoUnder(second, '2', 0)).toBe(second.replace(marker('1'), `${marker('1')}\n\n${marker('2')}`))
+    // A comment with blank lines inside is still one comment block, so it is skipped too.
+    const long = '## A\n\n<!--\n\nhidden\n\n-->\n\nAfter.'
+    expect(placeVideoUnder(long, '7', 0)).toBe(`${long}\n\n${marker('7')}`)
+    expect(clearVideoPlacement(placeVideoUnder(long, '7', 0), '7')).toBe(long)
+  })
 })

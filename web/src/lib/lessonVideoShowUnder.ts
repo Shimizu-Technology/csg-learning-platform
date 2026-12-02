@@ -46,6 +46,8 @@ import { lessonVideoMarker, lessonVideoMarkerId } from './lessonVideoMarkers'
 import { createMarkerScanner } from './lessonVideoMarkdown'
 
 export type ShowUnderHeading = { level: 2 | 3; text: string; start: number; insertAt: number }
+/** `introEnd`: where the heading's intro ends (the heading's own end when it has none). */
+type Section = ShowUnderHeading & { introEnd: number }
 
 const MARKER_ID = /^(?:\d+|draft-[\w-]+)$/
 
@@ -99,13 +101,14 @@ function htmlText(html: string) {
     .replace(/\s+/g, ' ').trim()
 }
 
-function htmlHeadings(html: string): ShowUnderHeading[] {
+function htmlHeadings(html: string): Section[] {
   const tokens = tokenize(html)
-  const headings: ShowUnderHeading[] = []
+  const headings: Section[] = []
   tokens.forEach((token, index) => {
     if (token.kind !== 'open' || (token.name !== 'h2' && token.name !== 'h3')) return
     const headingEnd = elementEnd(tokens, index)
     let insertAt = headingEnd
+    let introEnd = headingEnd
     let cursor = headingEnd
     let intro = false
     for (const item of tokens) {
@@ -121,10 +124,11 @@ function htmlHeadings(html: string): ShowUnderHeading[] {
       else {
         intro = true
         insertAt = elementEnd(tokens, tokens.indexOf(item))
+        introEnd = insertAt
       }
       cursor = Math.max(item.end, insertAt)
     }
-    headings.push({ level: token.name === 'h2' ? 2 : 3, text: htmlText(html.slice(token.start, headingEnd)), start: token.start, insertAt })
+    headings.push({ level: token.name === 'h2' ? 2 : 3, text: htmlText(html.slice(token.start, headingEnd)), start: token.start, insertAt, introEnd })
   })
   return headings
 }
@@ -176,26 +180,38 @@ function scanMarkdown(body: string) {
   return { nodes: root.children, markers, openBefore, openAfter }
 }
 
-function markdownHeadings(body: string): ShowUnderHeading[] {
+/** A whole comment in its own HTML block: not content, so it is never the intro. */
+const isComment = (node: RootContent | undefined) => node?.type === 'html' && /^\s*(?:<!--[\s\S]*?-->\s*)+$/.test(node.value)
+
+function markdownHeadings(body: string): Section[] {
   const { nodes, markers, openBefore, openAfter } = scanMarkdown(body)
   const live = new Set(markers.map((marker) => marker.node))
-  const headings: ShowUnderHeading[] = []
+  const headings: Section[] = []
+  // Steps past markers (the new one goes after them) and comments (skipped without moving it).
+  const skip = (from: number, last: RootContent) => {
+    let next = from
+    while (nodes[next] && (live.has(nodes[next]) || isComment(nodes[next]))) {
+      if (live.has(nodes[next])) last = nodes[next]
+      next += 1
+    }
+    return { next, last }
+  }
   nodes.forEach((node, index) => {
     if (node.type !== 'heading' || (node.depth !== 2 && node.depth !== 3) || openBefore.get(node)) return
-    let last: RootContent = node
-    let next = index + 1
-    while (nodes[next] && live.has(nodes[next])) last = nodes[next++]
+    let { next, last } = skip(index + 1, node)
+    let introEnd = node.position?.end.offset ?? body.length
     const intro = nodes[next]
     if (intro && intro.type !== 'heading') {
       last = intro
       next += 1
       // A code example or comment split by blank lines is one intro.
       while (openAfter.get(last) && nodes[next]) last = nodes[next++]
-      while (nodes[next] && live.has(nodes[next])) last = nodes[next++]
+      introEnd = last.position?.end.offset ?? body.length
+      last = skip(next, last).last
     }
     headings.push({
       level: node.depth, text: mdText(node).replace(/\s+/g, ' ').trim(), start: node.position?.start.offset ?? 0,
-      insertAt: last.position?.end.offset ?? body.length,
+      insertAt: last.position?.end.offset ?? body.length, introEnd,
     })
   })
   return headings
@@ -203,6 +219,10 @@ function markdownHeadings(body: string): ShowUnderHeading[] {
 
 /** The h2 and h3 headings a video can be shown under, in body order. */
 export function showUnderHeadings(body: string | null | undefined): ShowUnderHeading[] {
+  return sections(body)
+}
+
+function sections(body: string | null | undefined): Section[] {
   if (!body) return []
   return isLessonHtml(body) ? htmlHeadings(body) : markdownHeadings(body)
 }
@@ -244,7 +264,8 @@ export function clearVideoPlacement(body: string, id: string): string {
     return all
   }, [])
   return merged.reverse().reduce((result, [start, end, first]) => {
-    const cut = first ? end + (/^\s*/.exec(result.slice(end))?.[0].length ?? 0) : end
+    // Only the blank lines: the next line keeps its indentation (an indented code block stays one).
+    const cut = first ? end + (/^(?:[ \t]*\n)*/.exec(result.slice(end))?.[0].length ?? 0) : end
     return result.slice(0, start) + result.slice(cut)
   }, body)
 }
@@ -276,6 +297,11 @@ export function videoPlacementIn(body: string | null | undefined, id: string): n
     at = scanMarkdown(body).markers.find((marker) => marker.id === id)?.node.position?.start.offset ?? -1
   }
   if (at < 0) return null
-  const index = showUnderHeadings(body).filter((heading) => heading.start < at).length - 1
-  return index >= 0 ? index : 'text'
+  // Same ownership as placing: a heading inside another heading's intro doesn't own
+  // a marker that comes after that whole intro.
+  const all = sections(body)
+  const above = all.filter((heading) => heading.start < at)
+  const owner = above.filter((heading) => !above.some((outer) =>
+    outer.start < heading.start && heading.start < outer.introEnd && outer.introEnd <= at)).at(-1)
+  return owner ? all.indexOf(owner) : 'text'
 }

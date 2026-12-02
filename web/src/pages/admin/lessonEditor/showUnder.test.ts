@@ -54,4 +54,29 @@ describe('show under', () => {
     const hand = blocks.map((block, index) => index === 4 ? { ...block, body: '<div data-lesson-video="41"></div>' } : block)
     expect(showUnderValue(hand, '41')).toBe('text')
   })
+
+  it('clearing a first marker keeps the indentation of an indented code block after it', () => {
+    const blocks = lesson()
+    const code = '    const x = 1\n    console.log(x)\n\nAfter the code.'
+    const withMarker = blocks.map((block, index) => index === 2 ? { ...block, body: `<div data-lesson-video="41"></div>\n\n${code}` } : block)
+    const cleared = applyShowUnder(withMarker, '41', 'top')
+    expect(cleared[2].body).toBe(code)
+    expect(cleared[3]).toBe(withMarker[3])
+  })
+
+  it('an outer heading whose intro holds an inner heading round-trips to the outer one', () => {
+    const outer = '<h2>Outer</h2><div class="card"><h3>Inner</h3><p>Inside.</p></div><p>After.</p>'
+    const blocks = lesson().map((block, index) => index === 2 ? { ...block, body: outer } : block)
+    const id = videoMarkerId(blocks[0])
+    expect(showUnderGroups(blocks)[0].headings.map((heading) => heading.text)).toEqual(['Outer', 'Inner'])
+
+    const underOuter = applyShowUnder(blocks, id, `${blocks[2].key}:0`)
+    expect(underOuter[2].body).toBe(outer.replace('</div>', '</div>\n<div data-lesson-video="41"></div>'))
+    expect(showUnderValue(underOuter, id)).toBe(`${blocks[2].key}:0`)
+
+    const underInner = applyShowUnder(underOuter, id, `${blocks[2].key}:1`)
+    expect(underInner[2].body).toBe(outer.replace('Inside.</p>', 'Inside.</p>\n<div data-lesson-video="41"></div>'))
+    expect(showUnderValue(underInner, id)).toBe(`${blocks[2].key}:1`)
+    expect(applyShowUnder(underInner, id, 'top')[2].body).toBe(outer)
+  })
 })
