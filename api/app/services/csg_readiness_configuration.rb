@@ -36,10 +36,11 @@ class CsgReadinessConfiguration
     @env = env
     flags = FLAGS.index_with { |name| parse_flag(name) }
     @apply_flag = flags.fetch("APPLY")
+    @dry_run_raw = env["DRY_RUN"].to_s
     @dry_run = flags.fetch("DRY_RUN")
     @overwrite = flags.fetch("OVERWRITE")
     @rollback = flags.fetch("ROLLBACK")
-    @apply = @apply_flag && !@dry_run
+    @apply = @apply_flag && @dry_run_raw == "0"
     @confirm = env["CONFIRM"].to_s
   end
 
@@ -154,6 +155,7 @@ class CsgReadinessConfiguration
 
     target_school = target_school_attributes
     target_policy = target_policy_attributes
+    check_policy_version_conflict!(policy, target_policy)
     check_conflicts!(school, policy, target_school, target_policy) unless @overwrite
 
     before_school = school_snapshot(school)
@@ -282,6 +284,18 @@ class CsgReadinessConfiguration
     }
   end
 
+  def check_policy_version_conflict!(policy, target_policy)
+    return unless policy
+    return if policy.version == target_policy.fetch("version")
+
+    raise Refused.new(
+      "policy_version_conflict",
+      "school_community_policies.version is already #{policy.version.inspect} " \
+      "(expected #{target_policy.fetch('version').inspect}); refusing to replace an existing policy version " \
+      "even with OVERWRITE=1 because it would re-gate learners"
+    )
+  end
+
   def check_conflicts!(school, policy, target_school, target_policy)
     conflicts = []
     target_school.each do |field, target|
@@ -318,27 +332,51 @@ class CsgReadinessConfiguration
 
     target_school.each do |field, target|
       current = school.read_attribute(field)
-      next if current.nil?
+      field_events = events.select { |event| event.changeset.key?(field) }
 
-      last_event = events.reverse.find { |event| event.changeset.key?(field) }
-      set_from_null_by_task = last_event.present? &&
-        last_event.actor_kind == "system" &&
-        last_event.actor_label == APPLY_AUDIT_LABEL &&
-        last_event.changeset[field].is_a?(Array) &&
-        last_event.changeset[field].first.nil?
+      if current.nil?
+        untouched[field] = "not_restorable" if task_cleared_non_null_field?(field_events, field)
+        next
+      end
 
-      if set_from_null_by_task && current == target
+      origin = field_origin(field_events, field)
+      if origin == :set_from_null_by_task && current == target
         reset_attrs[field] = nil
-      elsif last_event.nil?
-        untouched[field] = "not_set_by_task"
-      elsif last_event.actor_kind == "system" && last_event.actor_label == APPLY_AUDIT_LABEL && !set_from_null_by_task
-        untouched[field] = "preexisting_value"
-      else
+      elsif origin == :set_from_null_by_task
         untouched[field] = "modified_outside_task"
+      else
+        untouched[field] = origin.to_s
       end
     end
 
     [ reset_attrs, untouched ]
+  end
+
+  def task_apply_event?(event)
+    event.present? && event.actor_kind == "system" && event.actor_label == APPLY_AUDIT_LABEL
+  end
+
+  def field_origin(field_events, field)
+    return :not_set_by_task if field_events.empty?
+    return :modified_outside_task unless task_apply_event?(field_events.last)
+
+    field_events.reverse_each do |event|
+      return :preexisting_value unless task_apply_event?(event)
+
+      change = event.changeset[field]
+      return :modified_outside_task unless change.is_a?(Array) && change.size == 2
+      return :set_from_null_by_task if change.first.nil?
+    end
+
+    :preexisting_value
+  end
+
+  def task_cleared_non_null_field?(field_events, field)
+    last_event = field_events.last
+    return false unless task_apply_event?(last_event)
+
+    change = last_event.changeset[field]
+    change.is_a?(Array) && change.size == 2 && !change.first.nil? && change.last.nil?
   end
 
   def rollback_policy_plan(school, policy, target_policy)

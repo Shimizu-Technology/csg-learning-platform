@@ -982,9 +982,13 @@ acceptance are unchanged both before and after activating `csg`.
    APPLY=1 DRY_RUN=0 CONFIRM=csg-readiness-write bundle exec rails schools:configure_csg_readiness
    ```
 
-   Re-running the command is a no-op (`"status": "already_configured"`). Any
-   pre-existing non-`NULL` field with a different value is refused unless
-   `OVERWRITE=1` is passed.
+   An explicit `DRY_RUN=0` is required to write; `APPLY=1` with `DRY_RUN` unset
+   or empty stays a dry-run preview. Re-running the command is a no-op
+   (`"status": "already_configured"`). Any pre-existing non-`NULL` field with a
+   different value is refused unless `OVERWRITE=1` is passed, except an existing
+   `school_community_policies.version` mismatch, which is always refused
+   (`"reason": "policy_version_conflict"`) even with `OVERWRITE=1` so existing
+   learners are never re-gated.
 
 3. **Verify readiness:**
 
@@ -1001,11 +1005,13 @@ acceptance are unchanged both before and after activating `csg`.
    ROLLBACK=1 CONFIRM=csg-readiness-rollback bundle exec rails schools:configure_csg_readiness
    ```
 
-   Rollback resets only the `schools` fields set from `NULL` by this task (whose
-   values were not modified outside the task) and deletes the
-   `school_community_policies` row only if this task created it and nothing
-   outside the task modified it. Externally created or modified rows and fields
-   are left untouched.
+   Rollback resets only the `schools` fields whose unbroken task-write history
+   originated from `NULL` (and whose values were not modified outside the task)
+   and deletes the `school_community_policies` row only if this task created it
+   and nothing outside the task modified it. Externally created or modified rows
+   and fields are left untouched, and any previously non-`NULL` `logo_url`
+   cleared by `OVERWRITE=1` is reported under `untouched` as `"not_restorable"`
+   because audit events redact URLs.
 
 ## Post-Deploy Checklist
 

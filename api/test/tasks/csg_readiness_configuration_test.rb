@@ -21,6 +21,10 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
   end
 
   test "dry run writes nothing and prints planned before and after per field" do
+    expected_short_name = SchoolBrand.current.short_name.strip
+    expected_support_email = SchoolBrand.current.support_email.strip
+    expected_site_url = SchoolBrand.current.site_url.strip
+
     assert_no_difference [ -> { SchoolCommunityPolicy.count }, -> { SchoolAuditEvent.count } ] do
       report = JSON.parse(invoke_task)
       assert_equal "dry_run", report.fetch("mode")
@@ -35,10 +39,10 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
       assert_nil report.dig("before", "school", "logo_url")
       assert_nil report.dig("before", "policy")
 
-      assert_equal SchoolBrand.current.short_name, report.dig("after", "school", "short_name")
+      assert_equal expected_short_name, report.dig("after", "school", "short_name")
       assert_equal "#9c292b", report.dig("after", "school", "accent_color")
-      assert_equal SchoolBrand.current.support_email, report.dig("after", "school", "support_email")
-      assert_equal SchoolBrand.current.site_url, report.dig("after", "school", "site_url")
+      assert_equal expected_support_email, report.dig("after", "school", "support_email")
+      assert_equal expected_site_url, report.dig("after", "school", "site_url")
       assert_nil report.dig("after", "school", "logo_url")
 
       assert_equal CommunityPolicy::VERSION, report.dig("after", "policy", "version")
@@ -46,10 +50,10 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
       assert_equal CommunityPolicy::TERMS_URL, report.dig("after", "policy", "terms_url")
       assert_equal CommunityPolicy::DELETION_URL, report.dig("after", "policy", "deletion_url")
 
-      assert_equal({ "before" => nil, "after" => SchoolBrand.current.short_name }, report.dig("changes", "school", "short_name"))
+      assert_equal({ "before" => nil, "after" => expected_short_name }, report.dig("changes", "school", "short_name"))
       assert_equal({ "before" => nil, "after" => "#9c292b" }, report.dig("changes", "school", "accent_color"))
-      assert_equal({ "before" => nil, "after" => SchoolBrand.current.support_email }, report.dig("changes", "school", "support_email"))
-      assert_equal({ "before" => nil, "after" => SchoolBrand.current.site_url }, report.dig("changes", "school", "site_url"))
+      assert_equal({ "before" => nil, "after" => expected_support_email }, report.dig("changes", "school", "support_email"))
+      assert_equal({ "before" => nil, "after" => expected_site_url }, report.dig("changes", "school", "site_url"))
       assert_equal "create", report.dig("changes", "policy", "action")
       assert_equal "PASS", report.dig("readiness", "brand_fields", "status")
       assert_equal "PASS", report.dig("readiness", "policy_version_and_urls", "status")
@@ -68,6 +72,59 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     assert_nil @csg.site_url
     assert_nil @csg.logo_url
     assert_nil SchoolCommunityPolicy.find_by(school_id: @csg.id)
+  end
+
+  test "APPLY=1 without explicit DRY_RUN=0 stays a dry-run preview and writes nothing" do
+    assert_no_difference [ -> { SchoolCommunityPolicy.count }, -> { SchoolAuditEvent.count } ] do
+      ENV.delete("DRY_RUN")
+      ENV.update("APPLY" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+      unset_report = JSON.parse(invoke_task)
+      assert_equal "dry_run", unset_report.fetch("mode")
+      assert_equal "would_apply", unset_report.fetch("status")
+
+      ENV.update("APPLY" => "1", "DRY_RUN" => "", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+      empty_report = JSON.parse(invoke_task)
+      assert_equal "dry_run", empty_report.fetch("mode")
+      assert_equal "would_apply", empty_report.fetch("status")
+    end
+
+    @csg.reload
+    assert_nil @csg.short_name
+    assert_nil @csg.accent_color
+    assert_nil @csg.support_email
+    assert_nil @csg.site_url
+    assert_nil SchoolCommunityPolicy.find_by(school_id: @csg.id)
+  end
+
+  test "normalizes padded SCHOOL_SHORT_NAME and SUPPORT_EMAIL across dry run, apply, idempotency, and rollback" do
+    raw_short_name = "  Code School  "
+    raw_support_email = "  #{SchoolBrand.current.support_email.strip}  "
+
+    with_brand_env("SCHOOL_SHORT_NAME" => raw_short_name, "SUPPORT_EMAIL" => raw_support_email) do
+      preview = JSON.parse(invoke_task)
+      assert_equal "dry_run", preview.fetch("mode")
+      assert_equal "Code School", preview.dig("after", "school", "short_name")
+      assert_equal raw_support_email.strip, preview.dig("after", "school", "support_email")
+
+      ENV.update("APPLY" => "1", "DRY_RUN" => "0", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+      applied = JSON.parse(invoke_task)
+      assert_equal "applied", applied.fetch("status")
+      assert_equal "Code School", @csg.reload.short_name
+      assert_equal raw_support_email.strip, @csg.support_email
+
+      assert_no_difference [ -> { SchoolCommunityPolicy.count }, -> { SchoolAuditEvent.count } ] do
+        repeat = JSON.parse(invoke_task)
+        assert_equal "already_configured", repeat.fetch("status")
+      end
+
+      ENV.delete("APPLY")
+      ENV.delete("DRY_RUN")
+      ENV.update("ROLLBACK" => "1", "CONFIRM" => CsgReadinessConfiguration::ROLLBACK_CONFIRMATION)
+      rolled = JSON.parse(invoke_task)
+      assert_equal "rolled_back", rolled.fetch("status")
+      assert_nil @csg.reload.short_name
+      assert_nil @csg.support_email
+    end
   end
 
   test "apply makes SchoolReadiness pass brand_fields and policy_version_and_urls and writes system audit rows" do
@@ -100,10 +157,10 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     assert set_statements.any? { |sql| sql.include?("statement_timeout") }
 
     @csg.reload
-    assert_equal SchoolBrand.current.short_name, @csg.short_name
+    assert_equal SchoolBrand.current.short_name.strip, @csg.short_name
     assert_equal "#9c292b", @csg.accent_color
-    assert_equal SchoolBrand.current.support_email, @csg.support_email
-    assert_equal SchoolBrand.current.site_url, @csg.site_url
+    assert_equal SchoolBrand.current.support_email.strip, @csg.support_email
+    assert_equal SchoolBrand.current.site_url.strip, @csg.site_url
     assert_nil @csg.logo_url
 
     policy = SchoolCommunityPolicy.find_by!(school_id: @csg.id)
@@ -126,7 +183,7 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
       assert_nil event.actor_id
       assert_equal CsgReadinessConfiguration::APPLY_AUDIT_LABEL, event.actor_label
     end
-    assert_equal [ nil, SchoolBrand.current.short_name ], brand_audit.changeset.fetch("short_name")
+    assert_equal [ nil, SchoolBrand.current.short_name.strip ], brand_audit.changeset.fetch("short_name")
     assert_equal [ nil, "#9c292b" ], brand_audit.changeset.fetch("accent_color")
     assert_equal [ nil, SchoolAuditLedger::REDACTED ], brand_audit.changeset.fetch("support_email")
     assert_equal [ nil, CommunityPolicy::VERSION ], policy_audit.changeset.fetch("version")
@@ -188,11 +245,36 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     assert_nil SchoolCommunityPolicy.find_by(school_id: School::CSG_ID)
   end
 
+  test "never replaces a different stored policy version even with OVERWRITE=1" do
+    policy = SchoolCommunityPolicy.create!(
+      school: @csg,
+      version: "2025-01-01",
+      privacy_url: CommunityPolicy::PRIVACY_URL,
+      terms_url: CommunityPolicy::TERMS_URL,
+      deletion_url: CommunityPolicy::DELETION_URL
+    )
+
+    assert_no_difference [ -> { SchoolCommunityPolicy.count }, -> { SchoolAuditEvent.count } ] do
+      [
+        {},
+        { "OVERWRITE" => "1" },
+        { "APPLY" => "1", "DRY_RUN" => "0", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION },
+        { "APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION }
+      ].each do |env|
+        report = assert_refused(env, "policy_version_conflict")
+        assert_includes report.fetch("detail"), "2025-01-01"
+      end
+    end
+
+    assert_equal "2025-01-01", policy.reload.version
+    assert_nil @csg.reload.short_name
+  end
+
   test "refuses conflicting non-NULL values without OVERWRITE and replaces them with OVERWRITE=1" do
     @csg.update!(short_name: "Custom CSG", logo_url: "https://example.test/custom-logo.png")
     SchoolCommunityPolicy.create!(
       school: @csg,
-      version: "2025-01-01",
+      version: CommunityPolicy::VERSION,
       privacy_url: "https://example.test/privacy",
       terms_url: "https://example.test/terms",
       deletion_url: "https://example.test/delete"
@@ -206,20 +288,19 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
       conflicts = report.fetch("conflicts").join("\n")
       assert_includes conflicts, "schools.short_name"
       assert_includes conflicts, "schools.logo_url"
-      assert_includes conflicts, "school_community_policies.version"
       assert_includes conflicts, "school_community_policies.terms_url"
     end
 
     assert_equal "Custom CSG", @csg.reload.short_name
     assert_equal "https://example.test/custom-logo.png", @csg.logo_url
-    assert_equal "2025-01-01", SchoolCommunityPolicy.find_by!(school_id: @csg.id).version
+    assert_equal "https://example.test/terms", SchoolCommunityPolicy.find_by!(school_id: @csg.id).terms_url
 
     ENV.update("APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
     applied = JSON.parse(invoke_task)
     assert_equal "applied", applied.fetch("status")
-    assert_equal SchoolBrand.current.short_name, @csg.reload.short_name
+    assert_equal SchoolBrand.current.short_name.strip, @csg.reload.short_name
     assert_nil @csg.logo_url
-    assert_equal CommunityPolicy::VERSION, SchoolCommunityPolicy.find_by!(school_id: @csg.id).version
+    assert_equal CommunityPolicy::TERMS_URL, SchoolCommunityPolicy.find_by!(school_id: @csg.id).terms_url
   end
 
   test "rollback restores NULLs and deletes the policy created by this task" do
@@ -265,9 +346,86 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     end
   end
 
+  test "rollback tracks NULL-origin across chained task overwrites and stops at outside writes or completed rollbacks" do
+    # 1. Task sets short_name from NULL -> "CSG v1", then chained OVERWRITE=1 updates it to "CSG v2".
+    with_brand_env("SCHOOL_SHORT_NAME" => "CSG v1") do
+      ENV.update("APPLY" => "1", "DRY_RUN" => "0", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+      invoke_task
+    end
+
+    with_brand_env("SCHOOL_SHORT_NAME" => "CSG v2") do
+      ENV.update("APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+      invoke_task
+      assert_equal "CSG v2", @csg.reload.short_name
+
+      # Rollback traces through the chained task overwrite back to NULL origin and resets to NULL.
+      ENV.delete("APPLY")
+      ENV.delete("OVERWRITE")
+      ENV.delete("DRY_RUN")
+      ENV.update("ROLLBACK" => "1", "CONFIRM" => CsgReadinessConfiguration::ROLLBACK_CONFIRMATION)
+      rolled = JSON.parse(invoke_task)
+      assert_equal "rolled_back", rolled.fetch("status")
+      assert_nil @csg.reload.short_name
+      assert_empty rolled.fetch("untouched")
+    end
+
+    # 2. If an outside write intervenes after a completed rollback (even bypassing callbacks),
+    # a subsequent OVERWRITE=1 must not trace past the completed rollback back to the earlier NULL origin.
+    School.where(id: @csg.id).update_all(short_name: "External SQL")
+    with_brand_env("SCHOOL_SHORT_NAME" => "CSG v3") do
+      ENV.delete("ROLLBACK")
+      ENV.update("APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+      invoke_task
+      assert_equal "CSG v3", @csg.reload.short_name
+
+      ENV.delete("APPLY")
+      ENV.delete("OVERWRITE")
+      ENV.delete("DRY_RUN")
+      ENV.update("ROLLBACK" => "1", "CONFIRM" => CsgReadinessConfiguration::ROLLBACK_CONFIRMATION)
+      rolled = JSON.parse(invoke_task)
+      assert_equal "CSG v3", @csg.reload.short_name
+      assert_equal "preexisting_value", rolled.dig("untouched", "school", "short_name")
+    end
+
+    # 3. An outside ActiveRecord write between two task writes breaks NULL-origin provenance.
+    @csg.update!(accent_color: nil)
+    ENV.delete("ROLLBACK")
+    ENV.update("APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+    invoke_task
+    @csg.update!(accent_color: "#0f766e")
+    invoke_task
+    assert_equal "#9c292b", @csg.reload.accent_color
+
+    ENV.delete("APPLY")
+    ENV.delete("OVERWRITE")
+    ENV.delete("DRY_RUN")
+    ENV.update("ROLLBACK" => "1", "CONFIRM" => CsgReadinessConfiguration::ROLLBACK_CONFIRMATION)
+    rolled = JSON.parse(invoke_task)
+    assert_equal "#9c292b", @csg.reload.accent_color
+    assert_equal "preexisting_value", rolled.dig("untouched", "school", "accent_color")
+  end
+
+  test "rollback reports a previously non-NULL logo_url cleared by apply as not_restorable" do
+    @csg.update!(logo_url: "https://example.test/existing-logo.png")
+
+    ENV.update("APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
+    invoke_task
+    assert_nil @csg.reload.logo_url
+
+    ENV.delete("APPLY")
+    ENV.delete("OVERWRITE")
+    ENV.delete("DRY_RUN")
+    ENV.update("ROLLBACK" => "1", "CONFIRM" => CsgReadinessConfiguration::ROLLBACK_CONFIRMATION)
+    rolled = JSON.parse(invoke_task)
+    assert_equal "rolled_back", rolled.fetch("status")
+    assert_nil @csg.reload.logo_url
+    assert_equal "not_restorable", rolled.dig("untouched", "school", "logo_url")
+    assert_nil @csg.short_name
+  end
+
   test "rollback leaves externally created or modified fields and policies untouched" do
     # Pre-existing short_name and externally created policy matching target values.
-    @csg.update!(short_name: SchoolBrand.current.short_name)
+    @csg.update!(short_name: SchoolBrand.current.short_name.strip)
     external_policy = SchoolCommunityPolicy.create!(
       school: @csg,
       version: CommunityPolicy::VERSION,
@@ -290,7 +448,7 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
 
     @csg.reload
     # External short_name and post-apply modified accent_color remain untouched.
-    assert_equal SchoolBrand.current.short_name, @csg.short_name
+    assert_equal SchoolBrand.current.short_name.strip, @csg.short_name
     assert_equal "#0f766e", @csg.accent_color
     # Fields set from NULL by this task are restored to NULL.
     assert_nil @csg.support_email
@@ -324,7 +482,7 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
 
     ENV.update("APPLY" => "1", "DRY_RUN" => "0", "OVERWRITE" => "1", "CONFIRM" => CsgReadinessConfiguration::APPLY_CONFIRMATION)
     invoke_task
-    assert_equal SchoolBrand.current.short_name, @csg.reload.short_name
+    assert_equal SchoolBrand.current.short_name.strip, @csg.reload.short_name
 
     ENV.delete("APPLY")
     ENV.delete("OVERWRITE")
@@ -332,7 +490,7 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
     ENV.update("ROLLBACK" => "1", "CONFIRM" => CsgReadinessConfiguration::ROLLBACK_CONFIRMATION)
     rolled = JSON.parse(invoke_task)
     assert_equal "rolled_back", rolled.fetch("status")
-    assert_equal SchoolBrand.current.short_name, @csg.reload.short_name
+    assert_equal SchoolBrand.current.short_name.strip, @csg.reload.short_name
     assert_equal "preexisting_value", rolled.dig("untouched", "school", "short_name")
     assert_nil @csg.accent_color
     assert_nil @csg.support_email
@@ -361,6 +519,15 @@ class CsgReadinessConfigurationTest < ActiveSupport::TestCase
   end
 
   private
+
+  def with_brand_env(overrides)
+    configured = ActiveSupport::OrderedOptions.new.merge!(SchoolBrand.configure(ENV.to_h.merge(overrides)))
+    original_current = SchoolBrand.method(:current)
+    SchoolBrand.define_singleton_method(:current) { configured }
+    yield
+  ensure
+    SchoolBrand.define_singleton_method(:current, original_current)
+  end
 
   def invoke_task(name = "schools:configure_csg_readiness", *args)
     task = Rake::Task[name]
