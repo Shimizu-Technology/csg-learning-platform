@@ -831,10 +831,11 @@ settings aligned as an emergency reference, but make build, publish, runtime,
 header, and caching changes in the root `netlify.toml` so deploy behavior is
 reviewed and reproducible.
 
-The ignore command runs `web/scripts/netlify-ignore-build.sh`. Git deploys run
-when the frontend, root Netlify configuration, or root Node version pins change;
-API-, mobile-, and documentation-only commits skip the frontend build. Missing
-or invalid Netlify commit metadata fails open and runs the build.
+The ignore command runs `web/scripts/netlify-ignore-build.sh`. The build watches
+`web/` (including its lockfile), the root Netlify configuration and Node version
+pins, and `api/config/record_destination_aliases.json`, which the web app imports.
+A valid comparison with no changes to those paths skips the build. Missing,
+unavailable, or identical cached and current commits allow the build to run.
 
 ### Environment Variables (Netlify Dashboard)
 

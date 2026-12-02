@@ -9,25 +9,26 @@ if [[ -z "${CACHED_COMMIT_REF:-}" || -z "${COMMIT_REF:-}" ]]; then
   exit 1
 fi
 
-if [[ "$CACHED_COMMIT_REF" == "$COMMIT_REF" ]]; then
-  echo "This commit was explicitly requested again; running the build."
-  exit 1
-fi
-
 repository_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
   echo "Unable to locate the Git repository; running the build."
   exit 1
 }
 
-if ! git -C "$repository_root" cat-file -e "${CACHED_COMMIT_REF}^{commit}" 2>/dev/null ||
-  ! git -C "$repository_root" cat-file -e "${COMMIT_REF}^{commit}" 2>/dev/null; then
+if ! cached_commit="$(git -C "$repository_root" rev-parse --verify --quiet --end-of-options "${CACHED_COMMIT_REF}^{commit}")" ||
+  ! current_commit="$(git -C "$repository_root" rev-parse --verify --quiet --end-of-options "${COMMIT_REF}^{commit}")"; then
   echo "A Netlify commit reference is unavailable; running the build."
   exit 1
 fi
 
+# Netlify sets both references to the same commit when no build cache is available.
+if [[ "$cached_commit" == "$current_commit" ]]; then
+  echo "Netlify did not provide a distinct cached commit; running the build."
+  exit 1
+fi
+
 git -C "$repository_root" diff --quiet \
-  "$CACHED_COMMIT_REF" \
-  "$COMMIT_REF" \
+  "$cached_commit" \
+  "$current_commit" \
   -- \
   web \
   api/config/record_destination_aliases.json \

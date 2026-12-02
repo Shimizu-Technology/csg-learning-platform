@@ -1,8 +1,10 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
 [build]
   base = "web"
   command = "npm run build"
   publish = "dist"
-  ignore = "bash scripts/netlify-ignore-build.sh"
+  ignore = "bash ./scripts/netlify-ignore-build.sh"
 
 [build.environment]
   NODE_VERSION = "20.19.5"
