@@ -736,12 +736,14 @@ api/v1/cohorts#create:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + school admin + context.cohorts + selected school's curriculum and active instructor + workspace provisioned from the saved cohort in that same school"
+  policy: "authorize_school_request! (required) + school admin + context.cohorts + selected school's curriculum and active instructor + same-school workspace and ready curriculum templates"
   routes:
     - "POST /api/v1/cohorts(.:format)"
   tests:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
+    - test/integration/school_files_and_recordings_test.rb
+    - test/integration/cohort_file_templates_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject

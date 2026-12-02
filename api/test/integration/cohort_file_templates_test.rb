@@ -20,7 +20,8 @@ class CohortFileTemplatesTest < ActionDispatch::IntegrationTest
       upload_expires_at: Time.current, ready: true)
   end
 
-  test "a new cohort starts with every ready template without storage, skipping uploads and copying auto-copy items later" do
+  test "with activation off a new cohort starts with ready templates and keeps legacy ownership" do
+    assert_not SchoolContext.enabled?
     assert_not S3Service.configured?
     as_user(@admin) { post "/api/v1/cohorts", params: { name: "Spring", curriculum_id: @curriculum.id, start_date: Date.current }, headers: headers, as: :json }
     assert_response :created
@@ -28,6 +29,7 @@ class CohortFileTemplatesTest < ActionDispatch::IntegrationTest
     files = cohort.cohort_files.class_files.order(:title)
     assert_equal [ "Facilitation Guide", "Job Search Plan", "Schedule" ], files.map(&:title)
     assert_equal [ @facilitation.id, @plan.id, @schedule.id ], files.map(&:source_curriculum_file_id)
+    assert_equal [ [ nil, nil ] ], files.map { |file| file.values_at(:school_id, :curriculum_id) }.uniq
     assert_equal [ "staff_only", "students", "students" ], files.map(&:visibility)
     assert_equal [ false, true, false ], files.map(&:auto_copy_to_students)
 

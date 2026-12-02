@@ -166,7 +166,7 @@ module Api
         end
         if saved
           # Every new cohort starts with its curriculum's template files.
-          CohortFileImport.seed_new_cohort(cohort, actor: current_user) unless current_school_context
+          CohortFileImport.seed_new_cohort(cohort, actor: current_user, context: current_school_context)
           render json: { cohort: cohort_json(cohort) }, status: :created
         else
           render json: { errors: cohort.errors.full_messages }, status: :unprocessable_entity
