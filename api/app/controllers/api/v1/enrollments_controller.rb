@@ -187,7 +187,8 @@ module Api
           end
         end
         if updated
-          render json: { enrollment: enrollment_json(@enrollment) }
+          pending = current_school_context&.memberships&.pending&.exists?(user_id: @enrollment.user_id)
+          render json: { enrollment: enrollment_json(@enrollment, pending: pending) }
         else
           render json: { errors: @enrollment.errors.full_messages }, status: :unprocessable_entity
         end

@@ -709,6 +709,13 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       assert_equal [ @foreign.email, new_email ], mail.pluck(:to)
       assert_equal [ [ { name: "school_slug", value: "csg" } ] ] * 2, mail.pluck(:tags)
     end
+
+    # A pending learner's stored name stays hidden from this school until they accept.
+    @foreign.update_columns(first_name: "Stored", last_name: "Name")
+    enrollment = cohort.enrollments.find_by!(user: @foreign)
+    patch "/api/v1/enrollments/#{enrollment.id}", params: { status: enrollment.status }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "foreign-admin", body.dig("enrollment", "user_name")
   end
 
   test "activated bulk re-invites revoked members and supersedes earlier invitations" do
