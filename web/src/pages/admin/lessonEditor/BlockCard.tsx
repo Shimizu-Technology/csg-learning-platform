@@ -76,11 +76,19 @@ export function BlockCard({
     setBodyEditorReady(editor !== null)
   }, [])
   const [showPlacementChoices, setShowPlacementChoices] = useState(false)
-  const placementChoices = lessonVideos.map((video, index) => ({
-    id: video.id ? String(video.id) : `draft-${video.key}`,
-    label: `Lesson video ${index + 1} of ${lessonVideos.length}: ${video.title.trim() || 'Untitled video'}`,
+  const videoId = (video: BlockDraft) => video.id ? String(video.id) : `draft-${video.key}`
+  const videoTitle = (video: BlockDraft) => video.title.trim() || 'Untitled video'
+  const eligibleVideos = lessonVideos.filter((video) => video.metadata.optional_extra !== true)
+  const placementChoices = eligibleVideos.map((video, index) => ({
+    id: videoId(video),
+    label: `Lesson video ${index + 1} of ${eligibleVideos.length}: ${videoTitle(video)}`,
   }))
-  const placementLabel = (id: string) => placementChoices.find((choice) => choice.id === id)?.label || 'Video removed'
+  const placementLabel = (id: string) => {
+    const choice = placementChoices.find((item) => item.id === id)
+    if (choice) return choice.label
+    const extra = lessonVideos.find((video) => videoId(video) === id)
+    return extra ? `Optional: ${videoTitle(extra)}` : 'Video removed'
+  }
   const [solutionOpen, setSolutionOpen] = useState(false)
   const Icon = BLOCK_ICONS[block.block_type]
   const label = BLOCK_LABELS[block.block_type]
