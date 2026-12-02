@@ -24,6 +24,8 @@ class SchoolInvitationDispatch
       school: @membership.school, membership_role: claim.fetch("role"), app_url: links["app"],
       idempotency_key: "school-invitation/#{claim.fetch('id')}"
     )
+    return record_suppressed(claim) if delivered == :suppressed
+
     finish_dispatch(claim, delivered)
   rescue StandardError => error
     Rails.logger.error("[SchoolInvite] delivery_failed membership_id=#{@membership.id} error_class=#{error.class.name}")
@@ -55,8 +57,10 @@ class SchoolInvitationDispatch
           # A fresh send replaces the previous grant, including one that has not expired.
           revision_time = [ now, @membership.updated_at + Rational(1, 1_000_000) ].max
           revision = revision_time.utc.iso8601(6)
+          # A suppression found by an earlier attempt stays visible to the
+          # inviter until a send succeeds (finish_dispatch clears the record).
           attempt = { "id" => SecureRandom.uuid, "revision" => revision, "issued_at" => revision,
-            "role" => @membership.role }
+            "role" => @membership.role }.merge(attempt.is_a?(Hash) ? attempt.slice("suppressed_at") : {})
         end
 
         attempt = attempt.merge("lease" => SecureRandom.uuid, "lease_until" => (now + LEASE).utc.iso8601(6))
@@ -103,6 +107,17 @@ class SchoolInvitationDispatch
 
       @membership.update_columns(invitation_sent_at: Time.iso8601(claim.fetch("issued_at")), invitation_dispatch: nil)
     end
+  end
+
+  # The roster shows the inviter why (SchoolMembership#invitation_suppressed?).
+  # A later resend checks suppression again.
+  def record_suppressed(claim)
+    @membership.with_lock do
+      next unless current_claim?(claim)
+
+      @membership.update_columns(invitation_dispatch: @membership.invitation_dispatch.merge("suppressed_at" => Time.current.utc.iso8601(6)))
+    end
+    false
   end
 
   def release_claim(claim)

@@ -238,6 +238,28 @@ class WebPushNotificationServiceTest < ActiveSupport::TestCase
 
   private
 
+  test "a failed web push request counts one push failure for its school; a gone subscription does not" do
+    school = School.create!(slug: "web-push-signal", name: "Web push signal", time_zone: "UTC")
+    record = Curriculum.create!(name: "Web push failure signal")
+    member = ->(name) { subscribed_user(name).tap { |user| school.school_memberships.create!(user: user, role: :student, state: :active) } }
+    notices = %w[signal-a signal-b].map do |name|
+      member.call(name).notifications.create!(notifiable: record, notification_type: :system, title: "Added", path: "/", school_id: school.id)
+    end
+
+    with_web_push(->(**) { raise WebPush::ExpiredSubscription.new(Struct.new(:body).new(""), "push.example") }) do
+      WebPushNotificationService.system_notice(record, notices)
+    end
+    assert_equal 0, DeliverySignals.current(school.id).fetch("push")
+
+    notices = %w[signal-c signal-d].map do |name|
+      member.call(name).notifications.create!(notifiable: record, notification_type: :system, title: "Added", path: "/", school_id: school.id)
+    end
+    with_web_push(->(**) { raise WebPush::ResponseError.new(Struct.new(:body).new(""), "push.example") }) do
+      assert_nothing_raised { WebPushNotificationService.system_notice(record, notices) }
+    end
+    assert_equal 1, DeliverySignals.current(school.id).fetch("push"), "one failure for the attempt, however many requests failed"
+  end
+
   def subscribed_user(name)
     user = User.create!(clerk_id: "web_push_#{name}", email: "web-push-#{name}@example.com", web_push_notifications_enabled: true)
     user.push_subscriptions.create!(endpoint: "https://push.example/#{name}", p256dh: "public-key", auth: "auth-secret")

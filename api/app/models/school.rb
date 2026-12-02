@@ -36,6 +36,10 @@ class School < ApplicationRecord
   normalizes :accent_color, with: ->(value) { value.strip.downcase.presence }
 
   has_many :school_memberships, dependent: :restrict_with_error
+
+  # School audit ledger rows join this save's transaction (W5-AUDIT).
+  after_create { SchoolAuditLedger.school_saved(self) }
+  after_update { SchoolAuditLedger.school_saved(self) }
   has_many :members, through: :school_memberships, source: :user
 
   validates :name, presence: true, length: { maximum: 120 },

@@ -20,10 +20,17 @@ module Api
             return
           end
 
-          school_enrollments.where(user_id: current_user.id).active.find_by(cohort_id: params[:cohort_id])&.mark_joined!
+          school_enrollments.where(user_id: current_user.id).active.find_by(cohort_id: params[:cohort_id])&.mark_joined! unless maintenance_read_only_request?
         end
 
-        render json: { weekly_plan: WeeklyPlanProjection.new(current_user, cohort_id: params[:cohort_id], context: current_school_context).call }
+        render json: {
+          weekly_plan: WeeklyPlanProjection.new(
+            current_user,
+            cohort_id: params[:cohort_id],
+            record_open: !maintenance_read_only_request?,
+            context: current_school_context
+          ).call
+        }
       end
     end
   end

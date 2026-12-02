@@ -227,7 +227,7 @@ class SubmissionGradeNotificationIntent < ApplicationRecord
       end
 
       notice = Notification.find_by(id: notification_id, notifiable: current, school_id: school_id, user_id: recipient_id)
-      if !notice || delivery_denial(current)
+      if !notice || notice.legacy_push_retirement_reason || delivery_denial(current)
         update!(push_available_at: nil)
         next
       end

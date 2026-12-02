@@ -73,7 +73,9 @@ class GithubIssueDeliveryDrain
       metrics[:claimed] += 1
       case outcome
       when :delivered then metrics[:sent] += 1
-      when :failed, :retry_scheduled then metrics[:failed] += 1
+      when :failed, :retry_scheduled
+        metrics[:failed] += 1
+        signal_failure(id, outcome)
       end
     end
     metrics
@@ -97,6 +99,16 @@ class GithubIssueDeliveryDrain
   end
 
   private
+
+  # A per-school delivery signal (W5-SIGNALS): the enrollment's school, or
+  # CSG while the flag is off.
+  def signal_failure(id, outcome)
+    school_id = GithubIssueDelivery.joins(:enrollment).where(id: id).pick("enrollments.school_id")
+    school_id ||= School::CSG_ID unless SchoolContext.enabled?
+    DeliverySignals.failure!(school_id, :github, detail: "github_issue_delivery_id=#{id} outcome=#{outcome}")
+  rescue ActiveRecord::ActiveRecordError => error
+    Rails.logger.error("[GithubIssueDeliveryDrain] signal_failed id=#{id} error_class=#{error.class.name}")
+  end
 
   # Acquires locks in the same strict order as SubmissionsController#grade:
   # enrollment -> submission -> scope github_issue_deliveries (ordered by id).

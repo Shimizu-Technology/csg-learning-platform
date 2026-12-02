@@ -76,7 +76,8 @@ class SchoolBrandedEmailTest < ActiveSupport::TestCase
     end
     counts = learners.map do |learner|
       brand_queries = 0
-      callback = ->(*, payload) { brand_queries += 1 if payload[:sql].match?(/\b(schools|school_memberships)\b/) && !payload[:cached] }
+      # The send budget's one round trip reads the school's slug too; it is not brand resolution (SendBudget).
+      callback = ->(*, payload) { brand_queries += 1 if payload[:sql].match?(/\b(schools|school_memberships)\b/) && !payload[:cached] && !payload[:sql].include?("delivery_counters") }
       ActiveRecord::Base.uncached { ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { assert nudge(learner) } }
       brand_queries
     end

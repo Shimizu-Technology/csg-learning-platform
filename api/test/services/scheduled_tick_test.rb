@@ -128,7 +128,7 @@ class ScheduledTickTest < ActiveSupport::TestCase
   end
 
   test "cron registry excludes unsafe cross-process message recovery and needs no queue" do
-    assert_equal %w[scheduled_updates intervention_follow_ups daily_unlocks expo_push_receipts learner_nudges s3_cleanup_retries learner_work_export_retention github_webhook_retention github_reconciliation submission_grade_notifications school_mail_acceptance_recovery github_issue_deliveries], ScheduledTick::TASKS.map(&:name)
+    assert_equal %w[scheduled_updates intervention_follow_ups daily_unlocks expo_push_receipts learner_nudges s3_cleanup_retries learner_work_export_retention github_webhook_retention github_reconciliation submission_grade_notifications delivery_counter_retention school_mail_acceptance_recovery github_issue_deliveries], ScheduledTick::TASKS.map(&:name)
     original = ExpoPushReceiptJob.method(:new)
     probe = Object.new
     probe.define_singleton_method(:drain_due) { |**| [] }
@@ -159,6 +159,7 @@ end
 class ScheduledTickOverlapTest < ActiveSupport::TestCase
   include NonTransactionalTestCleanup
   self.use_transactional_tests = false
+  teardown { NonTransactionalTestCleanup.clean_delivery_signals! }
 
   test "overlapping ticks skip tasks and release their transaction lock" do
     calls = []

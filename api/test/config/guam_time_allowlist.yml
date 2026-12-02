@@ -351,6 +351,14 @@ api/test/services/weekly_plan_projection_test.rb:
   count: 3
   signature: fd105ba51eba09214c6972119cf0c953fa68d435301d22e50f9adb20a6932ef8
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/support/legacy_csg_stamp.rb:
+  count: 1
+  signature: 4fdbc8b4a958e164609d728ea76d0766216989a5b93115341aaffbc9ac5b0356
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/support/legacy_ownership_seed.rb:
+  count: 1
+  signature: 3379ee2703b82ecd4df2a7ce975752c81859fee13ef5b7794170f148eda54f5c
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/support/model_coverage.rb:
   count: 1
   signature: 5dcc20baf2f4d6c9838af78af266dba96a40bcd5aa364242790b0abb32659b42

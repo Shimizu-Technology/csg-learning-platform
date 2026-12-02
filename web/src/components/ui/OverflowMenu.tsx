@@ -5,8 +5,8 @@ import { MoreHorizontal } from 'lucide-react'
 import { IconButton } from './Button'
 
 export type OverflowMenuItem =
-  | { key: string; label: ReactNode; icon?: ReactNode; onSelect: () => void; tone?: 'danger' }
-  | { key: string; label: ReactNode; icon?: ReactNode; to: string; tone?: 'danger' }
+  | { key: string; label: ReactNode; icon?: ReactNode; onSelect: () => void; tone?: 'danger'; disabled?: boolean; title?: string }
+  | { key: string; label: ReactNode; icon?: ReactNode; to: string; tone?: 'danger'; title?: string }
 
 /**
  * A ⋯ button that opens a small menu of secondary actions (spec §4.2, §4.6).
@@ -87,7 +87,8 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
 
   useEffect(() => {
     if (!open) return
-    const menuItems = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') || [])
+    const menuItems = () =>
+      Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled]):not([aria-disabled="true"])') || [])
     const frame = requestAnimationFrame(() => menuItems()[0]?.focus())
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node
@@ -115,7 +116,8 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
       const index = list.indexOf(document.activeElement as HTMLElement)
       const next = event.key === 'Home' ? 0
         : event.key === 'End' ? list.length - 1
-          : event.key === 'ArrowDown' ? (index + 1) % list.length : (index - 1 + list.length) % list.length
+          : event.key === 'ArrowDown' ? (index + 1) % list.length
+            : index < 0 ? list.length - 1 : (index - 1 + list.length) % list.length
       list[next]?.focus()
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -127,7 +129,7 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
     }
   }, [open, portaled])
 
-  const itemClass = (tone?: 'danger') => `flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors hover:bg-surface-sunken focus-visible:bg-surface-sunken lg:min-h-10 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 ${tone === 'danger' ? 'text-danger-ink' : 'text-ink [&_svg]:text-ink-muted'}`
+  const itemClass = (tone?: 'danger') => `flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors hover:bg-surface-sunken focus-visible:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent lg:min-h-10 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 ${tone === 'danger' ? 'text-danger-ink' : 'text-ink [&_svg]:text-ink-muted'}`
 
   const menu = open && (
     <div
@@ -159,7 +161,10 @@ export function OverflowMenu({ label, items, size = 'md', align = 'right', porta
           key={item.key}
           type="button"
           role="menuitem"
+          disabled={item.disabled}
+          title={item.title}
           onClick={() => {
+            if (item.disabled) return
             setOpen(false)
             // The item is about to unmount: put focus back on the ⋯ button
             // first so keyboard users keep their place. An action that opens
