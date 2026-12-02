@@ -293,6 +293,7 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
   end
 
   test "observers are denied every safety and deletion endpoint" do
+    ObserverAcknowledgement.create!(school: @csg, user: @observer, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
     report = ContentReport.create!(school: @csg, reporter: @csg_student, reported_user: @csg_peer, reason: :spam)
     request = DataDeletionRequest.create!(user: @csg_student)
     [

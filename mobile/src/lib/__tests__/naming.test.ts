@@ -52,6 +52,7 @@ const glossary = JSON.parse(readFileSync(resolve(mobile, '../fixtures/glossary.j
 const TERM_EXCEPTIONS: Record<string, string> = {
   'src/app/(app)/(tabs)/profile.tsx Record (developer word)': 'Account deletion request: "class records" matches the privacy policy wording (same exception on web)',
   'src/components/community-standards-gate.tsx Record (developer word)': 'Quotes the privacy policy category "learning records" (same exception on web)',
+  'src/components/observer-acknowledgement-gate.tsx Record (developer word)': '"Student records" names the confidential information covered by the observer acknowledgement',
   'src/components/voice-draft-controls.tsx Record (developer word)': 'The verb: record audio for a voice draft',
   'src/hooks/use-voice-draft.ts Record (developer word)': 'The verb: record audio for a voice draft',
   'src/components/staff-curriculum.tsx Block counts for learners': 'Staff-only curriculum browser; blocks are the authoring term (README §2: Block, authoring only)',
