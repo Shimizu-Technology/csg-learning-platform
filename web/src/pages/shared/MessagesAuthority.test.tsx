@@ -6,9 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Messages } from './Messages'
 
 const state = vi.hoisted(() => ({ admin: false, type: 'community', requests: {} as Record<string, (...args: unknown[]) => unknown> }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, full_name: 'Teacher', email: 'teacher@example.com', role: state.admin ? 'admin' : 'instructor', is_staff: true, is_admin: state.admin } }) }))
-vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ loading: false, selectedCohortId: 1, setSelectedCohort: vi.fn() }) }))
-vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }))
+vi.mock('../../contexts/AuthContext', () => {
+  const instructor = { id: 1, full_name: 'Teacher', email: 'teacher@example.com', role: 'instructor', is_staff: true, is_admin: false }
+  const admin = { ...instructor, role: 'admin', is_admin: true }
+  return { useAuthContext: () => ({ user: state.admin ? admin : instructor }) }
+})
+vi.mock('../../contexts/CohortContext', () => {
+  const context = { loading: false, selectedCohortId: 1, setSelectedCohort: vi.fn() }
+  return { useCohortContext: () => context }
+})
+vi.mock('../../contexts/ToastContext', () => {
+  const toast = { error: vi.fn(), success: vi.fn() }
+  return { useToast: () => toast }
+})
 vi.mock('../../lib/realtime', () => ({ subscribeToUserMessages: vi.fn(async () => Object.assign(vi.fn(), { perform: vi.fn() })), isMessageTypingEvent: () => false }))
 vi.mock('../../lib/api', () => ({ api: new Proxy({}, { get: (_, key) => vi.fn(async (...args: unknown[]) => {
   // Deliberately stale can_manage=true: session role still controls community management.
@@ -101,8 +111,8 @@ describe('workspace management authority', () => {
     }
     await render('/messages')
     const initialWorkspace = startsInCohort ? cohort.name : 'Cohorts and communities'
-    expect(container.querySelector(`[aria-label="Switch cohort or community: ${initialWorkspace}"]`)).not.toBeNull()
-    if (startsInCohort) expect(container.querySelector('[aria-current="page"]')?.textContent).toContain(classChat.name)
+    expect(container.querySelector(`nav[aria-label="${initialWorkspace} conversations"]`)).not.toBeNull()
+    if (startsInCohort) expect(container.querySelector('[aria-current="page"]')?.textContent ?? '').toContain(classChat.name)
 
     await openInboxOptions()
     await act(async () => menuItem('Create community')!.click())
@@ -113,8 +123,8 @@ describe('workspace management authority', () => {
     })
     await act(async () => name.form!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
 
-    expect(container.querySelector('[aria-label="Switch cohort or community: Alumni"]')).not.toBeNull()
-    expect(container.querySelector('[aria-current="page"]')?.textContent).toContain(generalChat.name)
+    expect(container.querySelector('nav[aria-label="Alumni conversations"]')).not.toBeNull()
+    expect(container.querySelector('[aria-current="page"]')?.textContent ?? '').toContain(generalChat.name)
     expect(getWorkspace).toHaveBeenCalledWith(community.id)
     expect(getUsers).toHaveBeenCalledTimes(1)
     const picker = document.querySelector<HTMLSelectElement>('[role="dialog"] select')!
