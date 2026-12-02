@@ -16,7 +16,8 @@ class BackfillCohortWorkspacesTest < ActiveSupport::TestCase
   end
 
   test "F6 backfill previews and creates each missing school workspace once" do
-    csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    csg = School.csg
     actualize = School.create!(slug: "actualize", name: "Actualize", time_zone: "America/Chicago")
     cohorts = [ csg, actualize ].map { |school| create_cohort(school, school.name) }
     existing = create_cohort(csg, "Existing")
@@ -47,7 +48,7 @@ class BackfillCohortWorkspacesTest < ActiveSupport::TestCase
 
   def create_cohort(school, name)
     curriculum = Curriculum.create!(name: name, school_id: school.id)
-    Cohort.create!(name: name, curriculum: curriculum, school_id: school.id, start_date: Date.current)
+    Cohort.create!(name: name, curriculum: curriculum, school_id: school.id, start_date: Date.new(2026, 1, 12), status: :active)
   end
 
   def run_backfill
