@@ -15,6 +15,14 @@ ActiveRecord::Base.transaction do
   provisioned_school = if ENV["QA_DEMO_USE_PROVISIONED_SCHOOL"] == "1"
     School.find_by!(slug: DemoSchoolSeed::SLUG)
   end
+  provisioned_admin = if provisioned_school
+    admin = User.find_by!(email: "admin1@example.com")
+    provisioned_school.school_memberships.pending.admin.find_by!(user: admin)
+    abort "Provisioned demo requires a fresh QA database with only the provisioned admin" if User.where.not(id: admin.id).exists? || Curriculum.exists?
+    abort "Provisioned admin ID #{admin.id} overlaps reserved demo user IDs 22–26" if (22..26).cover?(admin.id)
+
+    admin
+  end
   people = {
     21 => [ "admin", "Admin", "1", "admin1" ],
     22 => [ "instructor", "Instructor", "1", "instructor1" ],
@@ -25,8 +33,8 @@ ActiveRecord::Base.transaction do
   }.map do |id, (role, first, last, handle)|
     key = role == "student" ? handle : role
     email = "#{handle}@example.com"
-    user = if provisioned_school && role == "admin"
-      provisioned_school.school_memberships.pending.admin.find_by!(user: User.find_by!(email: email)).user
+    user = if provisioned_admin && role == "admin"
+      provisioned_admin
     else
       User.new(id: id, email: email, skip_legacy_csg_membership_on_create: provisioned_school.present?)
     end
