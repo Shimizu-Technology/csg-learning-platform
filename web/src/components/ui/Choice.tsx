@@ -92,9 +92,9 @@ export const SegmentButton = forwardRef<HTMLButtonElement, ChoiceProps>(function
 })
 
 /** Wrapper for SegmentButtons: a sunken track. Give it an aria-label. */
-export function SegmentedControl({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+export function SegmentedControl({ label, children, className = '', wrap = true }: { label: string; children: ReactNode; className?: string; wrap?: boolean }) {
   return (
-    <div role="group" aria-label={label} className={`inline-flex flex-wrap gap-1 rounded-xl border border-line bg-surface-sunken p-1 ${className}`.trim()}>
+    <div role="group" aria-label={label} className={`inline-flex ${wrap ? 'flex-wrap' : 'flex-nowrap'} gap-1 rounded-xl border border-line bg-surface-sunken p-1 ${className}`.trim()}>
       {children}
     </div>
   )

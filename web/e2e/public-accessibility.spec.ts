@@ -102,6 +102,65 @@ test('the landing makes the invitation path obvious and never scrolls sideways',
   }
 })
 
+test('the shared public footer stays on one row at desktop widths and never overflows sideways', async ({ page }) => {
+  for (const path of ['/support', '/privacy', '/account-deletion']) {
+    for (const width of [1440, 1280, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(path)
+      await expect(page.locator('footer nav[aria-label="Footer"]')).toBeVisible()
+
+      const metrics = await page.evaluate(() => {
+        const nav = document.querySelector<HTMLElement>('footer nav[aria-label="Footer"]')!
+        const theme = document.querySelector<HTMLElement>('footer [role="group"][aria-label="Theme"]')!
+        const links = Array.from(nav.querySelectorAll<HTMLElement>('a')).map((el) => {
+          const rect = el.getBoundingClientRect()
+          return { text: el.textContent?.trim(), top: rect.top, height: rect.height, centerY: rect.top + rect.height / 2 }
+        })
+        const buttons = Array.from(theme.querySelectorAll<HTMLElement>('button')).map((el) => {
+          const rect = el.getBoundingClientRect()
+          return { text: el.textContent?.trim(), top: rect.top, height: rect.height, centerY: rect.top + rect.height / 2 }
+        })
+        const navRect = nav.getBoundingClientRect()
+        const themeRect = theme.getBoundingClientRect()
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          navOverflow: nav.scrollWidth - nav.clientWidth,
+          navCenterY: navRect.top + navRect.height / 2,
+          themeCenterY: themeRect.top + themeRect.height / 2,
+          links,
+          buttons,
+        }
+      })
+
+      expect(metrics.pageOverflow, `${path} page horizontal overflow at ${width}px`).toBeLessThanOrEqual(0)
+      expect(metrics.links.length, `${path} footer link count at ${width}px`).toBe(4)
+      expect(metrics.buttons.length, `${path} theme button count at ${width}px`).toBe(3)
+
+      const firstLinkY = metrics.links[0].centerY
+      for (const link of metrics.links) {
+        expect(Math.abs(link.centerY - firstLinkY), `${path} footer link "${link.text}" wrapped at ${width}px`).toBeLessThanOrEqual(2)
+        expect(link.height, `${path} footer link "${link.text}" height at ${width}px`).toBeGreaterThanOrEqual(44)
+        expect(link.height, `${path} footer link "${link.text}" multi-line height at ${width}px`).toBeLessThanOrEqual(52)
+      }
+
+      const firstBtnY = metrics.buttons[0].centerY
+      for (const btn of metrics.buttons) {
+        expect(Math.abs(btn.centerY - firstBtnY), `${path} theme button "${btn.text}" wrapped at ${width}px`).toBeLessThanOrEqual(2)
+        if (width < 1024) {
+          expect(btn.height, `${path} theme button "${btn.text}" touch height at ${width}px`).toBeGreaterThanOrEqual(44)
+        }
+      }
+
+      if (width >= 768) {
+        expect(Math.abs(metrics.navCenterY - metrics.themeCenterY), `${path} footer nav and theme pill misaligned at ${width}px`).toBeLessThanOrEqual(4)
+      }
+      if (width >= 1024) {
+        expect(metrics.navOverflow, `${path} footer nav clipped at ${width}px`).toBeLessThanOrEqual(1)
+      }
+    }
+  }
+})
+
 test('Clerk invitation links open the sign-up page with the ticket', async ({ page }) => {
   await page.goto('/?__clerk_ticket=example_ticket&__clerk_status=sign_up')
   await expect(page).toHaveURL(/\/sign-up\?__clerk_ticket=example_ticket/)

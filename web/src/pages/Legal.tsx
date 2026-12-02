@@ -104,7 +104,7 @@ export function PrivacyPolicyPage() {
 
       <h2>Security, retention, and deletion</h2>
       <p>Data is transmitted over encrypted connections and access is restricted by role. We retain active account and learning records for the educational program and retain limited records afterward when reasonably necessary for academic records, security, dispute resolution, legal obligations, or community safety. Retention may differ by record type.</p>
-      <p>You may request deletion from the in-app Profile screen or through the <Link to="/account-deletion">account deletion page</Link>. We will verify the request and explain any information that must be retained. Deactivation alone is not treated as completion of a valid deletion request.</p>
+      <p>You may request deletion from <strong>You → Privacy &amp; safety → Request account deletion</strong> in the mobile app, from <strong>Profile and settings → Privacy &amp; safety → Request account deletion</strong> on the web, or through the <Link to="/account-deletion">account deletion page</Link>. We will verify the request and explain any information that must be retained. Deactivation alone is not treated as completion of a valid deletion request.</p>
 
       <h2>Your choices</h2>
       <p>You can control notification preferences, choose whether to share files or microphone audio, report content or users, block another user, and request account/data deletion. Device permissions can also be changed in Android or iOS settings.</p>
@@ -159,7 +159,7 @@ export function AccountDeletionPage() {
   return (
     <LegalShell brand={brand} eyebrow="Account control" title="Request account and data deletion" intro={`You can ask us to delete your ${brand.productName} account and associated personal data without needing the app installed.`}>
       <h2>Request from the app</h2>
-      <p>Open <strong>You → Privacy & account → Request account deletion</strong>. The app records a pending request for authorized staff to review.</p>
+      <p>In the mobile app, open <strong>You → Privacy &amp; safety → Request account deletion</strong>. On the web, open your account menu and choose <strong>Profile and settings → Privacy &amp; safety → Request account deletion</strong>. This records a pending request for authorized staff to review.</p>
 
       <h2>Request by email</h2>
       <p>Email {platformDeletion ? HAFA_CLASS_DELETION_SUPPORT : 'us'} from the address connected to your {brand.schoolAbbreviation} account. Include the full name and email address on the account. Do not send a password, sign-in code, government ID, or other unnecessary sensitive information.</p>
