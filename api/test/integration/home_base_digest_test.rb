@@ -99,7 +99,7 @@ class HomeBaseDigestTest < ActionDispatch::IntegrationTest
 
   # Fixed UTC instants covering behind-UTC date skew (America/Chicago and
   # America/Los_Angeles are on the previous calendar day at 00:30 and 05:30 UTC)
-  # plus a normal hour (where Pacific/Guam is ahead of UTC).
+  # plus a normal hour (where CSG's school clock is ahead of UTC).
   DIGEST_TIMEZONE_INSTANTS = {
     "00:30 UTC" => Time.utc(2026, 12, 2, 0, 30),
     "05:30 UTC" => Time.utc(2026, 12, 2, 5, 30),
