@@ -716,6 +716,15 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     patch "/api/v1/enrollments/#{enrollment.id}", params: { status: enrollment.status }, headers: headers, as: :json
     assert_response :ok
     assert_equal "foreign-admin", body.dig("enrollment", "user_name")
+
+    # Revoking the invitation keeps the enrollment row; the name stays hidden.
+    @csg.school_memberships.find_by!(user: @foreign).update_columns(state: "revoked")
+    get "/api/v1/enrollments/#{enrollment.id}", headers: headers
+    assert_response :ok
+    assert_equal "foreign-admin", body.dig("enrollment", "user_name")
+    patch "/api/v1/enrollments/#{enrollment.id}", params: { status: enrollment.reload.status }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal "foreign-admin", body.dig("enrollment", "user_name")
   end
 
   test "activated bulk re-invites revoked members and supersedes earlier invitations" do

@@ -16,16 +16,15 @@ module Api
       # GET /api/v1/cohorts/:cohort_id/enrollments
       def index
         enrollments = @cohort.roster(context: current_school_context).includes(:user)
-        pending_ids = current_school_context&.memberships&.pending&.where(user_id: enrollments.select(:user_id))&.pluck(:user_id)&.to_set
+        active_ids = current_school_context&.memberships&.active&.where(user_id: enrollments.select(:user_id))&.pluck(:user_id)&.to_set
         render json: {
-          enrollments: enrollments.map { |e| enrollment_json(e, pending: pending_ids&.include?(e.user_id)) }
+          enrollments: enrollments.map { |e| enrollment_json(e, hide_name: active_ids ? !active_ids.include?(e.user_id) : false) }
         }
       end
 
       # GET /api/v1/enrollments/:id
       def show
-        pending = current_school_context&.memberships&.pending&.exists?(user_id: @enrollment.user_id)
-        render json: { enrollment: enrollment_json(@enrollment, include_progress: true, pending: pending) }
+        render json: { enrollment: enrollment_json(@enrollment, include_progress: true, hide_name: name_hidden?(@enrollment.user_id)) }
       end
 
       # POST /api/v1/cohorts/:cohort_id/enrollments
@@ -60,9 +59,8 @@ module Api
             )
             NotificationDeliveryService.system_notice(enrollment, [ notification ])
           end
-          pending = current_school_context&.memberships&.pending&.exists?(user_id: user.id)
           render json: {
-            enrollment: enrollment_json(enrollment, pending: pending),
+            enrollment: enrollment_json(enrollment, hide_name: name_hidden?(user.id)),
             invitation: invitation && {
               status: invitation.status,
               error: invitation.error
@@ -187,8 +185,7 @@ module Api
           end
         end
         if updated
-          pending = current_school_context&.memberships&.pending&.exists?(user_id: @enrollment.user_id)
-          render json: { enrollment: enrollment_json(@enrollment, pending: pending) }
+          render json: { enrollment: enrollment_json(@enrollment, hide_name: name_hidden?(@enrollment.user_id)) }
         else
           render json: { errors: @enrollment.errors.full_messages }, status: :unprocessable_entity
         end
@@ -348,8 +345,15 @@ module Api
         ModuleAssignment.insert_all(rows) if rows.any?
       end
 
-      def enrollment_json(enrollment, include_progress: false, pending: false)
-        name = pending ? enrollment.user.email.split("@").first : enrollment.user.full_name
+      # Only an active member of this school is shown by their stored name. A
+      # pending, revoked or archived membership (e.g. an account from another
+      # school that hasn't accepted) shows the email prefix instead.
+      def name_hidden?(user_id)
+        current_school_context.present? && !current_school_context.memberships.active.exists?(user_id: user_id)
+      end
+
+      def enrollment_json(enrollment, include_progress: false, hide_name: false)
+        name = hide_name ? enrollment.user.email.split("@").first : enrollment.user.full_name
         if current_school_observer?
           return {
             id: enrollment.id, cohort_id: enrollment.cohort_id, status: enrollment.status,

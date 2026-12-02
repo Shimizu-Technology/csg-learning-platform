@@ -1799,7 +1799,7 @@ api/v1/enrollments#bulk:
     - *clerk_issuer_subject
     - *clerk_legacy_subject
     - lookup: "dispatch_school_invitation: current_school_context.memberships.student.pending.find_by(user_id: user_id)"
-      guard: "Pending student membership in current_school_context for a learner this batch just enrolled; no membership means no invite."
+      guard: "Pending student membership in current_school_context for a learner enrolled or already enrolled in this cohort by this batch (including dispatch-only passes); no pending membership means no invite."
 api/v1/enrollments#create:
   observer: deny
   scope: school_scoped
