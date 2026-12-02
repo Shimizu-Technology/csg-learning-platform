@@ -24,10 +24,15 @@ function createMaintenanceWait(reconnect: () => void) {
   return {
     pauseIfNeeded(error?: unknown) {
       const rejected = error instanceof ApiError && error.status === 503 && error.code === 'maintenance';
-      if (rejected ? !getMaintenanceState().active : !isMaintenanceWritePaused()) return false;
+      let wasWritePaused = isMaintenanceWritePaused();
+      if (rejected ? !getMaintenanceState().active : !wasWritePaused) return false;
       // The session provider polls once for the whole app while writes are paused.
       unsubscribe ??= subscribeMaintenance(() => {
-        if (getMaintenanceState().active) return;
+        const writePaused = isMaintenanceWritePaused();
+        const exemptionGranted = wasWritePaused && !writePaused;
+        wasWritePaused = writePaused;
+        // A server rejection takes precedence over an exemption already held by the client.
+        if (getMaintenanceState().active && !exemptionGranted) return;
         cancel();
         reconnect();
       });

@@ -56,7 +56,9 @@ export function getMaintenanceEpoch(): number {
 }
 
 export function setMaintenanceExempt(exempt: boolean) {
+  if (maintenanceExempt === exempt) return;
   maintenanceExempt = exempt;
+  emit();
 }
 
 export function isMaintenanceWritePaused(): boolean {

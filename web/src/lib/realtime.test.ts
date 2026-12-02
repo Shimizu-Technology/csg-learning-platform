@@ -447,6 +447,47 @@ describe('shared Action Cable connection', () => {
     expect(FakeWebSocket.instances[0].url).toContain('token=post-maint-token')
   })
 
+  it('keeps only the new wait timer when a superseded maintenance poll finishes', async () => {
+    vi.useFakeTimers()
+    type MaintenanceResponse = Awaited<ReturnType<typeof api.getMaintenanceStatus>>
+    let resolveOldPoll!: (response: MaintenanceResponse) => void
+    const poll = vi.spyOn(api, 'getMaintenanceStatus')
+      .mockReturnValueOnce(new Promise((resolve) => { resolveOldPoll = resolve }))
+      .mockResolvedValue({
+        data: { active: true, message: null, ends_at: null, retry_after: 60 },
+        error: null,
+      })
+    const mint = vi.mocked(api.createCableToken).mockImplementationOnce(async () => {
+      setMaintenanceState({ active: true, retryAfter: 60 })
+      return { data: null, error: 'Maintenance', errorCode: 'maintenance', status: 503, retryAfter: 60 }
+    })
+
+    setMaintenanceState({ active: true, retryAfter: 30 })
+    await subscribeToUserMessages(vi.fn())
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(poll).toHaveBeenCalledTimes(1)
+    expect(mint).not.toHaveBeenCalled()
+
+    clearMaintenanceState()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(mint).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    resolveOldPoll({
+      data: { active: false, message: null, ends_at: null, retry_after: null },
+      error: null,
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(54_999)
+    expect(poll).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(poll).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(1)
+    expect(mint).toHaveBeenCalledTimes(1)
+  })
+
   it('reconnects immediately when maintenance state clears externally', async () => {
     vi.useFakeTimers()
     vi.mocked(api.createCableToken)

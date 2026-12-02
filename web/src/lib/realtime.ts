@@ -112,7 +112,7 @@ class CableConnection {
   private socket: WebSocket | null = null
   private welcomed = false
   private stopped = false
-  private waitingForMaintenance = false
+  private maintenanceWait?: symbol
   private reconnectAttempts = 0
   private reconnectTimer?: number
   private maintenancePollTimer?: number
@@ -189,7 +189,7 @@ class CableConnection {
 
   dispose() {
     this.stopped = true
-    this.waitingForMaintenance = false
+    this.maintenanceWait = undefined
     window.clearTimeout(this.reconnectTimer)
     window.clearTimeout(this.maintenancePollTimer)
     this.unsubscribeMaintenance?.()
@@ -200,43 +200,44 @@ class CableConnection {
   }
 
   private waitForMaintenanceEnd(retryAfter: number | null | undefined) {
-    if (this.stopped || this.waitingForMaintenance) return
-    this.waitingForMaintenance = true
+    if (this.stopped || this.maintenanceWait) return
+    const wait = Symbol()
+    this.maintenanceWait = wait
     window.clearTimeout(this.reconnectTimer)
     this.unsubscribeMaintenance = subscribeMaintenance(() => {
       if (!getMaintenanceState().active) this.resumeFromMaintenance()
     })
-    this.scheduleMaintenancePoll(retryAfter)
+    this.scheduleMaintenancePoll(wait, retryAfter)
   }
 
-  private scheduleMaintenancePoll(retryAfter: number | null | undefined) {
+  private scheduleMaintenancePoll(wait: symbol, retryAfter: number | null | undefined) {
     // A timer can only check the read-only endpoint. A cleared state can wake
     // the connection sooner, and an active window suppresses all token writes.
     this.maintenancePollTimer = window.setTimeout(() => {
-      void this.pollMaintenanceStatus(retryAfter)
+      void this.pollMaintenanceStatus(wait, retryAfter)
     }, maintenanceRetryDelayMs(retryAfter))
   }
 
-  private async pollMaintenanceStatus(retryAfter: number | null | undefined) {
-    if (this.stopped || !this.waitingForMaintenance) return
+  private async pollMaintenanceStatus(wait: symbol, retryAfter: number | null | undefined) {
+    if (this.stopped || this.maintenanceWait !== wait) return
     if (typeof document !== 'undefined' && !isVisiblePage(document.visibilityState)) {
-      this.scheduleMaintenancePoll(retryAfter)
+      this.scheduleMaintenancePoll(wait, retryAfter)
       return
     }
 
     const state = await refreshMaintenanceStatus(() => api.getMaintenanceStatus())
-    if (this.stopped || !this.waitingForMaintenance) return
+    if (this.stopped || this.maintenanceWait !== wait) return
 
     if (!state.active) {
       this.resumeFromMaintenance()
     } else {
-      this.scheduleMaintenancePoll(state.retryAfter ?? retryAfter)
+      this.scheduleMaintenancePoll(wait, state.retryAfter ?? retryAfter)
     }
   }
 
   private resumeFromMaintenance() {
-    if (this.stopped || !this.waitingForMaintenance) return
-    this.waitingForMaintenance = false
+    if (this.stopped || !this.maintenanceWait) return
+    this.maintenanceWait = undefined
     window.clearTimeout(this.maintenancePollTimer)
     this.unsubscribeMaintenance?.()
     this.unsubscribeMaintenance = undefined
