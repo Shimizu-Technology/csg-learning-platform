@@ -35,6 +35,8 @@ interface ActiveUpload {
 
 export const MAX_CONCURRENT_VIDEO_UPLOADS = 2
 const MAX_COMPLETION_ATTEMPTS = 3
+// Auth, timeout and rate-limit responses say nothing about the upload itself.
+const AMBIGUOUS_CLIENT_STATUSES = new Set([401, 408, 429])
 
 interface UploadWaiter {
   resolve: (release: () => void) => void
@@ -424,7 +426,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 error: error instanceof Error ? error.message : 'Failed to confirm video upload',
                 status: undefined,
               }))
-              if (result.status !== undefined && result.status >= 400 && result.status < 500) {
+              if (result.status !== undefined && result.status >= 400 && result.status < 500 && !AMBIGUOUS_CLIENT_STATUSES.has(result.status)) {
                 uploadedS3Key = s3Key
                 throw new Error(result.error || 'Video upload confirmation was rejected')
               }

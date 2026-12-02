@@ -372,8 +372,7 @@ async function fetchApi<T>(
         }
         const error = errorMessage(errorBody, response.status);
         const errorCode = maintenance ? 'maintenance' : apiErrorCode(errorBody);
-        // The upload flow treats every completion 4xx as a definitive rejection.
-        const retryUnauthorized = response.status === 401 && !didRetryUnauthorized && endpoint !== EDITOR_VIDEO_COMPLETION_PATH;
+        const retryUnauthorized = response.status === 401 && !didRetryUnauthorized;
         const retryTransient = canRetry && RETRYABLE_STATUSES.has(response.status) && !maintenance;
 
         if (retryUnauthorized && attempt < maxAttempts) {

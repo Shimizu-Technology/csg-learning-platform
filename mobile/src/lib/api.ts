@@ -217,9 +217,7 @@ export class CsgApi {
         const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
         const maintenance = isMaintenanceErrorPayload(payload, response.status);
         const getRequest = !init.method || init.method === 'GET';
-        // The upload flow treats every completion 4xx as a definitive rejection.
-        const retryUnauthorized = response.status === 401 && path !== EDITOR_VIDEO_COMPLETION_PATH;
-        if (attempt === 0 && (retryUnauthorized || (getRequest && RETRYABLE.has(response.status) && !maintenance))) {
+        if (attempt === 0 && (response.status === 401 || (getRequest && RETRYABLE.has(response.status) && !maintenance))) {
           return this.request<T>(path, init, attempt + 1, timeoutMs, parse);
         }
         throw apiErrorFromPayload(payload, response.status, response.headers?.get?.('Retry-After'));

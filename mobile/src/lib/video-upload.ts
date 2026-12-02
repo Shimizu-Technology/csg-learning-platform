@@ -7,6 +7,8 @@ export { MAX_VIDEO_SIZE } from './video-upload-policy';
 const PART_SIZE = 16 * 1024 * 1024;
 const MAX_ATTEMPTS = 4;
 const MAX_COMPLETION_ATTEMPTS = 3;
+// Auth, timeout and rate-limit responses say nothing about the upload itself.
+const AMBIGUOUS_CLIENT_STATUSES = new Set([401, 408, 429]);
 
 export interface VideoUploadAsset {
   uri: string;
@@ -84,7 +86,7 @@ async function confirmEditorUpload(api: CsgApi, s3Key: string, signal?: AbortSig
       break;
     } catch (error) {
       const status = error instanceof ApiError ? error.status : undefined;
-      if (status !== undefined && status >= 400 && status < 500) {
+      if (status !== undefined && status >= 400 && status < 500 && !AMBIGUOUS_CLIENT_STATUSES.has(status)) {
         await api.abandonUpload(s3Key).catch(() => undefined);
         throw error;
       }

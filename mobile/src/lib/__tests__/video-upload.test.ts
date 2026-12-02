@@ -97,6 +97,19 @@ describe('lesson video storage upload', () => {
     expect(api.abandonUpload.mock.calls).toEqual([[scopedKey]]);
   });
 
+  it.each([401, 408, 429])('retries a %i confirmation response without abandoning', async (status) => {
+    jest.useFakeTimers();
+    const api = apiMock();
+    api.completeEditorVideoUpload.mockRejectedValueOnce(new ApiError('Try again', status)).mockResolvedValue(undefined);
+
+    const result = scopedUpload(api);
+    await jest.runAllTimersAsync();
+
+    await expect(result).resolves.toBe(scopedKey);
+    expect(api.completeEditorVideoUpload).toHaveBeenCalledTimes(2);
+    expect(api.abandonUpload).not.toHaveBeenCalled();
+  });
+
   it('surfaces the last error after three ambiguous responses without abandoning', async () => {
     jest.useFakeTimers();
     const api = apiMock();

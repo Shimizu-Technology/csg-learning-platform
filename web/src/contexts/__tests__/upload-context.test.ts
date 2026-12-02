@@ -205,6 +205,20 @@ describe('single-part editor uploads', () => {
     expect(vi.mocked(api.abandonUpload).mock.calls).toEqual([[key]])
   })
 
+  it.each([401, 408, 429])('retries a %i confirmation response without abandoning', async (status) => {
+    vi.useFakeTimers()
+    const complete = vi.mocked(api.completeEditorVideoUpload)
+      .mockResolvedValueOnce({ data: null, error: 'Try again', status })
+      .mockResolvedValue(confirmed)
+    const pending = await startUpload()
+    await act(async () => {
+      await vi.runAllTimersAsync()
+      await expect(pending.result).resolves.toMatchObject({ s3Key: key })
+    })
+    expect(complete).toHaveBeenCalledTimes(2)
+    expect(api.abandonUpload).not.toHaveBeenCalled()
+  })
+
   it('surfaces the last error after three ambiguous responses without abandoning', async () => {
     vi.useFakeTimers()
     const error = 'Request timed out'
