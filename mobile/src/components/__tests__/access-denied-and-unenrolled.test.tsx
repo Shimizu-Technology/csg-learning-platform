@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 const mockOpenWeb = jest.fn().mockResolvedValue(undefined);
 const mockOpenExternal = jest.fn().mockResolvedValue(undefined);
@@ -163,7 +163,12 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     );
   }
 
+  const originalOs = Platform.OS;
+  const setOs = (os: typeof Platform.OS) => Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
+  afterEach(() => setOs(originalOs));
+
   it('shows pending-purchase confirmation state with authenticated web handoff and refreshes cohorts on Refresh status', async () => {
+    setOs('android');
     mockDashboard.mockResolvedValue({
       dashboard: {
         enrolled: false,
@@ -183,6 +188,7 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
   });
 
   it('shows clear unenrolled guidance with browse and support actions instead of cohort-picker jargon', async () => {
+    setOs('android');
     mockDashboard.mockResolvedValue({
       dashboard: {
         enrolled: false,
@@ -198,6 +204,39 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     fireEvent.press(screen.getByText('Browse courses on the web'));
     await waitFor(() => expect(mockOpenWeb).toHaveBeenCalledWith(expect.anything(), '/courses'));
     expect(screen.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/)).toBeTruthy();
+  });
+
+  it('shows no web purchase prompts or catalog links on iOS (App Store Guideline 3.1.1)', async () => {
+    setOs('ios');
+    mockDashboard.mockResolvedValue({
+      dashboard: {
+        enrolled: false,
+        user: { id: 7, full_name: 'Maria', role: 'student' },
+        catalog_enabled: true,
+        pending_purchases: [{ id: 20, cohort_id: 13, course_name: 'Python Fundamentals' }],
+      },
+    });
+    const pending = renderToday();
+    await waitFor(() => expect(pending.getByText('Confirming your enrollment in Python Fundamentals')).toBeTruthy());
+    expect(pending.queryByText('Check enrollment on the web')).toBeNull();
+    expect(pending.queryByText(/on the web|payment/)).toBeNull();
+    expect(pending.getByText('Refresh status')).toBeTruthy();
+    pending.unmount();
+
+    mockDashboard.mockResolvedValue({
+      dashboard: {
+        enrolled: false,
+        user: { id: 7, full_name: 'Maria', role: 'student' },
+        catalog_enabled: true,
+        pending_purchases: [],
+      },
+    });
+    const empty = renderToday();
+    await waitFor(() => expect(empty.getByText('No course yet')).toBeTruthy());
+    expect(empty.queryByText('Browse courses on the web')).toBeNull();
+    expect(empty.queryByText(/on the web/)).toBeNull();
+    expect(empty.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/)).toBeTruthy();
+    expect(mockOpenWeb).not.toHaveBeenCalled();
   });
 
   it('refreshes accessible cohorts when tapping Refresh status on unenrolled Learn', async () => {
