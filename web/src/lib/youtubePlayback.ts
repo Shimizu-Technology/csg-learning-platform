@@ -1,4 +1,4 @@
-import { isPlaybackRate, nearestPlaybackRate, readPlaybackRate, rememberPlaybackRate } from './playbackRate'
+import { isPlaybackRate, nearestPlaybackRate, readPlaybackRate, rememberPlaybackRate, subscribePlaybackRate } from './playbackRate'
 
 export type YouTubeMessage = { event: string; info?: unknown; id?: number | string }
 
@@ -19,6 +19,7 @@ export function connectYouTubePlayback(
   let restored = false
   let requested: number | undefined
   let observed = 1
+  let available: number[] = []
 
   const receive = (event: MessageEvent) => {
     if (event.origin !== origin || event.source !== iframe.contentWindow) return
@@ -34,7 +35,8 @@ export function connectYouTubePlayback(
     if (!restored && isPlaybackRate(info?.playbackRate)) observed = info.playbackRate
     if (!restored && Array.isArray(info?.availablePlaybackRates) && info.availablePlaybackRates.length) {
       restored = true
-      const rate = nearestPlaybackRate(readPlaybackRate(userId), info.availablePlaybackRates)
+      available = info.availablePlaybackRates
+      const rate = nearestPlaybackRate(readPlaybackRate(userId), available)
       if (rate !== observed) {
         requested = rate
         command('setPlaybackRate', rate)
@@ -63,10 +65,19 @@ export function connectYouTubePlayback(
     command('addEventListener', 'onStateChange')
     command('addEventListener', 'onPlaybackRateChange')
   }
+  const unsubscribeRate = subscribePlaybackRate(userId, (saved) => {
+    if (!restored || !available.length) return
+    const rate = nearestPlaybackRate(saved, available)
+    // Compare with a speed still on its way, so a quick change back is sent too.
+    if (rate === (requested ?? observed)) return
+    requested = rate
+    command('setPlaybackRate', rate)
+  })
   window.addEventListener('message', receive)
   iframe.addEventListener('load', listen)
   listen()
   return () => {
+    unsubscribeRate()
     window.removeEventListener('message', receive)
     iframe.removeEventListener('load', listen)
   }

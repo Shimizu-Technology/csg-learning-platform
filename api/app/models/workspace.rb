@@ -71,6 +71,22 @@ class Workspace < ApplicationRecord
     workspace_memberships.exists?(user_id: user.id)
   end
 
+  # Set-based counterpart of visible_to? for school message fan-out.
+  def school_visible_recipient_users
+    return User.none unless active? && school_id
+
+    admins = SchoolRecipients.admins(school: school_id)
+    if cohort?
+      return User.none unless cohort&.school_id == school_id && Curriculum.exists?(id: cohort.curriculum_id, school_id: school_id)
+
+      students = SchoolRecipients.internal(school: school_id, roles: %w[student],
+        users: cohort.enrollments.where(school_id: school_id).with_read_access.select(:user_id))
+      return SchoolRecipients.cohort_staff(school: school_id, cohort: cohort).or(students)
+    end
+
+    admins.or(SchoolRecipients.internal(school: school_id, users: workspace_memberships.where(school_id: school_id).select(:user_id)))
+  end
+
   def channels_manageable_by?(user, context: SchoolContext.current)
     return false unless user && !user.archived? && active?
     if SchoolContext.enabled?

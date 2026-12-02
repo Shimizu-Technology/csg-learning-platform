@@ -279,7 +279,10 @@ class CurriculumCopyForCohort
       blockers = blockers_for(cohort, @source)
       raise Blocked.new(*blockers.first) if blockers.any?
       if @scoped
-        AuthoringContentClone.deny_managed_video_references!(content_block_scope.where(id: @block_ids).select(:s3_video_key, :metadata))
+        blocks = content_block_scope.where(id: @block_ids).to_a
+        raise MediaChanged if blocks.any? { |block| S3ObjectCleanup.video_keys(block).any? { |key| !verified[key] } }
+
+        S3ObjectCleanup.authorize_video_copy!(blocks, context: @context, verified_keys: verified)
       end
       raise MediaChanged if content_block_scope.where(id: @block_ids).where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).any? { |key| !verified[key] }
 
@@ -342,13 +345,27 @@ class CurriculumCopyForCohort
   # before any row lock (sorted, so two copies take the advisory locks in the
   # same order).
   def verify_video_keys!
+    return {} if @scoped && !cohort_scope.exists?(id: @cohort.id, curriculum_id: @source_id)
+
     keys = ApplicationRecord.uncached do
-      content_block_scope.joins(lesson: :curriculum_module)
-        .where(modules: { curriculum_id: @source_id })
-        .merge(module_scope)
-        .where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).sort
+      blocks = content_block_scope.joins(lesson: :curriculum_module)
+        .where(modules: { curriculum_id: @source_id }).merge(module_scope)
+      if @scoped
+        source = curriculum_scope.find_by(id: @source_id)
+        return {} unless source
+
+        access = LessonEditAccess.for(@user, source, context: @context)
+        unless admin_actor? || (access.reason == "shared" && access.copy_cohorts.any? { |cohort| cohort.id == @cohort.id })
+          return {}
+        end
+
+        records = blocks.to_a
+        S3ObjectCleanup.authorize_video_copy!(records, context: @context)
+        records.flat_map { |block| S3ObjectCleanup.video_keys(block) }.uniq.sort
+      else
+        blocks.where.not(s3_video_key: [ nil, "" ]).distinct.pluck(:s3_video_key).sort
+      end
     end
-    keys.reject! { |key| S3ObjectCleanup.managed_key?(key) } if @scoped
     keys.to_h do |key|
       problem = S3ObjectCleanup.verify_attachment(key)
       raise Blocked.new("media_missing", "A hosted video in this curriculum #{problem}, so it can't be copied. Replace that video, then try again.") if problem
@@ -794,6 +811,9 @@ class CurriculumCopyForCohort
   # [[code, message], ...]; empty when the copy can go ahead.
   def blockers_for(cohort, source)
     return [ [ "source_missing", "That curriculum no longer exists." ] ] unless source
+    if @scoped && cohort.curriculum_id != source.id
+      return [ [ "cohort_source_mismatch", "#{cohort.name} uses a different curriculum. Reload this cohort and copy its current curriculum." ] ]
+    end
     return [ [ "source_changed", "#{cohort.name} no longer uses #{display_name(source)}. Reload to see its current curriculum." ] ] unless cohort.curriculum_id == source.id
 
     blockers = []

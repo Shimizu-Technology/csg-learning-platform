@@ -23,6 +23,7 @@ import { MessageAuthorContext } from '@/components/message-author-context';
 import { MessageBubble } from '@/components/message-bubble';
 import { ComposerLimitNotice } from '@/components/composer-limit-notice';
 import { ImagePreview } from '@/components/image-preview';
+import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { FormattingToggleButton, MessageFormattingToolbar } from '@/components/message-formatting-toolbar';
 import { composerInputBehavior } from '@/lib/composer-input';
 import { ReactionDetailsSheet } from '@/components/reaction-details-sheet';
@@ -84,6 +85,7 @@ const INCOMPLETE_THREAD_LINK = 'This thread link is incomplete. Open it again fr
 export default function ThreadScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const maintenanceBannerHeight = useMaintenanceBannerHeight();
   const params = useLocalSearchParams<{ id: string; kind: string; conversationId: string; workspaceId: string; messageId?: string }>();
   const rootId = Number(params.id);
   const anchorMessageId = Number(params.messageId) || undefined;
@@ -674,7 +676,7 @@ export default function ThreadScreen() {
     return actions;
   })() : [];
 
-  return <SafeAreaView edges={['top', 'bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.safe}>
+  return <SafeAreaView edges={['top', 'bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.safe}>
     <View style={styles.header}><BackButton style={styles.back} /><View><Text maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>Thread</Text><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.subtitle}>{root?.reply_count ?? replies.length} {(root?.reply_count ?? replies.length) === 1 ? 'reply' : 'replies'}</Text></View></View>
     {!error && (!destinationReady || (loading && !root)) ? <LoadingState label="Loading thread" /> : error || !root ? <ErrorState message={error || 'This thread is no longer available.'} {...(error === INCOMPLETE_THREAD_LINK ? { retryLabel: 'Go to Messages', retry: () => router.replace('/messages') } : { retry: () => void load() })} /> : <>
       <FlatList ref={listRef} style={styles.messageList} data={threadItems}

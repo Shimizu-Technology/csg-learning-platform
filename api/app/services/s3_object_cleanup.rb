@@ -18,7 +18,7 @@ class S3ObjectCleanup
     # (still in use), :rejected (not a managed key or school mismatch) or :failed.
     def delete_unreferenced(key, school_id: nil, ignore_grant_id: nil)
       return :skipped if key.blank?
-      unless managed_key?(key)
+      unless managed_key?(key) || school_message_attachment_key?(key, school_id)
         Rails.logger.warn("[S3ObjectCleanup] Rejected unmanaged object key: #{key}")
         return :rejected
       end
@@ -107,10 +107,22 @@ class S3ObjectCleanup
       MANAGED_KEY_PATTERNS.any? { |pattern| pattern.match?(key.to_s) }
     end
 
-    def deny_school_video_copy!(*keys)
-      return unless SchoolContext.enabled? && keys.any? { |key| managed_key?(key) }
+    # Only server-loaded, locked source references can be shared. The callers
+    # enforce curriculum visibility and destination write access before copying.
+    def authorize_video_copy!(blocks, context:, verified_keys: nil)
+      blocks.each do |block|
+        video_keys(block).each do |key|
+          unless (!verified_keys || verified_keys.include?(key)) && managed_key?(key) && context.owns?(block) &&
+              StorageGrant.key_allowed_for_school?(key, school_id: context.school_id, record: block)
+            raise StorageGrant::Denied.new("A hosted video is unavailable to copy in this school. Replace the video and try again.",
+              code: "video_copy_unavailable")
+          end
+        end
+      end
+    end
 
-      raise SchoolContext::Denied.new("School access is unavailable for this action", code: "school_action_unavailable")
+    def video_keys(block)
+      ([ block.s3_video_key ] + block.video_version_keys).compact_blank
     end
 
     def with_key_lock(key)
@@ -126,6 +138,10 @@ class S3ObjectCleanup
     end
 
     private
+
+    def school_message_attachment_key?(key, school_id)
+      school_id.present? && StorageGrant::RECORD_KEY_PATTERNS.fetch("MessageAttachment").match?(key)
+    end
 
     def referenced?(key, ignore_grant_id: nil)
       active_grant_referenced = if SchoolContext.enabled?

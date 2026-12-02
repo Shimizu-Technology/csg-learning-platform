@@ -83,6 +83,41 @@ describe('VideoPlayer section seeking', () => {
     }
   })
 
+  it('moves players already on the page, and in other tabs, to the viewer’s new speed only', async () => {
+    const mount = async (title: string) => {
+      const container = document.createElement('div')
+      const root = createRoot(container)
+      roots.push(root)
+      await act(async () => root.render(<VideoPlayer title={title} fetchStreamUrl={async () => '/synthetic.mp4'} onSaveProgress={vi.fn()} />))
+      const video = container.querySelector('video')!
+      act(() => video.dispatchEvent(new Event('loadedmetadata')))
+      return { select: container.querySelector<HTMLSelectElement>('[aria-label="Playback speed"]')!, video }
+    }
+    const first = await mount('Part 1')
+    const second = await mount('Part 2')
+    act(() => {
+      first.select.value = '1.5'
+      first.select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(second.video.playbackRate).toBe(1.5)
+    expect(second.select.value).toBe('1.5')
+    expect(readPlaybackRate(17)).toBe(1.5)
+
+    // Another viewer on this browser keeps their own speed and doesn't move this one.
+    act(() => rememberPlaybackRate(18, 0.75))
+    expect(second.video.playbackRate).toBe(1.5)
+
+    // A change in another tab arrives as a storage event for this viewer's key.
+    act(() => {
+      localStorage.setItem('csg:playback-rate:v1:17', '1.25')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'csg:playback-rate:v1:17', newValue: '1.25' }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'csg:playback-rate:v1:18', newValue: '2' }))
+    })
+    expect(first.video.playbackRate).toBe(1.25)
+    expect(second.video.playbackRate).toBe(1.25)
+    expect(first.select.value).toBe('1.25')
+  })
+
   it('syncs external rates, clamps above 2× and ignores the loading reset', async () => {
     rememberPlaybackRate(17, 1.5)
     const container = document.createElement('div')

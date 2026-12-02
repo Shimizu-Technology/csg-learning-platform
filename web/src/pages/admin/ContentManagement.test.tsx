@@ -384,8 +384,10 @@ it('does not refocus the heading on reload and restores focus to Edit after savi
   await renderAt('/admin/content?curriculum=1&pane=detail')
   await act(async () => button('Edit curriculum').click())
   await act(async () => container.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-  await act(async () => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))))
-  expect(document.activeElement).toBe(button('Edit curriculum'))
+  await vi.waitFor(() => {
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(button('Edit curriculum'))
+  })
 })
 it('consumes a module hash once while keeping its expanded state', async () => {
   const scroll = vi.fn()

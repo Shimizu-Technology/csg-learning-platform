@@ -193,9 +193,10 @@ test('staff can insert, move and delete a placement chip', async ({ page, baseUR
   await first.click()
   await page.keyboard.press('End')
   await text.getByRole('button', { name: 'Insert video' }).click()
-  await text.getByRole('button', { name: /Lesson video 1 of 5/ }).click()
+  await expect(text.getByRole('button', { name: fixture.extra.title })).toHaveCount(0)
+  await text.getByRole('button', { name: /Lesson video 1 of 4/ }).click()
   const chip = text.locator('[data-video-placement="1"]')
-  await expect(chip).toHaveText(/Lesson video 1 of 5: Create a task list/)
+  await expect(chip).toHaveText(/Lesson video 1 of 4: Create a task list/)
   const destination = text.locator('.tiptap > p').last()
   await expect(text.locator('.tiptap').locator(':scope > *').nth(1)).toHaveAttribute('data-video-placement', '1')
   await chip.dragTo(destination, { targetPosition: { x: 8, y: 8 } })
@@ -204,7 +205,7 @@ test('staff can insert, move and delete a placement chip', async ({ page, baseUR
   await expect.poll(() => writes.at(-1)?.lesson.blocks.find((block) => block.id === 11)?.body).toContain('<div data-lesson-video="1"></div>')
   await exercise.getByText('Try it yourself.', { exact: true }).click()
   await exercise.getByRole('button', { name: 'Insert video' }).click()
-  await exercise.getByRole('button', { name: /Lesson video 2 of 5/ }).click()
+  await exercise.getByRole('button', { name: /Lesson video 2 of 4/ }).click()
   const moved = exercise.locator('[data-video-placement="2"]')
   await moved.click()
   await page.keyboard.press('Backspace')
@@ -214,8 +215,129 @@ test('staff can insert, move and delete a placement chip', async ({ page, baseUR
   await expect(preview.getByRole('navigation', { name: 'Lesson video parts' })).toBeVisible()
   await expect(preview.getByRole('region', { name: 'Create a task list', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
-  await page.getByRole('radio', { name: /Playlist/ }).check()
+  const insertVideo = text.getByRole('button', { name: 'Insert video' })
+  for (const layout of ['One after another', 'Playlist']) {
+    await page.getByRole('radio', { name: new RegExp(layout) }).check()
+    await insertVideo.click()
+    await expect(text.getByRole('button', { name: /Lesson video 4 of 4/ })).toBeVisible()
+    await expect(text.getByRole('button', { name: fixture.extra.title })).toHaveCount(0)
+    await insertVideo.click()
+  }
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(preview.getByRole('navigation', { name: 'Lesson video playlist' })).toBeVisible()
 
 })
+
+for (const width of [1280, 390]) {
+  test(`staff can show a video under a heading at ${width}px`, async ({ page, baseURL }) => {
+    const html = [
+      '<h2>Render the starting tasks</h2>',
+      '<p>Create a TaskList component.</p>',
+      '<p>Render it from an array of task objects.</p>',
+      '<h3>Check the output</h3>',
+      '<ul><li>Four tasks show in order.</li></ul>',
+      '<h2>Handle the form submission</h2>',
+      '<p>Read the input value when the form is submitted.</p>',
+    ].join('\n')
+    const markdown = '## Keep the list in state\n\nUse React state so the list updates.\n\nTry it twice.'
+    const blocks = [
+      ...fixture.parts.slice(0, 2).map((part, index) => ({
+        id: index + 1, block_type: 'video', title: part.title, position: index,
+        video_url: 'https://example.test/fixture-video', metadata: {}, body: null,
+      })),
+      { id: 11, block_type: 'text', title: null, position: 2, metadata: {}, body: html },
+      { id: 12, block_type: 'exercise', title: 'Practice', position: 3, metadata: {}, body: markdown },
+    ]
+    const response = {
+      lesson: {
+        id: lessonId, title: fixture.title, module_id: 31, curriculum_id: 1, video_layout: 'steps', lesson_type: 'video',
+        position: 0, required: true, release_day: 0, updated_at: '2026-11-30T00:00:00Z', objectives: [], content_blocks: blocks,
+      },
+      access: { can_edit: true, reason: 'admin', grants: [], copy_cohorts: [], shared_with: [] },
+      completion_impact: { completed_learners: 0, cohorts: [] },
+      block_activity: [],
+      context: {
+        curriculum: { id: 1, name: 'React fixture' },
+        module: { id: 31, name: 'React', release_days: [{ release_day: 0, week: 1, day_name: 'Monday' }] },
+        used_in: [], other_cohorts_count: 0, submissions_count: 0, waiting_count: 0, open_help_count: 0,
+      },
+    }
+    const bodies: Array<Record<number, string | null>> = []
+    await page.setViewportSize({ width, height: width === 1280 ? 850 : 844 })
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.origin !== baseURL) return route.abort()
+      if (!url.pathname.startsWith('/api/v1/')) return route.continue()
+      if (url.pathname === '/api/v1/sessions') return route.fulfill({ json: {
+        user: { id: 51, clerk_id: 'observer-fixture', first_name: 'Fixture', full_name: 'Fixture Staff', role: 'admin', is_admin: true, is_staff: true },
+        enrollments: [],
+      } })
+      if (url.pathname.endsWith('/block_editor')) {
+        if (route.request().method() !== 'GET') {
+          const saved: { lesson: { blocks: Array<{ id: number; body: string | null }> } } = route.request().postDataJSON()
+          bodies.push(Object.fromEntries(saved.lesson.blocks.map((block) => [block.id, block.body])))
+          // Echo the saved bodies back, as the API does.
+          for (const block of blocks) block.body = saved.lesson.blocks.find((item) => item.id === block.id)?.body ?? block.body
+        }
+        return route.fulfill({ json: response })
+      }
+      if (url.pathname.endsWith('/learning_objectives')) return route.fulfill({ json: { learning_objectives: [] } })
+      if (url.pathname.endsWith('/rubrics')) return route.fulfill({ json: { rubrics: [] } })
+      return route.fulfill({ status: 404, json: { error: 'Fixture endpoint unavailable' } })
+    })
+    const screenshot = async (name: string) => {
+      await page.evaluate(() => document.fonts.ready)
+      if (output) await page.screenshot({ path: resolve(output, `${name}-${width}.png`), fullPage: true, animations: 'disabled' })
+    }
+    const marker = (id: number) => `<div data-lesson-video="${id}"></div>`
+    const save = async () => {
+      const count = bodies.length
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click()
+      await expect.poll(() => bodies.length).toBe(count + 1)
+      return bodies.at(-1)!
+    }
+
+    await page.goto(`/admin/lessons/${lessonId}/edit`)
+    const first = page.getByRole('article', { name: 'Video block, 1 of 4' }).getByRole('combobox', { name: 'Show under' })
+    const second = page.getByRole('article', { name: 'Video block, 2 of 4' }).getByRole('combobox', { name: 'Show under' })
+    await expect(first).toHaveValue('top')
+    await expect(first.locator('optgroup')).toHaveCount(2)
+    await expect(first.locator('option')).toHaveText(['Top of the lesson', 'Render the starting tasks', ' Check the output', 'Handle the form submission', 'Keep the list in state'])
+
+    await first.selectOption({ label: 'Render the starting tasks' })
+    await second.selectOption({ label: 'Keep the list in state' })
+    await first.scrollIntoViewIfNeeded()
+    await screenshot('show-under-editor')
+    let saved = await save()
+    expect(saved[11]).toBe(html.replace('component.</p>', `component.</p>\n${marker(1)}`))
+    expect(saved[12]).toBe(markdown.replace('updates.', `updates.\n\n${marker(2)}`))
+
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    const preview = page.getByTestId('lesson-preview')
+    const placed = preview.getByRole('region', { name: 'Create a task list', exact: true })
+    await expect(placed).toBeVisible()
+    const follows = (a: string, b: string) => page.evaluate(([before, after]) => {
+      const find = (text: string) => [...document.querySelectorAll('[data-testid="lesson-preview"] p, [data-testid="lesson-preview"] section')]
+        .find((element) => element.textContent?.startsWith(text) || element.getAttribute('aria-label') === text)
+      const first = find(before)
+      const second = find(after)
+      return Boolean(first && second && first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+    }, [a, b])
+    expect(await follows('Create a TaskList component.', 'Create a task list')).toBe(true)
+    expect(await follows('Create a task list', 'Render it from an array')).toBe(true)
+    expect(await follows('Use React state', 'Add a task')).toBe(true)
+    await screenshot('show-under-preview')
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+
+    await first.selectOption({ label: ' Check the output' })
+    saved = await save()
+    expect(saved[11]).toBe(html.replace('order.</li></ul>', `order.</li></ul>\n${marker(1)}`))
+    await expect(first).toHaveValue(/:1$/)
+
+    await first.selectOption({ label: 'Top of the lesson' })
+    await second.selectOption({ label: 'Top of the lesson' })
+    saved = await save()
+    expect(saved[11]).toBe(html)
+    expect(saved[12]).toBe(markdown)
+  })
+}

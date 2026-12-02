@@ -13,6 +13,7 @@ import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet,
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
+import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
 import { fonts } from '@/constants/csg-theme';
 import type { CohortOfficeHour } from '@/lib/types';
@@ -47,6 +48,7 @@ function validWallTime(value: string) {
 export default function CohortScheduleScreen() {
   const styles = useStyles();
   const { colors: c } = useTheme();
+  const maintenanceBannerHeight = useMaintenanceBannerHeight();
   const { goBack } = useBackNavigation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
@@ -93,7 +95,7 @@ export default function CohortScheduleScreen() {
   if (!user?.is_staff) return <StaffOnlyScreen message="An instructor or admin manages the cohort schedule." />;
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}><BackButton style={styles.iconButton} onPress={() => draft ? setDraft(null) : goBack()} /><View style={styles.flex}><Text style={styles.kicker}>{cohort?.name || 'COHORT'}</Text><Text style={styles.headerTitle}>{draft ? draft.id ? 'Edit session' : 'New session' : 'Schedule'}</Text></View>{draft ? <Pressable accessibilityRole="button" accessibilityLabel="Close editor" onPress={() => setDraft(null)} style={styles.iconButton}><X color={c.text.body} size={20} /></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel="Add a session" onPress={() => setDraft({ ...emptyDraft })} style={styles.add}><Plus color={c.text.strong} size={19} /></Pressable>}</View>
-    {query.isPending && !query.data ? <LoadingState label="Loading sessions" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}><ScrollView keyboardShouldPersistTaps="handled" refreshControl={!draft ? <RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} /> : undefined} contentContainerStyle={styles.content}>
+    {query.isPending && !query.data ? <LoadingState label="Loading sessions" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flex}><ScrollView keyboardShouldPersistTaps="handled" refreshControl={!draft ? <RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} /> : undefined} contentContainerStyle={styles.content}>
       {draft ? <>
         <Text style={styles.intro}>Times are in {schoolTimeDescription()}. The class will see this session and its meeting link.</Text>
         <Field label="TITLE" value={draft.title} onChangeText={(value) => update('title', value)} placeholder="Office hours or live class" />

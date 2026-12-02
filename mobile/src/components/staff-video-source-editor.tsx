@@ -6,11 +6,11 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { CheckCircle2, Film, Link2, ShieldCheck, UploadCloud, X } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { fonts } from '@/constants/csg-theme';
-import { MAX_VIDEO_SIZE, type VideoUploadAsset } from '@/lib/video-upload';
+import { MAX_VIDEO_SIZE, type VideoUploadAsset, type VideoUploadProgress } from '@/lib/video-upload';
 
 export interface StaffVideoSourceValue {
   video_url: string;
@@ -25,7 +25,7 @@ interface StaffVideoSourceEditorProps {
   uploadedAt?: string | null;
   uploadedBy?: string | null;
   onChange: (patch: Partial<StaffVideoSourceValue>) => void;
-  onUpload: (asset: VideoUploadAsset, onProgress: (percent: number, label: string) => void) => Promise<{ s3_video_key: string; s3_video_content_type: string; s3_video_size: number }>;
+  onUpload: (asset: VideoUploadAsset, onProgress: VideoUploadProgress, signal: AbortSignal) => Promise<{ s3_video_key: string; s3_video_content_type: string; s3_video_size: number }>;
   onAbandon: (s3Key: string) => Promise<void>;
   onCleanupDeferred?: (s3Key: string) => Promise<void>;
   onBusyChange?: (busy: boolean) => void;
@@ -64,6 +64,8 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
   const { colors: c, scheme } = useTheme();
   const [preferredMode, setPreferredMode] = useState<'link' | 'upload'>(() => value.s3_video_key ? 'upload' : 'link');
   const [uploading, setUploading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const uploadController = useRef<AbortController | null>(null);
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('Ready to upload');
   const [selectedName, setSelectedName] = useState<string | null>(null);
@@ -80,6 +82,7 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
   }, [staged, uploadedAt, uploadedBy]);
 
   useEffect(() => { onBusyChange?.(uploading); }, [onBusyChange, uploading]);
+  useEffect(() => () => uploadController.current?.abort(), []);
 
   const clearUpload = async () => {
     const key = value.s3_video_key;
@@ -102,7 +105,7 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
   };
 
   const uploadPickedVideo = async (picked: { uri: string; name?: string | null; size?: number | null; mimeType?: string | null }) => {
-    if (uploading) return;
+    if (uploadController.current) return;
     const file = new File(picked.uri);
     const name = picked.name || `lesson-video-${Date.now()}.mp4`;
     const mimeType = supportedMime(picked.mimeType) || supportedMime(file.type) || fallbackMime(name);
@@ -115,11 +118,17 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
     };
     if (!asset.size || asset.size <= 0) { Alert.alert('Could not read video', 'Choose the video again from Files or Photos.'); return; }
     if (asset.size > MAX_VIDEO_SIZE) { Alert.alert('Video is too large', 'Lesson videos must be 5 GB or smaller.'); return; }
+    const controller = new AbortController();
+    uploadController.current = controller;
     setUploading(true);
     setSelectedName(asset.name);
     setProgress(0);
     try {
-      const uploaded = await onUpload(asset, (nextProgress, nextStatus) => { setProgress(nextProgress); setStatus(nextStatus); });
+      const uploaded = await onUpload(asset, (nextProgress, nextStatus, stage) => {
+        setProgress(nextProgress);
+        setStatus(nextStatus);
+        setConfirming(stage === 'confirming');
+      }, controller.signal);
       const previousOrphan = value.s3_video_key && value.s3_video_key !== persistedS3Key ? value.s3_video_key : null;
       if (previousOrphan && previousOrphan !== uploaded.s3_video_key) {
         try { await onAbandon(previousOrphan); }
@@ -137,11 +146,19 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
     } catch (error) {
       setSelectedName(null);
       setProgress(0);
-      setStatus('Upload failed');
-      Alert.alert('Video change did not finish', (error as Error).message);
+      setStatus(controller.signal.aborted ? 'Upload cancelled' : 'Upload failed');
+      if (!controller.signal.aborted) Alert.alert('Video change did not finish', (error as Error).message);
     } finally {
+      uploadController.current = null;
+      setConfirming(false);
       setUploading(false);
     }
+  };
+
+  const cancelConfirmation = () => {
+    uploadController.current?.abort();
+    setConfirming(false);
+    setStatus('Cancelling upload…');
   };
 
   const pickFromFiles = async () => {
@@ -168,6 +185,7 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
     {mode === 'link' ? <View style={styles.field}><Text style={styles.label}>VIDEO LINK</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Video link" autoCapitalize="none" autoCorrect={false} keyboardType="url" value={value.video_url} onChangeText={(video_url) => onChange({ video_url })} placeholder="https://youtube.com/watch?v=…" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.help}>Paste a YouTube URL or another secure video link.</Text></View> : <View style={styles.uploadPanel}>
       {value.s3_video_key ? <View style={styles.fileCard}><View style={styles.fileIcon}><Film color={c.text.body} size={20} /></View><View style={styles.flex}><Text numberOfLines={2} style={styles.fileName}>{fileName}</Text><Text style={styles.fileMeta}>{[fileSize, uploadMeta].filter(Boolean).join(' · ')}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Remove hosted video" disabled={uploading} onPress={() => void clearUpload()} style={styles.remove}><X color={c.text.body} size={18} /></Pressable></View> : <View style={styles.picker}><UploadCloud color={c.text.body} size={27} /><Text style={styles.pickerTitle}>{uploading ? 'Uploading lesson video…' : 'Choose a lesson video'}</Text><Text style={styles.pickerCopy}>MP4, MOV, M4V, or WebM · up to 5 GB</Text></View>}
       {(uploading || progress > 0) && <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progress }} style={styles.progress}><View style={styles.progressTop}><Text style={styles.progressText}>{status}</Text><Text style={styles.progressPercent}>{progress}%</Text></View><View style={styles.track}><View style={[styles.fill, { width: `${progress}%` }]} /></View></View>}
+      {confirming && <Pressable accessibilityRole="button" onPress={cancelConfirmation} style={styles.replace}><X color={c.text.body} size={17} /><Text style={styles.replaceText}>Cancel upload</Text></Pressable>}
       {!uploading && <View style={styles.sourceActions}><Pressable accessibilityRole="button" accessibilityLabel={value.s3_video_key ? 'Replace hosted video from photos' : 'Choose lesson video from photos'} onPress={() => void pickFromPhotos()} style={styles.replace}><Film color={c.text.body} size={17} /><Text style={styles.replaceText}>Photos</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={value.s3_video_key ? 'Replace hosted video from files' : 'Choose lesson video from files'} onPress={() => void pickFromFiles()} style={styles.replace}><UploadCloud color={c.text.body} size={17} /><Text style={styles.replaceText}>Browse files</Text></Pressable></View>}
       <Text style={styles.help}>Large files upload in retryable parts. Keep this screen open until the file is ready to save.</Text>
     </View>}

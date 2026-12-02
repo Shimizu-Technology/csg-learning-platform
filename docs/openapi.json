@@ -3717,7 +3717,7 @@
       },
       "post": {
         "summary": "Make a copy for this cohort",
-        "description": "Copies the shared curriculum, switches the cohort to the copy and moves the cohort's learner data (progress, submissions, release dates and every other content reference) to the copy's ids in one transaction. Learner progress and the cohort's submission windows are compared before and after; any difference rolls back (422 verification_failed). Old ids keep resolving for the cohort's learners. 201 when copied; 200 with already_copied when an earlier request made it, so a client that timed out can repeat the request and gets the same copy. 409 busy when the copy waited more than 5 s on someone else's lock or a statement ran past 30 s (nothing was copied; repeat the request); 409 content_moved when the cohort no longer uses source_curriculum_id (reload). 403 not_allowed; 422 with code copy_not_needed, source_missing, source_archived, copied_before, unassigned_learner_work, media_missing, media_changed, verification_failed or invalid.",
+        "description": "Copies the shared curriculum, switches the cohort to the copy and moves the cohort's learner data (progress, submissions, release dates and every other content reference) to the copy's ids in one transaction. Learner progress and the cohort's submission windows are compared before and after; any difference rolls back (422 verification_failed). Old ids keep resolving for the cohort's learners. 201 when copied; 200 with already_copied when an earlier request made it, so a client that timed out can repeat the request and gets the same copy. 409 busy when the copy waited more than 5 s on someone else's lock or a statement ran past 30 s (nothing was copied; repeat the request); 409 content_moved (legacy) or cohort_source_mismatch (school-scoped) when the cohort no longer uses source_curriculum_id (reload). 403 not_allowed; 422 with code copy_not_needed, source_missing, source_archived, copied_before, unassigned_learner_work, media_missing, media_changed, verification_failed or invalid.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3760,7 +3760,7 @@
             }
           },
           "409": {
-            "description": "Nothing was copied: busy (repeat the request in a moment) or content_moved (the cohort no longer uses this curriculum; reload).",
+            "description": "Nothing was copied: busy (retry in a moment), content_moved (legacy mismatch), or cohort_source_mismatch (reload the cohort and copy its current curriculum).",
             "content": {
               "application/json": {
                 "schema": {
@@ -22830,6 +22830,7 @@
                   "enum": [
                     "source_missing",
                     "source_changed",
+                    "cohort_source_mismatch",
                     "copy_not_needed",
                     "not_allowed",
                     "source_archived",
@@ -23028,7 +23029,8 @@
             "type": "string",
             "enum": [
               "busy",
-              "content_moved"
+              "content_moved",
+              "cohort_source_mismatch"
             ]
           }
         },

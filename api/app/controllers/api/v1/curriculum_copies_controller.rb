@@ -21,12 +21,16 @@ module Api
         return render_forbidden(not_allowed[:message], code: "not_allowed") if not_allowed
 
         render json: { curriculum_copy_preview: preview }
+      rescue ActiveRecord::RecordNotFound => error
+        render_copy_unavailable(error)
       end
 
       # POST /api/v1/cohorts/:cohort_id/curriculum_copy
       def create
         result = service.copy!
         render json: { curriculum_copy: copy_json(result) }, status: result.already_copied ? :ok : :created
+      rescue ActiveRecord::RecordNotFound => error
+        render_copy_unavailable(error)
       rescue CurriculumCopyForCohort::Blocked => error
         return render_forbidden(error.message, code: error.code) if error.code == "not_allowed"
         # Waited too long on someone else's save (lock_timeout) or ran too
@@ -34,6 +38,7 @@ module Api
         return render json: { error: error.message, code: error.code }, status: :conflict if error.code == "busy"
         # The cohort moved off this curriculum (another copy, or a curriculum
         # change) after the page loaded: reload, like any other moved content.
+        return render json: { error: error.message, code: error.code }, status: :conflict if error.code == "cohort_source_mismatch"
         return render json: { error: error.message, code: "content_moved" }, status: :conflict if error.code == "source_changed"
 
         render json: { error: error.message, code: error.code }, status: :unprocessable_entity
@@ -46,9 +51,18 @@ module Api
 
       private
 
+      def render_copy_unavailable(error)
+        raise error unless current_school_context
+
+        render json: { error: "The source curriculum or cohort is unavailable in the selected school.", code: "curriculum_copy_unavailable" },
+          status: :not_found
+      end
+
       def set_cohort
         @cohort = school_cohorts.find(params[:cohort_id])
         require_cohort_access!(@cohort)
+      rescue ActiveRecord::RecordNotFound => error
+        render_copy_unavailable(error)
       end
 
       def service

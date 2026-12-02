@@ -19,6 +19,7 @@ import type { BlockLearnerActivity } from '../../../types/api'
 import { BLOCK_ICONS } from './AddBlockMenu'
 import { BLOCK_LABELS, emptyCheck, type BlockDraft, type CheckDraft } from './blockDraft'
 import { REVIEWED_SUBMISSION_TYPES, submissionTypeHint } from './submissionTypes'
+import type { ShowUnderGroup } from './showUnder'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
 
 export function hasLearnerWork(activity?: BlockLearnerActivity) {
@@ -40,6 +41,8 @@ const renderLessonPreview = (markdown: string) => <MarkdownRenderer content={mar
 interface BlockCardProps {
   block: BlockDraft
   lessonVideos?: BlockDraft[]
+  /** "With the steps" only: which heading this video plays under. */
+  showUnder?: { value: string; groups: ShowUnderGroup[]; onChange: (value: string) => void }
   solutionRevision: number
   index: number
   total: number
@@ -65,7 +68,7 @@ interface BlockCardProps {
 }
 
 export function BlockCard({
-  block, lessonVideos = [], solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
+  block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
 }: BlockCardProps) {
   const id = useId()
@@ -76,11 +79,19 @@ export function BlockCard({
     setBodyEditorReady(editor !== null)
   }, [])
   const [showPlacementChoices, setShowPlacementChoices] = useState(false)
-  const placementChoices = lessonVideos.map((video, index) => ({
-    id: video.id ? String(video.id) : `draft-${video.key}`,
-    label: `Lesson video ${index + 1} of ${lessonVideos.length}: ${video.title.trim() || 'Untitled video'}`,
+  const videoId = (video: BlockDraft) => video.id ? String(video.id) : `draft-${video.key}`
+  const videoTitle = (video: BlockDraft) => video.title.trim() || 'Untitled video'
+  const eligibleVideos = lessonVideos.filter((video) => video.metadata.optional_extra !== true)
+  const placementChoices = eligibleVideos.map((video, index) => ({
+    id: videoId(video),
+    label: `Lesson video ${index + 1} of ${eligibleVideos.length}: ${videoTitle(video)}`,
   }))
-  const placementLabel = (id: string) => placementChoices.find((choice) => choice.id === id)?.label || 'Video removed'
+  const placementLabel = (id: string) => {
+    const choice = placementChoices.find((item) => item.id === id)
+    if (choice) return choice.label
+    const extra = lessonVideos.find((video) => videoId(video) === id)
+    return extra ? `Optional: ${videoTitle(extra)}` : 'Video removed'
+  }
   const [solutionOpen, setSolutionOpen] = useState(false)
   const Icon = BLOCK_ICONS[block.block_type]
   const label = BLOCK_LABELS[block.block_type]
@@ -272,6 +283,28 @@ export function BlockCard({
             onChange={(event) => onChange({ metadata: { ...block.metadata, optional_extra: event.target.checked } })} />
           Optional extra
         </label>}
+        {isVideo && showUnder && block.metadata.optional_extra !== true && (
+          <div>
+            <label htmlFor={`${id}-show-under`} className="mb-1.5 block text-sm font-semibold text-ink-secondary">Show under</label>
+            <select id={`${id}-show-under`} value={showUnder.value} disabled={readOnly} aria-describedby={`${id}-show-under-hint`}
+              onChange={(event) => showUnder.onChange(event.target.value)} className="app-control w-full">
+              <option value="top">Top of the lesson</option>
+              {showUnder.value === 'text' && <option value="text" disabled>Where it is in the text now</option>}
+              {showUnder.groups.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.headings.map((heading, headingIndex) => (
+                    <option key={headingIndex} value={`${group.key}:${headingIndex}`}>
+                      {heading.level === 3 ? '\u2003' : ''}{heading.text || 'Untitled heading'}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <p id={`${id}-show-under-hint`} className="mt-1.5 text-xs text-ink-muted">
+              {showUnder.groups.length ? 'Plays after the first paragraph or list under the heading.' : 'Add a Heading 2 or 3 to a text or exercise block to show this video under it.'}
+            </p>
+          </div>
+        )}
         {isVideo && (
           <div className="grid grid-cols-1 gap-3">
             {videoVersions(block.metadata).length > 0 ? <p className="text-sm text-ink-secondary">Manage the versions below. Remove all versions before replacing the original upload.</p> : block.id !== null && !readOnly ? (

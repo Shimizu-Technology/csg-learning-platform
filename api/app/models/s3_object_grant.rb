@@ -19,6 +19,8 @@ class S3ObjectGrant < ApplicationRecord
     message_attachment_upload
   ].freeze
 
+  SINGLE_PART_EDITOR_PURPOSES = %w[content_video_upload lesson_video_new].freeze
+
   MULTIPART_PURPOSES = %w[
     recording_multipart_upload
     content_video_multipart_upload
@@ -77,6 +79,31 @@ class S3ObjectGrant < ApplicationRecord
 
     where(s3_key: keys, state: %w[issued uploaded cancelled])
       .update_all(state: "aborted", aborted_at: now, updated_at: now)
+  end
+
+  def self.sweep_expired_editor_uploads!(now: Time.current, metrics: {})
+    return unless SchoolContext.enabled?
+
+    # Leave a grace period for requests that started before the upload policy expired.
+    cutoff = now - 1.hour
+    expired = where(purpose: SINGLE_PART_EDITOR_PURPOSES + %w[message_attachment_upload], state: %w[issued uploaded cancelled aborted])
+      .where(expires_at: ..cutoff).where("attach_until IS NULL OR attach_until <= ?", cutoff)
+    metrics[:editor_grants_processed] = metrics[:editor_keys_queued] = 0
+    expired.order(:expires_at, :id).limit(100).each do |candidate|
+      queued = S3ObjectCleanup.with_key_lock(candidate.s3_key) do
+        grant = lock.find_by(id: candidate.id)
+        next unless grant && !grant.completed? && grant.attachment_expired?(cutoff)
+
+        result = PendingS3Deletion.enqueue_all!([ grant.s3_key ], reason: "expired_editor_upload", school_id: grant.school_id, now: now)
+        grant.destroy!
+        result.rows.size
+      end
+      next unless queued
+
+      metrics[:editor_grants_processed] += 1
+      metrics[:editor_keys_queued] += queued
+    end
+    metrics[:editor_grant_backlog] = expired.count
   end
 
   def issued? = state == "issued"

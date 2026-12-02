@@ -35,6 +35,16 @@ class LessonVideoLayoutTest < ActiveSupport::TestCase
       LessonVideoMarkers.resolve_drafts(drafts, { "new-1" => 42 })
   end
 
+  test "code exclusion spans HTML blocks and ends before the next placement" do
+    marker = %(<div data-lesson-video="41"></div>)
+    example = "Reading\n\n<div><pre><code>\nSample code\n\n#{marker}\n\n</code></pre></div>"
+    body = "#{example}\n\n#{marker}"
+    assert_equal "#{example}\n\n<div data-lesson-video=\"42\"></div>", LessonVideoMarkers.remap(body, { 41 => 42 })
+    draft_example = example.gsub('="41"', '="draft-new-1"')
+    draft_body = "#{draft_example}\n\n<div data-lesson-video=\"draft-new-1\"></div>"
+    assert_equal "#{draft_example}\n\n<div data-lesson-video=\"42\"></div>", LessonVideoMarkers.resolve_drafts(draft_body, { "new-1" => 42 })
+  end
+
   test "the curriculum copy rewrites all four placements to the copied videos" do
     copied = AuthoringContentClone.new(source: @curriculum, name: "Video curriculum copy").call
     lesson = copied.modules.sole.lessons.sole
@@ -47,5 +57,21 @@ class LessonVideoLayoutTest < ActiveSupport::TestCase
       assert_includes body.body, %(<div data-lesson-video="#{video.id}"></div>)
     end
     assert lesson.content_blocks.find_by!(block_type: :recording).optional_extra?
+  end
+
+  test "Show under markers in an HTML body remap and resolve, leaving the rest byte-identical" do
+    body = [
+      "<h2>Render the starting tasks</h2>",
+      "<p>Create a TaskList component.</p>",
+      %(<div data-lesson-video="41"></div>),
+      "<h3>Check the output</h3>",
+      "<ul><li>Four tasks show.</li></ul>",
+      %(<div data-lesson-video="draft-new-1"></div>),
+      "<pre><code>&lt;h2&gt;x&lt;/h2&gt;\n<div data-lesson-video=\"41\"></div></code></pre>"
+    ].join("\n")
+    remapped = LessonVideoMarkers.remap(body, { 41 => 42 })
+    assert_equal body.sub(%(</p>\n<div data-lesson-video="41">), %(</p>\n<div data-lesson-video="42">)), remapped
+    resolved = LessonVideoMarkers.resolve_drafts(remapped, { "new-1" => 43 })
+    assert_equal remapped.sub(%(="draft-new-1"), %(="43")), resolved
   end
 end
