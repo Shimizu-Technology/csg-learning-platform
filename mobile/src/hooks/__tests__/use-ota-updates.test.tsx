@@ -192,7 +192,7 @@ it('offers a dismissible restart notice without interrupting a draft or pending 
   await act(async () => finishUpdate(downloaded));
   expect(ui.getByText('Update ready')).toBeTruthy();
   expect(ui.getByText(/Finish any message, upload or submission first/)).toBeTruthy();
-  expect(ui.getByText(/Swipe CSG Learn away in the app switcher, then reopen it/)).toBeTruthy();
+  expect(ui.getByText(/Swipe Hafa Class away in the app switcher, then reopen it/)).toBeTruthy();
   expect(ui.getByText('Not submitted')).toBeTruthy();
   fireEvent.press(ui.getByRole('button', { name: 'Later' }));
   expect(ui.queryByText('Update ready')).toBeNull();

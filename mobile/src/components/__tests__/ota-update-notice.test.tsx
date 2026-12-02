@@ -24,29 +24,23 @@ describe('OtaUpdateNotice branding', () => {
     Object.defineProperty(Platform, 'OS', { value: originalOs, configurable: true });
   });
 
-  it('uses CSG Learn by default on iOS and Android', () => {
+  it('names the installed app, which is what the app switcher shows', () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     const ios = render(<OtaUpdateNotice />);
-    expect(ios.getByText(/Swipe CSG Learn away in the app switcher, then reopen it\./)).toBeTruthy();
+    expect(ios.getByText(/Swipe Hafa Class away in the app switcher, then reopen it\./)).toBeTruthy();
     ios.unmount();
 
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
     const android = render(<OtaUpdateNotice />);
-    expect(android.getByText(/Close CSG Learn from recent apps, then reopen it\./)).toBeTruthy();
+    expect(android.getByText(/Close Hafa Class from recent apps, then reopen it\./)).toBeTruthy();
   });
 
-  it('uses brand.productName on alternate brands without CSG Learn copy', () => {
+  it('keeps the app name when the school has its own product name', () => {
     mockBrand.productName = 'Actualize Learn';
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     const ios = render(<OtaUpdateNotice />);
-    expect(ios.getByText(/Swipe Actualize Learn away in the app switcher, then reopen it\./)).toBeTruthy();
-    expect(ios.queryByText(/CSG Learn/)).toBeNull();
-    ios.unmount();
-
-    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
-    const android = render(<OtaUpdateNotice />);
-    expect(android.getByText(/Close Actualize Learn from recent apps, then reopen it\./)).toBeTruthy();
-    expect(android.queryByText(/CSG Learn/)).toBeNull();
+    expect(ios.getByText(/Swipe Hafa Class away in the app switcher, then reopen it\./)).toBeTruthy();
+    expect(ios.queryByText(/Actualize Learn|CSG Learn/)).toBeNull();
   });
 });
 
