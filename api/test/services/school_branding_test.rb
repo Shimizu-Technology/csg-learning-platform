@@ -165,6 +165,8 @@ class SchoolBrandingTest < ActiveSupport::TestCase
 
   test "fails closed to the deployment brand while the CSG row is missing" do
     @demo.school_memberships.create!(user: @person, role: "student", state: "active")
+    # A missing CSG row predates bootstrap, so it has no ledger history yet.
+    SchoolAuditEvent.where(school_id: School::CSG_ID).delete_all
     School.where(id: School::CSG_ID).delete_all
 
     assert_nil SchoolBranding.school_for(@person)

@@ -14,6 +14,7 @@ import { useAuthContext } from './contexts/AuthContext'
 import { HomePage } from './pages/Home'
 import { PostHogPageView } from './providers/PostHogProvider'
 import { Layout } from './components/shared/Layout'
+import { MaintenanceBanner, MaintenanceWatcher } from './components/shared/MaintenanceBanner'
 import ProtectedRoute from './components/auth/ProtectedRoute'
 import { LoadingSpinner } from './components/shared/LoadingSpinner'
 import { MessagesLoadingShell } from './components/shared/MessagesLoadingShell'
@@ -134,18 +135,18 @@ function AppRoutes() {
       <PostHogPageView />
       <RouteTitle />
       <Routes>
-        <Route path="/" element={<HomeRoute />} />
-        <Route path="/courses" element={<CourseCatalog />} />
-        <Route path="/courses/:slug" element={<CourseCatalog />} />
-        <Route path="/certificates/:code" element={<SuspendedRoute><CertificateVerificationPage /></SuspendedRoute>} />
-        <Route path="/sign-in" element={<SuspendedRoute><SignInPage /></SuspendedRoute>} />
-        <Route path="/sign-up" element={<SuspendedRoute><SignUpPage /></SuspendedRoute>} />
-        <Route path="/privacy" element={<PrivacyPolicyPage />} />
-        <Route path="/terms" element={<TermsPage />} />
-        <Route path="/account-deletion" element={<AccountDeletionPage />} />
+        <Route path="/" element={<><MaintenanceBanner /><HomeRoute /></>} />
+        <Route path="/courses" element={<><MaintenanceBanner /><CourseCatalog /></>} />
+        <Route path="/courses/:slug" element={<><MaintenanceBanner /><CourseCatalog /></>} />
+        <Route path="/certificates/:code" element={<><MaintenanceBanner /><SuspendedRoute><CertificateVerificationPage /></SuspendedRoute></>} />
+        <Route path="/sign-in" element={<><MaintenanceBanner /><SuspendedRoute><SignInPage /></SuspendedRoute></>} />
+        <Route path="/sign-up" element={<><MaintenanceBanner /><SuspendedRoute><SignUpPage /></SuspendedRoute></>} />
+        <Route path="/privacy" element={<><MaintenanceBanner /><PrivacyPolicyPage /></>} />
+        <Route path="/terms" element={<><MaintenanceBanner /><TermsPage /></>} />
+        <Route path="/account-deletion" element={<><MaintenanceBanner /><AccountDeletionPage /></>} />
 
         {user?.role === 'observer' ? (
-          <Route path="*" element={<ProtectedRoute><SuspendedRoute><ObserverWorkspace /></SuspendedRoute></ProtectedRoute>} />
+          <Route path="*" element={<ProtectedRoute><><MaintenanceBanner /><SuspendedRoute><ObserverWorkspace /></SuspendedRoute></></ProtectedRoute>} />
         ) : <>
         <Route element={<ProtectedRoute requiredRole="staff" noAccessElement={<Layout><NoAccess /></Layout>} />}>
           <Route path="/admin/cohorts/:id/student-view/*" element={<SuspendedRoute><CohortStudentView /></SuspendedRoute>} />
@@ -250,6 +251,7 @@ const makeRouter = () => createBrowserRouter([{
   element: (
     <LeaveGuardProvider>
       <ToastProvider>
+        <MaintenanceWatcher />
         <SchoolInviteNotice />
         <ConfirmProvider>
           <UploadProvider>

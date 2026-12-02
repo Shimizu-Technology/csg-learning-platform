@@ -12,6 +12,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, T
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
+import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
 import { fonts } from '@/constants/csg-theme';
 import { demoStaffDashboard } from '@/lib/demo-staff';
@@ -29,6 +30,7 @@ function today() {
 export default function RecordingLinkScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const maintenanceBannerHeight = useMaintenanceBannerHeight();
   const router = useRouter();
   const queryClient = useQueryClient();
   const auth = useCsgAuth();
@@ -78,7 +80,7 @@ export default function RecordingLinkScreen() {
   const ready = Boolean(cohortId && title.trim() && source);
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text style={styles.kicker}>STAFF PUBLISHING</Text><Text style={styles.headerTitle}>Add recording link</Text></View></View>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flex}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.hero}><View style={styles.heroIcon}><Link2 color={c.text.body} size={24} /></View><Text style={styles.heroTitle}>Bring a hosted replay into {brand.schoolAbbreviation}</Text><Text style={styles.heroCopy}>Paste a secure YouTube, Vimeo, Loom, or direct video link. Students can watch supported players without leaving the app.</Text></View>
 

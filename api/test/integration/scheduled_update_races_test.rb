@@ -9,6 +9,7 @@ require_relative "../support/after_commit_helpers"
 # "still scheduled and due" check make each post happen once regardless.
 class ScheduledUpdateRacesTest < ActionDispatch::IntegrationTest
   self.use_transactional_tests = false
+  teardown { NonTransactionalTestCleanup.clean_delivery_signals! }
   include NonTransactionalTestCleanup
   include RowLockRaceHelpers
   include AfterCommitHelpers

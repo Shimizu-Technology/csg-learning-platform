@@ -13,12 +13,16 @@ Rails.application.routes.draw do
       get "cohorts/:cohort_id/feature_settings", to: "feature_settings#show"
       patch "cohorts/:cohort_id/feature_settings", to: "feature_settings#update"
       get "cohorts/:cohort_id/feature_settings/changes", to: "feature_settings#changes"
+      get "school_audit_events", to: "school_audit_events#index"
       resource :school_identity, only: :show
       resources :schools, only: [ :index, :show, :update ] do
         post :observer_invitations, on: :member
       end
       get "my_schools", to: "my_schools#index"
+      get "school_sending", to: "school_sending#show"
+      post "school_sending/release", to: "school_sending#release"
       get "ready", to: "/readiness#show", as: :readiness_check
+      get "maintenance", to: "maintenance#show"
 
       namespace :home_base do
         resource :digest, only: :show, controller: :digests
@@ -33,6 +37,7 @@ Rails.application.routes.draw do
       end
 
       # Auth
+      get "session", to: "sessions#show"
       post "sessions", to: "sessions#create"
       get "course_offerings/:slug", to: "course_offerings#show"
       get "course_offerings", to: "course_offerings#index"

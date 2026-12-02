@@ -50,7 +50,7 @@ class NotificationDeliveryService
   # without a school fail closed in background jobs until backfill.
   def self.admin_alert_school_id(record)
     school_id = record.try(:school_id) ||
-      (record.cohort.try(:school_id) if record.is_a?(CoursePurchase)) ||
+      (record.cohort&.school_id if record.is_a?(CoursePurchase)) ||
       (record.message.try(:school_id) if record.is_a?(ContentReport)) ||
       SchoolContext.current&.school_id
     SchoolContext.required(school_id, "NotificationDeliveryService.admin_alert_school_id")
@@ -611,7 +611,9 @@ class NotificationDeliveryService
 
         # This unique row may predate activation. Its submission and recipient
         # have both been resolved in this school before we claim it.
-        if notification.school_id.nil?
+        if notification.legacy_push_retirement_reason && event_at > notification.updated_at
+          notification.reopen_legacy_push!(school_id: school_id)
+        elsif notification.school_id.nil?
           Notification.where(id: notification.id, school_id: nil).update_all(school_id: school_id)
           notification.reload
         end

@@ -749,6 +749,57 @@ Rules for future migration PRs:
   Leon's approval; see `docs/SCHOOLS.md`.
 
 
+### Hafa Class OK B channel ownership cutover
+
+Keep `ACTIVE_SCHOOL_SLUGS` empty throughout this sequence. Before scheduling
+the cutover, use an approved production SQL session to check workspace ownership
+in a read-only transaction.
+
+```sql
+BEGIN READ ONLY;
+SELECT COUNT(*) AS owned_workspaces FROM workspaces WHERE school_id IS NOT NULL;
+COMMIT;
+```
+
+Normal flag-off CSG workspace creation and the default production seed path
+leave workspace ownership NULL. The opt-in App Review sandbox writes CSG
+ownership explicitly, and a pre-provisioned non-CSG cohort can get an owned
+workspace with activation off. The query establishes the live count.
+
+Hold automatic deploys that include #466 until its step below. The Render build
+runs `db:prepare` before the replacement Puma is serving. When owned workspaces
+exist, old Puma processes can submit NULL-school inserts that the new constraint
+rejects and return HTTP 500. A zero count is only a snapshot, and the stamp
+step creates owned workspaces. Pause and drain channel writers before stamping
+and keep them paused through the #466 migration and Puma replacement. This
+includes any jobs or operator tasks that create channels.
+
+1. Run the CSG membership backfill from #453.
+2. Stamp legacy ownership with #467.
+3. Settle pending NULL-school pushes with #465.
+4. Run the ownership validation plan and validate the existing constraints
+   with zero violations.
+5. Release #466 and apply migration `20261201110000`. Check that all channel
+   writers use the release that stamps on save. Run the query below, require
+   zero violators, then validate the new foreign key.
+6. Enable the approved school slugs and resume channel writes.
+
+```sql
+SELECT COUNT(*) AS violators
+FROM channels c
+JOIN workspaces w ON w.id = c.workspace_id
+WHERE c.school_id IS NULL AND w.school_id IS NOT NULL;
+
+ALTER TABLE channels VALIDATE CONSTRAINT fk_channels_legacy_workspace;
+```
+
+If the stamp has to run again after #466 is installed, defer
+`fk_channels_legacy_workspace` in the transaction that stamps the workspace
+and its channels. Stamp the workspace first and set the constraint back to
+`IMMEDIATE` before committing. The migration rewrites both tables and builds
+a workspace index. It uses a 2-second lock timeout and 30-second statement
+timeout. Measure production-sized rewrite timing before the cutover.
+
 ### Rails Console (Production)
 
 Open the Shell for `csg-learn-api`. Its configured service root is `api`.
@@ -921,6 +972,109 @@ Neon provides point-in-time recovery. Check the Neon dashboard for backup settin
 | `learn-api.codeschoolofguam.com` | Render | CNAME |
 
 ---
+
+### Hafa Class OK B channel ownership cutover
+
+Verify the approved releases and migrations, including #465 migration
+`20261201120000`. Keep `ACTIVE_SCHOOL_SLUGS` empty. Pause application writes
+and push-producing work, then drain in-flight writers. Apply this sequence in
+one maintenance window:
+
+1. Run the #453 CSG membership backfill.
+2. Run the #467 ownership stamp. It stamps source ownership and leaves pending,
+   unsettled push notifications with a NULL school ID, reporting them as
+   `pending_push_unsettled`. Follow #467's deployment prerequisites before
+   applying the stamp.
+3. Run #465 settlement from `api/`. Review `bin/rails schools:settle_legacy_pushes`
+   in dry-run mode, then apply with
+   `DRY_RUN=0 APPLY=1 CONFIRM=settle-legacy-pushes bin/rails schools:settle_legacy_pushes`.
+   Save the outcome counts and confirm a repeat dry run finds zero unsettled
+   candidates. Batches use a 5-second lock timeout and a 60-second statement
+   timeout. If a batch times out, earlier committed batches remain applied and
+   the task can be rerun.
+4. Run the #467 ownership stamp again. Confirm it reports no
+   `pending_push_unsettled` rows.
+5. Run #467's `schools:ownership_validate` task in dry-run mode, then apply with
+   `APPLY=1 CONFIRM=validate-ownership` to validate existing ownership constraints.
+6. Deploy #466 and apply channel ownership migration `20261201110000` while
+   writers remain paused.
+7. Run ownership validation again for the #466 constraint.
+8. Activate the approved school slugs and resume writes and push processing on
+   the reviewed releases.
+
+For schema rollback, check applied versions and work newest-first. For these
+PRs, the descending version order is #467 `20261201130000`, #465
+`20261201120000`, then #466 `20261201110000`. Use the ownership stamp's separate
+rollback procedure for stamped data.
+
+### CSG school readiness configuration
+
+`schools:bootstrap_csg` leaves CSG's (`id = 1`, `slug = csg`) database brand
+columns as `NULL` and does not create a `school_community_policies` row, so
+`bin/rails 'schools:readiness[csg]'` reports `FAIL` for `brand_fields` and
+`policy_version_and_urls`. Use `schools:configure_csg_readiness` (from `api/`)
+to populate those fields from CSG's deployment brand (`SchoolBrand.current`) and
+policy constants (`CommunityPolicy`) with zero user-visible change:
+
+- `schools` (`id = 1`, `slug = csg`): `short_name` (`SchoolBrand.current.short_name`,
+  default `"Code School"`), `accent_color` (`"#9c292b"`), `support_email`
+  (`SchoolBrand.current.support_email`), `site_url` (`SchoolBrand.current.site_url`),
+  and `logo_url` (`NULL`).
+- `school_community_policies` (`school_id = 1`): `version` (`CommunityPolicy::VERSION`),
+  `privacy_url` (`CommunityPolicy::PRIVACY_URL`), `terms_url` (`CommunityPolicy::TERMS_URL`),
+  and `deletion_url` (`CommunityPolicy::DELETION_URL`).
+
+Because `SchoolBranding.for_school` returns the deployment brand for CSG and the
+policy version matches `CommunityPolicy::VERSION` (preserving
+`csg_legacy_carry_forward?`), existing web/mobile payloads and user policy
+acceptance are unchanged both before and after activating `csg`.
+
+1. **Dry run (default, writes nothing):**
+
+   ```bash
+   APPLY=0 DRY_RUN=1 CONFIRM= bundle exec rails schools:configure_csg_readiness
+   ```
+
+   Confirm the printed `before` → `after` values match expectations and that
+   `readiness.brand_fields.status` and `readiness.policy_version_and_urls.status`
+   both report `"PASS"`.
+
+2. **Apply (single transaction, `SET LOCAL` timeouts, audited as system):**
+
+   ```bash
+   APPLY=1 DRY_RUN=0 CONFIRM=csg-readiness-write bundle exec rails schools:configure_csg_readiness
+   ```
+
+   An explicit `DRY_RUN=0` is required to write; `APPLY=1` with `DRY_RUN` unset
+   or empty stays a dry-run preview. Re-running the command is a no-op
+   (`"status": "already_configured"`). Any pre-existing non-`NULL` field with a
+   different value is refused unless `OVERWRITE=1` is passed, except an existing
+   `school_community_policies.version` mismatch, which is always refused
+   (`"reason": "policy_version_conflict"`) even with `OVERWRITE=1` so existing
+   learners are never re-gated.
+
+3. **Verify readiness:**
+
+   ```bash
+   bundle exec rails 'schools:readiness[csg]'
+   ```
+
+4. **Rollback (if needed):**
+
+   Preview with `ROLLBACK=1 DRY_RUN=1 bundle exec rails schools:configure_csg_readiness`,
+   then apply:
+
+   ```bash
+   ROLLBACK=1 CONFIRM=csg-readiness-rollback bundle exec rails schools:configure_csg_readiness
+   ```
+
+   Rollback resets only the `schools` fields whose unbroken task-write history
+   originated from `NULL` (and whose values were not modified outside the task)
+   and deletes the `school_community_policies` row only if this task created it
+   and nothing outside the task modified it. Externally created or modified rows
+   and fields are left untouched, and any previously non-`NULL` `logo_url`
+   cleared by `OVERWRITE=1` is reported under `untouched` as `"not_restorable"`
+   because audit events redact URLs.
 
 ## Post-Deploy Checklist
 
@@ -1181,6 +1335,198 @@ The tests deliberately prime the activity snapshot before starting workers and
 retain the lock-order and saved-outcome assertions. Polling uses a monotonic
 60-second deadline with lock diagnostics rather than interrupting SQL with
 `Timeout.timeout`.
+
+## Delivery signals and send holds (W5-SIGNALS, W5-SEND-BUDGET)
+
+Every school's outbound sends and delivery failures are counted in
+`delivery_counters`, a Postgres table that each increment updates with one
+atomic `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`. It needs no Redis, no
+session state and no advisory lock, so it is safe behind Neon's transaction
+pooler and across Puma workers. Every counter, budget, hold and alert write
+runs in its own savepoint and fails open. A counter failure, such as a lock or
+statement timeout, never aborts the request's own transaction, such as an
+update being posted. The hourly tick task
+`delivery_counter_retention` deletes windows older than 8 days in batches of
+5,000.
+
+### Failure signals and alerts
+
+Failures are counted per school and per hour. At or over its threshold, a
+failure requests a `school_delivery_alerts` row. The insert is unique per
+school, kind and fixed 6-hour UTC window (00:00, 06:00, 12:00, 18:00), so
+concurrent processes raise one alert per window. An outage still failing in a
+later window alerts again. A new alert sends an in-app notice to the school's
+admins and an email to `OPS_ALERT_EMAILS`. Each send hold alerts once.
+
+| Channel | Counted when | Alert at (per hour) |
+| --- | --- | --- |
+| `email` | A Resend send raises, or a scoped redo email is rejected or transient | 10 |
+| `push` | A provider attempt fails: it raises in `PushNotificationJob`, Expo answers with an error or an unreadable body, a request times out, the network fails, or a web push request fails or never finishes. One per school with a request in the failed batch, per attempt. The provider service owns the count, and the job counts only errors a service raises. Retries are unchanged | 5 |
+| `message_fanout` | A message's notification or broadcast stage fails (lease contention and push deadlines excluded) | 3 |
+| `scheduled_task` | A tick task ends in error (per school for school tasks, otherwise the platform) | 1 |
+| `github` | A GitHub issue delivery fails or is rescheduled | 5 |
+
+- In-app notices go to admins only for schools in `ACTIVE_SCHOOL_SLUGS`. While
+  the flag is off, CSG admins see no new notifications. The alert row, the
+  `[DeliveryAlert]` and `[DeliverySignal]` log lines and the ops email still
+  record it.
+- Platform alerts (school `NULL`) go only to the ops list.
+- Set `OPS_ALERT_EMAILS=admin@shimizu-technology.com` on Render. Leon sets
+  this with the OK B batch. When it is empty, alerts are logged as `[OpsAlert]`
+  and not emailed.
+
+### Send budgets and the spam hold
+
+Each school has a daily budget per channel. Days are UTC days (00:00 UTC, which
+is 10:00 in Guam), not school-local days. The defaults are set from CSG's
+current send patterns, so real use stays far below them:
+
+| Channel | Counted | CSG's heaviest plausible day | Default limit |
+| --- | --- | --- | --- |
+| `email` | Each discretionary `NotificationEmailService` email: daily unlocks (one per learner per day), learner nudges, DM emails (one per DM per recipient) and mentions | about 500-1,000 | 5,000 |
+| `push` | Each notification pushed by `PushNotificationJob`, counted once even though web push and Expo both send it (channel messages go to every member) | about 12,000 (300 messages to a 40-person cohort) | 50,000 |
+| `announcements` | Each update posted, now or on schedule | a few per week | 100 |
+
+Override a limit per school slug with `SCHOOL_SEND_BUDGETS`, for example
+`{"csg":{"email":8000}}`.
+
+**Exempt mail.** Mail addressed to one person about account access or an
+academic action is never budgeted or held. It still honours recipient
+suppression, and it is already rate limited on its own path:
+
+- invite emails (`UserInviteEmailService`, school invitations). A suppressed
+  address is skipped, and the roster shows the inviter why in
+  `invite_last_error`, as "Invite not sent" with the reason. The reason stays
+  until a send succeeds, even across a failed resend. **This is new behaviour
+  for flag-off CSG invites:** an invite to an address already suppressed for a
+  hard bounce or a spam complaint is now skipped, with the reason shown,
+  instead of sent,
+- sign-in and password email (sent by Clerk, outside this app),
+- grade, redo and feedback emails (`send_redo_notification`, and the grade
+  intent's `send_scoped_redo_notification`, which therefore never records a
+  failure because of a hold).
+
+Grade feedback pushes to the learner are academic actions too, so they are
+never held or charged, whether they go through the grade intent or
+`PushNotificationJob`. New-submission alerts to staff are not exempt: a held
+school's alerts are dropped.
+Intervention follow-up pushes go to the providers directly and are not
+counted either. Once the flag is on, a platform notice with no school (a data
+deletion request to platform admins) is not any school's push: it is never
+held or charged. While the flag is off, school-less rows are CSG's.
+
+A school's sending is held (`school_send_holds`, at most one active hold) when:
+
+- a budget is exceeded. The check reads today's count, and the count is
+  written after the send's transaction ends. Two concurrent sends can both
+  take the last slot; the increment that takes the total over the budget
+  trips the hold right then, so a burst overshoots by at most its own size.
+  Or
+- over the trailing 7 days (or since the last reputation release), with at
+  least 50 accepted emails:
+  - complaints reach at least 3 and 0.3% of sends, or
+  - permanent bounces reach at least 10 and 4% of sends.
+
+  This is checked whenever the Resend webhook stores a new bounce or complaint
+(`resend_mail_events.reputation_checked_at` records the check). If the
+event arrives before its accepted send is recorded, or the check fails, the
+hourly `school_mail_acceptance_recovery` task evaluates it after it records
+deferred acceptances. Events with no send of ours (the Resend account is
+shared) are marked checked once they are older than the 7-day window.
+
+While a hold is active:
+
+- that school's discretionary emails (daily unlocks, reminders, DM and mention
+  emails) are skipped like a suppressed recipient; exempt mail still goes,
+- its pushes are dropped (the notification stays claimed), and
+- posting an update returns 422 with the reason. A scheduled update returns to
+  its author's drafts with "Not sent: sending is paused for this school."
+
+Paused sends are dropped, not queued. Other schools are not affected. A
+hold only pauses sends while the school is enforced. If a school has a hold
+while enforcement is off, the Sending tab shows "Pause not enforced" and says
+sends continue, and an admin can still clear it.
+
+**Enforcement follows the activation flag.** Only schools in
+`ACTIVE_SCHOOL_SLUGS` are held. Every other school, including CSG while the
+flag is off, runs in shadow mode. Its sends are counted and a would-be hold
+is logged as `[SendBudget] would_hold`, but nothing is refused. Before adding
+CSG to `ACTIVE_SCHOOL_SLUGS`, search the logs for `would_hold` and run the
+canary below to compare CSG's real daily use with the limits.
+
+**New direct conversations.** A sender may start 20 new DMs per hour in one
+school (staff: 120). Reopening an existing conversation is free. Over the
+limit, the API returns 429 with `Retry-After`. The same shadow rule applies,
+logged as `[NewDirectConversationLimit] would_refuse`. The process-local
+`ApiRateLimits` store is unchanged. It is still only correct with one Puma
+worker.
+
+### Operator runbook
+
+**See a school's state.** Staff open **School settings → Sending**
+(`/admin/settings?tab=sending`). It shows the active hold and its reason,
+today's use against each limit, this hour's failures and recent pauses and
+alerts. `GET /api/v1/school_sending` returns the same data.
+
+**Release a hold.** First find out why it tripped: the reason, `detail` and the
+`[SendBudget] hold_tripped` log line. A school admin presses **Resume sending**
+(an optional note is kept), or calls `POST /api/v1/school_sending/release` with
+`hold_id` and `note`. The release names the hold the admin was looking at. If
+another admin already resumed sending, or a newer hold replaced it, the API
+returns 409 with the current state, and the page reloads it. An operator
+without a school admin account runs this from the Render shell:
+
+```bash
+SCHOOL=<slug> HOLD_ID=<id> NOTE="why it is safe" bin/rails delivery:release_hold
+```
+
+Releasing a budget hold restarts that channel's count for the day. Releasing a
+reputation hold restarts the complaint and bounce window at the release.
+Released holds stay as history. For a repeated budget hold, raise the school's
+limit with `SCHOOL_SEND_BUDGETS` rather than releasing it again and again.
+
+**Run the canary.** This is read-only. Its queries run in a `READ ONLY`
+transaction, and it sends nothing.
+
+```bash
+bin/rails delivery:canary              # every school
+SCHOOL=<slug> bin/rails delivery:canary
+```
+
+It prints one JSON line per check, then a summary. It exits 1 if any check
+fails. The checks cover:
+
+- Resend key, links, the school's sender, and the bounce webhook secret
+- web push keys and member devices
+- admins and the ops list for alerts
+- the hold, budget use and this hour's failures
+- the freshness of platform and school tick tasks
+
+Staging can run it after every deploy.
+
+**Rollback.** Roll the schema back while the migration file is still deployed,
+then revert the source:
+
+1. Stop the feature's writers. Pause the Render cron
+   `csg-learning-platform-scheduled-jobs` and wait for any active run to
+   finish. Do steps 2-4 together. Between steps 3 and 4, sends keep working:
+   each counter write fails open and logs `[SendBudget] check_failed`. Only the
+   Sending tab errors.
+2. Remove the alert notices:
+   `Notification.where(notifiable_type: "SchoolDeliveryAlert").delete_all`.
+3. Roll back this migration only, with the current release still deployed:
+
+   ```bash
+   bin/rails db:migrate:down VERSION=20261201150000
+   ```
+
+   This drops `school_send_holds`, `school_delivery_alerts`,
+   `delivery_counters`, and `resend_mail_events.reputation_checked_at`.
+4. Deploy the reverted source right away, then resume the cron.
+
+To disable enforcement without a deploy, remove the school from
+`ACTIVE_SCHOOL_SLUGS` (that also turns off its other school-scoped behaviour)
+or raise its limits with `SCHOOL_SEND_BUDGETS`.
 
 ## API rate limiting and HTTPS (R-4)
 
@@ -1509,3 +1855,54 @@ Learners can request a ZIP in Profile on web and native. Access-ending reminders
 Learners with active, paused, or completed enrollments can export until 14 days after the enrollment's access deadline by default. Set the integer `learner_work_export_window_days` in the school's `SchoolSetting.features` JSON to choose 0–30 days. Use the CSG singleton setting when school activation is off. A value of 0 ends export access at the enrollment deadline. This setting affects downloads only. Dropped enrollments and revoked school memberships lose access immediately.
 
 The private S3 prefix `learner-work-exports/` needs object read, write, and delete permissions, and the hourly tick needs permission to list that prefix. Keep the prefix private and expire objects under it via the bucket's lifecycle policy if the deployment uses a versioned bucket or can run without its hourly tick. The tick recovers at most one stranded request per run with a 30-second export deadline and deletes archives after 24 hours. The download endpoint checks current enrollment access before signing a link for up to five minutes. Each learner can request two archives per hour. The job uses Solid Queue when enabled and uses one background thread per web process on the inline deployment. Export jobs serialize per process. They load and authorize records in a short database checkout, release the connection before ZIP creation or S3 I/O, and check out again to publish the result. No schema migration is required.
+
+## Writer-pause (maintenance) mode
+
+Writer-pause mode freezes database writes for non-owner users while keeping read endpoints, `/health`, `/api/v1/ready`, and `/api/v1/maintenance` online. It is backed by the singleton `platform_maintenance_states` row (`id = 1`) with a 5-second process-local cache (`MaintenanceMode::CACHE_TTL_SECONDS`). Only a pre-migration missing table (`PG::UndefinedTable`) falls back to OFF; on any other database read error, the API fails closed with a 1-second retry TTL — a cached ON state stays ON, and a cold worker (empty cache) or cached OFF state returns conservative writes-paused (`active: true, unknown: true` on `GET /api/v1/maintenance`, never 500) so mid-window deploys or cross-process enables cannot fail open when the database is unreadable.
+
+### Operator runbook (suspend cron → on → verify → off → resume cron)
+
+Run these commands from a Render shell on `csg-learn-api` (or against the target `DATABASE_URL`).
+
+1. **Suspend the hourly Render cron and wait for any in-flight run to finish:**
+   In Render Dashboard → `csg-learning-platform-scheduled-jobs`, suspend the schedule **before** enabling writer-pause mode. Check the cron job's live run history and logs to confirm no `ScheduledTick` run is still in flight, and wait for any active run to finish before starting data work. Because `bundle exec rails scheduled:tick` checks `MaintenanceMode.status.enabled?` once at startup, suspending first prevents a run that started just before `maintenance:on` from writing concurrently during the window. The startup check remains a safety net that exits `0` with `[ScheduledTick] skipped_during_maintenance` without taking advisory locks, sending unlocks, or replaying GitHub deliveries if a tick is triggered after `maintenance:on`.
+
+2. **Enable writer-pause mode:**
+
+   ```bash
+   REASON="OK B production migration" \
+   DURATION_MINUTES=90 \
+   RETRY_AFTER=300 \
+   OPERATOR=leon \
+   bundle exec rails maintenance:on
+   ```
+
+   Pass either `DURATION_MINUTES` or an explicit ISO-8601 `ENDS_AT` (not both). Re-running `maintenance:on` is idempotent and preserves `enabled_at`. Within 5 seconds, Puma refuses non-owner writes (`POST`, `PATCH`, `PUT`, `DELETE`) with `503 Service Unavailable`, `Retry-After`, `Cache-Control: no-store`, `X-Maintenance-Mode: true`, and `{ "error": "maintenance", ... }`, while GET endpoints serve read-only responses without writing `last_seen_at`, `joined_at`, `first_opened_at`, notification `read_at`, `HomeBaseToken#last_used_at`, missing cohort workspaces, legacy paused libraries, or `SchoolAccessAudit` rows (skipped observer audits are logged with `[MaintenanceMode] observer_access_audit_skipped`). Authorized platform-owner writes still capture legacy paused libraries before schedule or lesson edits.
+
+3. **Verify the window before starting data work:**
+   - Re-confirm no `ScheduledTick` run is in flight in Render Dashboard → `csg-learning-platform-scheduled-jobs`.
+   - Run `bundle exec rails maintenance:status` and confirm `status=ON`, `enabled: true`, and the expected `ends_at` / `updated_by`.
+   - Confirm `GET /api/v1/maintenance` returns `200` with `"active": true`, and `/health` and `/api/v1/ready` stay `200`.
+   - Confirm a non-owner write returns `503` with `"error": "maintenance"` and `Retry-After`.
+   - Confirm the configured platform owner (`PLATFORM_OWNER_USER_ID`, or `OWNER_ADMIN_EMAILS` fallback before school activation) can still authenticate and write for operator verification.
+   - Perform the planned maintenance / data migration work.
+
+4. **Disable writer-pause mode:**
+
+   ```bash
+   OPERATOR=leon bundle exec rails maintenance:off
+   ```
+
+   Re-running `maintenance:off` is idempotent. Confirm `bundle exec rails maintenance:status` shows `status=OFF` and `GET /api/v1/maintenance` returns `"active": false`. Non-owner writes resume within 5 seconds, and web/mobile clients clear the banner and reconnect realtime / retry deferred push registration automatically.
+
+5. **Resume the hourly Render cron:**
+   In Render Dashboard → `csg-learning-platform-scheduled-jobs`, resume the hourly schedule so `scheduled:tick` picks up any due unlocks, scheduled announcements, and staged GitHub deliveries.
+
+### Webhook behavior during maintenance
+
+- **Stripe (`/api/v1/course_checkout_webhooks`)**: verifies the Stripe signature first, then returns `503` with `Retry-After` so Stripe retries automatically after maintenance ends without dropping events.
+- **Resend (`/api/v1/webhooks/resend`)**: verifies the Svix signature first, then returns `503` with `Retry-After` so Svix retries automatically without writing `resend_mail_events`.
+- **GitHub (`/api/v1/webhooks/github`)**: GitHub does not automatically retry `503` deliveries. Verified supported events are written only to the unscoped `github_webhook_deliveries` intake table without mutating domain tables:
+  - Deliveries for repositories/installations with **no eligible binding** (or unsupported actions) are marked `ignored` immediately with `processed_at` set, matching live processing so they do not stay `staged` forever.
+  - Deliveries with an eligible binding/installation are stored as `staged` (`processed_at: nil`) and **replayed asynchronously, not immediately or exactly-once**: replay runs through `GithubReconciliationService` on the hourly `scheduled:tick` cadence plus per-binding backoff (`15m`–`4h`), capped at **15 bindings per run** and **50 staged deliveries per binding**, so check-run attachments can lag an hour or more after maintenance ends.
+  - Staged `installation` and `installation_repositories` revocation deliveries are settled as `ignored` during reconciliation once a live GitHub check succeeds after `received_at` (or settled alongside binding failure if access was genuinely revoked).

@@ -186,9 +186,14 @@ class Cohort < ApplicationRecord
 
   before_validation :normalize_github_organization_name
   before_validation :default_alumni_github_organization, on: :create
+  # Before initialize_content_defaults!, whose save replaces saved_changes.
+  after_create { SchoolAuditLedger.cohort_updated(self) }
   after_create :initialize_content_defaults!
   after_create :provision_workspace
   after_update :complete_alumni_enrollments, if: :became_alumni?
+  # Cohort feature-switch and review-time overrides go to the school audit
+  # ledger (W5-AUDIT), including those set when the cohort is created.
+  after_update { SchoolAuditLedger.cohort_updated(self) }
   after_update :realign_personal_pace_plans, if: -> { saved_change_to_start_date? && personal_pace? }
   # Who saved this cohort, for revisions written by its callbacks (set by the controller).
   attr_accessor :edited_by

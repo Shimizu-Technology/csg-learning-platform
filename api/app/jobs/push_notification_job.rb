@@ -7,9 +7,27 @@ class PushNotificationJob < ApplicationJob
 
   def perform(notifiable_type, notifiable_id, notification_ids, school_id: nil, grade_version: nil, grade_intent_id: nil)
     notifiable = notifiable_type.safe_constantize&.find_by(id: notifiable_id)
+    if SchoolContext.enabled?
+      notifications = Notification.where(id: notification_ids, notifiable_type: notifiable_type, notifiable_id: notifiable_id)
+      LegacyPushSettlement.run(notifications, apply: true)
+      notifications = LegacyPushSettlement.delivery_scope(notifications)
+      unless grade_version || grade_intent_id
+        # Older queued jobs reference only the row ID. A later occurrence can
+        # reuse that row, but it cannot make an already retired job deliverable.
+        notifications = notifications.where("legacy_push_retirement_audit IS NULL OR (legacy_push_retirement_audit->>'reopened_at')::timestamptz <= ?", enqueued_at)
+      end
+    else
+      return unless notifiable
+
+      notifications = exclude_legacy_observers(Notification.where(id: notification_ids, notifiable: notifiable))
+    end
     return unless notifiable
 
-    notifications = exclude_legacy_observers(Notification.where(id: notification_ids, notifiable: notifiable))
+    if SchoolContext.enabled? && notifiable.respond_to?(:school_id) &&
+        notifiable.school_id && !School.where(id: notifiable.school_id, slug: SchoolContext.active_slugs).exists?
+      return
+    end
+
     case notifiable
     when Announcement
       return unless valid_announcement_destination?(notifiable)
@@ -61,7 +79,7 @@ class PushNotificationJob < ApplicationJob
       # two jobs at once push the learner at most once per provider.
       return if notifiable.push_settled_at || !notifiable.push_requested_at
 
-      notifications = notifications.where(notifiable_type: "LearnerNudge", notifiable_id: notifiable.id)
+      notifications = notifications.where(school_id: notifiable.school_id) if SchoolContext.enabled?
       evaluator = LearnerNudges.new(school_id: (notifiable.school_id if SchoolContext.enabled?))
       not_started = [
         deliver_nudge_push(WebPushNotificationService, :web_push_attempted_notification_ids, notifiable, notifications, evaluator),
@@ -88,8 +106,13 @@ class PushNotificationJob < ApplicationJob
       else
         notifications = eligible_school_notifications(notifiable, notifications)
       end
-      deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
-      deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids)
+      # Grade feedback to the learner is an academic action addressed to one
+      # person: like the grade intent's push and redo email, it is exempt
+      # from the school's send hold and push budget (SendBudget, "exempt
+      # mail"). Staff alerts about a new submission are not exempt.
+      exempt = [ notifiable.user_id ]
+      deliver(WebPushNotificationService, :submission_changed, notifiable, notifications, notification_ids, exempt_user_ids: exempt)
+      deliver(ExpoPushNotificationService, :submission_changed, notifiable, notifications, notification_ids, exempt_user_ids: exempt)
     when HelpRequest
       notifications = eligible_school_notifications(notifiable, notifications)
       deliver(WebPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
@@ -180,7 +203,7 @@ class PushNotificationJob < ApplicationJob
 
   def eligible_announcement_notifications(announcement, scope = Notification.where(notifiable: announcement))
     return scope.none unless valid_announcement_destination?(announcement)
-    scope = scope.where(school_id: announcement.school_id) if SchoolContext.enabled?
+    scope = LegacyPushSettlement.delivery_scope(scope).where(school_id: announcement.school_id) if SchoolContext.enabled?
     scope.where(notifiable: announcement, user_id: announcement.recipients.reorder(nil).select(:id))
   end
 
@@ -191,7 +214,10 @@ class PushNotificationJob < ApplicationJob
     announcement.with_lock do
       next if announcement.push_settled_at || (announcement.fanout_requested_at && !announcement.fanout_settled_at)
 
-      ids = eligible_announcement_notifications(announcement).pluck(:id)
+      scope = Notification.where(notifiable: announcement)
+      next if SchoolContext.enabled? && LegacyPushSettlement.unsettled(scope).exists?
+
+      ids = eligible_announcement_notifications(announcement, scope).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(announcement.public_send(attribute)).map(&:to_i)).empty?
       end
@@ -204,7 +230,11 @@ class PushNotificationJob < ApplicationJob
     nudge.with_lock do
       next if nudge.push_settled_at
 
-      ids = exclude_legacy_observers(Notification.where(notifiable: nudge)).pluck(:id)
+      scope = Notification.where(notifiable: nudge)
+      next if SchoolContext.enabled? && LegacyPushSettlement.unsettled(scope).exists?
+
+      scope = LegacyPushSettlement.delivery_scope(scope).where(school_id: nudge.school_id) if SchoolContext.enabled?
+      ids = exclude_legacy_observers(scope).pluck(:id)
       claimed = %i[web_push_attempted_notification_ids expo_push_attempted_notification_ids].all? do |attribute|
         (ids - Array(nudge.public_send(attribute)).map(&:to_i)).empty?
       end
@@ -251,7 +281,8 @@ class PushNotificationJob < ApplicationJob
         end
       end
 
-      service.public_send(method, record, delivery)
+      delivery = push_gate.filter(delivery)
+      service.public_send(method, record, delivery) if delivery
     rescue PushDeliveryNotStarted => not_started
       # The provider's deadline passed before any request for these
       # notifications started, so nothing reached their devices. Releasing
@@ -284,15 +315,27 @@ class PushNotificationJob < ApplicationJob
     )
   end
 
-  def deliver(service, method, notifiable, notifications, notification_ids)
-    service.public_send(method, notifiable, notifications)
+  def deliver(service, method, notifiable, notifications, notification_ids, exempt_user_ids: nil)
+    notifications = push_gate.filter(notifications, exempt_user_ids: exempt_user_ids)
+    service.public_send(method, notifiable, notifications) if notifications
   rescue StandardError => e
     # Other notifiables have no per-provider claim to release, so requests a
     # deadline left unstarted are logged here and not retried.
     log_provider_failure(service, notifiable, notification_ids, e)
   end
 
+  # Per job run: both providers share one budget decision per notification.
+  def push_gate
+    @push_gate ||= PushSendGate.new
+  end
+
+  # The provider services count the failures they handle themselves (error
+  # responses, timeouts, network errors), including the attempt behind a
+  # PushDeliveryNotStarted, so the job counts only what a service raised.
   def log_provider_failure(service, notifiable, notification_ids, e)
+    unless e.is_a?(PushDeliveryNotStarted)
+      DeliverySignals.failure!(notifiable.try(:school_id) || (School::CSG_ID unless SchoolContext.enabled?), :push, detail: service.name)
+    end
     Rails.logger.error(
       "[PushNotificationJob] provider_attempt_failed provider=#{service.name} " \
       "notifiable_type=#{notifiable.class.name} notifiable_id=#{notifiable.id} " \

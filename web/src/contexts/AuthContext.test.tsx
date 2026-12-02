@@ -21,8 +21,8 @@ const authState = vi.hoisted(() => ({
   authUserId: undefined as string | undefined,
   signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
-const { createSession, getMySchools, createCableToken } = vi.hoisted(() => ({
-  createSession: vi.fn(), getMySchools: vi.fn(), createCableToken: vi.fn(),
+const { createSession, getSession, getMySchools, createCableToken } = vi.hoisted(() => ({
+  createSession: vi.fn(), getSession: vi.fn(), getMySchools: vi.fn(), createCableToken: vi.fn(),
 }))
 const getToken = vi.hoisted(() => vi.fn().mockResolvedValue('token'))
 
@@ -40,7 +40,7 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>()
   return {
-    api: { createSession, getMySchools, createCableToken },
+    api: { createSession, getSession, getMySchools, createCableToken },
     clearApiCache: vi.fn(actual.clearApiCache),
     clearApiCacheForAccount: vi.fn(actual.clearApiCacheForAccount),
     setApiCacheScope: vi.fn(actual.setApiCacheScope),
@@ -95,6 +95,7 @@ afterEach(() => {
   clearSchoolInvitation()
   window.history.replaceState(null, '', '/')
   createSession.mockReset()
+  getSession.mockReset()
   getMySchools.mockReset()
   setPostHogIdentity.mockReset()
   clearRecordSummaryCache.mockReset()
@@ -1092,4 +1093,55 @@ it('closes the old Cable connection on school switch and the new one on sign-out
     createCableToken.mockReset()
     vi.unstubAllGlobals()
   }
+})
+
+it('falls back to read-only GET /api/v1/session on 503 maintenance and preserves grading and lesson drafts', async () => {
+  const probe = { current: null as ReturnType<typeof useAuthContext> | null }
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { probe.current = auth }, [auth])
+    return null
+  }
+
+  localStorage.setItem(GRADING_DRAFT_VIEWER_KEY, '41')
+  writeGradingDraft(41, {
+    submissionId: 99,
+    baseUpdatedAt: '2026-12-01T00:00:00Z',
+    attemptKey: 'u5:10',
+    attemptNumber: 1,
+    feedback: 'Unsaved review',
+    criteria: {},
+    selectedGrade: 'A',
+    gradeSource: 'manual',
+    overrideReason: '',
+  }, gradingDraftGeneration())
+  writeLocalDraft(localDraftKey(41, 12), {
+    savedAt: Date.now(),
+    baseUpdatedAt: '2026-12-01T00:00:00Z',
+    draft: { title: 'Draft lesson', required: true, release_day: 1, blocks: [], removed_block_ids: [], alignments: [] },
+  }, localDraftGeneration())
+
+  createSession.mockResolvedValueOnce({
+    data: null,
+    error: "We're doing scheduled maintenance.",
+    errorCode: 'maintenance',
+    status: 503,
+  })
+  getSession.mockResolvedValueOnce({
+    data: {
+      user: { id: 41, role: 'instructor', is_staff: true, is_admin: false },
+      enrollments: [],
+    },
+    error: null,
+    status: 200,
+  })
+
+  root = createRoot(document.createElement('div'))
+  await act(async () => { root?.render(<AuthProvider><Probe /></AuthProvider>) })
+
+  expect(getSession).toHaveBeenCalledOnce()
+  expect(probe.current?.user?.id).toBe(41)
+  expect(probe.current?.accessDenied).toBe(false)
+  expect(localStorage.getItem(gradingDraftKey(41, 99))).not.toBeNull()
+  expect(localStorage.getItem(localDraftKey(41, 12))).not.toBeNull()
 })

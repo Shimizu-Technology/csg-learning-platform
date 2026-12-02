@@ -167,20 +167,30 @@ class ScheduledAnnouncementPublisher
 
       unless scheduler && announcement.editable_by?(scheduler, context: context) && announcement.postable_by?(scheduler, context: context)
         reason = announcement.cohort? ? "Not sent: the scheduler no longer teaches #{announcement.cohort.name}." : "Not sent: the scheduler no longer has access to this audience."
-        announcement.update!(scheduled_for: nil, scheduled_by: nil, scheduled_send_push: false, schedule_failure: reason)
-        notice = Notification.find_or_initialize_by(user_id: announcement.author_id, notifiable: announcement)
-        notice.school_id = announcement.school_id if SchoolContext.enabled? && notice.new_record?
-        notice.update!(notification_type: :system, read_at: nil,
-          title: reason, body: announcement.title, path: "/announcements?scope=manage&status=draft")
-        @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{id} unscheduled: scheduler can no longer post to its audience")
-        next :refused
+        next refuse(announcement, reason, "scheduler can no longer post to its audience")
       end
+
+      # The school's daily announcement budget and spam hold (W5-SEND-BUDGET).
+      budget = SendBudget.consume(announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?), :announcements, now: now, charge_on: :commit)
+      next refuse(announcement, "Not sent: sending is paused for this school.", "sending paused (#{budget.hold&.reason})") unless budget.allowed?
 
       # The push intent commits in the same UPDATE as the post (the outbox).
       announcement.update!(status: :published, push_requested_at: (Time.current if announcement.scheduled_send_push))
       NotificationDeliveryService.announcement_published(announcement, push: announcement.scheduled_send_push, async: false)
       :published
     end
+  end
+
+  # Returns a scheduled update to its author's drafts with the reason, and
+  # tells the author.
+  def refuse(announcement, reason, log_reason)
+    announcement.update!(scheduled_for: nil, scheduled_by: nil, scheduled_send_push: false, schedule_failure: reason)
+    notice = Notification.find_or_initialize_by(user_id: announcement.author_id, notifiable: announcement)
+    notice.school_id = announcement.school_id if SchoolContext.enabled? && notice.new_record?
+    notice.update!(notification_type: :system, read_at: nil,
+      title: reason, body: announcement.title, path: "/announcements?scope=manage&status=draft")
+    @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{announcement.id} unscheduled: #{log_reason}")
+    :refused
   end
 
   def scheduler_context(scheduler, slug)

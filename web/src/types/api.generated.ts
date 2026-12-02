@@ -3388,6 +3388,87 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/school_sending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The selected school's send hold, daily budget use, this hour's delivery failures and recent alerts (staff) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolSendingResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/school_sending/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release the selected school's active send hold, named by hold_id (school admin) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SchoolSendingResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingResponse"];
+                    };
+                };
+                /** @description The named hold is no longer the school's active hold; the body carries the current state */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SchoolSendingConflict"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lessons/{lesson_id}/block_editor": {
         parameters: {
             query?: never;
@@ -8725,6 +8806,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check platform maintenance (writer-pause) status
+         * @description Public, read-only status endpoint used by web and mobile clients to show a maintenance banner.
+         */
+        get: operations["getMaintenanceStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read current session without writing auth state
+         * @description Read-only counterpart to POST /api/v1/sessions so signed-in learners and staff can reload and keep reading during scheduled maintenance.
+         */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10544,6 +10665,7 @@ export interface components {
             handle: string | null;
             is_admin: boolean;
             is_staff: boolean;
+            maintenance_exempt?: boolean;
             clerk_id: string;
             first_name: string | null;
             last_name: string | null;
@@ -10689,6 +10811,15 @@ export interface components {
             completion_impact?: components["schemas"]["LessonCompletionImpact"];
             /** @description Included with code school_selection_required: the signed-in account's own active memberships in enabled schools. */
             schools?: components["schemas"]["SelectableSchool"][];
+            /** @description Human-readable maintenance notice when error is maintenance. */
+            message?: string;
+            /** @description Recommended seconds before retrying during maintenance. */
+            retry_after?: number;
+            /**
+             * Format: date-time
+             * @description Optional ISO-8601 timestamp when scheduled maintenance is expected to end.
+             */
+            ends_at?: string | null;
         };
         ApiValidationError: {
             errors: string[];
@@ -10698,6 +10829,51 @@ export interface components {
             };
         };
         ApiRequestError: components["schemas"]["ApiError"] | components["schemas"]["ApiValidationError"];
+        SchoolSendHold: {
+            id: number;
+            /** @enum {unknown} */
+            reason: "email_budget" | "push_budget" | "announcement_budget" | "complaint_rate" | "bounce_rate";
+            reason_label: string;
+            /** @description The sentence staff see wherever a send is refused. */
+            message: string;
+            created_at: string;
+            released_at: string | null;
+            released_by_name: string | null;
+            release_note: string | null;
+        };
+        SchoolSending: {
+            /** @description True when the school is in ACTIVE_SCHOOL_SLUGS. Otherwise sends are counted but never refused. */
+            enforced: boolean;
+            hold: components["schemas"]["SchoolSendHold"] | null;
+            budgets: {
+                /** @enum {unknown} */
+                channel: "email" | "push" | "announcements";
+                used: number;
+                limit: number;
+            }[];
+            failures: {
+                /** @enum {unknown} */
+                channel: "email" | "push" | "message_fanout" | "scheduled_task" | "github";
+                count: number;
+                threshold: number;
+            }[];
+            recent_holds: components["schemas"]["SchoolSendHold"][];
+            recent_alerts: {
+                id: number;
+                kind: string;
+                title: string;
+                count: number;
+                threshold: number;
+                created_at: string;
+            }[];
+        };
+        SchoolSendingConflict: {
+            error: string;
+            school_sending: components["schemas"]["SchoolSending"];
+        };
+        SchoolSendingResponse: {
+            school_sending: components["schemas"]["SchoolSending"];
+        };
         ApiRateLimitError: {
             error: string;
             retry_after: number;
@@ -15090,6 +15266,14 @@ export interface components {
             duration_seconds: number;
             warnings: string[];
         };
+        MaintenanceStatusResponse: {
+            active: boolean;
+            message: string | null;
+            /** Format: date-time */
+            ends_at: string | null;
+            retry_after: number | null;
+            unknown?: boolean;
+        };
     };
     responses: {
         /** @description ApiError */
@@ -15531,6 +15715,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseCheckoutStatusResponse"];
+                };
+            };
+        };
+    };
+    getMaintenanceStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current platform maintenance status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceStatusResponse"];
+                };
+            };
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current session payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"];
                 };
             };
         };

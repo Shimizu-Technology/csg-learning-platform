@@ -1,5 +1,5 @@
 import { useAuthContext } from '../../contexts/AuthContext'
-import { clampPlaybackRate, isPlaybackRate, nearestPlaybackRate, PLAYBACK_RATES, readPlaybackRate, rememberPlaybackRate } from '../../lib/playbackRate'
+import { clampPlaybackRate, isPlaybackRate, nearestPlaybackRate, PLAYBACK_RATES, readPlaybackRate, rememberPlaybackRate, subscribePlaybackRate } from '../../lib/playbackRate'
 import type { PlaybackSample } from '../../lib/sectionWatch'
 import { creditedPlaybackSeconds, normalizedProgress } from '../../lib/playbackCredit'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, useCallback } from 'react'
@@ -93,6 +93,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     playbackRateRef.current = rate
     setPlaybackRate(rate)
     if (videoRef.current) setMediaPlaybackRate(videoRef.current, rate)
+    return subscribePlaybackRate(userId, (saved) => {
+      const next = nearestPlaybackRate(saved)
+      // Skip this player's own change, which can be an exact rate from the native controls.
+      if (saved === playbackRateRef.current || next === playbackRateRef.current) return
+      playbackRateRef.current = next
+      setPlaybackRate(next)
+      if (videoRef.current) setMediaPlaybackRate(videoRef.current, next)
+    })
   }, [userId])
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)

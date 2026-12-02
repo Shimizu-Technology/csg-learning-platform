@@ -30,7 +30,7 @@ class CoursePackageImporter
 
   def preview
     require_school_if_scoped!
-    existing = curriculum_scope.find_by(course_package_key: @package.fetch("key"))
+    existing = package_curriculum(curriculum_scope)
     unchanged = matching_digest?(existing)
     validate_revision!(existing) if existing && !unchanged
     {
@@ -47,7 +47,7 @@ class CoursePackageImporter
   def call
     require_school_if_scoped!
     Curriculum.transaction do
-      curriculum = curriculum_scope.lock.find_by(course_package_key: @package.fetch("key"))
+      curriculum = package_curriculum(curriculum_scope.lock)
       if curriculum
         return { curriculum_id: curriculum.id, unchanged: true } if matching_digest?(curriculum)
         validate_revision!(curriculum)
@@ -105,8 +105,23 @@ class CoursePackageImporter
     raise InvalidPackage, "An explicit school context is required to import a course package"
   end
 
+  # One curriculum per package key. Flag off, a NULL-school draft and a CSG
+  # draft can share a key (separate partial unique indexes); refuse rather
+  # than update whichever row an unordered lookup returns.
+  def package_curriculum(scope)
+    matches = scope.where(course_package_key: @package.fetch("key")).order(:id).limit(2).to_a
+    if matches.size > 1
+      raise InvalidPackage, "Curricula #{matches.map(&:id).join(' and ')} both use package key " \
+        "#{@package.fetch('key')}; resolve the duplicate before importing"
+    end
+
+    matches.first
+  end
+
+  # Flag off, a package curriculum is legacy CSG whether or not the OK B
+  # stamp has set its school_id yet (LegacyCsgOwned::LEGACY_SCHOOL_IDS).
   def curriculum_scope
-    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.where(school_id: nil)
+    @school_id ? Curriculum.where(school_id: @school_id) : Curriculum.where(school_id: LegacyCsgOwned::LEGACY_SCHOOL_IDS)
   end
 
   def existing_cohorts(curriculum)

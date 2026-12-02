@@ -20,6 +20,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/avatar';
 import { ComposerLimitNotice } from '@/components/composer-limit-notice';
 import { ImagePreview } from '@/components/image-preview';
+import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { FormattingToggleButton, MessageFormattingToolbar } from '@/components/message-formatting-toolbar';
 import { composerInputBehavior } from '@/lib/composer-input';
 import { MessageAuthorContext } from '@/components/message-author-context';
@@ -59,6 +60,7 @@ type PendingConversationDraft = { userId: number; kind: ConversationKind; id: nu
 export default function ConversationScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const maintenanceBannerHeight = useMaintenanceBannerHeight();
   const params = useLocalSearchParams<{ kind: string; id: string; title?: string; workspaceName?: string; messageId?: string; message_id?: string; source_type?: string; source_id?: string; source_label?: string; source_cohort_id?: string; source_student_id?: string; prefill?: string }>();
   const kind: ConversationKind = params.kind === 'dm' ? 'dm' : 'channel';
   const id = Number(params.id);
@@ -881,7 +883,11 @@ export default function ConversationScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={styles.safe} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={styles.safe}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={maintenanceBannerHeight}
+      >
         <View style={styles.header}>
           <BackButton style={styles.iconButton} />
           {kind === 'channel' ? (

@@ -71,6 +71,58 @@ class ChannelsTest < ActionDispatch::IntegrationTest
     assert_includes JSON.parse(response.body).fetch("channels").pluck("id"), community_channel.id
   end
 
+  test "flag-off channel JSON is byte-identical after stamping CSG ownership" do
+    school = School.create!(id: School::CSG_ID, name: "Code School of Guam", slug: "csg", time_zone: "UTC")
+    workspace = Workspace.create!(name: "Parity community", slug: "parity-community", workspace_type: :community)
+
+    as_user(@admin) do
+      post "/api/v1/channels", params: { workspace_id: workspace.id, name: "Parity channel" },
+        headers: auth_headers, as: :json
+      assert_response :created
+      channel_id = response.parsed_body.dig("channel", "id")
+      assert_nil Channel.find(channel_id).school_id
+
+      get "/api/v1/channels/#{channel_id}", headers: auth_headers
+      assert_response :ok
+      legacy_body = response.body
+
+      Workspace.transaction(requires_new: true) do
+        connection = ActiveRecord::Base.connection
+        connection.execute("SET CONSTRAINTS fk_channels_legacy_workspace DEFERRED")
+        Workspace.where(id: workspace.id).update_all(school_id: school.id)
+        Channel.where(id: channel_id).update_all(school_id: school.id)
+        connection.execute("SET CONSTRAINTS fk_channels_legacy_workspace IMMEDIATE")
+      end
+
+      get "/api/v1/channels/#{channel_id}", headers: auth_headers
+      assert_response :ok
+      assert_equal legacy_body, response.body
+    end
+  end
+
+  test "flag-off channel update and archive responses match for legacy and stamped ownership" do
+    school = School.create!(id: School::CSG_ID, name: "Code School of Guam", slug: "csg", time_zone: "UTC")
+    workspace = Workspace.create!(name: "Write parity", slug: "write-parity", workspace_type: :community)
+    channel = workspace.channels.create!(name: "Write parity")
+
+    as_user(@admin) do
+      freeze_time do
+        legacy_bodies = nil
+        Channel.transaction(requires_new: true) do
+          legacy_bodies = update_and_archive_for_parity(channel, school_id: nil)
+          raise ActiveRecord::Rollback
+        end
+
+        connection = ActiveRecord::Base.connection
+        connection.execute("SET CONSTRAINTS fk_channels_legacy_workspace DEFERRED")
+        Workspace.where(id: workspace.id).update_all(school_id: school.id)
+        Channel.where(id: channel.id).update_all(school_id: school.id)
+        connection.execute("SET CONSTRAINTS fk_channels_legacy_workspace IMMEDIATE")
+        assert_equal legacy_bodies, update_and_archive_for_parity(channel, school_id: school.id)
+      end
+    end
+  end
+
   test "unenrolled student cannot read channel" do
     as_user(@other_student) do
       get "/api/v1/channels/#{@channel.id}", headers: auth_headers
@@ -322,6 +374,21 @@ class ChannelsTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def update_and_archive_for_parity(channel, school_id:)
+    patch "/api/v1/channels/#{channel.id}", params: { description: "Updated" }, headers: auth_headers, as: :json
+    assert_response :ok
+    updated_body = response.body
+    assert_equal "Updated", channel.reload.description
+    school_id ? assert_equal(school_id, channel.school_id) : assert_nil(channel.school_id)
+
+    delete "/api/v1/channels/#{channel.id}", headers: auth_headers
+    assert_response :ok
+    assert channel.reload.archived?
+    school_id ? assert_equal(school_id, channel.school_id) : assert_nil(channel.school_id)
+    [ updated_body, response.body ]
+  end
+
 
   def auth_headers
     { "Authorization" => "Bearer test_token" }

@@ -18,8 +18,19 @@ class SchoolMembership < ApplicationRecord
 
   validate :observer_school_is_active, if: -> { observer? && (new_record? || will_save_change_to_role? || will_save_change_to_school_id?) }
 
+  # School audit ledger rows join this save's transaction (W5-AUDIT).
+  after_create { SchoolAuditLedger.membership_created(self) }
+  after_update { SchoolAuditLedger.membership_updated(self) }
+  after_destroy { SchoolAuditLedger.membership_destroyed(self) }
+
   after_update :reset_cable_connections_on_commit, if: -> { saved_change_to_role? || saved_change_to_state? }
   after_destroy_commit :reset_cable_connections
+
+  # The last invite to this pending member was skipped because the school's
+  # mail to the address is suppressed (SchoolInvitationDispatch).
+  def invitation_suppressed?
+    pending? && invitation_dispatch.is_a?(Hash) && invitation_dispatch["suppressed_at"].present?
+  end
 
   def current_invitation_sent_at
     invitation_sent_at if pending? && invitation_sent_at && invitation_sent_at >= updated_at

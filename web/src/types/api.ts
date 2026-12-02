@@ -1348,6 +1348,8 @@ export type PersonalPaceResponse = components['schemas']['PersonalPaceResponse']
 export type PersonalPaceUpdateRequest = components['schemas']['PersonalPaceUpdateRequest'];
 
 export type AgentPostingToken = components['schemas']['AgentPostingToken'];
+export type SchoolSending = components['schemas']['SchoolSending'];
+export type SchoolSendHold = components['schemas']['SchoolSendHold'];
 
 export type StudentLibraryRecording = components['schemas']['StudentLibraryRecording'];
 

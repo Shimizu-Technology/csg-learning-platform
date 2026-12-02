@@ -1,6 +1,15 @@
 # Give workers a chance to stop before deleting non-transactional fixtures.
 # Report cancellation timeouts after the caller has run its fixture cleanup.
 module NonTransactionalTestCleanup
+  # Counters, alerts and holds committed by sends in a non-transactional test
+  # (W5-SIGNALS, W5-SEND-BUDGET), so later tests start from empty counts.
+  def self.clean_delivery_signals!
+    Notification.where(notifiable_type: "SchoolDeliveryAlert").delete_all
+    SchoolDeliveryAlert.delete_all
+    SchoolSendHold.delete_all
+    DeliveryCounter.delete_all
+  end
+
   def self.detach_connections
     ActiveRecord::Base.connection_handler.connection_pool_list(:all).flat_map do |pool|
       pool.synchronize do

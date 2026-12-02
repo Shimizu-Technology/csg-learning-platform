@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Archive, ArrowDown, ArrowUp, Copy, Eye, EyeOff, FileEdit, GripVertical, Pencil, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { Button, IconButton } from '../../components/ui/Button'
@@ -19,6 +19,7 @@ export interface EditableStructure {
 
 export function StructureEditor({ record, kind, onSaved, inline = false }: { record: EditableStructure; kind: 'curriculum' | 'module'; onSaved: () => Promise<void>; inline?: boolean }) {
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const restoreFocusAfterCloseRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -26,6 +27,16 @@ export function StructureEditor({ record, kind, onSaved, inline = false }: { rec
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const savedScale = normalizeGradingScale(record.grading_scale)
+
+  // Run after Modal's unmount cleanup (which detaches its focus trap and restores
+  // previouslyFocused) so focus reliably lands back on the Edit trigger.
+  useEffect(() => {
+    if (!open && restoreFocusAfterCloseRef.current) {
+      restoreFocusAfterCloseRef.current = false
+      triggerRef.current?.focus()
+    }
+  }, [open])
+
   return <>
     <Button ref={triggerRef} variant="secondary" size="sm" onClick={() => { setName(record.name); setDescription(record.description || ''); setGradingScale(savedScale); setError(''); setOpen(true) }}><Pencil className="h-4 w-4" />Edit {kind}</Button>
     {open && <EditorSurface inline={inline} title={`Edit ${kind}`} onClose={() => { if (!busy) setOpen(false) }}>
@@ -39,8 +50,8 @@ export function StructureEditor({ record, kind, onSaved, inline = false }: { rec
         setBusy(false)
         if (result.error) { setError(result.error); return }
         await onSaved()
+        restoreFocusAfterCloseRef.current = true
         setOpen(false)
-        requestAnimationFrame(() => triggerRef.current?.focus())
       }}>
         {error && <p role="alert" className="text-danger-ink">{error}</p>}
         <label className="block">Name<input className="app-control" required value={name} onChange={event => setName(event.target.value)} /></label>
