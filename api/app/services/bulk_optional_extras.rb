@@ -19,8 +19,12 @@
 #   change, or the guard would break all skip that lesson with a reason. A
 #   lesson whose blocks fail validation is rolled back to its savepoint and
 #   skipped. Changed lessons are touched, so an open lesson editor sees them
-#   as changed. If the transaction collides with other writers, nothing is
-#   saved and every lesson is reported as skipped. Requested videos that are
+#   as changed. The transaction sets SET LOCAL lock_timeout and
+#   statement_timeout (transaction-scoped, safe behind PgBouncer's
+#   transaction pooling), so a collision with other writers (deadlock, lock
+#   wait or a slow statement) saves nothing and answers `busy` with every
+#   lesson reported as skipped.
+# - At most MAX_VIDEOS videos per request, which bounds the lessons locked. Requested videos that are
 #   no longer in this curriculum are only counted (`unavailable_video_count`),
 #   so nothing about another curriculum is shown.
 class BulkOptionalExtras
@@ -29,7 +33,12 @@ class BulkOptionalExtras
   NOTHING_LEFT = "Nothing to change. Someone changed these videos after the preview.".freeze
   ARCHIVED = "This lesson was archived after the preview.".freeze
   MOVED = "This lesson moved to another module after the preview.".freeze
-  BUSY = "Someone was saving these lessons at the same moment, so nothing was saved. Try again.".freeze
+  BUSY = "Someone else is editing these lessons. Nothing was changed. Try again.".freeze
+  MAX_VIDEOS = 300
+  TOO_MANY = "That's more than #{MAX_VIDEOS} videos at once. Choose one module at a time.".freeze
+
+  class_attribute :lock_timeout, instance_accessor: false, default: "5s"
+  class_attribute :statement_timeout, instance_accessor: false, default: "20s"
 
   def initialize(curriculum:, module_id: nil, filter: "class_recordings", context: nil)
     @curriculum = curriculum
@@ -61,10 +70,13 @@ class BulkOptionalExtras
     changes = []
     skipped = []
     unavailable = 0
+    raise ArgumentError, TOO_MANY if requested.size > MAX_VIDEOS
+
     ApplicationRecord.transaction do
+      set_timeouts!
       before_lock&.call
       locked = targets(requested).lock("FOR NO KEY UPDATE").to_a
-      unavailable = requested.size - ContentBlock.where(id: requested.to_a, lesson_id: locked.map(&:id)).count
+      unavailable = unavailable_count(requested, locked)
       locked.each do |lesson|
         blocks, reason = recheck(lesson, requested)
         if reason
@@ -87,11 +99,27 @@ class BulkOptionalExtras
       end
     end
     summary(changes, skipped, unavailable: unavailable)
-  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
-    summary([], targets(requested).map { |lesson| lesson_json(lesson, [], reason: BUSY) })
+  rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout, ActiveRecord::QueryCanceled
+    lessons = targets(requested).to_a
+    summary([], lessons.map { |lesson| lesson_json(lesson, [], reason: BUSY) }, unavailable: unavailable_count(requested, lessons)).merge(busy: true)
   end
 
   private
+
+  # Transaction-scoped, so they end with the transaction (PgBouncer-safe).
+  def set_timeouts!
+    connection = ApplicationRecord.connection
+    connection.execute("SET LOCAL lock_timeout = #{connection.quote(self.class.lock_timeout)}")
+    connection.execute("SET LOCAL statement_timeout = #{connection.quote(self.class.statement_timeout)}")
+  end
+
+  def block_scope
+    @context ? @context.scope(ContentBlock) : ContentBlock
+  end
+
+  def unavailable_count(requested, lessons)
+    requested.size - block_scope.where(id: requested.to_a, lesson_id: lessons.map(&:id)).count
+  end
 
   def modules
     scope = @context ? @context.scope(@curriculum.modules) : @curriculum.modules
@@ -113,7 +141,7 @@ class BulkOptionalExtras
   # chosen module are included so the recheck can say why they were left alone.
   def targets(requested)
     curriculum_modules = @context ? @context.scope(@curriculum.modules) : @curriculum.modules
-    lesson_scope.where(module_id: curriculum_modules.select(:id), id: ContentBlock.where(id: requested.to_a).select(:lesson_id))
+    lesson_scope.where(module_id: curriculum_modules.select(:id), id: block_scope.where(id: requested.to_a).select(:lesson_id))
       .includes(:curriculum_module).order(:id)
   end
 
@@ -163,7 +191,8 @@ class BulkOptionalExtras
       lesson_count: changes.length,
       lessons: changes,
       skipped: skipped,
-      unavailable_video_count: unavailable&.positive? ? unavailable : nil
+      unavailable_video_count: unavailable&.positive? ? unavailable : nil,
+      max_video_count: MAX_VIDEOS
     }.compact
   end
 end

@@ -26,6 +26,9 @@ module Api
       def create
         block_ids = params.require(:block_ids)
         return render json: { error: "Choose the videos from the preview." }, status: :unprocessable_entity unless block_ids.is_a?(Array)
+        if block_ids.length > BulkOptionalExtras::MAX_VIDEOS
+          return render json: { error: BulkOptionalExtras::TOO_MANY, code: "too_many_videos" }, status: :unprocessable_entity
+        end
 
         result = bulk.apply!(block_ids: block_ids, before_lock: -> { recheck_lesson_edit_access!(@curriculum) })
         render json: { optional_extras: result }

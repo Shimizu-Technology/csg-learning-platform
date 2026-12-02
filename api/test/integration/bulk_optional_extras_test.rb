@@ -147,7 +147,9 @@ class BulkOptionalExtrasTest < ActionDispatch::IntegrationTest
       raise ActiveRecord::Deadlocked, "synthetic" if calls == 2
       super(lesson, requested)
     end
-    result = service.apply!(block_ids: [ @recording.id, @bonus.id ])
+    result = service.apply!(block_ids: [ @recording.id, @bonus.id, 999_999_999 ])
+    assert result[:busy]
+    assert_equal 1, result[:unavailable_video_count], "a busy answer still counts videos no longer in the curriculum"
     assert_equal 0, result[:video_count]
     assert_equal [ BulkOptionalExtras::BUSY ], result[:skipped].map { |item| item[:reason] }.uniq
     assert_equal [ @mixed.id, @optional_lesson.id ], result[:skipped].map { |item| item[:id] }
@@ -159,6 +161,22 @@ class BulkOptionalExtrasTest < ActionDispatch::IntegrationTest
     assert_match(/\ANot changed: /, result[:skipped].sole[:reason])
     assert @recording.reload.optional_extra?
     assert_not @bonus.reload.optional_extra?
+  end
+
+  test "one request changes at most MAX_VIDEOS videos" do
+    get path, headers: auth(@admin)
+    assert_equal BulkOptionalExtras::MAX_VIDEOS, response.parsed_body.dig("optional_extras", "max_video_count")
+
+    ids = [ @recording.id, *(1..BulkOptionalExtras::MAX_VIDEOS).map { |n| 900_000_000 + n } ]
+    post path, params: { block_ids: ids }, headers: auth(@admin), as: :json
+    assert_response :unprocessable_entity
+    assert_equal({ "error" => BulkOptionalExtras::TOO_MANY, "code" => "too_many_videos" }, response.parsed_body.slice("error", "code"))
+    assert_not @recording.reload.optional_extra?
+    assert_raises(ArgumentError) { BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: ids) }
+
+    post path, params: { block_ids: ids.first(BulkOptionalExtras::MAX_VIDEOS) }, headers: auth(@admin), as: :json
+    assert_response :ok
+    assert @recording.reload.optional_extra?
   end
 
   test "only staff who may edit the curriculum's lessons, in its school, can preview or apply" do

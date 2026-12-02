@@ -18,7 +18,19 @@ export function optionalExtrasSummary(result: Pick<OptionalExtrasResult, 'video_
   return `${plural(result.video_count, 'video')} in ${plural(result.lesson_count, 'lesson')} will become optional`
 }
 
-const nowOptional = (count: number) => count ? `${plural(count, 'video')} ${count === 1 ? 'is' : 'are'} now optional` : 'No videos were changed'
+const nowOptional = (count: number) => `${plural(count, 'video')} ${count === 1 ? 'is' : 'are'} now optional`
+const BUSY = 'Someone else is editing these lessons. Nothing was changed. Try again.'
+const tooMany = (max: number) => `That's more than ${max} videos at once. Choose one module at a time.`
+
+/** What a save did when something was left alone: "N videos changed; M lessons skipped", or that nothing changed. */
+export function optionalExtrasOutcome(result: Pick<OptionalExtrasResult, 'video_count' | 'skipped' | 'unavailable_video_count'>) {
+  const left = [
+    ...(result.skipped.length ? [plural(result.skipped.length, 'lesson')] : []),
+    ...(result.unavailable_video_count ? [plural(result.unavailable_video_count, 'video')] : []),
+  ]
+  if (!result.video_count) return 'No videos were changed'
+  return left.length ? `${plural(result.video_count, 'video')} changed; ${left.join(' and ')} skipped` : nowOptional(result.video_count)
+}
 
 /**
  * Bulk "Optional extra" for a curriculum or one module (staff who may edit
@@ -90,23 +102,30 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
       return
     }
     const saved = result.data.optional_extras
-    toast.success(nowOptional(saved.video_count))
+    if (saved.busy) {
+      // Nothing was saved: keep the preview so they can try again.
+      setError(BUSY)
+      return
+    }
     if (saved.skipped.length || saved.unavailable_video_count) {
-      // Something changed since the preview: show what was changed and what was left alone.
+      // Something changed since the preview: show what changed and why the rest was left alone.
       setPreview(saved)
       setApplied(true)
       return
     }
+    toast.success(nowOptional(saved.video_count))
     onClose()
   }
 
   const count = preview?.video_count ?? 0
+  const max = preview?.max_video_count
+  const overLimit = !applied && Boolean(max && count > max)
   return (
     <Modal open onClose={close} size="md" title="Make videos optional extras"
       subtitle={`In ${scope}. Students can still watch them, in an optional section, and they no longer count toward finishing a lesson.`}
       footer={applied ? <Button onClick={close}>Done</Button> : <>
         <Button variant="secondary" onClick={close} disabled={saving}>Cancel</Button>
-        <Button onClick={() => void apply()} disabled={!count || loading || saving}>
+        <Button onClick={() => void apply()} disabled={!count || overLimit || loading || saving}>
           {saving ? 'Saving…' : count ? `Make ${plural(count, 'video')} optional` : 'Nothing to change'}
         </Button>
       </>}>
@@ -123,9 +142,12 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
         </fieldset>
 
         {error && <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">{error}</p>}
-        <p role="status" aria-live="polite" className="text-base font-semibold tabular-nums">
-          {loading ? 'Counting videos…' : preview ? (applied ? nowOptional(count) : optionalExtrasSummary(preview)) : ''}
+        <p role="status" aria-live="polite" className={`text-base font-semibold tabular-nums ${applied && !count ? 'text-warning-ink' : ''}`}>
+          {loading ? 'Counting videos…' : preview ? (applied ? optionalExtrasOutcome(preview) : optionalExtrasSummary(preview)) : ''}
         </p>
+        {!loading && overLimit && max && (
+          <p className="rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-sm text-warning-ink">{tooMany(max)}</p>
+        )}
 
         {!loading && preview && preview.lessons.length > 0 && (
           <ul aria-label={applied ? 'Videos now optional' : 'Videos that will become optional'} className="max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
