@@ -60,7 +60,7 @@ export function useWorkspaceDirectory(
     visibility: 'cohort',
   })
   const lastAppliedCohortWorkspaceRef = useRef<string | null | undefined>(undefined)
-  const pendingCohortWorkspaceIdRef = useRef<number | null>(null)
+  const pendingWorkspaceTargetIdRef = useRef<number | null>(null)
   const preserveRoutedWorkspaceRef = useRef(Boolean(requestedWorkspaceId || channelId || dmId))
 
   const selectedChannel = useMemo(
@@ -186,6 +186,7 @@ export function useWorkspaceDirectory(
     setSelectedTarget((current) => current || initialTarget)
     setSelectedWorkspaceId((current) => current || initialWorkspaceId)
     setLoading(false)
+    return { workspaces: loadedWorkspaces, channels: loadedChannels, directConversations: loadedDirectConversations }
   }
 
   const userId = user?.id
@@ -213,15 +214,15 @@ export function useWorkspaceDirectory(
     setMessages([])
   }, [requestedWorkspaceId, workspaces, channelId, dmId, setSelectedTarget, setMessages])
 
-  const loadWorkspaceDetail = async (workspaceId: number) => {
+  const loadSelectedWorkspaceDetail = useEffectEvent(async (workspaceId: number, isCurrent: () => boolean) => {
     const workspaceRes = await api.getWorkspace(workspaceId)
-    if (!workspaceRes.data) return
+    if (!isCurrent() || !workspaceRes.data) return
 
     setWorkspaceDetail(workspaceRes.data.workspace)
 
     if (isAdmin && workspaceRes.data.workspace.can_manage) {
       const usersRes = await api.getUsers()
-      if (usersRes.data) {
+      if (isCurrent() && usersRes.data) {
         setAllUsers(usersRes.data.users.map((item) => ({
           id: item.id,
           full_name: item.full_name,
@@ -235,7 +236,7 @@ export function useWorkspaceDirectory(
     } else {
       setAllUsers([])
     }
-  }
+  })
 
   const loadInitialLists = useEffectEvent(() => { loadLists() })
   useEffect(() => {
@@ -254,14 +255,15 @@ export function useWorkspaceDirectory(
   const dmUserIds = recipients.selectedIds
   const setDmUserIds = recipients.setSelectedIds
 
-  const loadSelectedWorkspaceDetail = useEffectEvent((workspaceId: number) => { loadWorkspaceDetail(workspaceId) })
   useEffect(() => {
     if (!selectedWorkspaceId) {
       setWorkspaceDetail(null)
       return
     }
 
-    loadSelectedWorkspaceDetail(selectedWorkspaceId)
+    let current = true
+    void loadSelectedWorkspaceDetail(selectedWorkspaceId, () => current)
+    return () => { current = false }
   }, [selectedWorkspaceId])
 
   useEffect(() => {
@@ -271,10 +273,10 @@ export function useWorkspaceDirectory(
     const sync = resolveTargetWorkspaceSync({
       targetWorkspaceId: workspaceId,
       selectedWorkspaceId,
-      pendingCohortWorkspaceId: pendingCohortWorkspaceIdRef.current,
+      pendingCohortWorkspaceId: pendingWorkspaceTargetIdRef.current,
     })
     if (sync === 'wait') return
-    if (sync === 'complete') pendingCohortWorkspaceIdRef.current = null
+    if (sync === 'complete') pendingWorkspaceTargetIdRef.current = null
     setSelectedWorkspaceId(workspaceId)
     const workspace = workspaces.find((item) => item.id === workspaceId)
     if (sync === 'promote' && workspace?.cohort_id) setSelectedCohort(workspace.cohort_id)
@@ -283,11 +285,11 @@ export function useWorkspaceDirectory(
   // Opening or clearing the conversation navigates; it isn't a dependency of this sync.
   const openWorkspaceTarget = useEffectEvent((workspaceId: number, target: ReturnType<typeof initialMessageTarget>) => {
     if (target) {
-      pendingCohortWorkspaceIdRef.current = workspaceId
+      pendingWorkspaceTargetIdRef.current = workspaceId
       selectTarget(target)
       return
     }
-    pendingCohortWorkspaceIdRef.current = null
+    pendingWorkspaceTargetIdRef.current = null
     navigate('/messages')
     clearConversation()
   })
@@ -315,7 +317,7 @@ export function useWorkspaceDirectory(
     setChannelForm((current) => ({ ...current, workspace_id: String(workspaceId) }))
     const selectedTargetWorkspaceId = selectedChannel?.workspace_id || selectedDm?.workspace_id
     if (shouldKeepMessageTarget(selectedTargetWorkspaceId, workspaceId)) {
-      pendingCohortWorkspaceIdRef.current = null
+      pendingWorkspaceTargetIdRef.current = null
       return
     }
     openWorkspaceTarget(workspaceId, initialMessageTarget(
@@ -395,23 +397,23 @@ export function useWorkspaceDirectory(
     else toast.success('Marked as read')
   }
 
-  const selectWorkspace = (id: number) => {
+  const selectWorkspace = (id: number, lists = { workspaces, channels, directConversations }) => {
     preserveRoutedWorkspaceRef.current = false
-    const workspace = workspaces.find((item) => item.id === id)
+    const workspace = lists.workspaces.find((item) => item.id === id)
+    const workspaceTarget = initialMessageTarget(
+      lists.channels.filter((channel) => channel.workspace_id === id),
+      lists.directConversations.filter((conversation) => conversation.workspace_id === id),
+    )
+    // Keep the old conversation from restoring its workspace while the new route opens.
+    pendingWorkspaceTargetIdRef.current = workspaceTarget ? id : null
     if (workspace?.cohort_id) setSelectedCohort(workspace.cohort_id)
     startNavigationTransition(() => {
       setSelectedWorkspaceId(id)
       setChannelForm((prev) => ({ ...prev, workspace_id: String(id) }))
+      if (!workspaceTarget) clearConversation()
     })
-    const workspaceTarget = initialMessageTarget(
-      channels.filter((channel) => channel.workspace_id === id),
-      directConversations.filter((conversation) => conversation.workspace_id === id),
-    )
     if (workspaceTarget) selectTarget(workspaceTarget)
-    else {
-      navigate('/messages')
-      startNavigationTransition(clearConversation)
-    }
+    else navigate('/messages')
   }
 
   const handleCreateChannel = async (event: FormEvent) => {
@@ -458,9 +460,9 @@ export function useWorkspaceDirectory(
     } else if (res.data) {
       setWorkspaceForm({ name: '', description: '' })
       setShowWorkspaceForm(false)
-      await loadLists()
+      const lists = await loadLists()
       setWorkspaceDetail(res.data.workspace)
-      selectWorkspace(res.data.workspace.id)
+      selectWorkspace(res.data.workspace.id, lists)
       setShowWorkspaceMembers(true)
       toast.success(`Created community "${res.data.workspace.name}"`)
     }
