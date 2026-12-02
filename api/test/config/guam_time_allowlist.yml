@@ -71,6 +71,10 @@ api/test/integration/activity_history_test.rb:
   count: 1
   signature: 4d8cea1775a4bb9534994ef74328994a1fcc2b55837fc2bd6761f3d69d579019
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/bulk_optional_extras_test.rb:
+  count: 1
+  signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
+  reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/integration/cohort_grade_progress_export_test.rb:
   count: 3
   signature: 22f15ed6c2c4c1a7c87dbcc6fcfd7b5e78d957c910ee6491371f55350f178f71

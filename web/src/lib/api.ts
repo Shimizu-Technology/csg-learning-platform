@@ -805,6 +805,8 @@ function coursePackageBody(packageData: unknown): string {
 }
 
 export type PublicCourse = components['schemas']['PublicCourse'];
+export type OptionalExtrasResult = components['schemas']['OptionalExtrasResponse']['optional_extras'];
+export type OptionalExtrasFilter = OptionalExtrasResult['filter'];
 export type FeatureSettingsData = components['schemas']['FeatureSettingsData'];
 export type FeatureSwitchChangesResponse = components['schemas']['FeatureSwitchChangesResponse'];
 export type SchoolIdentityResponse = components['schemas']['SchoolIdentityResponse'];
@@ -1768,6 +1770,13 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ lesson }),
     }),
+  /** Bulk "Optional extra" for lesson videos in a curriculum or one module: preview (GET), then apply the previewed blocks (POST). */
+  previewOptionalExtras: (curriculumId: number, options: { module_id?: number; filter: OptionalExtrasFilter }) => {
+    const query = new URLSearchParams({ filter: options.filter, ...(options.module_id ? { module_id: String(options.module_id) } : {}) })
+    return fetchApi<components['schemas']['OptionalExtrasResponse']>(`/api/v1/curricula/${curriculumId}/optional_extras?${query}`, { cache: 'no-store' })
+  },
+  applyOptionalExtras: (curriculumId: number, data: { block_ids: number[]; module_id?: number; filter: OptionalExtrasFilter }) =>
+    fetchApi<components['schemas']['OptionalExtrasResponse']>(`/api/v1/curricula/${curriculumId}/optional_extras`, { method: 'POST', body: JSON.stringify(data) }, true, 30_000),
   moveLesson: (id: number, data: { module_id: number; release_day: number; position: number; base_updated_at: string; dry_run?: boolean; expected_impact?: { learners_losing_access: number; learners_gaining_access: number; self_paced_learners: boolean } }) =>
     fetchApi<import('../types/api').LessonMoveResult>(`/api/v1/lessons/${id}/move`, { method: 'POST', body: JSON.stringify(data) }),
   /** "Make a copy for this cohort": dry run (GET) and copy (POST). */
