@@ -3259,6 +3259,26 @@ api/v1/office_hours#update:
   tests:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/optional_extras#create:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope + module_scope + LessonEditAccess (rechecked under lock per lesson)"
+  routes:
+    - "POST /api/v1/curricula/:curricula_id/optional_extras(.:format)"
+  tests:
+    - test/integration/bulk_optional_extras_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/optional_extras#show:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + school staff + curriculum_scope + module_scope + LessonEditAccess"
+  routes:
+    - "GET /api/v1/curricula/:curricula_id/optional_extras(.:format)"
+  tests:
+    - test/integration/bulk_optional_extras_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/personal_paces#show:
   observer: deny
   scope: school_scoped

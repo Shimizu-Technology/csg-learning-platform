@@ -12,6 +12,7 @@ import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { NoAccess } from '../../components/shared/NoAccess'
 import { UsedInCohorts } from '../../components/admin/UsedInCohorts'
+import { BulkOptionalExtrasAction } from '../../components/admin/BulkOptionalExtras'
 import { Section } from './records/RecordParts'
 import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
@@ -270,7 +271,10 @@ function ModulePage({ usage }: { usage: ModuleUsage }) {
         <span className="tabular-nums">{plural(active.length, 'lesson')}</span>
         {days && <><span aria-hidden="true">·</span><span>{days}</span></>}
       </>}
-      actions={<LinkButton to={studioPath(usage.curriculum.id, usage.id)} variant="secondary" size="sm"><FolderOpen className="h-4 w-4" aria-hidden="true" />Open in {TERMS.content}</LinkButton>}
+      actions={<>
+        {usage.can_edit && <BulkOptionalExtrasAction curriculumId={usage.curriculum.id} moduleId={usage.id} scope={`the ${usage.name} module`} />}
+        <LinkButton to={studioPath(usage.curriculum.id, usage.id)} variant="secondary" size="sm"><FolderOpen className="h-4 w-4" aria-hidden="true" />Open in {TERMS.content}</LinkButton>
+      </>}
     />
 
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
@@ -366,7 +370,10 @@ function CurriculumPage({ usage }: { usage: CurriculumUsage }) {
           </span>
         </>}
       </>}
-      actions={<LinkButton to={studioPath(usage.id)} variant="secondary" size="sm"><FolderOpen className="h-4 w-4" aria-hidden="true" />Open in {TERMS.content}</LinkButton>}
+      actions={<>
+        {usage.can_edit && <BulkOptionalExtrasAction curriculumId={usage.id} scope={`every module of ${usage.name}`} />}
+        <LinkButton to={studioPath(usage.id)} variant="secondary" size="sm"><FolderOpen className="h-4 w-4" aria-hidden="true" />Open in {TERMS.content}</LinkButton>
+      </>}
     >
       {usage.description && <p className="mt-3 max-w-3xl text-sm text-ink-secondary [overflow-wrap:anywhere]">{usage.description}</p>}
     </RecordHeader>

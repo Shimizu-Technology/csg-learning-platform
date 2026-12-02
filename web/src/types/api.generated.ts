@@ -8846,6 +8846,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/curricula/{curriculum_id}/optional_extras": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview making lesson videos optional extras in bulk (staff with lesson editing access)
+         * @description Changes nothing. Lists the videos that would become optional, by lesson, and the lessons skipped because a required lesson must keep at least one required block. Archived lessons and videos that are already optional are left out.
+         */
+        get: operations["previewOptionalExtras"];
+        put?: never;
+        /**
+         * Make previewed lesson videos optional extras (staff with lesson editing access)
+         * @description Changes only the listed blocks that are still candidates. Each lesson is changed under its authoring lock and the required-block guard is checked again; a lesson it would break is skipped whole and reported in skipped.
+         */
+        post: operations["applyOptionalExtras"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -15274,6 +15298,34 @@ export interface components {
             retry_after: number | null;
             unknown?: boolean;
         };
+        OptionalExtrasLesson: {
+            id: number;
+            title: string;
+            module: {
+                id: number;
+                name: string;
+            };
+            required: boolean;
+            blocks: {
+                id: number;
+                title?: string;
+                /** @enum {string} */
+                block_type: "video" | "recording";
+            }[];
+            /** @description Why a skipped lesson was left alone. */
+            reason?: string;
+        };
+        OptionalExtrasResponse: {
+            optional_extras: {
+                /** @enum {string} */
+                filter: "class_recordings" | "all";
+                module_id?: number;
+                video_count: number;
+                lesson_count: number;
+                lessons: components["schemas"]["OptionalExtrasLesson"][];
+                skipped: components["schemas"]["OptionalExtrasLesson"][];
+            };
+        };
     };
     responses: {
         /** @description ApiError */
@@ -15755,6 +15807,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+        };
+    };
+    previewOptionalExtras: {
+        parameters: {
+            query?: {
+                /** @description Limit to one module of the curriculum. */
+                module_id?: number;
+                /** @description class_recordings (default): only videos with a video_url. all: every video and recording. */
+                filter?: "class_recordings" | "all";
+            };
+            header?: never;
+            path: {
+                curriculum_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionalExtrasResponse"];
+                };
+            };
+        };
+    };
+    applyOptionalExtras: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                curriculum_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    block_ids: number[];
+                    module_id?: number;
+                    /** @enum {string} */
+                    filter?: "class_recordings" | "all";
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptionalExtrasResponse"];
                 };
             };
         };

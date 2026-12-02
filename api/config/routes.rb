@@ -195,6 +195,8 @@ Rails.application.routes.draw do
         end
         post "modules/reorder", to: "modules#reorder"
         resources :modules, only: [ :index, :create ]
+        # Bulk "Optional extra" for lesson videos: GET previews, POST applies
+        resource :optional_extras, only: [ :show, :create ]
       end
       resources :learning_objectives, only: [ :index, :create, :update, :destroy ]
       resources :rubrics, only: [ :index, :create, :update, :destroy ]
