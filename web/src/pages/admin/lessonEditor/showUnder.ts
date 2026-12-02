@@ -13,7 +13,7 @@ export function showUnderGroups(blocks: BlockDraft[]): ShowUnderGroup[] {
     if (!holdsSteps(block)) return []
     const headings = showUnderHeadings(block.body)
     if (!headings.length) return []
-    return [{ key: block.key, label: `${index + 1}. ${block.title.trim() || `${BLOCK_LABELS[block.block_type]} block`}`, headings }]
+    return [{ key: block.key, label: `${index + 1}. ${block.title.trim() || BLOCK_LABELS[block.block_type]}`, headings }]
   })
 }
 

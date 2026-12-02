@@ -19,7 +19,7 @@ describe('show under', () => {
   it('offers h2 and h3 headings from text and exercise blocks only', () => {
     const blocks = lesson()
     expect(showUnderGroups(blocks).map((group) => [group.label, group.headings.map((heading) => heading.text)])).toEqual([
-      ['3. Text block', ['Create a task list', 'Style it']],
+      ['3. Text', ['Create a task list', 'Style it']],
       ['4. Practice', ['Add a task']],
     ])
   })
