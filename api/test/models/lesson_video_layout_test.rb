@@ -58,4 +58,20 @@ class LessonVideoLayoutTest < ActiveSupport::TestCase
     end
     assert lesson.content_blocks.find_by!(block_type: :recording).optional_extra?
   end
+
+  test "Show under markers in an HTML body remap and resolve, leaving the rest byte-identical" do
+    body = [
+      "<h2>Render the starting tasks</h2>",
+      "<p>Create a TaskList component.</p>",
+      %(<div data-lesson-video="41"></div>),
+      "<h3>Check the output</h3>",
+      "<ul><li>Four tasks show.</li></ul>",
+      %(<div data-lesson-video="draft-new-1"></div>),
+      "<pre><code>&lt;h2&gt;x&lt;/h2&gt;\n<div data-lesson-video=\"41\"></div></code></pre>"
+    ].join("\n")
+    remapped = LessonVideoMarkers.remap(body, { 41 => 42 })
+    assert_equal body.sub(%(</p>\n<div data-lesson-video="41">), %(</p>\n<div data-lesson-video="42">)), remapped
+    resolved = LessonVideoMarkers.resolve_drafts(remapped, { "new-1" => 43 })
+    assert_equal remapped.sub(%(="draft-new-1"), %(="43")), resolved
+  end
 end

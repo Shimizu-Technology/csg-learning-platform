@@ -9,7 +9,8 @@ const htmlMarkup = /<!--[\s\S]*?-->|<!--|-->|<div data-lesson-video="(\d+|draft-
 const protectedTag = /^<(pre|code|script|style|textarea)(?=\s|>)/i
 const closingTag = /^<\/([a-z]+)\s*>$/i
 
-function createMarkerScanner() {
+/** Feeds HTML in document order and calls `replace` only for markers outside code, script, textarea and comments. */
+export function createMarkerScanner() {
   let excluded: string | undefined
   return (html: string, replace?: (id: string) => string | undefined) => html.replace(htmlMarkup, (tag, id?: string) => {
     if (excluded === 'comment') {

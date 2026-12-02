@@ -27,6 +27,7 @@ import { AddBlockMenu } from './lessonEditor/AddBlockMenu'
 import { LessonVideoLayout } from '../../components/student/LessonVideoLayout'
 import { LESSON_VIDEO_LAYOUTS } from '../../lib/lessonVideoMarkers'
 import { BlockCard } from './lessonEditor/BlockCard'
+import { applyShowUnder, showUnderGroups, showUnderValue, videoMarkerId } from './lessonEditor/showUnder'
 import { Inspector, type InspectorTab, type RubricDraft } from './lessonEditor/Inspector'
 import { hasCheckPolicyEdits, type CheckPolicyEditors } from './lessonEditor/ExerciseCheckPolicyEditor'
 import { LessonLeaveGuard } from './lessonEditor/LessonLeaveGuard'
@@ -657,6 +658,9 @@ function BlockLessonEditor({
     setSearchParams(next, { replace: true })
   }
 
+  const lessonVideos = blocks.filter((block) => block.block_type === 'video' || block.block_type === 'recording')
+  const placeUnderHeadings = draft?.video_layout === 'steps' && lessonVideos.length >= 2
+  const headingGroups = placeUnderHeadings ? showUnderGroups(blocks) : []
   const objectiveCode = (objectiveId: number | null) => objectives.find((objective) => objective.id === objectiveId)?.code || null
   const previewPlacementIds = new Map(blocks.filter((block) => block.id === null)
     .map((block, index) => [block.key, Number.MAX_SAFE_INTEGER - index]))
@@ -901,7 +905,7 @@ function BlockLessonEditor({
                     disabledReason={dirty || saving ? 'Save or discard your changes first' : null} />}
                 </div>
               )}
-              {blocks.filter((block) => block.block_type === 'video' || block.block_type === 'recording').length >= 2 && (
+              {lessonVideos.length >= 2 && (
                 <fieldset className="mb-4 grid gap-2 sm:grid-cols-3">
                   <legend className="mb-2 text-sm font-semibold">How should the videos show?</legend>
                   {LESSON_VIDEO_LAYOUTS.map((layout) => (
@@ -927,7 +931,12 @@ function BlockLessonEditor({
                 <Fragment key={block.key}>
                   <BlockCard
                     block={block}
-                    lessonVideos={blocks.filter((item) => item.block_type === 'video' || item.block_type === 'recording')}
+                    lessonVideos={lessonVideos}
+                    showUnder={placeUnderHeadings && (block.block_type === 'video' || block.block_type === 'recording') ? {
+                      value: showUnderValue(blocks, videoMarkerId(block)),
+                      groups: headingGroups,
+                      onChange: (value) => setDraft((current) => ({ ...current, blocks: applyShowUnder(current.blocks, videoMarkerId(block), value) })),
+                    } : undefined}
                     solutionRevision={solutionRevision}
                     index={index}
                     total={blocks.length}
