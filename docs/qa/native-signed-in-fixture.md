@@ -31,7 +31,7 @@ minting any session. Every subprocess runs without inherited libpq `PG*`
 variables (`PGHOSTADDR`, `PGSERVICE`, `PGHOST`, …), which could otherwise send a
 `localhost` URL to another server. Before every database command it checks that
 `DATABASE_URL` and `PRIMARY_DATABASE_URL` both name the owned
-`csg_qa_native_<tag>` database, and it refuses `api_development`.
+`csg_qa_native_<tag>` database, and it refuses `csg_learning_development` (and legacy `api_development`).
 
 ## Personas
 

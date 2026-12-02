@@ -54,7 +54,7 @@ def clean_env(extra=None):
 
 def assert_database(env, database):
     """Checked before every database command: both URLs, exact owned name, no PG* overrides."""
-    if database == 'api_development' or not re.fullmatch(DB_PATTERN, database):
+    if database in ('csg_learning_development', 'api_development') or not re.fullmatch(DB_PATTERN, database):
         raise RuntimeError(f'Refusing database {database!r}; native QA only uses csg_qa_native_<tag>')
     leftover = sorted(key for key in env if key.startswith('PG'))
     if leftover:
