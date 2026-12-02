@@ -8,10 +8,10 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const state = vi.hoisted(() => ({ getUsers: vi.fn(), resendInvite: vi.fn(), updateUser: vi.fn(), createUser: vi.fn(), unarchiveUser: vi.fn(), syncSession: vi.fn(), error: vi.fn(), success: vi.fn() }))
+const state = vi.hoisted(() => ({ schoolSlug: null as string | null, getUsers: vi.fn(), resendInvite: vi.fn(), updateUser: vi.fn(), createUser: vi.fn(), unarchiveUser: vi.fn(), syncSession: vi.fn(), error: vi.fn(), success: vi.fn() }))
 
 vi.mock('../../lib/api', () => ({ api: { getUsers: state.getUsers, resendInvite: state.resendInvite, updateUser: state.updateUser, createUser: state.createUser, unarchiveUser: state.unarchiveUser } }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_admin: true }, syncSession: state.syncSession }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_admin: true }, schoolSlug: state.schoolSlug, syncSession: state.syncSession }) }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: state.success, error: state.error }) }))
 
 import { TeamManagement } from './TeamManagement'
@@ -30,6 +30,7 @@ describe('Team invite status', () => {
   let root: Root
 
   beforeEach(() => {
+    state.schoolSlug = null
     state.syncSession.mockReset();
     state.updateUser.mockReset(); state.createUser.mockReset(); state.unarchiveUser.mockReset();
     state.getUsers.mockReset(); state.resendInvite.mockReset(); state.error.mockReset(); state.success.mockReset()
@@ -116,7 +117,22 @@ describe('Team invite status', () => {
     expect(state.updateUser).not.toHaveBeenCalled()
     await act(async () => modalButton('Save changes').click())
     await act(async () => modalButton('Confirm role change').click())
-    expect(state.updateUser).toHaveBeenCalledWith(10, expect.objectContaining({ role: 'admin' }))
+    expect(state.updateUser).toHaveBeenCalledWith(10, { role: 'admin', first_name: 'Faye', last_name: 'Failed', github_username: undefined })
+  })
+
+  it('F5 sends only the changed role in a school session', async () => {
+    state.schoolSlug = 'actualize'
+    state.getUsers.mockImplementation(({ role }: { role?: string }) => Promise.resolve(ok(role === 'instructor' ? [member({ github_username: 'faye', invite_pending: false })] : [])))
+    state.updateUser.mockResolvedValue({ data: { user: member({ role: 'admin' }) }, error: null })
+    await act(async () => root.render(<TestRouter initialEntries={['/admin/team']}><TeamManagement /></TestRouter>)); await flush()
+    await act(async () => button('Edit').click())
+    expect(container.querySelector('input[id$="edit-first-name"]')).toBeNull()
+    expect(modalButton('Save changes').disabled).toBe(true)
+    await change('select[id$="edit-role"]', 'admin')
+    await act(async () => modalButton('Save changes').click())
+    await act(async () => modalButton('Confirm role change').click())
+    expect(state.updateUser).toHaveBeenCalledWith(10, { role: 'admin' })
+    expect(state.success).toHaveBeenCalledWith('Team member updated')
   })
 
   it('explains why the last accepted admin cannot be demoted; pending invites do not count', async () => {

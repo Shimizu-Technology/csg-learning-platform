@@ -374,11 +374,16 @@ module Api
       end
 
       def update_school_member
-        if user_params.keys != [ "role" ]
+        attributes = user_params.to_h
+        profile_attributes = attributes.except(:role)
+        unchanged_names = @membership.active? && profile_attributes.all? do |key, value|
+          %w[first_name last_name].include?(key) && value == @user[key]
+        end
+        unless attributes.key?(:role) && (profile_attributes.empty? || unchanged_names)
           return render json: { error: "Update only the school membership role here" }, status: :unprocessable_entity
         end
 
-        membership = directory.update(@user.id, role: user_params[:role])
+        membership = directory.update(@user.id, role: attributes[:role])
         render json: { user: user_json(@user, membership: membership) }
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity

@@ -335,12 +335,14 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :not_found
 
     other_membership = @actualize.school_memberships.create!(user: @peer, role: :admin, state: :active)
+    # F5: accept an already-loaded name while updating only the selected membership.
     patch "/api/v1/users/#{@peer.id}", params: { role: "student", first_name: "Another name" }, headers: auth(@admin, "csg"), as: :json
     assert_response :unprocessable_entity
     assert_equal "Private name", @peer.reload.first_name
-    patch "/api/v1/users/#{@peer.id}", params: { role: "student" }, headers: auth(@admin, "csg"), as: :json
+    patch "/api/v1/users/#{@peer.id}", params: { role: "student", first_name: @peer.first_name, last_name: @peer.last_name }, headers: auth(@admin, "csg"), as: :json
     assert_response :ok
     assert_equal "student", body.dig("user", "role")
+    assert_equal "Private name", @peer.reload.first_name
 
     delete "/api/v1/users/#{@peer.id}", headers: auth(@admin, "csg")
     assert_response :ok

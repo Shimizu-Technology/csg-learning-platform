@@ -292,6 +292,24 @@ class SchoolSafetyAndDeletionTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "F7 scoped sessions identify the deletion operator for the Safety page" do
+    SchoolCommunityPolicy.create!(school: @act, version: "test-v1",
+      privacy_url: "https://school.example.test/privacy", terms_url: "https://school.example.test/terms",
+      deletion_url: "https://school.example.test/account-deletion")
+    [ [ @owner, "csg", true ], [ @csg_admin, "csg", false ], [ @act_admin, "actualize", false ] ].each do |user, slug, allowed|
+      post "/api/v1/sessions", headers: auth(user, slug)
+      assert_response :ok
+      assert_equal allowed, json.dig("user", "is_platform_owner")
+      get "/api/v1/session", headers: auth(user, slug)
+      assert_response :ok
+      assert_equal allowed, json.dig("user", "is_platform_owner")
+    end
+    ENV["ACTIVE_SCHOOL_SLUGS"] = nil
+    get "/api/v1/session", headers: auth(@csg_admin)
+    assert_response :ok
+    refute json.fetch("user").key?("is_platform_owner")
+  end
+
   test "observers are denied every safety and deletion endpoint" do
     report = ContentReport.create!(school: @csg, reporter: @csg_student, reported_user: @csg_peer, reason: :spam)
     request = DataDeletionRequest.create!(user: @csg_student)

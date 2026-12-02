@@ -736,7 +736,7 @@ api/v1/cohorts#create:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + school admin + context.cohorts + selected school's curriculum and active instructor"
+  policy: "authorize_school_request! (required) + school admin + context.cohorts + selected school's curriculum and active instructor + workspace provisioned from the saved cohort in that same school"
   routes:
     - "POST /api/v1/cohorts(.:format)"
   tests:
@@ -770,7 +770,7 @@ api/v1/cohorts#github_access:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + context.cohorts + StaffCohortScope#visible? + deny scoped provider call until school-bound"
+  policy: "authorize_school_request! (required) + context.cohorts + StaffCohortScope#visible? + school roster + deployment GitHub limited to CSG under activation"
   routes:
     - "GET /api/v1/cohorts/:id/github_access(.:format)"
   tests:
@@ -780,7 +780,7 @@ api/v1/cohorts#github_sync_health:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + context.cohorts + StaffCohortScope#visible? + deny scoped provider call until school-bound"
+  policy: "authorize_school_request! (required) + context.cohorts + StaffCohortScope#visible? + school roster and cohort-derived GitHub records + deployment GitHub limited to CSG under activation"
   routes:
     - "GET /api/v1/cohorts/:id/github_sync_health(.:format)"
   tests:

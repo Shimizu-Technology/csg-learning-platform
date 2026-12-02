@@ -1,4 +1,18 @@
 namespace :schools do
+  desc "List missing school cohort workspaces (APPLY=1 creates them)"
+  task backfill_cohort_workspaces: :environment do
+    apply = ENV["APPLY"] == "1"
+    count = 0
+    Cohort.where.not(school_id: nil).where.missing(:workspace).find_each do |cohort|
+      next if AppReviewIsolation.cohort?(cohort)
+
+      Workspace.find_or_create_for_cohort!(cohort, context: cohort.school_id) if apply
+      puts "#{apply ? 'Ensured' : 'Missing'} workspace for cohort #{cohort.id} (school #{cohort.school_id})"
+      count += 1
+    end
+    puts "#{count} cohort workspace(s) #{apply ? 'processed' : 'missing (dry run)'}"
+  end
+
   desc "Create the CSG school as school 1 (dry run unless APPLY=1 CONFIRM=csg-school-1; DRY_RUN=1 wins)"
   task bootstrap_csg: :environment do
     flags = %w[APPLY DRY_RUN].to_h do |name|

@@ -51,7 +51,7 @@ module Api
             public_catalog_mode: setting&.public_catalog_mode || "hidden"
           ),
           schools: SchoolContext.selectable_schools_for(current_user),
-          user: user_json(current_user),
+          user: user_json(current_user).merge(is_platform_owner: PlatformOwner.granted_to?(current_user)),
           enrollments: context.observer? ? [] : session_enrollments(context.enrollments_for(current_user), features: features, setting: setting)
         }
       end
