@@ -25,10 +25,32 @@ class DailyUnlockNotifications
     end.uniq(&:id)
   end
 
-  def candidates_for_enrollments(enrollments, now: Time.current, school: nil, projections: nil, school_date: LearningCalendar.today(at: now))
+  # Keep the oldest eligible release date while the cohort is quiet. The tick
+  # persists this map alongside its existing per-school checkpoint.
+  def self.quiet_plan(now:, school:, pending:, daily_due:)
+    return [ {}, {} ] unless school
+
+    cohorts = Cohort.where(school_id: school.id)
+    today = now.in_time_zone(school.time_zone).to_date
+    held = {}
+    released = {}
+    cohorts.where(id: pending.keys).find_each do |cohort|
+      target = cohort.quiet_window&.quiet?(now) ? held : released
+      target[cohort.id.to_s] = pending.fetch(cohort.id.to_s)
+    end
+    if daily_due
+      cohorts.where("settings -> 'quiet_window' IS NOT NULL").find_each do |cohort|
+        next unless cohort.quiet_window&.quiet?(now)
+
+        held[cohort.id.to_s] ||= (today - (CATCH_UP_DAYS - 1)).iso8601
+      end
+    end
+    [ held, released ]
+  end
+
+  def candidates_for_enrollments(enrollments, now: Time.current, school: nil, projections: nil, school_date: LearningCalendar.today(at: now), deferred_dates: {})
     today = school_date
     first_date = today - (CATCH_UP_DAYS - 1)
-    date_range = first_date..today
     enrollments = enrollments.to_a
     return [] if enrollments.empty?
 
@@ -38,6 +60,8 @@ class DailyUnlockNotifications
       next if enrollment.user.nil? || enrollment.user.archived? || enrollment.user.email.blank? || enrollment.user.invite_pending?
 
       progress = projections.fetch(enrollment.id)
+      deferred_date = deferred_dates[enrollment.cohort_id.to_s]
+      date_range = (deferred_date ? [ first_date, Date.iso8601(deferred_date) ].min : first_date)..today
       lessons = self.class.eligible_lessons_for_enrollment(enrollment, progress: progress, date_range: date_range, on: today)
       next if lessons.empty?
 
@@ -55,17 +79,17 @@ class DailyUnlockNotifications
     deliveries.reject { |delivery| delivery[:lessons].empty? }
   end
 
-  def preview(now: Time.current, last_date: nil, school_id: nil)
-    deliveries = candidates(now, school_id: school_id)
+  def preview(now: Time.current, last_date: nil, school_id: nil, held: {}, released: {}, only_deferred: false)
+    deliveries = candidates(now, school_id: school_id, held: held, released: released, only_deferred: only_deferred)
     { recipients: deliveries.size, lessons: deliveries.sum { |delivery| delivery[:lessons].size },
       would_claim: deliveries.sum { |delivery| delivery[:lessons].size }, catch_up_days: CATCH_UP_DAYS }
   end
 
-  def call(now: Time.current, last_date: nil, metrics: {}, school_id: nil)
+  def call(now: Time.current, last_date: nil, metrics: {}, school_id: nil, held: {}, released: {}, only_deferred: false)
     metrics.merge!(claimed: 0, sent: 0, failed: 0, catch_up_days: CATCH_UP_DAYS)
     raise NotificationEmailService::ConfigurationError, "Daily unlock email is not configured" unless NotificationEmailService.configured?
 
-    deliveries = candidates(now, school_id: school_id)
+    deliveries = candidates(now, school_id: school_id, held: held, released: released, only_deferred: only_deferred)
     return if deliveries.empty?
 
     # Resolve every recipient's brand before reserving anything. A failed
@@ -124,7 +148,7 @@ class DailyUnlockNotifications
 
   # Personal-pace cohorts (W9.1) open everything at each learner's own start,
   # so there is no daily release to announce; their reminders come in W9.3.
-  def candidates(now, school_id: nil)
+  def candidates(now, school_id: nil, held: {}, released: {}, only_deferred: false)
     today = LearningCalendar.today(at: now, school_id: school_id)
     enrollments = Enrollment.active(at: now).joins(:cohort, :user)
       .merge(Cohort.active(on: today)).where(cohorts: { course_delivery: %w[program guided], learner_pace_weeks: nil })
@@ -133,9 +157,11 @@ class DailyUnlockNotifications
       members = SchoolRecipients.school_wide(school: school_id, all_members: true)
       enrollments = enrollments.where(school_id: school_id, user_id: members.select(:id))
     end
+    enrollments = enrollments.where(cohort_id: released.keys) if only_deferred
+    enrollments = enrollments.where.not(cohort_id: held.keys) if held.any?
     # Preview must not lazily create SchoolSetting through FeatureSwitches.school.
     school = school_id ? FeatureSwitches.for_school_id(school_id) : FeatureSwitches.school(read_only: true)
-    candidates_for_enrollments(enrollments, now: now, school: school, school_date: today)
+    candidates_for_enrollments(enrollments, now: now, school: school, school_date: today, deferred_dates: released)
   end
 
   def digest_key(enrollment, today) = self.class.digest_key(enrollment.id, today)

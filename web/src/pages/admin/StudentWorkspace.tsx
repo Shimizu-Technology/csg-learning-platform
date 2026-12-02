@@ -227,6 +227,7 @@ function Workspace() {
             <StudentExtensions
               key={`extensions-${progress.enrollment.id}`}
               enrollmentId={progress.enrollment.id}
+              cohortId={cohortId}
               modules={progress.modules}
               onSaved={() => { setPlanVersion((value) => value + 1); refresh() }}
             />

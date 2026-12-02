@@ -1562,6 +1562,21 @@ export const api = {
     fetchApi<AccessibleCohortsResponse>('/api/v1/cohorts/accessible', { signal }),
   getCohort: (id: number, signal?: AbortSignal) =>
     fetchApi<CohortResponse>(`/api/v1/cohorts/${id}`, signal ? { signal } : {}),
+  getCohortQuietWindow: (id: number, times: { at?: string; endsAt?: string | null; repeatWeeks?: number; meetingSlot?: boolean } = {}, signal?: AbortSignal) => {
+    const query = new URLSearchParams()
+    if (times.at) query.set('at', times.at)
+    if (times.endsAt) query.set('ends_at', times.endsAt)
+    if (times.meetingSlot) query.set('meeting_slot', 'true')
+    if (times.repeatWeeks) query.set('repeat_weeks', String(times.repeatWeeks))
+    const suffix = query.size ? `?${query}` : ''
+    return fetchApi<{ quiet_window: import('../types/api').QuietWindow | null; time_zone: string; warning: boolean }>(
+      `/api/v1/cohorts/${id}/quiet_window${suffix}`, { signal },
+    )
+  },
+  updateCohortQuietWindow: (id: number, quietWindow: import('../types/api').QuietWindow | null) =>
+    fetchApi<{ quiet_window: import('../types/api').QuietWindow | null; time_zone: string }>(`/api/v1/cohorts/${id}/quiet_window`, {
+      method: 'PATCH', body: JSON.stringify({ quiet_window: quietWindow }),
+    }),
   getCohortHome: (id: number) =>
     fetchApi<CohortHomeResponse>(`/api/v1/cohorts/${id}/home`),
   getCohortInstructorAssignments: (id: number) =>

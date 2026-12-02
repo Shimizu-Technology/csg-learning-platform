@@ -68,9 +68,21 @@ class LearnerNudges
 
   Candidate = Data.define(:enrollment, :kind, :threshold, :key, :essential, :event_at, :title, :body, :path, :priority)
 
-  def self.quiet_hours?(now, school_id: nil)
-    hour = now.in_time_zone(LearningCalendar.time_zone(school_id: school_id)).hour
+  def self.quiet_hours?(now, school_id: nil, zone: LearningCalendar.time_zone(school_id: school_id))
+    hour = now.in_time_zone(zone).hour
     hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR
+  end
+
+  def self.delivery_quiet?(nudge, now)
+    scoped = SchoolContext.enabled?
+    quiet_hours?(now, school_id: (nudge.school_id if scoped)) ||
+      (scoped && nudge.enrollment.cohort.quiet_window&.quiet?(now))
+  end
+
+  def self.delivery_expired?(nudge, now)
+    window = nudge.enrollment.cohort.quiet_window if SchoolContext.enabled?
+    age = window ? window.elapsed_open_time(nudge.push_requested_at, now) : now - nudge.push_requested_at
+    age > PUSH_MAX_AGE
   end
 
   # Whether a cohort's learners can get reminders (staff workspace, profile):
@@ -230,7 +242,7 @@ class LearnerNudges
 
   # New events due in this batch, evaluated with a fixed number of queries.
   def choose(batch, now, school, metrics)
-    batch = batch.reject { |enrollment| enrollment.user.invite_pending? }
+    batch = batch.reject { |enrollment| enrollment.user.invite_pending? || cohort_quiet?(enrollment.cohort, now) }
     return [] if batch.empty?
 
     candidates = batch.flat_map { |enrollment| evaluate(enrollment.id, metrics) { access_ending(enrollment, now) } }
@@ -318,7 +330,7 @@ class LearnerNudges
     final = LearnerPace.final_project_lesson(progress)
     final_entry = final && progress.lesson_progress(final)
     close_at = final_entry&.submission_window&.dig(:submissions_close_at)
-    if close_at && final_entry.available && !final_entry.completed && (threshold = before("final", close_at, now))
+    if close_at && final_entry.available && !final_entry.completed && (threshold = before("final", close_at, now, cohort))
       list << Candidate.new(enrollment: enrollment, kind: "due_soon", threshold: threshold, essential: false, event_at: close_at, priority: 1,
         key: "due_soon/#{enrollment.id}/final/#{close_at.utc.iso8601}/#{threshold}",
         title: "Final project due #{day_phrase(close_at, now, zone, enrollment)}",
@@ -335,7 +347,7 @@ class LearnerNudges
       next if open.empty?
 
       due_at = due_on.in_time_zone(zone).end_of_day
-      threshold = before("milestone", due_at, now)
+      threshold = before("milestone", due_at, now, cohort)
       next unless threshold
 
       title = group.map { |milestone| milestone[:title] }.compact_blank.uniq.join(", ").presence || "Your plan"
@@ -381,7 +393,7 @@ class LearnerNudges
     return [] if cohort.self_paced? && cohort.support_instructor_id.nil?
     return [] if enrollment.access_expires_at && enrollment.access_expires_at - ends_at < 1.day
 
-    threshold = before("support_ending", ends_at, now)
+    threshold = before("support_ending", ends_at, now, cohort)
     return [] unless threshold
 
     zone = LearningCalendar.time_zone(school_id: cohort.school_id)
@@ -402,10 +414,9 @@ class LearnerNudges
     ends_at = enrollment.access_expires_at
     return [] unless ends_at && ends_at > now
 
-    threshold = before("access_ending", ends_at, now)
-    return [] unless threshold
-
     cohort = enrollment.cohort
+    threshold = before("access_ending", ends_at, now, cohort)
+    return [] unless threshold
     zone = LearningCalendar.time_zone(school_id: cohort.school_id)
     export_reminder = SchoolContext.enabled? && cohort.school_id.present? && cohort.school_id != School::CSG_ID
     access_label = if export_reminder
@@ -424,11 +435,50 @@ class LearnerNudges
       body: "#{body}#{local_deadline_sentence('Access ends', last_moment(ends_at), zone, enrollment)}", path: export_reminder ? LearnerWorkExport::PROFILE_PATH : "/cohorts/#{cohort.id}") ]
   end
 
-  def before(type, at, now)
+  def before(type, at, now, cohort)
     remaining = at - now
     return nil unless remaining.positive?
 
-    BEFORE.fetch(type).find { |_, span| remaining <= span }&.first
+    window = cohort.quiet_window
+    BEFORE.fetch(type).find do |_, span|
+      remaining <= span || advance_threshold?(at, now, span, window, cohort.school_id)
+    end&.first
+  end
+
+  def advance_threshold?(at, now, span, window, school_id)
+    return false unless window
+
+    threshold = at - span
+    zone = LearningCalendar.time_zone(school_id: school_id)
+    blocked_by_cohort = window.quiet?(threshold)
+    next_send = send_hour(threshold, window, zone: zone, direction: 1) do |cohort_quiet|
+      blocked_by_cohort ||= cohort_quiet
+    end
+    return false unless blocked_by_cohort
+    return false if next_send && next_send < at
+
+    previous_send = send_hour(threshold, window, zone: zone, direction: -1)
+    previous_send && now >= previous_send
+  end
+
+  def send_hour(boundary, window, zone:, direction:)
+    # The cron ticks on UTC hour boundaries, subject to nightly school hours.
+    slot = (boundary.to_r / 3600).ceil
+    slot -= 1 if direction.negative?
+    168.times do
+      hour = Time.at(slot * 3600).utc
+      cohort_quiet = window.quiet?(hour)
+      return hour unless cohort_quiet || self.class.quiet_hours?(hour, zone: zone)
+
+      yield cohort_quiet if block_given?
+      slot += direction
+    end
+    nil
+  end
+
+  def cohort_quiet?(cohort, at = nil)
+    window = cohort.quiet_window
+    window && window.quiet?(at || @clock.call)
   end
 
   # The last moment something is still open. Guided terms end at 00:00 school time
@@ -483,11 +533,16 @@ class LearnerNudges
 
       now = @clock.call
       today = LearningCalendar.today(at: now, school_id: @school_id)
-      selected = select_daily(chosen, today)
+      selected = select_daily(chosen.reject { |candidate| cohort_quiet?(candidate.enrollment.cohort, now) }, today)
       next [] if selected.empty?
 
+      scoped = SchoolContext.enabled?
       rows = selected.map do |candidate|
-        { enrollment_id: candidate.enrollment.id, kind: candidate.kind, threshold: candidate.threshold, key: candidate.key,
+        enrollment = candidate.enrollment
+        # Bulk inserts bypass LearnerWorkOwnership. Held deliveries need the
+        # school key for the school's outbox sweep and push clock.
+        school_id = (enrollment.school_id if scoped && enrollment.cohort.quiet_window)
+        { **(scoped ? { school_id: school_id } : {}), enrollment_id: enrollment.id, kind: candidate.kind, threshold: candidate.threshold, key: candidate.key,
           essential: candidate.essential, event_at: candidate.event_at, school_date: today, title: candidate.title,
           body: candidate.body, path: candidate.path, email_status: "pending", push_requested_at: now, created_at: now, updated_at: now }
       end
@@ -497,7 +552,6 @@ class LearnerNudges
       won = selected.filter_map { |candidate| [ candidate, ids[candidate.key] ] if ids[candidate.key] }
       next [] if won.empty?
 
-      scoped = SchoolContext.enabled?
       notices = won.map do |candidate, id|
         { **(scoped ? { school_id: candidate.enrollment.school_id } : {}), user_id: candidate.enrollment.user_id, notifiable_type: "LearnerNudge", notifiable_id: id, actor_id: nil,
           notification_type: Notification.notification_types.fetch("system"), title: candidate.title, body: candidate.body,
@@ -516,10 +570,12 @@ class LearnerNudges
     claimed.each do |candidate, id, notification_id|
       break if quiet_now?(metrics)
 
+      next if cohort_quiet?(candidate.enrollment.cohort)
+
       send_email(candidate, id, metrics)
       break if quiet_now?(metrics)
 
-      push(id, notification_id)
+      push(id, notification_id) unless cohort_quiet?(candidate.enrollment.cohort)
     end
   end
 
@@ -532,12 +588,12 @@ class LearnerNudges
     return pending.update_all(email_status: status) if status
 
     pace_email
-    return if quiet_now?(metrics) || pending.update_all(email_status: "not_requested") != 1
+    return if quiet_now?(metrics) || cohort_quiet?(candidate.enrollment.cohort) || pending.update_all(email_status: "not_requested") != 1
 
     record = LearnerNudge.where(id: id)
     # Once a request starts, a crash leaves the claimed email non-retryable.
     # A request still unstarted at 21:00 can be evaluated again in the morning.
-    return record.update_all(email_status: "pending") if quiet_now?(metrics)
+    return record.update_all(email_status: "pending") if quiet_now?(metrics) || cohort_quiet?(candidate.enrollment.cohort)
 
     sent = NotificationEmailService.send_learner_nudge(user: user, cohort: candidate.enrollment.cohort,
       title: candidate.title, body: candidate.body, path: candidate.path, essential: candidate.essential)
@@ -565,12 +621,21 @@ class LearnerNudges
   def recover_deliveries(now, metrics)
     pending = LearnerNudge.push_pending.or(LearnerNudge.where(email_status: "pending"))
     pending = pending.where(school_id: @school_id) if @school_id
-    due = pending.where(push_requested_at: ..(now - PUSH_GRACE)).order(:id).limit(@batch_size).to_a
+    scope = pending.where(push_requested_at: ..(now - PUSH_GRACE)).order(:id)
+    due = if SchoolContext.enabled?
+      scope.unscope(:order).includes(enrollment: :cohort).find_each(batch_size: @batch_size).lazy.reject do |nudge|
+        cohort_quiet?(nudge.enrollment.cohort, now)
+      end.first(@batch_size)
+    else
+      scope.limit(@batch_size).to_a
+    end
     notifications = Notification.where(notifiable_type: "LearnerNudge", notifiable_id: due.map(&:id)).pluck(:notifiable_id, :id).to_h
     due.each do |nudge|
       break if quiet_now?(metrics) || monotonic - @started >= @time_budget
 
-      if nudge.push_requested_at < now - PUSH_MAX_AGE
+      next if SchoolContext.enabled? && cohort_quiet?(nudge.enrollment.cohort)
+
+      if self.class.delivery_expired?(nudge, now)
         metrics[:push_expired] += LearnerNudge.push_pending.where(id: nudge.id).update_all(push_settled_at: now)
         LearnerNudge.where(id: nudge.id, email_status: "pending").update_all(email_status: "not_requested")
         next
