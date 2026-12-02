@@ -51,6 +51,19 @@ namespace :schools do
     abort "School not found"
   end
 
+  desc "Configure CSG readiness brand fields and policy (dry run unless APPLY=1 DRY_RUN=0 CONFIRM=csg-readiness-write; ROLLBACK=1 CONFIRM=csg-readiness-rollback reverses)"
+  task configure_csg_readiness: :environment do
+    puts JSON.pretty_generate(CsgReadinessConfiguration.new(ENV).run)
+  rescue CsgReadinessConfiguration::Refused => error
+    payload = { status: "refused", reason: error.reason, detail: error.message }
+    payload[:conflicts] = error.conflicts if error.conflicts&.any?
+    puts JSON.generate(payload)
+    abort "CSG readiness configuration refused; nothing written"
+  rescue ActiveRecord::RecordInvalid => error
+    puts JSON.generate(status: "refused", reason: "invalid_record", detail: error.message)
+    abort "CSG readiness configuration refused; nothing written"
+  end
+
   desc "Settle NULL-school pending pushes (dry run by default)"
   task settle_legacy_pushes: :environment do
     flags = %w[APPLY DRY_RUN].to_h do |name|

@@ -944,6 +944,69 @@ PRs, the descending version order is #467 `20261201130000`, #465
 `20261201120000`, then #466 `20261201110000`. Use the ownership stamp's separate
 rollback procedure for stamped data.
 
+### CSG school readiness configuration
+
+`schools:bootstrap_csg` leaves CSG's (`id = 1`, `slug = csg`) database brand
+columns as `NULL` and does not create a `school_community_policies` row, so
+`bin/rails 'schools:readiness[csg]'` reports `FAIL` for `brand_fields` and
+`policy_version_and_urls`. Use `schools:configure_csg_readiness` (from `api/`)
+to populate those fields from CSG's deployment brand (`SchoolBrand.current`) and
+policy constants (`CommunityPolicy`) with zero user-visible change:
+
+- `schools` (`id = 1`, `slug = csg`): `short_name` (`SchoolBrand.current.short_name`,
+  default `"Code School"`), `accent_color` (`"#9c292b"`), `support_email`
+  (`SchoolBrand.current.support_email`), `site_url` (`SchoolBrand.current.site_url`),
+  and `logo_url` (`NULL`).
+- `school_community_policies` (`school_id = 1`): `version` (`CommunityPolicy::VERSION`),
+  `privacy_url` (`CommunityPolicy::PRIVACY_URL`), `terms_url` (`CommunityPolicy::TERMS_URL`),
+  and `deletion_url` (`CommunityPolicy::DELETION_URL`).
+
+Because `SchoolBranding.for_school` returns the deployment brand for CSG and the
+policy version matches `CommunityPolicy::VERSION` (preserving
+`csg_legacy_carry_forward?`), existing web/mobile payloads and user policy
+acceptance are unchanged both before and after activating `csg`.
+
+1. **Dry run (default, writes nothing):**
+
+   ```bash
+   APPLY=0 DRY_RUN=1 CONFIRM= bundle exec rails schools:configure_csg_readiness
+   ```
+
+   Confirm the printed `before` → `after` values match expectations and that
+   `readiness.brand_fields.status` and `readiness.policy_version_and_urls.status`
+   both report `"PASS"`.
+
+2. **Apply (single transaction, `SET LOCAL` timeouts, audited as system):**
+
+   ```bash
+   APPLY=1 DRY_RUN=0 CONFIRM=csg-readiness-write bundle exec rails schools:configure_csg_readiness
+   ```
+
+   Re-running the command is a no-op (`"status": "already_configured"`). Any
+   pre-existing non-`NULL` field with a different value is refused unless
+   `OVERWRITE=1` is passed.
+
+3. **Verify readiness:**
+
+   ```bash
+   bundle exec rails 'schools:readiness[csg]'
+   ```
+
+4. **Rollback (if needed):**
+
+   Preview with `ROLLBACK=1 DRY_RUN=1 bundle exec rails schools:configure_csg_readiness`,
+   then apply:
+
+   ```bash
+   ROLLBACK=1 CONFIRM=csg-readiness-rollback bundle exec rails schools:configure_csg_readiness
+   ```
+
+   Rollback resets only the `schools` fields set from `NULL` by this task (whose
+   values were not modified outside the task) and deletes the
+   `school_community_policies` row only if this task created it and nothing
+   outside the task modified it. Externally created or modified rows and fields
+   are left untouched.
+
 ## Post-Deploy Checklist
 
 After first deployment or major changes:
