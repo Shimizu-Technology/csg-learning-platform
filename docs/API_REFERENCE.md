@@ -681,6 +681,13 @@ Snippet text is always inserted into an editable feedback draft; it never grades
 | `PATCH` | `/api/v1/notifications/:id/read` | Owner | Mark one notification read |
 | `PATCH` | `/api/v1/notifications/mark_all_read` | Any signed-in user | Mark all current-user notifications read |
 
+### Cohort quiet window
+
+School admins and instructors assigned to the cohort can read and update `/api/v1/cohorts/:cohort_id/quiet_window` when their school is active. The endpoint returns `quiet_window` and the school's IANA `time_zone`.
+
+- `PATCH` accepts `{"quiet_window":{"days":[5],"start_time":"12:00","end_time":"23:59","ends_next_day":true}}`. Days run from 0 (Sunday) to 6 (Saturday). Pass `{"quiet_window":null}` to turn it off.
+- `GET` also returns `warning`. Pass an ISO 8601 instant with an offset as `at` to check a deadline. Include `ends_at` to check a meeting interval, or pass `meeting_slot=true` with `repeat_weeks` to check private meeting slots using the cohort's configured duration.
+
 ### Learner reminders (W9.3)
 
 Reminders arrive as ordinary `system` notifications whose `notifiable.type` is `LearnerNudge`, with email and push where allowed. They run only when the school `learner_nudges` switch and the cohort's own opt-in are both on. Rules: `api/app/services/learner_nudges.rb`.

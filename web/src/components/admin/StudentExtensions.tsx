@@ -1,3 +1,4 @@
+import { QuietWindowWarning } from './QuietWindowWarning'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { api } from '../../lib/api'
 import { Button } from '../ui/Button'
@@ -9,8 +10,8 @@ import type { LearnerExtension } from '../../types/api'
 type Module = { id: number; name: string; lessons: { id: number; title: string; release_day: number }[] }
 const schoolDateTime = (value: string) => formatShortDateTime(value, 'Not recorded')
 
-export function StudentExtensions({ enrollmentId, modules, onSaved }: {
-  enrollmentId: number; modules: Module[]; onSaved: () => void
+export function StudentExtensions({ enrollmentId, cohortId, modules, onSaved }: {
+  enrollmentId: number; cohortId?: number; modules: Module[]; onSaved: () => void
 }) {
   const formId = useId()
   const [items, setItems] = useState<LearnerExtension[]>([])
@@ -57,13 +58,13 @@ export function StudentExtensions({ enrollmentId, modules, onSaved }: {
     return `${modules.find((mod) => mod.id === item.module_id)?.name || `Module #${item.module_id}`} · Week ${item.week_number}`
   }
 
+  const originalClose = items.find((item) => item.id === editing)?.submissions_close_at
+  const dateChanged = !originalClose || schoolDateInputValue(originalClose) !== date
+  const closeAt = dateChanged ? schoolWallTimeToIso(`${date}T23:59:59`) : null
+
   async function save(event: FormEvent) {
     event.preventDefault()
     if (writesDisabled) return
-    const original = items.find((item) => item.id === editing)?.submissions_close_at
-    // A reason-only edit must keep the exact instant, including legacy grants.
-    const dateChanged = !original || schoolDateInputValue(original) !== date
-    const closeAt = dateChanged ? schoolWallTimeToIso(`${date}T23:59:59`) : null
     if (dateChanged && !closeAt) {
       setError('Choose a valid deadline date in the school time zone.')
       return
@@ -125,6 +126,9 @@ export function StudentExtensions({ enrollmentId, modules, onSaved }: {
       <label className="text-sm font-semibold text-ink">New deadline ({schoolTimeDescription()})
         <input type="date" required className="app-control mt-1 w-full" value={date} onChange={(event) => setDate(event.target.value)} disabled={writesDisabled} />
       </label>
+      <QuietWindowWarning cohortId={cohortId} at={closeAt || originalClose}>
+        This extension ends within the quiet window. You can still save it.
+      </QuietWindowWarning>
       <div>
         <label htmlFor={`${formId}-reason`} className="text-sm font-semibold text-ink">Reason</label>
         <textarea id={`${formId}-reason`} required maxLength={4000} className="app-control mt-1 min-h-24 w-full" value={reason} onChange={(event) => setReason(event.target.value)} disabled={writesDisabled} />

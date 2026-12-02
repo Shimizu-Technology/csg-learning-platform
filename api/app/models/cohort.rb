@@ -87,6 +87,7 @@ class Cohort < ApplicationRecord
   validates :seat_limit, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
   validates :course_delivery, inclusion: { in: %w[program guided self_paced] }
   before_validation :normalize_learner_pace_weeks
+  validate :validate_quiet_window, if: :will_save_change_to_settings?
   validate :learner_pace_weeks_are_valid
   after_create { @explicit_status = false }
   after_save { @explicit_status = false }
@@ -521,7 +522,26 @@ class Cohort < ApplicationRecord
     end
   end
 
+  def quiet_window
+    return unless SchoolContext.enabled? && settings
+    raise TypeError, "Cohort settings must be an object" unless settings.is_a?(Hash)
+
+    window_settings = CohortQuietWindow.normalize(settings["quiet_window"])
+    return unless window_settings
+
+    CohortQuietWindow.new(window_settings, LearningCalendar.time_zone(school_id: school_id))
+  rescue ArgumentError, TZInfo::InvalidTimezoneIdentifier, KeyError, TypeError => error
+    Rails.logger.warn("[CohortQuietWindow] cohort_id=#{id} invalid_window=#{error.class.name}")
+    nil
+  end
+
   private
+
+  def validate_quiet_window
+    CohortQuietWindow.normalize(settings.to_h["quiet_window"])
+  rescue ArgumentError => error
+    errors.add(:settings, error.message)
+  end
 
   def teaching_rows(rows, context)
     return rows unless context

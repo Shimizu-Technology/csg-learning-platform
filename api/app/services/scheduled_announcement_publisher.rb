@@ -73,7 +73,17 @@ class ScheduledAnnouncementPublisher
   end
 
   def self.preview(now)
-    { would_publish: due(now).count, would_requeue_push: push_due(now).count, would_requeue_fanout: fanout_due(now).count }
+    scope = due(now)
+    count = if SchoolContext.enabled?
+      scope.includes(:cohort).count { |announcement| !quiet?(announcement, now) }
+    else
+      scope.count
+    end
+    { would_publish: count, would_requeue_push: push_due(now).count, would_requeue_fanout: fanout_due(now).count }
+  end
+
+  def self.quiet?(announcement, now)
+    announcement.cohort? && announcement.cohort&.quiet_window&.quiet?(now)
   end
 
   def initialize(logger: Rails.logger, batch_size: BATCH_SIZE, time_budget: TIME_BUDGET)
@@ -87,15 +97,16 @@ class ScheduledAnnouncementPublisher
   def call(now:, metrics: {})
     %i[claimed sent failed refused push_requeued push_expired fanout_requeued].each { |key| metrics[key] ||= 0 }
     @started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    failed_ids = []
+    skipped_ids = []
     drained = drain(self.class.due(now).order(:scheduled_for, :id)) do |relation|
-      relation.where.not(id: failed_ids).limit(@batch_size).pluck(:id).each do |id|
+      relation.where.not(id: skipped_ids).limit(@batch_size).pluck(:id).each do |id|
         case publish(id, now)
         when :published then metrics[:claimed] += 1; metrics[:sent] += 1
+        when :deferred then skipped_ids << id
         when :refused then metrics[:claimed] += 1; metrics[:refused] += 1
         end
       rescue StandardError => error
-        failed_ids << id
+        skipped_ids << id
         metrics[:claimed] += 1
         metrics[:failed] += 1
         @logger.error("[ScheduledAnnouncementPublisher] announcement_id=#{id} error=#{error.class}: #{error.message}")
@@ -142,6 +153,8 @@ class ScheduledAnnouncementPublisher
     Announcement.transaction do
       announcement = Announcement.available_to_delivery.lock.find_by(id: id)
       next :gone unless announcement&.scheduled? && announcement.scheduled_for <= now
+
+      next :deferred if self.class.quiet?(announcement, now)
 
       scheduler = announcement.scheduled_by
       context = nil

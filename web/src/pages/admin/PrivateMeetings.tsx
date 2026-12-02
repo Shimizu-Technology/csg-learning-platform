@@ -1,3 +1,4 @@
+import { QuietWindowWarning } from '../../components/admin/QuietWindowWarning'
 import { useBackLink } from '../../lib/recordOrigin'
 import { preservesLegacyViewerTime, resolveClassTimeZone, resolveViewerZone, schoolWallTimeToIso, timeZoneDescriptionWithLabel } from '../../lib/schoolTime'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -90,6 +91,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
   }, [])
 
   const selected = cohorts.find((cohort) => cohort.id === (cohortId ?? destination.cohortId ?? selectedId))
+  const slotStart = selected ? asCohortIso(slotStartsAt, selected.timezone) : null
   const unconfigured = useMemo(() => allCohorts.filter((cohort) => !cohorts.some((configured) => configured.id === cohort.id)), [allCohorts, cohorts])
 
   async function configure(event: React.FormEvent) {
@@ -291,6 +293,9 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
                     <label className="text-sm font-semibold text-ink-secondary">Repeat weekly<select value={repeatWeeks} onChange={(event) => setRepeatWeeks(Number(event.target.value))} className="app-control mt-1 w-full"><option value={1}>Once</option><option value={2}>2 weeks</option><option value={3}>3 weeks</option></select></label>
                     <Button type="submit" disabled={busy !== null}>{busy === 'slot' ? 'Publishing...' : 'Publish time'}</Button>
                   </div>
+                  <QuietWindowWarning cohortId={selected.id} at={slotStart} meetingSlot repeatWeeks={repeatWeeks}>
+                    This meeting time overlaps the quiet window. You can still publish it.
+                  </QuietWindowWarning>
                 </form>
                 <div className="app-surface-muted p-5">
                   <p className="text-xs font-semibold text-ink-muted">Course coverage</p>

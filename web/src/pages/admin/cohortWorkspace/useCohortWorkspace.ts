@@ -45,13 +45,15 @@ export const tabs: Array<{ id: CohortTab; label: string; icon: typeof Users }> =
 ]
 export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const [searchParams] = useSearchParams()
-  const { user, schoolFeatures } = useAuthContext()
+  const { user, schoolFeatures, schoolSlug } = useAuthContext()
   const { cohorts } = useCohortContext()
   const features = cohorts?.find((cohort) => cohort.id === cohortId)?.features || schoolFeatures
   const enabled = (key: string) => features?.[key] !== false
+  const canEditQuietWindow = Boolean(schoolSlug && (user?.is_admin || user?.role === 'instructor'))
   const visibleTabs = tabs.filter(
     (tab) =>
-      (!['team', 'settings'].includes(tab.id) || user?.is_admin) &&
+      (tab.id !== 'team' || user?.is_admin) &&
+      (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
       (tab.id !== 'schedule' || enabled('office_hours') || enabled('private_meetings')) &&
       (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements')),
@@ -165,6 +167,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     user,
     enabled,
     visibleTabs,
+    canEditQuietWindow,
     activeTab,
     cohort,
     setCohort,

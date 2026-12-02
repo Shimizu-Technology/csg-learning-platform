@@ -171,11 +171,11 @@ class PushNotificationJob < ApplicationJob
   def deliver_nudge_push(service, attempted_attribute, nudge, notifications, evaluator)
     deliver_claimed_push(service, :system_notice, attempted_attribute, nudge, notifications) do
       now = nudge_now
-      next false if nudge.push_settled_at || LearnerNudges.quiet_hours?(now, school_id: (nudge.school_id if SchoolContext.enabled?))
+      next false if nudge.push_settled_at || LearnerNudges.delivery_quiet?(nudge, now)
 
-      candidate = evaluator.current_candidate(nudge, now: now) if nudge.push_requested_at >= now - LearnerNudges::PUSH_MAX_AGE
+      candidate = evaluator.current_candidate(nudge, now: now) unless LearnerNudges.delivery_expired?(nudge, now)
       if candidate
-        candidate unless LearnerNudges.quiet_hours?(nudge_now, school_id: (nudge.school_id if SchoolContext.enabled?))
+        candidate unless LearnerNudges.delivery_quiet?(nudge, nudge_now)
       else
         nudge.update_columns(push_settled_at: now)
         false
@@ -276,7 +276,7 @@ class PushNotificationJob < ApplicationJob
         delivery.each do |notice|
           notice.assign_attributes(title: candidate.title, body: candidate.body, path: candidate.path)
         end
-        if LearnerNudges.quiet_hours?(nudge_now, school_id: (record.school_id if SchoolContext.enabled?))
+        if LearnerNudges.delivery_quiet?(record, nudge_now)
           raise PushDeliveryNotStarted.new(provider: service.name, notification_ids: claimed_ids)
         end
       end
