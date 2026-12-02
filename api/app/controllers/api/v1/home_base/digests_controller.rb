@@ -24,6 +24,7 @@ module Api
           if MaintenanceMode.enabled?
             response.set_header("X-Maintenance-Mode", "true")
           else
+            response.set_header("X-Maintenance-Mode", "false")
             token.update_column(:last_used_at, Time.current)
           end
           render json: digest
