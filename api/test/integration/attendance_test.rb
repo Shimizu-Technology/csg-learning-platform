@@ -354,18 +354,26 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     assert_empty body.fetch("notifications")
   end
 
-  test "urgent attendance updates reach current instructors and admins if the owner lost cohort access" do
+  test "urgent attendance updates send redacted pushes to current instructors and admins if the owner lost cohort access" do
     mark_absences(2.days.ago, 3.days.ago, 4.days.ago, 5.days.ago)
     intervention = cases.sole
     assert_equal @second_instructor, intervention.owner
+    stale_notice = intervention.notifications.find_by!(user: @second_instructor)
     intervention.notifications.update_all(read_at: 1.minute.ago)
     @cohort.update!(support_instructor: nil)
     @cohort.cohort_instructor_assignments.find_by!(user: @second_instructor).destroy!
 
     mark_absences(6.days.ago)
     assert intervention.reload.severity_urgent?
-    assert_equal [ @admin.id, @second_admin.id, @instructor.id ].sort, intervention.notifications.unread.pluck(:user_id).sort
+    recipient_ids = [ @admin.id, @second_admin.id, @instructor.id ].sort
+    fallback_notices = intervention.notifications.unread
+    assert_equal recipient_ids, fallback_notices.pluck(:user_id).sort
     assert_equal 1, cases.count
+
+    # Include the old queued notice so delivery must recheck the former owner's access.
+    deliveries = attendance_push_deliveries(intervention, fallback_notices.ids + [ stale_notice.id ])
+    expected = recipient_ids.map { |id| [ id, "Attendance update", "Open the app to see the attendance follow-up." ] }
+    assert_equal({ WebPushNotificationService => expected, ExpoPushNotificationService => expected }, deliveries)
   end
 
   test "attendance escalations keep names and counts out of push copy while preserving the in-app notice" do
@@ -374,24 +382,13 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     intervention = cases.sole
     owner_notice = intervention.notifications.find_by!(user: @second_instructor)
     observer_notice = intervention.notifications.find_by!(user: @observer)
-    providers = [ WebPushNotificationService, ExpoPushNotificationService ]
-    deliveries = {}
-    originals = providers.to_h { |provider| [ provider, provider.method(:intervention_changed) ] }
-    providers.each do |provider|
-      provider.define_singleton_method(:intervention_changed) { |_, notices| deliveries[provider] = notices.map { |notice| [ notice.user_id, notice.title, notice.body ] } }
-    end
-
-    PushNotificationJob.perform_now("Intervention", intervention.id, [ owner_notice.id, observer_notice.id ])
-
-    providers.each do |provider|
-      assert_equal [ [ @second_instructor.id, "Attendance update", "Open the app to see the attendance follow-up." ] ], deliveries.fetch(provider)
-    end
+    deliveries = attendance_push_deliveries(intervention, [ owner_notice.id, observer_notice.id ])
+    expected = [ [ @second_instructor.id, "Attendance update", "Open the app to see the attendance follow-up." ] ]
+    assert_equal({ WebPushNotificationService => expected, ExpoPushNotificationService => expected }, deliveries)
     [ owner_notice, observer_notice ].each do |notice|
       assert_includes notice.reload.title, @learner.full_name
       assert_equal "3 missed classes", notice.body
     end
-  ensure
-    originals&.each { |provider, original| provider.define_singleton_method(:intervention_changed, original) }
   end
 
   test "observer notifications are disabled when every accessible cohort has attendance off" do
@@ -508,7 +505,26 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     assert_equal [ [ one_off.id, true ], [ event.id, false ], [ event.id, true ] ], rows.map { |row| row.values_at("office_hour_id", "recorded") }
     assert_equal one_off.starts_at.utc.iso8601(6), rows.first.fetch("starts_at")
     attendance_queries = queries.grep(/FROM "attendance_records"/)
-    assert_match(/GROUP BY/, attendance_queries.sole)
+    assert_equal 1, attendance_queries.size
+    predicate = attendance_queries.sole[/\bWHERE\b(.+?)\bGROUP BY\b/m, 1]
+    assert_match(/"attendance_records"\."school_id"\s*(?:=|IN\b)/, predicate)
+    assert_match(/"attendance_records"\."cohort_id"\s*(?:=|IN\b)/, predicate)
+  end
+
+  test "staff Today ignores marks from the original cohort after a live class changes cohorts" do
+    other_cohort = cohort_for(@school)
+    event = class_at(2.days.ago)
+    put_marks(event, "present")
+    assert_response :success
+    original_session = class_at(1.day.ago)
+    event.update!(cohort: other_cohort)
+
+    get "/api/v1/dashboard", headers: headers(@admin)
+
+    assert_response :success
+    rows = body.dig("dashboard", "today", "attendance_sessions")
+    assert_equal [ [ @cohort.id, original_session.id, false ], [ other_cohort.id, event.id, false ] ],
+      rows.map { |row| row.values_at("cohort_id", "office_hour_id", "recorded") }
   end
 
   test "model rejects another school's live class and database ties the learner to the enrollment" do
@@ -566,6 +582,17 @@ class AttendanceTest < ActionDispatch::IntegrationTest
       put session_path(event), headers: headers(@admin), params: { records: rows }, as: :json
       assert_response :conflict
     end
+  end
+
+  test "a live class without attendance can change timezone" do
+    event = class_at(2.days.ago, recurrence: :weekly)
+    path = "/api/v1/cohorts/#{@cohort.id}/office_hours/#{event.id}"
+
+    patch path, headers: headers(@instructor), params: { timezone: "UTC" }, as: :json
+
+    assert_response :success
+    assert_equal "UTC", event.reload.timezone
+    assert event.event_kind_live_class?
   end
 
   test "a live class with attendance cannot become office hours and is deactivated on delete" do
@@ -717,6 +744,22 @@ class AttendanceTest < ActionDispatch::IntegrationTest
       put_marks(class_at(time), "absent")
       assert_response :success
     end
+  end
+
+  def attendance_push_deliveries(intervention, notification_ids)
+    providers = [ WebPushNotificationService, ExpoPushNotificationService ]
+    originals = providers.to_h { |provider| [ provider, provider.method(:intervention_changed) ] }
+    deliveries = {}
+    providers.each do |provider|
+      provider.define_singleton_method(:intervention_changed) do |_, notices|
+        deliveries[provider] = notices.map { |notice| [ notice.user_id, notice.title, notice.body ] }.sort
+      end
+    end
+
+    PushNotificationJob.perform_now("Intervention", intervention.id, notification_ids)
+    deliveries
+  ensure
+    originals&.each { |provider, original| provider.define_singleton_method(:intervention_changed, original) }
   end
 
   def cases = Intervention.where(enrollment: @enrollment, trigger_type: :attendance)
