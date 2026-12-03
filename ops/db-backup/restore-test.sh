@@ -2,12 +2,24 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s encrypted-dump age-identity csg_qa_restore_YYYYMMDD [--keep]\n' "$0" >&2
+  printf 'Usage: %s encrypted-dump age-identity csg_qa_restore_YYYYMMDD [--port PORT] [--keep]\n' "$0" >&2
   exit 2
 }
 
-[[ $# == 3 || ( $# == 4 && $4 == --keep ) ]] || usage
-dump=$1 identity=$2 database=$3 keep=${4:-}
+[[ $# -ge 3 ]] || usage
+dump=$1 identity=$2 database=$3 keep='' port=5432
+shift 3
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep) keep=true; shift ;;
+    --port)
+      [[ ${2:-} =~ ^[0-9]{1,5}$ ]] && (( 10#$2 >= 1 && 10#$2 <= 65535 )) || usage
+      port=$2
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
 [[ "$database" =~ ^csg_qa_restore_[0-9]{8}$ && -f "$dump" && -r "$dump" && -f "$identity" && -r "$identity" ]] || usage
 
 for variable in "${!PG@}"; do
@@ -18,7 +30,13 @@ for variable in "${!PG@}"; do
 done
 
 # Pass the numeric loopback address on every call and bypass user psql startup.
-local_connection=(--host=127.0.0.1 --port=5432 --no-password)
+local_connection=(--host=127.0.0.1 --port="$port" --no-password)
+server_version=$(psql "${local_connection[@]}" -X -At -v ON_ERROR_STOP=1 -d postgres -c 'SHOW server_version_num')
+if [[ ! "$server_version" =~ ^17[0-9]{4}$ ]]; then
+  printf 'Restore test requires a PostgreSQL 17 server\n' >&2
+  exit 2
+fi
+
 created=false
 cleanup() {
   local status=$?
@@ -32,8 +50,10 @@ trap cleanup EXIT
 createdb "${local_connection[@]}" --maintenance-db=postgres "$database"
 created=true
 if ! age -d -i "$identity" -- "$dump" 2>/dev/null |
-    pg_restore "${local_connection[@]}" --exit-on-error --no-owner --no-acl -d "$database" 2>/dev/null; then
-  printf 'Restore failed during decryption or pg_restore\n' >&2
+    pg_restore --no-owner --no-acl -f - 2>/dev/null |
+    grep -v -E '^ALTER TABLE ONLY .* ALTER COLUMN .* SET \(pg_attver=[0-9]+\);$' |
+    psql "${local_connection[@]}" -X -q -v ON_ERROR_STOP=1 -d "$database" >/dev/null 2>&1; then
+  printf 'Restore failed while decrypting or loading the archive\n' >&2
   exit 1
 fi
 
