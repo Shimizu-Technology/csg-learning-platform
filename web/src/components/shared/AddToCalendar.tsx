@@ -5,7 +5,7 @@ import { calendarFile, liveClassEvent, type CalendarEvent, type ClassOccurrence 
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { Button } from '../ui/Button'
 
-export function AddToCalendar({ event }: { event: CalendarEvent | null }) {
+export function AddToCalendar({ event, className = 'mt-2' }: { event: CalendarEvent | null; className?: string }) {
   const { schoolSlug } = useAuthContext()
   const brand = useSchoolBrand()
   if (!schoolSlug || !event) return null
@@ -20,13 +20,13 @@ export function AddToCalendar({ event }: { event: CalendarEvent | null }) {
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
-  return <Button type="button" variant="secondary" onClick={download} className="mt-2"><CalendarPlus className="h-4 w-4" aria-hidden="true" />Add to calendar</Button>
+  return <Button type="button" variant="secondary" onClick={download} className={className}><CalendarPlus className="h-4 w-4" aria-hidden="true" />Add to calendar</Button>
 }
 
-export function LiveClassCalendar({ session, path, children }: { session: ClassOccurrence; path: string; children?: ReactNode }) {
+export function LiveClassCalendar({ session, path, children, buttonClassName }: { session: ClassOccurrence; path: string; children?: ReactNode; buttonClassName?: string }) {
   const { schoolSlug } = useAuthContext()
   const event = liveClassEvent(session, path)
   if (!schoolSlug || !event) return children ?? null
-  const control = <AddToCalendar event={event} />
+  const control = <AddToCalendar event={event} className={buttonClassName} />
   return children ? <div>{children}{control}</div> : control
 }

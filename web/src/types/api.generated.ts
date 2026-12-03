@@ -8948,6 +8948,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/office_hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cohort office hours and live classes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortOfficeHoursResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/attendance/sessions/{office_hour_id}/{occurrence}": {
         parameters: {
             query?: never;
@@ -11741,6 +11778,46 @@ export interface components {
             active_intervention_count?: number;
         };
         InterventionStatus: "open" | "contacted" | "waiting_on_student" | "monitoring" | "resolved" | "canceled";
+        CohortOfficeHoursResponse: {
+            office_hours: {
+                id: number;
+                cohort_id: number;
+                title: string;
+                description: string | null;
+                starts_at: string;
+                ends_at: string;
+                /** @description Omitted for observers. */
+                meeting_url?: string;
+                timezone: string;
+                recurrence: string;
+                event_kind: string;
+                active: boolean;
+                occurrences: components["schemas"]["CohortOfficeHourOccurrence"][];
+                /** @description Omitted for observers. */
+                created_by?: {
+                    id: number;
+                    full_name: string;
+                    email: string;
+                } | null;
+                /** @description Latest occurrence within the attendance window, included for teachers when attendance is enabled. */
+                attendance_occurrence?: components["schemas"]["AttendanceOccurrence"] & {
+                    recorded: boolean;
+                };
+            }[];
+            upcoming: components["schemas"]["CohortOfficeHourOccurrence"][];
+        };
+        CohortOfficeHourOccurrence: {
+            office_hour_id: number;
+            title: string;
+            description: string | null;
+            starts_at: string;
+            ends_at: string;
+            /** @description Omitted for observers. */
+            meeting_url?: string;
+            timezone: string;
+            recurrence: "once" | "weekly";
+            event_kind: "office_hours" | "live_class";
+        };
         OfficeHourOccurrence: {
             office_hour_id: number;
             title: string;

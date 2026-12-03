@@ -10,6 +10,7 @@ import { formatViewerDateTimeRange } from '../../lib/format'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import { useToast } from '../../contexts/ToastContext'
 import { Button, IconButton, LinkButton } from '../ui/Button'
+import { Badge } from '../ui/Badge'
 import type { OfficeHour } from '../../types/api'
 import { cohortPath, cohortSettingsPath } from '../../lib/routes'
 import { RecordLink } from '../shared/RecordLink'
@@ -117,7 +118,29 @@ export function CohortScheduleManager({ cohortId, canManage, canManageLearningSc
       <Button disabled={saving} type="submit">{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add to schedule'}</Button></form>}
     {loading ? <p className="text-sm text-ink-muted">Loading schedule…</p> : sessions.length ? <section className="app-surface divide-y divide-line">{sessions.map((session) => {
       const take = attendanceEnabled && canManage ? attendanceOccurrenceAt(session, clock) : undefined
-      return <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><div className="flex min-w-0 flex-1 items-start gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" /></span><div className="min-w-0"><RecordLink record={{ type: 'office_hour', id: session.id }} variant="plain" touchTarget truncate className="font-semibold" title={session.title}>{session.title}</RecordLink><p className="mt-1 text-sm tabular-nums text-ink-muted"><ViewerTimeText value={formatViewerDateTimeRange(session.starts_at, session.ends_at, 'Not scheduled', session.timezone)} /> · {session.event_kind === 'live_class' ? 'Live class' : 'Office hours'}{session.recurrence === 'weekly' ? ' · Weekly' : ''}</p><LiveClassCalendar session={session.occurrences?.[0] ?? session} path={cohortPath(cohortId, 'schedule')} /></div></div>{take && <LinkButton variant="secondary" to={attendanceSessionPath(cohortId, take)}>Take attendance</LinkButton>}{canManage && <div className="flex shrink-0 gap-1"><IconButton label={`Edit ${session.title}`} onClick={() => startEdit(session)}><Pencil className="h-4 w-4" /></IconButton><IconButton label={`Delete ${session.title}`} variant="danger" onClick={() => void remove(session)}><Trash2 className="h-4 w-4" /></IconButton></div>}</div>
+      const recorded = take && 'recorded' in take && take.recorded
+      return (
+        <div key={session.id} className="flex flex-col gap-3 px-5 py-4 xl:flex-row xl:items-center">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" /></span>
+            <div className="min-w-0">
+              <RecordLink record={{ type: 'office_hour', id: session.id }} variant="plain" touchTarget truncate className="font-semibold" title={session.title}>{session.title}</RecordLink>
+              <p className="mt-1 text-sm tabular-nums text-ink-muted"><ViewerTimeText value={formatViewerDateTimeRange(session.starts_at, session.ends_at, 'Not scheduled', session.timezone)} /> · {session.event_kind === 'live_class' ? 'Live class' : 'Office hours'}{session.recurrence === 'weekly' ? ' · Weekly' : ''}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 empty:hidden xl:max-w-3/5 xl:justify-end">
+            {take && <div className="flex items-center gap-2">
+              {recorded && <Badge>Taken</Badge>}
+              <LinkButton variant="secondary" to={attendanceSessionPath(cohortId, take)}>{recorded ? 'Edit attendance' : 'Take attendance'}</LinkButton>
+            </div>}
+            {canManage && <div className="flex gap-1">
+              <IconButton label={`Edit ${session.title}`} onClick={() => startEdit(session)}><Pencil className="h-4 w-4" /></IconButton>
+              <IconButton label={`Delete ${session.title}`} variant="danger" onClick={() => void remove(session)}><Trash2 className="h-4 w-4" /></IconButton>
+            </div>}
+            <LiveClassCalendar session={session.occurrences?.[0] ?? session} path={cohortPath(cohortId, 'schedule')} buttonClassName="" />
+          </div>
+        </div>
+      )
     })}</section> : <div className="app-surface p-6 text-sm text-ink-muted">No live classes or office hours scheduled yet.</div>}
   </div>
 }

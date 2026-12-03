@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuthContext } from './AuthContext'
 import { api } from '../lib/api'
+import { requiresObserverAcknowledgement } from '../lib/observerAcknowledgement'
 import type { AccessibleCohort } from '../types/api'
 import { recordPath } from '../lib/routes'
 
@@ -44,7 +45,7 @@ export function CohortProvider({ children }: { children: ReactNode }) {
   const requestGenerationRef = useRef(0)
   const syncedExplicitId = useRef<number | null>(null)
   const previousEffectiveSelection = useRef<{ userId: number | undefined; id: number | null } | null>(null)
-  const userId = user?.id
+  const userId = requiresObserverAcknowledgement(user) ? undefined : user?.id
   const isStaff = Boolean(user?.is_staff)
   const schoolSuffix = schoolSlug && schoolSlug !== 'csg' ? `:school:${schoolSlug}` : ''
   const storageKey = userId ? `csg-selected-cohort:${userId}${schoolSuffix}` : null
@@ -71,7 +72,15 @@ export function CohortProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     syncedExplicitId.current = null
-    if (!storageKey) { requestGenerationRef.current += 1; setCohorts([]); setCohortsOwnerId(null); setPreferredId(null); return }
+    if (!storageKey) {
+      requestGenerationRef.current += 1
+      setCohorts([])
+      setCohortsOwnerId(null)
+      setPreferredId(null)
+      setLoading(false)
+      setError(null)
+      return
+    }
     let stored: number | null = null
     try {
       if (isStaff) localStorage.removeItem(storageKey)

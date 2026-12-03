@@ -1,6 +1,7 @@
 import { mailtoHref } from '../../lib/mailto'
 import { NoAccess } from '../shared/NoAccess'
 import { brand } from '../../lib/brand'
+import { requiresObserverAcknowledgement } from '../../lib/observerAcknowledgement'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
@@ -128,7 +129,7 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
   }
 
   const acknowledgement = user.observer_acknowledgement
-  if (user.role === 'observer' && !acknowledgement?.accepted) {
+  if (requiresObserverAcknowledgement(user)) {
     return (
       <ObserverAcknowledgementGate
         key={`${user.id}:${schoolSlug}:${acknowledgement?.version}`}

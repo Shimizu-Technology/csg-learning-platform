@@ -81,13 +81,14 @@ export function RecordLink({ record, children, variant = 'inline', className = '
   const contextViewer = useRecordViewer()
   const path = recordPath(record, { viewer: viewer !== undefined ? viewer : contextViewer, returnTo: `${location.pathname}${location.search}` })
   const content = touchTarget && truncate ? <span className="truncate">{children}</span> : children
+  const learnerTouchWidth = touchTarget && record.type === 'student' ? 'min-w-11 sm:min-w-0' : ''
   // An explicit viewer (tests, another role's view) isn't the signed-in person: no peek.
   const peekCard = usePeekTrigger(record, peek && Boolean(path) && viewer === undefined)
   if (!path) return <span className={cls(layoutClasses(touchTarget, truncate), className) || undefined} title={title} data-record-link="unavailable">{content}</span>
 
   return (
     <>
-      <PreviewLink {...peekCard.props} to={path} className={cls(VARIANTS[variant], layoutClasses(touchTarget, truncate), className, linkClassName) || undefined} title={title} aria-label={ariaLabel} state={returnLabel ? listLinkState(location, returnLabel) : undefined} onClick={onClick || peekCard.props ? (event) => { onClick?.(event, path); peekCard.close() } : undefined} data-record-link={record.type}>
+      <PreviewLink {...peekCard.props} to={path} className={cls(VARIANTS[variant], layoutClasses(touchTarget, truncate), learnerTouchWidth, className, linkClassName) || undefined} title={title} aria-label={ariaLabel} state={returnLabel ? listLinkState(location, returnLabel) : undefined} onClick={onClick || peekCard.props ? (event) => { onClick?.(event, path); peekCard.close() } : undefined} data-record-link={record.type}>
         {content}
       </PreviewLink>
       {peekCard.card}
