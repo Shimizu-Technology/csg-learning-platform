@@ -67,7 +67,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
     return new Date(dateStr).getTime()
   }
 
-  const loadDashboard = useCallback(() => {
+  const loadDashboard = useCallback((refreshInBackground = false) => {
     const request = ++dashboardRequest.current
     if (previewData) {
       setData(previewData)
@@ -80,12 +80,17 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
       return
     }
 
-    setLoading(true)
-    setData(null)
-    setLoadError(null)
-    setShowingSavedData(false)
+    if (!refreshInBackground) {
+      setLoading(true)
+      setData(null)
+      setLoadError(null)
+      setShowingSavedData(false)
+    }
 
-    takeDashboardRequest(selectedCohortId)
+    const dashboardResult = refreshInBackground
+      ? api.getDashboard(selectedCohortId ?? undefined)
+      : takeDashboardRequest(selectedCohortId)
+    dashboardResult
       .then((res) => {
         if (request !== dashboardRequest.current) return
         if (res.data) {
@@ -108,6 +113,17 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
     loadDashboard()
   }, [loadDashboard])
 
+  const pendingPurchases = data?.enrolled ? undefined : data?.pending_purchases
+  const hasPendingPurchases = Boolean(pendingPurchases?.length)
+  useEffect(() => {
+    if (previewData || !hasPendingPurchases) return
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') loadDashboard(true)
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [hasPendingPurchases, loadDashboard, previewData])
+
   useEffect(() => {
     if (!user || previewData || user.is_staff) return
     let active = true
@@ -120,7 +136,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
   }, [previewData, selectedCohortId, selectedEnrollment?.cohort.course_delivery, user])
 
   const retryAction = (
-    <Button variant="secondary" onClick={loadDashboard}>
+    <Button variant="secondary" onClick={() => loadDashboard()}>
       <RefreshCw className="h-4 w-4" aria-hidden="true" />
       Try again
     </Button>
@@ -192,9 +208,9 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
     )
   }
 
-  if (!data?.enrolled && data?.pending_purchases?.length) {
+  if (pendingPurchases?.length) {
     return <section className="space-y-4">
-      {data.pending_purchases.map((purchase, index) => <EmptyState headingLevel={index === 0 ? 1 : 2} key={purchase.id} icon={BookOpen} title={`Confirming your enrollment in ${purchase.course_name}`} description="Your purchase is still being confirmed. Check its status before trying another payment." action={<LinkButton to={`/courses?checkout=return&purchase_id=${purchase.id}&offering_id=${purchase.cohort_id}`}>Check enrollment</LinkButton>} />)}
+      {pendingPurchases.map((purchase, index) => <EmptyState headingLevel={index === 0 ? 1 : 2} key={purchase.id} icon={BookOpen} title={`Confirming your enrollment in ${purchase.course_name}`} description="Your purchase is still being confirmed. Check its status before trying another payment." action={<LinkButton to={`/courses?checkout=return&purchase_id=${purchase.id}&offering_id=${purchase.cohort_id}`}>Check enrollment</LinkButton>} />)}
     </section>
   }
 

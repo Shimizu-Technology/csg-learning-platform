@@ -13,6 +13,7 @@ vi.mock('../../lib/brand', async (importOriginal) => {
 })
 
 import { brand } from '../../lib/brand'
+import { api } from '../../lib/api'
 import { Dashboard } from './Dashboard'
 import { PreviewNavigationContext } from '../../contexts/PreviewNavigationContext'
 import { StudentExperienceProvider } from '../../lib/studentExperience'
@@ -118,6 +119,33 @@ describe('Dashboard alumni preview', () => {
 
     expect(container.textContent).toContain('9available lessons')
     expect(container.textContent).not.toContain('5available lessons')
+  })
+
+  it('refreshes a pending enrollment when Today becomes visible again', async () => {
+    const unenrolled: DashboardData = { enrolled: false, user: previewData.user, catalog_enabled: true }
+    const getDashboard = vi.spyOn(api, 'getDashboard')
+      .mockResolvedValueOnce({
+        data: { dashboard: { ...unenrolled, pending_purchases: [{ id: 20, cohort_id: 13, course_name: 'Python' }] } },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: { dashboard: unenrolled }, error: null })
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      await act(async () => root.render(<MemoryRouter><Dashboard /></MemoryRouter>))
+      expect(container.textContent).toContain('Confirming your enrollment in Python')
+
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+      expect(getDashboard).toHaveBeenCalledTimes(1)
+      visibility.mockReturnValue('visible')
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+
+      expect(getDashboard).toHaveBeenCalledTimes(2)
+      expect(container.textContent).toContain('No course yet')
+      expect(container.textContent).not.toContain('Confirming your enrollment in Python')
+    } finally {
+      getDashboard.mockRestore()
+      visibility.mockRestore()
+    }
   })
 })
 
