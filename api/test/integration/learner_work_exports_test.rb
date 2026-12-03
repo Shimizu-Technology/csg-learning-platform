@@ -198,6 +198,7 @@ class LearnerWorkExportsTest < ActionDispatch::IntegrationTest
       perform_enqueued_jobs(only: LearnerWorkExportJob) { post PATH, headers: auth }
       assert_response :accepted
       assert_equal LearnerWorkExport::CANCELLED_PATH, @learner.notifications.system.sole.path
+      ObserverAcknowledgement.create!(school: @csg, user: @learner, version: ObserverAcknowledgement::VERSION, accepted_at: Time.current)
       get PATH, headers: auth
       assert_response :forbidden
       assert_equal "observer_read_only", response.parsed_body.fetch("code")

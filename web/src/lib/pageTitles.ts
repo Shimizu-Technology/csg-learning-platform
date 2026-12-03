@@ -1,4 +1,4 @@
-import { PRODUCT_NAME, brand, hostPublicBrand, type Brand, surfaceForPath } from './brand'
+import { HAFA_CLASS_SUPPORT_TITLE, PRODUCT_NAME, brand, hostPublicBrand, isSupportPath, type Brand, surfaceForPath } from './brand'
 import { TERMS, pageTitle } from './glossary'
 
 /**
@@ -32,6 +32,7 @@ export const ROUTE_TITLES: Array<[path: string, name: string]> = [
   ['/privacy', 'Privacy policy'],
   ['/terms', 'Terms and community guidelines'],
   ['/account-deletion', 'Account deletion'],
+  ['/support', HAFA_CLASS_SUPPORT_TITLE],
   ['/dashboard', TERMS.today],
   ['/cohorts/:id', 'My cohort'],
   ['/meetings', 'My meetings'],
@@ -101,6 +102,7 @@ export function pageNameForPath(pathname: string): string | null {
 
 /** The browser tab title for a path. */
 export function documentTitleForPath(pathname: string, legalBrand?: Readonly<Brand>): string {
+  if (isSupportPath(pathname)) return HAFA_CLASS_SUPPORT_TITLE
   const publicPage = surfaceForPath(pathname) === 'public'
   const source = publicPage ? legalBrand ?? hostPublicBrand : brand
   return pageTitle(pathname === '/' ? null : pageNameForPath(pathname) ?? 'Page not found', source)

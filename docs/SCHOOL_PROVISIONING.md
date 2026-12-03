@@ -64,5 +64,8 @@ to active.
 
 Expect the per-school settings check to fail until the
 `school_settings.school_id` migration ships and a school settings row
-exists. The logo check is skipped. Resolve the activation blockers and get
-Leon's approval before setting `ACTIVE_SCHOOL_SLUGS`.
+exists. The logo check is skipped. The `activation` check reports state
+rather than pass/fail (`INACTIVE` with `"Inactive (expected before activation)"`
+before activation, `ACTIVE` with `"Active (listed in ACTIVE_SCHOOL_SLUGS)"`
+once listed, or `FAIL` on misconfiguration). Resolve the activation blockers
+and get Leon's approval before setting `ACTIVE_SCHOOL_SLUGS`.

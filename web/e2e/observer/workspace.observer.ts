@@ -36,6 +36,11 @@ for (const width of [1280, 390]) {
     const calls: string[] = []
     let failSchoolSwitch = true
     let observerSession = true
+    const version = 'fixture-1'
+    let acceptedAt: string | null = null
+    const acknowledgement = () => ({
+      version, accepted: Boolean(acceptedAt), accepted_at: acceptedAt, statements: ['Fixture student records acknowledgement.'],
+    })
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
       if (url.origin !== 'http://127.0.0.1:4189') return route.abort()
@@ -52,11 +57,17 @@ for (const width of [1280, 390]) {
         if (second) observerSession = false
         const school = schools[second ? 1 : 0]
         return route.fulfill({ json: {
-          user: { id: 51, clerk_id: 'observer-fixture', first_name: 'Demo', full_name: 'Demo Reviewer', role: school.role, is_staff: second },
+          user: { id: 51, clerk_id: 'observer-fixture', first_name: 'Demo', full_name: 'Demo Reviewer', email: 'observer@example.test', role: school.role, is_staff: second,
+            ...(!second && { observer_acknowledgement: acknowledgement() }) },
           school: { ...school, brand: { source: 'school', school_id: school.id, slug: school.slug, name: school.name,
             product_name: 'Hafa Class', short_name: school.name, time_zone: 'Pacific/Guam' } },
           schools, enrollments: [],
         } })
+      }
+      if (path === '/api/v1/observer_acknowledgement/accept') {
+        expect(route.request().postDataJSON()).toEqual({ version, accepted: true })
+        acceptedAt ||= '2026-12-03T01:00:00Z'
+        return route.fulfill({ json: { observer_acknowledgement: acknowledgement() } })
       }
       if (path === '/api/v1/lessons/99') return route.fulfill({ status: 403, json: { code: 'observer_read_only' } })
       if (path in fixture) return route.fulfill({ json: fixture[path as keyof typeof fixture] })
@@ -64,7 +75,19 @@ for (const width of [1280, 390]) {
     })
     const outputs = process.env.OBSERVER_SCREENSHOTS
     if (outputs) await mkdir(outputs, { recursive: true })
-    await page.goto('/dashboard')
+    await page.goto('/cohorts/11')
+    await expect(page.getByRole('heading', { name: 'Student records access' })).toBeVisible()
+    await expect(page.getByText('Fixture student records acknowledgement.')).toBeVisible()
+    expect(calls).not.toContain('GET /api/v1/cohorts/11')
+    const agree = page.getByRole('button', { name: 'Agree and continue' })
+    await agree.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: cohort.name })).toBeVisible()
+    await expect(page).toHaveURL('/cohorts/11')
+    await page.reload()
+    await expect(page.getByRole('heading', { name: cohort.name })).toBeVisible()
+    expect(calls.filter((call) => call === 'POST /api/v1/observer_acknowledgement/accept')).toHaveLength(1)
+    await page.getByRole('link', { name: schools[0].name }).click()
     await expect(page.getByRole('heading', { name: 'School overview' })).toBeVisible()
     await expect(page.getByText('1 cohort · 3 learners')).toBeVisible()
     await page.getByRole('link', { name: cohort.name }).click()
@@ -127,6 +150,6 @@ for (const width of [1280, 390]) {
     await page.getByRole('button', { name: 'Try again' }).click()
     await expect(page.getByRole('combobox', { name: 'Switch school' })).toHaveCount(0)
     await expect(page.getByText("This page isn't available with observer access.")).toHaveCount(0)
-    expect(calls.filter((call) => !/^(GET|HEAD) /.test(call) && call !== 'POST /api/v1/sessions')).toEqual([])
+    expect(calls.filter((call) => !/^(GET|HEAD) /.test(call) && call !== 'POST /api/v1/sessions')).toEqual(['POST /api/v1/observer_acknowledgement/accept'])
   })
 }

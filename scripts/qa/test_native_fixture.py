@@ -20,7 +20,7 @@ fixture = importlib.util.module_from_spec(_spec)
 _loader.exec_module(fixture)
 
 PLANTED = {'PGHOSTADDR': '203.0.113.7', 'PGSERVICE': 'remote', 'PGHOST': 'db.example.com', 'PGPORT': '6543',
-           'PGUSER': 'someone', 'PGDATABASE': 'api_development', 'PGSSLMODE': 'require', 'PGPASSFILE': '/tmp/x'}
+           'PGUSER': 'someone', 'PGDATABASE': 'csg_learning_development', 'PGSSLMODE': 'require', 'PGPASSFILE': '/tmp/x'}
 STATE = {'database': 'csg_qa_native_unit', 'issuer': 'https://native-qa.clerk.invalid', 'api_port': 3999}
 
 
@@ -47,11 +47,13 @@ class LibpqEnvironmentTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'PGHOSTADDR'):
             fixture.assert_database(env, STATE['database'])
 
-    def test_assert_database_refuses_api_development_and_mismatched_urls(self):
-        dev = 'postgresql://localhost/api_development'
-        with self.assertRaisesRegex(RuntimeError, 'api_development'):
-            fixture.assert_database({'DATABASE_URL': dev, 'PRIMARY_DATABASE_URL': dev}, 'api_development')
+    def test_assert_database_refuses_default_dev_and_mismatched_urls(self):
+        for forbidden in ('csg_learning_development', 'api_development'):
+            dev = f'postgresql://localhost/{forbidden}'
+            with self.assertRaisesRegex(RuntimeError, forbidden):
+                fixture.assert_database({'DATABASE_URL': dev, 'PRIMARY_DATABASE_URL': dev}, forbidden)
         ok = 'postgresql://localhost/csg_qa_native_unit'
+        dev = 'postgresql://localhost/csg_learning_development'
         with self.assertRaisesRegex(RuntimeError, 'Both database URLs'):
             fixture.assert_database({'DATABASE_URL': ok, 'PRIMARY_DATABASE_URL': dev}, STATE['database'])
 

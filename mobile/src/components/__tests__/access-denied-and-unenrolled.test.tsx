@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { AppState, Linking, Platform, type AppStateStatus } from 'react-native';
+import { learningKeys } from '@/lib/learning';
 
 const mockOpenWeb = jest.fn().mockResolvedValue(undefined);
 const mockOpenExternal = jest.fn().mockResolvedValue(undefined);
@@ -135,16 +136,19 @@ describe('AccessDeniedScreen', () => {
 
 describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
   let queryClient: QueryClient;
+  let appState: jest.SpiedFunction<typeof AppState.addEventListener>;
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockAuthState.loaded = true;
     mockAuthState.signedIn = true;
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 60_000 } } });
+    appState = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
   });
 
   afterEach(() => {
     queryClient.clear();
+    appState.mockRestore();
   });
 
   function renderToday() {
@@ -163,7 +167,59 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     );
   }
 
+  const originalOs = Platform.OS;
+  const setOs = (os: typeof Platform.OS) => Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
+  afterEach(() => setOs(originalOs));
+
+  const unenrolledDashboard = {
+    enrolled: false,
+    user: { id: 7, full_name: 'Maria', role: 'student' },
+    catalog_enabled: true,
+  };
+  const cachedPendingDashboard = {
+    ...unenrolledDashboard,
+    pending_purchases: [{ id: 20, cohort_id: 13, course_name: 'Python Fundamentals' }],
+  };
+
+  it('rechecks a fresh restored purchase on launch and clears the iOS confirmation card', async () => {
+    setOs('ios');
+    queryClient.setQueryData(learningKeys.dashboard(7, null), { dashboard: cachedPendingDashboard });
+    mockDashboard.mockResolvedValue({ dashboard: { ...unenrolledDashboard, pending_purchases: [] } });
+
+    const screen = renderToday();
+    expect(screen.getByTestId('pending-purchase-20')).toBeTruthy();
+    expect(screen.queryByText('Check enrollment on the web')).toBeNull();
+    expect(await screen.findByText('No course yet')).toBeTruthy();
+    expect(screen.queryByTestId('pending-purchase-20')).toBeNull();
+    expect(mockDashboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks a pending Android purchase when Today returns to the foreground', async () => {
+    setOs('android');
+    let onAppStateChange: ((state: AppStateStatus) => void) | undefined;
+    const remove = jest.fn();
+    appState.mockImplementation((_event, listener) => {
+      onAppStateChange = listener;
+      return { remove };
+    });
+    mockDashboard.mockResolvedValue({ dashboard: cachedPendingDashboard });
+    const screen = renderToday();
+    expect(await screen.findByTestId('pending-purchase-20')).toBeTruthy();
+    expect(screen.getByText('Check enrollment on the web')).toBeTruthy();
+
+    mockDashboard.mockResolvedValue({ dashboard: { ...unenrolledDashboard, pending_purchases: [] } });
+    act(() => onAppStateChange?.('background'));
+    expect(mockDashboard).toHaveBeenCalledTimes(1);
+    act(() => onAppStateChange?.('active'));
+
+    expect(await screen.findByText('No course yet')).toBeTruthy();
+    expect(screen.queryByTestId('pending-purchase-20')).toBeNull();
+    expect(mockDashboard).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalled();
+  });
+
   it('shows pending-purchase confirmation state with authenticated web handoff and refreshes cohorts on Refresh status', async () => {
+    setOs('android');
     mockDashboard.mockResolvedValue({
       dashboard: {
         enrolled: false,
@@ -183,6 +239,7 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
   });
 
   it('shows clear unenrolled guidance with browse and support actions instead of cohort-picker jargon', async () => {
+    setOs('android');
     mockDashboard.mockResolvedValue({
       dashboard: {
         enrolled: false,
@@ -198,6 +255,39 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     fireEvent.press(screen.getByText('Browse courses on the web'));
     await waitFor(() => expect(mockOpenWeb).toHaveBeenCalledWith(expect.anything(), '/courses'));
     expect(screen.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/)).toBeTruthy();
+  });
+
+  it('shows no web purchase prompts or catalog links on iOS (App Store Guideline 3.1.1)', async () => {
+    setOs('ios');
+    mockDashboard.mockResolvedValue({
+      dashboard: {
+        enrolled: false,
+        user: { id: 7, full_name: 'Maria', role: 'student' },
+        catalog_enabled: true,
+        pending_purchases: [{ id: 20, cohort_id: 13, course_name: 'Python Fundamentals' }],
+      },
+    });
+    const pending = renderToday();
+    await waitFor(() => expect(pending.getByText('Confirming your enrollment in Python Fundamentals')).toBeTruthy());
+    expect(pending.queryByText('Check enrollment on the web')).toBeNull();
+    expect(pending.queryByText(/on the web|payment/)).toBeNull();
+    expect(pending.getByText('Refresh status')).toBeTruthy();
+    pending.unmount();
+
+    mockDashboard.mockResolvedValue({
+      dashboard: {
+        enrolled: false,
+        user: { id: 7, full_name: 'Maria', role: 'student' },
+        catalog_enabled: true,
+        pending_purchases: [],
+      },
+    });
+    const empty = renderToday();
+    await waitFor(() => expect(empty.getByText('No course yet')).toBeTruthy());
+    expect(empty.queryByText('Browse courses on the web')).toBeNull();
+    expect(empty.queryByText(/on the web/)).toBeNull();
+    expect(empty.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/)).toBeTruthy();
+    expect(mockOpenWeb).not.toHaveBeenCalled();
   });
 
   it('refreshes accessible cohorts when tapping Refresh status on unenrolled Learn', async () => {

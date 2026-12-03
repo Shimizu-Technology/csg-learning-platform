@@ -127,11 +127,13 @@ describe('native Action Cable subscription', () => {
     jest.useFakeTimers();
     setMaintenanceState({ active: true });
     const api = cableApi();
-    const stop = subscribeToUserMessages(api, jest.fn());
+    const onStatus = jest.fn();
+    const stop = subscribeToUserMessages(api, jest.fn(), onStatus);
     const onMaintenanceChange = jest.fn();
     const unsubscribe = subscribeMaintenance(onMaintenanceChange);
 
     try {
+      expect(onStatus.mock.calls).toEqual([['paused']]);
       setMaintenanceState({ active: true, retryAfter: 60 });
       expect(api.cableToken).not.toHaveBeenCalled();
       expect(onMaintenanceChange).toHaveBeenCalledTimes(1);
@@ -144,6 +146,7 @@ describe('native Action Cable subscription', () => {
       setMaintenanceExempt(true);
       expect(onMaintenanceChange).toHaveBeenCalledTimes(2);
       expect(api.cableToken).toHaveBeenCalledTimes(1);
+      expect(onStatus.mock.calls).toEqual([['paused'], ['connecting']]);
       await jest.advanceTimersByTimeAsync(0);
       expect(MockWebSocket.instances).toHaveLength(1);
       expect(getMaintenanceState().active).toBe(true);
@@ -161,10 +164,12 @@ describe('native Action Cable subscription', () => {
       throw new ApiError('Maintenance', 503, 'maintenance');
     });
     setMaintenanceExempt(true);
-    const stop = subscribeToUserMessages(api, jest.fn());
+    const onStatus = jest.fn();
+    const stop = subscribeToUserMessages(api, jest.fn(), onStatus);
 
     try {
       await jest.advanceTimersByTimeAsync(0);
+      expect(onStatus.mock.calls).toEqual([['connecting'], ['paused']]);
       setMaintenanceState({ active: true, retryAfter: 60 });
       expect(api.cableToken).toHaveBeenCalledTimes(1);
 

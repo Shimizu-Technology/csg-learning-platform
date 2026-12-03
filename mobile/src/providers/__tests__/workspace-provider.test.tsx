@@ -69,6 +69,21 @@ it('keeps community messages as a workspace-only override', async () => {
   expect(mockSelectCohort).not.toHaveBeenCalled();
 });
 
+it('selects a newly created community from the refresh result while a cohort is active', async () => {
+  render(<WorkspaceProvider><WorkspaceObserver /></WorkspaceProvider>);
+  await waitFor(() => expect(observedWorkspace?.activeWorkspaceId).toBe(22));
+
+  const { refresh, selectWorkspace } = observedWorkspace!;
+  const community = { id: 100, cohort_id: null, workspace_type: 'community' } as WorkspaceSummary;
+  mockWorkspacesRequest.mockResolvedValue({ workspaces: [...workspaces, community] });
+  await act(async () => { await selectWorkspace(community.id, await refresh()); });
+
+  expect(observedWorkspace?.activeWorkspaceId).toBe(community.id);
+  expect(observedWorkspace?.activeWorkspace).toEqual(community);
+  expect(await AsyncStorage.getItem(activeWorkspaceCacheKey(7))).toBe(String(community.id));
+  expect(mockSelectCohort).not.toHaveBeenCalled();
+});
+
 it('moves messages when the global cohort changes', async () => {
   const view = render(<WorkspaceProvider><WorkspaceObserver /></WorkspaceProvider>);
   await waitFor(() => expect(observedWorkspace?.activeWorkspaceId).toBe(22));

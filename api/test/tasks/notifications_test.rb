@@ -1,7 +1,30 @@
 require "test_helper"
+require "minitest/mock"
 require "rake"
+require "stringio"
 
 class NotificationsTaskTest < ActiveSupport::TestCase
+  test "scheduled tick logs its revision before it runs tasks" do
+    Rails.application.load_tasks unless Rake::Task.task_defined?("scheduled:tick")
+    task = Rake::Task["scheduled:tick"]
+    log = StringIO.new
+    logger = ActiveSupport::Logger.new(log)
+    tick = ScheduledTick.new(tasks: [], dry_run: true, logger: logger)
+
+    Rails.stub(:logger, logger) do
+      AppRevision.stub(:current, "abc123de") do
+        ScheduledTick.stub(:new, ->(**) { tick }) do
+          task.reenable
+          task.invoke
+        end
+      end
+    end
+
+    lines = log.string.lines.grep(/\A\[ScheduledTick\]/)
+    assert_equal "[ScheduledTick] revision=abc123de\n", lines.first
+    assert_equal 1, lines.count { |line| line.include?("revision=") }
+  end
+
   test "legacy unlock command uses scheduler checkpoints and dry run" do
     Rails.application.load_tasks unless Rake::Task.task_defined?("notifications:send_daily_unlocks")
     travel_to Time.utc(2026, 11, 17, 22)

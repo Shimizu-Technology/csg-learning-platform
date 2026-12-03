@@ -10,6 +10,7 @@ import { MessagesLoadingShell } from '../shared/MessagesLoadingShell'
 import { EmptyState } from '../shared/EmptyState'
 import { AnchorButton, Button } from '../ui/Button'
 import { CommunityStandardsGate } from './CommunityStandardsGate'
+import { ObserverAcknowledgementGate } from './ObserverAcknowledgementGate'
 import { SchoolSelectionPage } from './SchoolPicker'
 import { MaintenanceBanner } from '../shared/MaintenanceBanner'
 
@@ -123,6 +124,20 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
           />
         </main>
       </div>
+    )
+  }
+
+  const acknowledgement = user.observer_acknowledgement
+  if (user.role === 'observer' && !acknowledgement?.accepted) {
+    return (
+      <ObserverAcknowledgementGate
+        key={`${user.id}:${schoolSlug}:${acknowledgement?.version}`}
+        acknowledgement={acknowledgement}
+        accountEmail={user.email}
+        canSwitchSchools={Boolean(schools && schools.length > 1)}
+        onSignOut={handleSignOut}
+        refresh={syncSession}
+      />
     )
   }
 

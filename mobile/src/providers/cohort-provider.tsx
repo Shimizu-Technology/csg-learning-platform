@@ -101,7 +101,8 @@ export function CohortProvider({ children }: PropsWithChildren) {
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const cachedEnrollmentsRef = useRef(enrollments);
   useLayoutEffect(() => { cachedEnrollmentsRef.current = enrollments; }, [enrollments]);
-  const userId = user?.id ?? null;
+  // Observer screens fetch their own records after the acknowledgement gate.
+  const userId = user?.role === 'observer' ? null : user?.id ?? null;
   const contextIdentity = userId ? `${schoolScope}:${userId}` : null;
   const isAdmin = Boolean(user?.is_admin);
   const isStaff = Boolean(user?.is_staff);

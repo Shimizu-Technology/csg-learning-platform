@@ -9,12 +9,14 @@ import ConversationScreen from '../../app/(app)/conversation/[kind]/[id]';
 import ThreadScreen from '../../app/(app)/thread/[id]';
 import { MaintenanceBannerLayout } from '@/components/maintenance-banner';
 import { clearMaintenanceState, resetMaintenanceStateForTests, setMaintenanceState } from '@/lib/maintenance-mode';
+import type { ConnectionStatus } from '@/lib/cable';
 import { messagingKeys, type ConversationSnapshot } from '@/lib/messaging-cache';
 import type { Message } from '@/lib/types';
 
 let mockParams: Record<string, string>;
 let mockList: Record<string, any>;
 let mockReceive: (event: unknown) => void;
+let mockSetConnectionStatus: ((status: ConnectionStatus) => void) | undefined;
 const mockScrollIndex = jest.fn();
 const mockScrollOffset = jest.fn();
 const mockScrollEnd = jest.fn();
@@ -31,7 +33,14 @@ jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: mockUser }) }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => mockCohort }));
 jest.mock('@/providers/workspace-provider', () => { const actual = jest.requireActual('@/providers/workspace-provider'); return { ...actual, useWorkspace: () => mockUseRealWorkspace ? actual.useWorkspace() : ({ workspaces: mockWorkspaces, selectWorkspace: mockSelectWorkspace }) }; });
-jest.mock('@/lib/cable', () => ({ subscribeToStaffPresence: () => jest.fn(), subscribeToMessages: (_api: unknown, _kind: unknown, _id: unknown, receive: typeof mockReceive) => { mockReceive = receive; return Object.assign(jest.fn(), { perform: jest.fn() }); } }));
+jest.mock('@/lib/cable', () => ({
+  subscribeToStaffPresence: () => jest.fn(),
+  subscribeToMessages: (_api: unknown, _kind: unknown, _id: unknown, receive: typeof mockReceive, onStatus: typeof mockSetConnectionStatus) => {
+    mockReceive = receive;
+    mockSetConnectionStatus = onStatus;
+    return Object.assign(jest.fn(), { perform: jest.fn() });
+  },
+}));
 jest.mock('@/hooks/use-voice-draft', () => ({ useVoiceDraft: () => ({ state: 'idle', cancel: async () => {}, markSent: jest.fn() }) }));
 jest.mock('@/lib/attachments', () => ({ pendingAttachment: jest.fn(), uploadAttachment: jest.fn() }));
 jest.mock('expo-clipboard', () => ({}));
@@ -68,6 +77,7 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   jest.clearAllMocks();
   mockList = {};
+  mockSetConnectionStatus = undefined;
   mockUser.is_staff = false;
   mockApi.studentContext.mockResolvedValue({ enrollments: [{ id: 1, cohort_id: 2, cohort_name: 'Python', status: 'active' }] });
   mockCohort.selectedCohortId = 1;
@@ -106,6 +116,20 @@ it('includes the learner clock in the accessible direct-message header', async (
   });
   const screen = render(<ConversationScreen />, { wrapper: Wrapper });
   await waitFor(() => expect(screen.getByLabelText('Open pinned messages').props.accessibilityValue?.text).toMatch(/It's .* for Learner/));
+});
+
+it('shows paused for maintenance and keeps the ordinary reconnecting label', async () => {
+  const screen = render(<ConversationScreen />, { wrapper: Wrapper });
+  await waitFor(() => expect(mockSetConnectionStatus).toEqual(expect.any(Function)));
+  expect(screen.getByText('Connecting…')).toBeTruthy();
+
+  act(() => mockSetConnectionStatus?.('paused'));
+  expect(screen.getByText('Paused during maintenance')).toBeTruthy();
+  expect(screen.queryByText('Reconnecting…')).toBeNull();
+
+  act(() => mockSetConnectionStatus?.('offline'));
+  expect(screen.getByText('Reconnecting…')).toBeTruthy();
+  expect(screen.queryByText('Paused during maintenance')).toBeNull();
 });
 
 it('opens at latest with an unread backlog, and does not yank history on a new arrival', async () => {

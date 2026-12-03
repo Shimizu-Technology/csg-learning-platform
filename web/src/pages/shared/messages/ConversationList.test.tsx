@@ -102,7 +102,7 @@ describe('ConversationList filter chips Off/v2 parity', () => {
                 selectedWorkspace: workspace,
                 canManageChannels: false,
                 totalWorkspaceUnreadCount: 1,
-                loadLists: vi.fn(async () => {}),
+                loadLists: vi.fn(async () => ({ workspaces: [], channels: [], directConversations: [] })),
               }}
               conversation={{
                 selectedTarget: null,

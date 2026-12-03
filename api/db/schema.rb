@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1454,6 +1454,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
 
   add_check_constraint "objective_alignments", "(school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_objective_alignments_ownership_keys", validate: false
 
+  create_table "observer_acknowledgements", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.string "version", limit: 32, null: false
+    t.datetime "accepted_at", null: false
+    t.index ["school_id", "user_id", "version"], name: "idx_observer_acknowledgements_school_user_version", unique: true
+    t.index ["user_id"], name: "index_observer_acknowledgements_on_user_id"
+    t.check_constraint "btrim(version::text) <> ''::text", name: "chk_observer_acknowledgements_version_present"
+  end
+
   create_table "office_hours", force: :cascade do |t|
     t.boolean "active", default: true, null: false
     t.bigint "cohort_id", null: false
@@ -2609,6 +2619,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_010000) do
   add_foreign_key "objective_alignments", "learning_objectives", column: ["school_id", "curriculum_id", "learning_objective_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_objective_alignments_learning_objective_school", validate: false
   add_foreign_key "objective_alignments", "lessons"
   add_foreign_key "objective_alignments", "lessons", column: ["school_id", "curriculum_id", "lesson_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_objective_alignments_lesson_school", validate: false
+  add_foreign_key "observer_acknowledgements", "schools"
+  add_foreign_key "observer_acknowledgements", "users"
   add_foreign_key "office_hours", "cohorts"
   add_foreign_key "office_hours", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_office_hours_cohort_school", validate: false
   add_foreign_key "office_hours", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_office_hours_created_by_membership", validate: false

@@ -11,6 +11,8 @@ describe('document.title per page (README §2: "<Page> · CSG Learn")', () => {
     ['/sign-up', `Create account · ${PRODUCT_NAME}`],
     ['/privacy', `Privacy policy · ${PRODUCT_NAME}`],
     ['/terms', `Terms and community guidelines · ${PRODUCT_NAME}`],
+    ['/support', 'Hafa Class support'],
+    ['/support/', 'Hafa Class support'],
     ['/dashboard', `Today · ${PRODUCT_NAME}`],
     ['/materials', `Learn · ${PRODUCT_NAME}`],
     ['/my-work', `My work · ${PRODUCT_NAME}`],
@@ -62,6 +64,8 @@ describe('unknown routes are "Page not found", even when they share a real prefi
   it.each([
     '/courses-not-real',
     '/courses/extra/path',
+    '/support/extra',
+    '/support-old',
     '/admin/students-invalid',
     '/admin/students/9/extra',
     '/admin/cohorts-old',

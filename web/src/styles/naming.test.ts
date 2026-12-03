@@ -67,6 +67,7 @@ const TERM_EXCEPTIONS: Record<string, string> = {
   'src/components/shared/CommandPalette.tsx Record (developer word)': 'L-0.9 explicitly names the command palette sections Records, Pages and Actions; individual results use glossary labels',
   'src/pages/Legal.tsx Record (developer word)': 'Legal text: "learning records" is the defined data category in the privacy policy and terms',
   'src/components/auth/CommunityStandardsGate.tsx Record (developer word)': 'Quotes the privacy policy category "learning records"',
+  'src/components/auth/ObserverAcknowledgementGate.tsx Record (developer word)': '"Student records" names the confidential information covered by the observer acknowledgement',
   'src/pages/student/Profile.tsx Record (developer word)': 'Account deletion request: "class records" matches the privacy policy wording',
   'src/pages/admin/Moderation.tsx Record (developer word)': 'Account deletion checklist uses the privacy policy category "learning records"',
   'src/pages/admin/TeamManagement.tsx Record (developer word)': 'Archiving a teammate: "messages and records remain" is the data-retention promise',

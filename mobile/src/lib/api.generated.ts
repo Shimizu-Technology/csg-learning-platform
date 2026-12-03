@@ -1702,6 +1702,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/observer_acknowledgement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current student records acknowledgement for the signed-in observer's selected school. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ObserverAcknowledgementResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user_blocks": {
         parameters: {
             query?: never;
@@ -2114,6 +2149,49 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["CommunityPolicyResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/observer_acknowledgement/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        accepted: true;
+                        version: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Student records acknowledgement with the original acceptance time for an already accepted version. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ObserverAcknowledgementResponse"];
                     };
                 };
             };
@@ -10690,12 +10768,16 @@ export interface components {
             is_admin: boolean;
             is_staff: boolean;
             maintenance_exempt?: boolean;
+            /** @description Included in school-scoped sessions. Indicates the configured platform owner account. */
+            is_platform_owner?: boolean;
             clerk_id: string;
             first_name: string | null;
             last_name: string | null;
             github_username: string | null;
             last_seen_at: string | null;
             community_policy: components["schemas"]["CommunityPolicy"] | null;
+            /** @description Present for observers in the selected school. */
+            observer_acknowledgement?: components["schemas"]["ObserverAcknowledgement"];
             editor_preferences: components["schemas"]["EditorPreferences"];
         };
         ProfileUser: {
@@ -10761,6 +10843,16 @@ export interface components {
         };
         CommunityPolicyResponse: {
             community_policy: components["schemas"]["CommunityPolicy"];
+        };
+        ObserverAcknowledgementResponse: {
+            observer_acknowledgement: components["schemas"]["ObserverAcknowledgement"];
+        };
+        ObserverAcknowledgement: {
+            version: string;
+            statements: string[];
+            accepted: boolean;
+            /** Format: date-time */
+            accepted_at: string | null;
         };
         MobilePushConfig: {
             notifications_enabled: boolean;
@@ -10830,6 +10922,8 @@ export interface components {
             feature?: string;
             /** @description Included when community terms acceptance is required. */
             community_policy?: components["schemas"]["CommunityPolicy"];
+            /** @description Included with code observer_acknowledgement_required. */
+            observer_acknowledgement?: components["schemas"]["ObserverAcknowledgement"];
             /** @description Included with code impact_changed: the impact the move would have now. */
             impact?: components["schemas"]["LessonMoveImpact"];
             completion_impact?: components["schemas"]["LessonCompletionImpact"];

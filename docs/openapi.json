@@ -1291,6 +1291,22 @@
         }
       }
     },
+    "/api/v1/observer_acknowledgement": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Current student records acknowledgement for the signed-in observer's selected school.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverAcknowledgementResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/user_blocks": {
       "get": {
         "responses": {
@@ -1574,6 +1590,37 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CommunityPolicyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/observer_acknowledgement/accept": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accepted": { "const": true },
+                  "version": { "type": "string" }
+                },
+                "required": ["accepted", "version"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Student records acknowledgement with the original acceptance time for an already accepted version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObserverAcknowledgementResponse"
                 }
               }
             }
@@ -16043,6 +16090,10 @@
           "maintenance_exempt": {
             "type": "boolean"
           },
+          "is_platform_owner": {
+            "type": "boolean",
+            "description": "Included in school-scoped sessions. Indicates the configured platform owner account."
+          },
           "clerk_id": {
             "type": "string"
           },
@@ -16087,6 +16138,10 @@
                 "type": "null"
               }
             ]
+          },
+          "observer_acknowledgement": {
+            "$ref": "#/components/schemas/ObserverAcknowledgement",
+            "description": "Present for observers in the selected school."
           },
           "editor_preferences": {
             "$ref": "#/components/schemas/EditorPreferences"
@@ -16422,6 +16477,34 @@
         ],
         "additionalProperties": false
       },
+      "ObserverAcknowledgementResponse": {
+        "type": "object",
+        "properties": {
+          "observer_acknowledgement": {
+            "$ref": "#/components/schemas/ObserverAcknowledgement"
+          }
+        },
+        "required": ["observer_acknowledgement"],
+        "additionalProperties": false
+      },
+      "ObserverAcknowledgement": {
+        "type": "object",
+        "properties": {
+          "version": { "type": "string" },
+          "statements": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          },
+          "accepted": { "type": "boolean" },
+          "accepted_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        },
+        "required": ["version", "statements", "accepted", "accepted_at"],
+        "additionalProperties": false
+      },
       "MobilePushConfig": {
         "type": "object",
         "properties": {
@@ -16689,6 +16772,10 @@
           "community_policy": {
             "$ref": "#/components/schemas/CommunityPolicy",
             "description": "Included when community terms acceptance is required."
+          },
+          "observer_acknowledgement": {
+            "$ref": "#/components/schemas/ObserverAcknowledgement",
+            "description": "Included with code observer_acknowledgement_required."
           },
           "impact": {
             "$ref": "#/components/schemas/LessonMoveImpact",

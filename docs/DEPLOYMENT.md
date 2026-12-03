@@ -565,6 +565,11 @@ Render must use `/health`, never `/api/v1/ready`, for its automatic health
 check. Use `/api/v1/ready` for the GitHub backstop, deployment verification and
 incident diagnosis.
 
+Deploy checks compare `X-App-Revision` on `GET /health` with the first eight
+characters of the merge SHA to confirm which commit Render is serving. The
+Render cron logs `revision=` at the start of each scheduled tick. Both report
+`unknown` if Render supplies no valid commit SHA.
+
 ### Production monitoring
 
 The `Production Health` GitHub Actions workflow is configured for minute 17 of
@@ -831,10 +836,11 @@ settings aligned as an emergency reference, but make build, publish, runtime,
 header, and caching changes in the root `netlify.toml` so deploy behavior is
 reviewed and reproducible.
 
-The ignore command runs `web/scripts/netlify-ignore-build.sh`. Git deploys run
-when the frontend, root Netlify configuration, or root Node version pins change;
-API-, mobile-, and documentation-only commits skip the frontend build. Missing
-or invalid Netlify commit metadata fails open and runs the build.
+The ignore command runs `web/scripts/netlify-ignore-build.sh`. The build watches
+`web/` (including its lockfile), the root Netlify configuration and Node version
+pins, and `api/config/record_destination_aliases.json`, which the web app imports.
+A valid comparison with no changes to those paths skips the build. Missing,
+unavailable, or identical cached and current commits allow the build to run.
 
 ### Environment Variables (Netlify Dashboard)
 
@@ -1058,6 +1064,11 @@ acceptance are unchanged both before and after activating `csg`.
    ```bash
    bundle exec rails 'schools:readiness[csg]'
    ```
+
+   `activation` reports state (`ACTIVE` with `"Active (listed in ACTIVE_SCHOOL_SLUGS)"`
+   when `csg` is listed in `ACTIVE_SCHOOL_SLUGS`, `INACTIVE` with
+   `"Inactive (expected before activation)"` when unlisted, or `FAIL` on
+   misconfiguration).
 
 4. **Rollback (if needed):**
 

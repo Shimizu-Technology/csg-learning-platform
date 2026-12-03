@@ -5,11 +5,12 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+  schoolSlug: null as string | null, isPlatformOwner: false,
   getContentReports: vi.fn(), getContentReport: vi.fn(), getDataDeletionRequests: vi.fn(), getDataDeletionRequest: vi.fn(), getSafetyUserBlocks: vi.fn(),
   updateContentReport: vi.fn(), updateDataDeletionRequest: vi.fn(), getUser: vi.fn(), getRecordSummary: vi.fn(), success: vi.fn(), error: vi.fn(),
 }))
 vi.mock('../../lib/api', () => ({ api: mocks }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: true }, enrollments: [] }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: true, is_platform_owner: mocks.isPlatformOwner }, schoolSlug: mocks.schoolSlug, enrollments: [] }) }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: mocks.success, error: mocks.error }) }))
 import { Moderation } from './Moderation'
 
@@ -35,6 +36,8 @@ const button = (name: string) => [...container.querySelectorAll('button')].find(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.schoolSlug = null
+  mocks.isPlatformOwner = false
   mocks.getContentReports.mockImplementation(({ view, page }: { view: string; page?: number }) => Promise.resolve(view === 'open'
     ? { data: { content_reports: [report(), dmReport], meta: meta(1, 1, 2) }, error: null }
     : { data: { content_reports: page === 2 ? [] : [resolved], meta: meta(page ?? 1, 2, 26) }, error: null }))
@@ -57,6 +60,20 @@ it('links a reported channel message to its conversation and keeps a private one
   expect(open?.getAttribute('href')).toBe('/messages/12?message_id=42')
   expect(container.textContent).toContain('Posted in Direct conversation in Cohort Teal. You’re not in this conversation')
   expect(container.querySelectorAll('a[href^="/messages/dm/"]')).toHaveLength(0)
+})
+
+it('F7 lets a school admin review reports without loading deletion requests', async () => {
+  mocks.schoolSlug = 'actualize'
+  mocks.getDataDeletionRequests.mockResolvedValue({ data: null, error: 'Platform owner access required' })
+  mocks.updateContentReport.mockResolvedValue({ data: { content_report: report({ status: 'reviewing' }) }, error: null })
+  await mount('/admin/moderation#deletion-3')
+  expect(container.textContent).toContain('Community reports')
+  expect(container.textContent).not.toContain('Account-deletion requests')
+  expect(mocks.getDataDeletionRequests).not.toHaveBeenCalled()
+  expect(mocks.getDataDeletionRequest).not.toHaveBeenCalled()
+  await act(async () => button('Reviewing').click())
+  expect(mocks.updateContentReport).toHaveBeenCalledWith(5, 'reviewing', undefined)
+  expect(mocks.success).toHaveBeenCalledWith('Marked as reviewing.')
 })
 
 it('keeps the Resolved view and its page in the URL and shows who resolved each report, when and how', async () => {
@@ -139,9 +156,12 @@ it('pins a linked report that is on a later page of the open queue', async () =>
 })
 
 it('opens an alert for a deletion request another admin already resolved, with its outcome and note', async () => {
+  mocks.schoolSlug = 'csg'
+  mocks.isPlatformOwner = true
   mocks.getDataDeletionRequest.mockResolvedValue({ data: { data_deletion_request: { id: 3, status: 'completed', retention_note: 'Deleted the account and files.', created_at: '2026-11-10T00:00:00Z', resolved_at: '2026-11-12T00:00:00Z', user: { id: 30, full_name: 'Del Request', email: 'del@example.invalid' }, resolved_by: { id: 1, full_name: 'Ada Admin' } } }, error: null })
   await mount('/admin/moderation#deletion-3')
   await flush()
+  expect(mocks.getDataDeletionRequests).toHaveBeenCalledOnce()
   expect(mocks.getDataDeletionRequest).toHaveBeenCalledWith(3)
   const pinned = container.querySelector('section[aria-label="Linked deletion request"]')
   expect(pinned?.textContent).toContain('The deletion request you opened is already resolved:')

@@ -41,6 +41,7 @@ describe('route loading fallback (S-19)', () => {
 
 describe('RouteTitle', () => {
   it.each([
+    ['/support', 'Hafa Class support'],
     ['/admin/lessons/4/edit', `Edit lesson · ${PRODUCT_NAME}`],
     ['/admin/cohorts/3', `Cohort · ${PRODUCT_NAME}`],
     ['/admin', `Today · ${PRODUCT_NAME}`],

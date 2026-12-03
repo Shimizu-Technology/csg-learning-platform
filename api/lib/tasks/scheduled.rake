@@ -1,6 +1,7 @@
 namespace :scheduled do
   desc "Run due scheduled work once (SCHEDULED_TICK_DRY_RUN=1 reports without writes or sends)"
   task tick: :environment do
+    Rails.logger.info("[ScheduledTick] revision=#{AppRevision.current}")
     if MaintenanceMode.status.enabled?
       message = "[ScheduledTick] skipped_during_maintenance at=#{Time.current.utc.iso8601}"
       Rails.logger.warn(message)

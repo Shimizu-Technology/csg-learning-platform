@@ -12,7 +12,7 @@ class DemoSchoolSeedTest < ActiveSupport::TestCase
 
   test "refuses databases that are not local QA or Hafa build databases" do
     test_env = ActiveSupport::EnvironmentInquirer.new("test")
-    [ [ "api_development", "localhost" ], [ "api_test", nil ], [ "csg_production", "localhost" ], [ "csg_qa_1_2", "db.example.com" ] ].each do |database, host|
+    [ [ "csg_learning_development", "localhost" ], [ "csg_learning_test", nil ], [ "csg_production", "localhost" ], [ "csg_qa_1_2", "db.example.com" ] ].each do |database, host|
       error = assert_raises(DemoSchoolSeed::Refused, database) do
         DemoSchoolSeed.check_target!(env: test_env, config: Config.new(database, { host: host }))
       end
@@ -28,7 +28,7 @@ class DemoSchoolSeedTest < ActiveSupport::TestCase
     config = Config.new("hafa_w3a_brand_test", { host: "localhost" })
     live = ->(database, address) { Object.new.tap { |c| c.define_singleton_method(:select_one) { |_sql| { "database" => database, "address" => address } } } }
 
-    [ [ "api_development", nil ], [ "hafa_w3a_brand_test", "10.0.0.5" ], [ "neondb", "54.1.2.3" ] ].each do |database, address|
+    [ [ "csg_learning_development", nil ], [ "hafa_w3a_brand_test", "10.0.0.5" ], [ "neondb", "54.1.2.3" ] ].each do |database, address|
       error = assert_raises(DemoSchoolSeed::Refused) { DemoSchoolSeed.check_target!(env: test_env, config: config, connection: live.call(database, address)) }
       assert_equal "unsafe_connection", error.reason
     end

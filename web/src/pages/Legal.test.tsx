@@ -67,3 +67,23 @@ it.each([
   expect(html).toContain('Community expectations')
   expect(html).not.toContain(`href="${location.origin}`)
 })
+
+it('dates the privacy policy separately from the terms', () => {
+  const privacy = renderToStaticMarkup(<MemoryRouter><PrivacyPolicyPage /></MemoryRouter>)
+  const terms = renderToStaticMarkup(<MemoryRouter><TermsPage /></MemoryRouter>)
+  expect(privacy).toContain('Effective and last updated December 3, 2026')
+  expect(privacy).toContain('approximate location (city or region) from your IP address')
+  expect(terms).toContain('Effective and last updated August 17, 2026')
+})
+
+it('uses the same accurate mobile and web account deletion paths on privacy and account deletion pages', () => {
+  const privacy = renderToStaticMarkup(<MemoryRouter><PrivacyPolicyPage /></MemoryRouter>)
+  const deletion = renderToStaticMarkup(<MemoryRouter><AccountDeletionPage /></MemoryRouter>)
+  for (const html of [privacy, deletion]) {
+    expect(html).toContain('You → Privacy &amp; safety → Request account deletion')
+    expect(html).toContain('Profile and settings → Privacy &amp; safety → Request account deletion')
+    expect(html).not.toContain('Privacy &amp; account')
+    expect(html).not.toContain('Privacy & account')
+    expect(html).not.toContain('in-app Profile screen')
+  }
+})

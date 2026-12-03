@@ -6,6 +6,7 @@ module Api
       before_action :authenticate_user!
       include AuthenticatedRateLimits
       include GradingSupportSchoolBoundary
+      include DeploymentGithubBoundary
       before_action :require_staff_or_observer_read!, only: %i[index export_csv]
       before_action :require_staff!, except: %i[index export_csv]
       before_action :set_cohort
@@ -215,16 +216,6 @@ module Api
             review_required: GradeProgressStatus.review_required?(block, projection.enrollment, school: school_features)
           )
         end
-      end
-
-      # GitHub sync reads the deployment's token and settings, which belong to
-      # CSG. Under activation another school's cohort can't use them (Wave 2
-      # slice 8 owns school GitHub integrations).
-      def require_deployment_github!
-        return unless current_school_context
-        return if current_school_context.csg?
-
-        raise SchoolContext::Denied.new("School integration is unavailable", code: "school_integration_unavailable")
       end
 
       def authorize_cohort_teacher!
