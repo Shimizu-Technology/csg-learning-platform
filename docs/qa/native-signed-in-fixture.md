@@ -170,6 +170,29 @@ before its ownership backfill, so CSG cohort lists, enrollments and cohort
 presence streams are empty in that mode. Run the CSG parity steps with
 `--schools off`.
 
+## App Store screenshot data (`--harbor-demo`)
+
+`up --schools on --harbor-demo` also loads `scripts/qa/harbor-demo-screenshots-seed.rb`,
+the synthetic data behind `docs/app-store/screenshots.md`: the fictional Harbor Demo
+School (slug `harbor-demo`, teal accent) and its Web Foundations cohort. The learner
+persona becomes Ava Rivera, an active member of Harbor Demo School only, so sign-in
+lands on its brand without a school picker. Instructor Kai Tan and the classmates are
+Rails-only. The seed covers the six shots: Today, "Build an accessible form", a redo
+with feedback on the newsletter form, the "Web Foundations" thread, the pinned office
+hours update and recordings with watch progress. `ACTIVE_SCHOOL_SLUGS` gains
+`harbor-demo` in this mode. The school's zone is US Central (`America/Chicago`,
+override with `HARBOR_DEMO_TIME_ZONE`), and dates are relative to that zone's day when
+you run `up`. Run the capture simulator in the same zone and capture on the same
+day, because message times and the greeting use device time. Before 9:00 in that zone
+the timeline moves back a day, so the "this morning" posts are never in the future.
+
+`--harbor-demo` requires `--schools on`, and `up` refuses it otherwise. Running the
+seed again is a no-op once Harbor Demo School exists. For fresh dates, run `down` and
+`up`. The seed refuses libpq `PG*` overrides before and after Rails loads `api/.env`,
+and checks that the live connection is a loopback `csg_qa_native_*` database before
+writing anything. It also treats S3 as unconfigured while it runs, because the
+recording keys are synthetic.
+
 ## Teardown
 
 ```sh
