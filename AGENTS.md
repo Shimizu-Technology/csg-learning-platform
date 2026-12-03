@@ -35,11 +35,11 @@ Monorepo: `api/` (Rails 8.1 API-only) + `web/` (React 19 + Vite + Tailwind v4)
 - Default local PostgreSQL database names are `csg_learning_development` (override with `DEVELOPMENT_DATABASE_NAME`) and `csg_learning_test` (override with `TEST_DATABASE_NAME`).
 - Keep local database names unique per repository so `db:` tasks cannot collide with other apps on the same Postgres server.
 - `DATABASE_URL` takes precedence over `database.yml` defaults in every environment. Quote env values (`env DATABASE_URL='...' <cmd>`) rather than sourcing unquoted env files.
-- Agents running database commands, seeds, imports, or tests must set `DATABASE_URL` to a task-unique local database (for example, `DATABASE_URL=postgresql://localhost/csg_<task>_test`) and confirm the active database before any `db:*`, seed, or import command:
+- Agents running database commands, seeds, imports, or tests must set `DATABASE_URL` to a task-unique local database (for example, `DATABASE_URL=postgresql://localhost/csg_<task>_test`) and confirm the target database before any `db:*`, seed, or import command. Run the check with the **same** `RAILS_ENV` and database variables as the command it guards. It reads the configuration without connecting, so it also works before `db:create`:
   ```bash
-  bin/rails runner 'puts ActiveRecord::Base.connection.current_database'
+  RAILS_ENV=<env> DATABASE_URL=<url> bin/rails runner 'puts ActiveRecord::Base.connection_db_config.database'
   ```
-  Never run `db:drop`, `db:reset`, or `db:schema:load` without confirming the connected database first. Drop only the task-created database when finished.
+  Never run `db:drop`, `db:reset`, or `db:schema:load` without confirming the target database first. Drop only the task-created database when finished.
 
 ## Production database and merge gates
 
