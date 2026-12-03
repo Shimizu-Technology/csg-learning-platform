@@ -295,7 +295,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
       {today.needs_you.count > 0 && (
         <LearningCard>
           <View style={styles.cardHeadingRow}>
-            <SectionHeading title="Needs you" />
+            <View style={styles.flex}><SectionHeading title="Needs you" /></View>
             <Badge label={String(today.needs_you.count)} tone="warning" />
           </View>
           <View style={styles.list}>
@@ -377,7 +377,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
       {questionItems.length > 0 && (
         <LearningCard>
           <View style={styles.cardHeadingRow}>
-            <SectionHeading title="Your questions" />
+            <View style={styles.flex}><SectionHeading title="Your questions" /></View>
             <Badge label={String(today.questions.count)} tone="pending" />
           </View>
           <View style={styles.list}>
@@ -422,7 +422,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
       {today.waiting.count > 0 && (
         <LearningCard>
           <View style={styles.cardHeadingRow}>
-            <SectionHeading title="Waiting on your instructor" />
+            <View style={styles.flex}><SectionHeading title="Waiting on your instructor" /></View>
             <Badge label={String(today.waiting.count)} tone="pending" />
           </View>
           <Text style={styles.meta}>
