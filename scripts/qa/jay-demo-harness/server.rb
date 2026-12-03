@@ -34,6 +34,9 @@ module JayWorkStorage
   end
 
   def object_metadata(key)
+    if (clip = JayWorkStorage.class_clip(key))
+      return File.file?(clip) ? { content_length: File.size(clip), content_type: "video/mp4" } : nil
+    end
     return super unless key.match?(KEY)
 
     path = JayWorkStorage.path(key)
@@ -42,9 +45,31 @@ module JayWorkStorage
     { content_length: File.size(path), metadata: { "enrollments" => File.read("#{path}.fingerprint") } }
   end
 
+  # v3 (--live-cohort): the class recordings, uploaded or seeded, keep their file name at the end of the key.
+  CLASS_CLIP = /_(week-\d-class-[a-z]+\.mp4)\z/i
+
+  def self.class_clip(key)
+    return unless ENV["JAY_LIVE_COHORT"] == "1" && (name = key.to_s[CLASS_CLIP, 1])
+
+    File.join(ENV.fetch("JAY_REPO"), ".qa-local", name)
+  end
+
+  def generate_presigned_post(key, content_type)
+    return super unless (clip = JayWorkStorage.class_clip(key))
+
+    Struct.new(:url, :fields).new("http://127.0.0.1:#{ENV.fetch('QA_WEB_PORT')}/qa-recording-upload?clip=#{File.basename(clip)}", { "key" => key })
+  end
+
+  def object_exists?(key)
+    (clip = JayWorkStorage.class_clip(key)) ? File.file?(clip) : super
+  end
+
   def generate_presigned_url(key, *args, **options)
     if (clip = key&.match(/_(w4g-jay-(?:load|sort|extra)\.mp4)\z/))
       return "/qa-media.mp4?clip=#{clip[1]}"
+    end
+    if (clip = JayWorkStorage.class_clip(key))
+      return "/qa-media.mp4?clip=#{File.basename(clip)}"
     end
     return super unless key&.match?(KEY)
 
@@ -80,7 +105,8 @@ Rails.application.singleton_class.prepend(Module.new do
   end
 end)
 PrivateMeetingBooking.before_validation(on: :create, prepend: true) do
-  self.zoom_url ||= "https://example.com/meet/demo"
+  # v3 (--live-cohort) uses a Zoom-style link on a reserved domain.
+  self.zoom_url ||= ENV["JAY_LIVE_COHORT"] == "1" ? "https://zoom.example.com/j/1111111111" : "https://example.com/meet/demo"
 end
 # Selectively run this local job. All other dispatch remains on the test adapter.
 LearnerWorkExportJob.queue_adapter = :inline unless ENV["JAY_QUEUE_ONLY"] == "1"

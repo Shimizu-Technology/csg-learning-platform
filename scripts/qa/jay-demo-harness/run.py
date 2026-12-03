@@ -244,6 +244,7 @@ def up(args):
                  observer_accepted=args.observer_accepted,
                  invite_mode="clerk" if args.clerk_invites else ("offline" if args.offline else None),
                  invite_mail="off" if args.no_invite_mail_stub else "stub",
+                 live_cohort=args.live_cohort,
                  boot=boot_time())
     if args.clerk_invites and args.offline:
         raise RuntimeError("--clerk-invites needs Clerk mode, not --offline")
@@ -280,6 +281,8 @@ def up(args):
         env["JAY_SECTION3_START"] = str(args.section3_start)
     if args.observer_accepted:
         env["JAY_OBSERVER_ACCEPTED"] = "1"
+    if args.live_cohort:
+        env["JAY_LIVE_COHORT"] = "1"
     if args.offline:
         # Scene 4.1: replay the development proof's invitation result with no network (invite_stub.rb).
         api_extra["JAY_INVITE_MODE"] = "offline"
@@ -365,6 +368,8 @@ def main():
                        help="Start of video B section 3 in seconds (default 53); tune so the 2.2 stop lands on its word")
     start.add_argument("--observer-accepted", action="store_true",
                        help="Seed Observer 1 as having accepted the student records acknowledgement (skips the #498 gate in 4.5)")
+    start.add_argument("--live-cohort", action="store_true",
+                       help="v3: add the live Spring Cohort (Instructor 2, Mira, Jonah, Priya, Teo), class schedule, recordings and messages")
     start.add_argument("--clerk-env-file", action="append", default=[])
     start.add_argument("--clerk-invites", action="store_true",
                        help="Clerk mode only: let the API create real DEVELOPMENT Clerk invitations (4.1 proof)")

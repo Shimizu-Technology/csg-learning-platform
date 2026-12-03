@@ -122,3 +122,17 @@ The closing card belongs to the recording workflow and was outside this app walk
 `run.json` now records the boot time. If the Mac restarted since `up.sh` ran, the recorded processes and database are gone. The mini lost power on Dec 2 at 19:51 and 20:09, and on Dec 3 at 01:12.
 
 When that happens, `up.sh` and `down.sh` detect it. They release the old lifecycle claims and remove the stale `pgdata`, `storage` and `run.json`, and then `up.sh` builds a fresh stack. This path never kills anything that is still running. An old `run.json` with no boot stamp counts as stale only when none of its recorded processes is still the one the harness started.
+
+## v3 live cohort (Dec 3)
+
+`./up.sh --offline --live-cohort` adds Jay demo v3's live cohort on top of everything the v2 path seeds (`live_cohort.rb`; without the flag nothing changes):
+
+- **Spring Cohort** in the same Actualize school, delivery `program` (the cohort page reads "Cohort · Live program"; Demo Cohort A reads "Cohort · Self-paced"). Its own curriculum, *Fictional Programming Basics*: Week 1 Variables, Week 2 Loops, Week 3 Arrays (this week), Week 4 Functions. The Cohorts list itself shows no delivery label.
+- People: **Instructor 2** (the `instructor2@example.com` Team invitation, now joined, with lesson editing granted on this cohort) and learners **Mira, Jonah, Priya, Teo** (`@example.com`, Central). Mira, Jonah and Priya are current through week 2; Teo is two weeks behind. Observer 1 sees both cohorts; the records notice stays unaccepted unless `--observer-accepted`.
+- Live classes: weekly **Tuesday and Thursday 6–8 PM Central** from week 1, kind `live_class`, link `https://zoom.example.com/j/0000000000`. No attendance data (there is no such feature).
+- Recordings: *Week 1 class: Variables* and *Week 2 class: Loops*, published and linked to their lessons, three-minute synthetic class clips with burned-in section titles (`make-steps-clips.sh` makes `week-N-class-*.mp4` in `.qa-local`). Watch progress: Loops Mira 60%, Jonah done, Priya 20%, Teo none. The Arrays lesson's own video has three sections (Recap 0:00–0:40, **Live coding** 0:40–2:10 Core, Q&A 2:10–3:00).
+- Upload works offline: Upload → Choose videos → `.qa-local/Week-3-class-Arrays.mp4` (`fixture.json` `upload_clip`; the same file as `week-3-class-arrays.mp4` on this Mac's case-insensitive disk, so the draft title reads "Week 3 class Arrays") → Attach to lessons → Publish immediately → Upload and publish. `server.rb` serves and accepts `week-N-class-*.mp4` keys locally under this flag only.
+- Messages: the cohort channel with five messages over the last two days, a Mira ↔ Instructor 2 DM, a **pinned** "Project 1 due Friday" and an older "Welcome to week 3", and Mira's notification for the pinned one. 1:1 bookings use `https://zoom.example.com/j/1111111111` under this flag.
+- Behind: `grade_progress_csv` is on for Spring Cohort too. Odette (Demo Cohort A) has a chosen pace with a missed milestone, so that cohort's CSV shows `Behind = Yes, 1`; self-paced learners without a pace leave the column blank.
+
+Check a fresh run with `node verify.cjs live-cohort` (the same as `node rewalk-v3.cjs`): it walks every v3 scene in order as the video does and writes labels, checks and screenshots to `evidence/rewalk-v3-20261203/`. It changes data (resubmit, booking, upload, grade, observer notice), so record from a fresh run.

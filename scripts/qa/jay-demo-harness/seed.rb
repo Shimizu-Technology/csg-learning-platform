@@ -141,9 +141,17 @@ ActiveRecord::Base.transaction do
       title: title, path: path, created_at: at)
   end
 
-  File.write(File.join(ENV.fetch("JAY_STATE"), "fixture.json"), JSON.pretty_generate(
+  # v3 (up.sh --live-cohort): the live Spring Cohort, Instructor 2 and its learners (live_cohort.rb).
+  live = nil
+  if ENV["JAY_LIVE_COHORT"] == "1"
+    require_relative "live_cohort"
+    live = JayLiveCohort.seed(school: school, policy: policy, self_paced: cohort, repo: repo)
+    people.merge!(live[:personas])
+  end
+
+  File.write(File.join(ENV.fetch("JAY_STATE"), "fixture.json"), JSON.pretty_generate({
     cohort: cohort.id, lesson: lesson.id, steps_videos: [intro.id, recording.id], recording: recording.id, extra: extra.id,
     exercise: redo_submission.content_block_id,
     personas: people.transform_values { |user| { id: user.id, email: user.email } }
-  ))
+  }.merge(live ? live[:fixture] : {})))
 end

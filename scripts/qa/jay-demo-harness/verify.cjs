@@ -1,3 +1,9 @@
+// v3: `node verify.cjs live-cohort [scene ...]` walks the live-cohort scenes (rewalk-v3.cjs) instead.
+if (process.argv[2] === 'live-cohort') {
+  process.argv.splice(2, 1)
+  require('./rewalk-v3.cjs')
+  return
+}
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
