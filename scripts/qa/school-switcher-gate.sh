@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Uses the existing QA harness with two disposable local databases.
+# Uses the existing QA harness with a disposable local database per mode.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [[ -e .qa-local/state.json ]]; then
@@ -22,10 +22,13 @@ clean_owned_database() {
 }
 
 export QA_SPEC=school-switcher.spec.ts
-unset ACTIVE_SCHOOL_SLUGS
-for mode in on off; do
+for mode in csg on off; do
   owned_pids=()
-  export QA_SCHOOL_SWITCHER="$mode"
+  unset ACTIVE_SCHOOL_SLUGS QA_SCHOOL_SWITCHER
+  case "$mode" in
+    csg) export ACTIVE_SCHOOL_SLUGS=csg ;;
+    on) export QA_SCHOOL_SWITCHER=on ;;
+  esac
   export QA_DATABASE="csg_qa_switch_${mode}_$$_$(date +%s)"
   export DATABASE_URL="postgresql://localhost/$QA_DATABASE"
   export PRIMARY_DATABASE_URL="$DATABASE_URL"
@@ -37,7 +40,7 @@ for mode in on off; do
       owned_pids+=("$pid")
     done < <(python3 -c 'import json; print(*[p["pid"] for p in json.load(open(".qa-local/state.json"))["processes"]], sep="\n")')
   fi
-  node web/node_modules/@playwright/test/cli.js test --config scripts/qa/playwright.config.ts
+  QA_SCHOOL_SWITCHER="$mode" node web/node_modules/@playwright/test/cli.js test --config scripts/qa/playwright.config.ts
   clean_owned_database
   trap - EXIT
 done
