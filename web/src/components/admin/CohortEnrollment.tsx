@@ -83,7 +83,7 @@ const notifySuccess = toast.success
 
 return <section className="app-surface space-y-4 p-5">{githubWarning && <p role="status" className="text-sm text-warning-ink">{githubWarning}</p>}<Button onClick={() => setShowAddStudent(!showAddStudent)}>Add student</Button>{showAddStudent && (            <form onSubmit={handleAddStudent} className="app-surface-muted p-4 space-y-3">
               <p className="text-xs text-ink-secondary">
-                Enter the student's email. Their name will be filled automatically when they sign in via Clerk.
+                Enter the student's email. Their name will be filled automatically when they sign in.
               </p>
               {seatLimit != null && seatsTaken != null && seatsTaken >= seatLimit && (
                 <p role="status" className="rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-xs leading-5 text-warning-ink">
