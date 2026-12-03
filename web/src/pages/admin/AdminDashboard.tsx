@@ -10,6 +10,7 @@ import { LoadError } from '../../components/shared/LoadError'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { cohortScopeOptions, PageHeader, ScopeControl } from '../../components/ui/PageHeader'
 import { formatHeaderDate } from '../../lib/format'
+import { Badge } from '../../components/ui/Badge'
 import { LinkButton } from '../../components/ui/Button'
 import { TodayInbox } from '../../components/admin/TodayInbox'
 import { cohortPath } from '../../lib/routes'
@@ -98,7 +99,12 @@ export function AdminDashboard() {
                 {' · '}{attendanceDate(session.class_date)}
               </p>
             </div>
-            <LinkButton variant="secondary" to={attendanceSessionPath(session.cohort_id, session)} state={{ fromToday: true }}>Take attendance</LinkButton>
+            <div className="flex flex-wrap items-center gap-2">
+              {session.recorded && <Badge>Taken</Badge>}
+              <LinkButton variant={session.recorded ? 'secondary' : 'primary'} to={attendanceSessionPath(session.cohort_id, session)} state={{ fromToday: true }}>
+                {session.recorded ? 'Edit attendance' : 'Take attendance'}
+              </LinkButton>
+            </div>
           </li>
         ))}
       </ul>

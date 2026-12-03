@@ -1,8 +1,11 @@
 require "test_helper"
 require "csv"
 require_relative "../support/lock_wait_helpers"
+require_relative "../support/query_counter"
 
 class AttendanceTest < ActionDispatch::IntegrationTest
+  include QueryCounter
+
   setup do
     @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,attendance-test"
@@ -486,6 +489,26 @@ class AttendanceTest < ActionDispatch::IntegrationTest
       assert_response :success
       refute body.dig("dashboard", "today").key?("attendance_sessions")
     end
+  end
+
+  test "staff Today batches recorded status by exact class occurrence" do
+    event = class_at(9.days.ago, recurrence: :weekly)
+    put_marks(event, "present")
+    assert_response :success
+    one_off = class_at(1.day.ago)
+    one_off.update!(starts_at: one_off.starts_at.change(usec: 123_456))
+    put_marks(one_off, "present")
+    assert_response :success
+
+    queries = capture_queries do
+      get "/api/v1/dashboard", headers: headers(@instructor)
+    end
+    assert_response :success
+    rows = body.dig("dashboard", "today", "attendance_sessions")
+    assert_equal [ [ one_off.id, true ], [ event.id, false ], [ event.id, true ] ], rows.map { |row| row.values_at("office_hour_id", "recorded") }
+    assert_equal one_off.starts_at.utc.iso8601(6), rows.first.fetch("starts_at")
+    attendance_queries = queries.grep(/FROM "attendance_records"/)
+    assert_match(/GROUP BY/, attendance_queries.sole)
   end
 
   test "model rejects another school's live class and database ties the learner to the enrollment" do
