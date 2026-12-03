@@ -106,7 +106,7 @@ export function pushConfigurationHint({
   }
 
   if (!publicKey) {
-    notes.push('Netlify also needs VITE_WEB_PUSH_PUBLIC_KEY.')
+    notes.push('The web app also needs VITE_WEB_PUSH_PUBLIC_KEY.')
   }
 
   if (notes.length === 0) return ''
