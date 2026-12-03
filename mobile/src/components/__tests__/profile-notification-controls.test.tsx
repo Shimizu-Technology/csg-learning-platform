@@ -421,8 +421,8 @@ it('requests learner work and opens the signed ZIP when it is ready', async () =
       .mockResolvedValueOnce({ download_url: url, pending: false });
     mockApi.requestLearnerWorkExport.mockResolvedValue({ status: 'queued' });
     const screen = render(<ProfileScreen />);
-    fireEvent.press(screen.getByRole('button', { name: 'Download my work' }));
-    expect(await screen.findByText('We’ll notify you here when your ZIP is ready.')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Download my work' })));
+    expect(screen.getByText('We’ll let you know in Notifications when your ZIP is ready.')).toBeTruthy();
     expect(mockApi.requestLearnerWorkExport).toHaveBeenCalledTimes(1);
 
     fireEvent.press(screen.getByRole('button', { name: 'Check download' }));
