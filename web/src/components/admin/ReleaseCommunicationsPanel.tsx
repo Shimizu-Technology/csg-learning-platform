@@ -271,7 +271,7 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
               <p className="mt-1 text-xs text-ink-secondary">
                 {config.email_configured
                   ? 'Email provider configured'
-                  : 'Set RESEND_API_KEY, sender email, and public frontend URL'}
+                  : 'Set the email API key, sender email, and public frontend URL'}
               </p>
             </div>
 

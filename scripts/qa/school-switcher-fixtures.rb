@@ -6,6 +6,9 @@ student = User.find_by!(id: 3, clerk_id: 'qa_program', email: 'program@example.i
 if ARGV.empty?
   CsgSchoolBootstrap.new(apply: true).run
   other = School.create!(name: 'Pacific Demo School', short_name: 'Pacific Demo', slug: 'pacific-demo', time_zone: 'Pacific/Guam', accent_color: '#0f766e')
+  SchoolCommunityPolicy.create!(school: other, version: 'qa-pacific-demo-v1',
+    privacy_url: 'https://example.invalid/privacy', terms_url: 'https://example.invalid/terms',
+    deletion_url: 'https://example.invalid/account-deletion')
   SchoolMembership.create!(school: School.csg, user: student, role: 'student', state: 'active')
   SchoolMembership.create!(school: other, user: student, role: 'student', state: 'active')
   abort 'Fixture must be dual-school' unless SchoolContext.selectable_schools_for(student).map { |row| row.fetch(:slug) } == %w[csg pacific-demo]

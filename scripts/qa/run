@@ -115,6 +115,12 @@ def start():
     switcher = env.get('QA_SCHOOL_SWITCHER')
     if switcher in ('on', 'off'):
         env.pop('ACTIVE_SCHOOL_SLUGS', None)
+    active_slugs = {slug.strip() for slug in env.get('ACTIVE_SCHOOL_SLUGS', '').split(',')}
+    prepare_csg = not demo and 'csg' in active_slugs
+    seed_env = env.copy()
+    if prepare_csg:
+        # Seed legacy data and prepare CSG before booting the activated API.
+        seed_env.pop('ACTIVE_SCHOOL_SLUGS')
     try:
         command(['createdb', '-h', 'localhost', database], env=database_env(env, database))
         state['created'] = True
@@ -122,7 +128,11 @@ def start():
         with (STATE / 'schema.log').open('w') as log:
             command(['bundle', 'exec', 'rails', 'db:schema:load'], cwd=ROOT / 'api', env=database_env(env, database), stdout=log, stderr=log)
         with (STATE / 'seed.log').open('w') as log:
-            command(['bundle', 'exec', 'ruby', '../scripts/qa/seed.rb'], cwd=ROOT / 'api', env=database_env(env, database), stdout=log, stderr=log)
+            command(['bundle', 'exec', 'ruby', '../scripts/qa/seed.rb'], cwd=ROOT / 'api', env=database_env(seed_env, database), stdout=log, stderr=log)
+        if prepare_csg:
+            with (STATE / 'csg-activation.log').open('w') as log:
+                command(['bundle', 'exec', 'ruby', '../scripts/qa/activate-csg-fixtures.rb'], cwd=ROOT / 'api',
+                        env=database_env(seed_env, database), stdout=log, stderr=log)
         if switcher == 'on':
             env['ACTIVE_SCHOOL_SLUGS'] = 'csg,pacific-demo'
             with (STATE / 'school-switcher-seed.log').open('w') as log:
