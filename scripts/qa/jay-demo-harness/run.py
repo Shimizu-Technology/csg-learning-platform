@@ -244,7 +244,7 @@ def up(args):
                  observer_accepted=args.observer_accepted,
                  invite_mode="clerk" if args.clerk_invites else ("offline" if args.offline else None),
                  invite_mail="off" if args.no_invite_mail_stub else "stub",
-                 live_cohort=args.live_cohort,
+                 live_cohort=args.live_cohort, attendance=args.attendance,
                  boot=boot_time())
     if args.clerk_invites and args.offline:
         raise RuntimeError("--clerk-invites needs Clerk mode, not --offline")
@@ -283,6 +283,10 @@ def up(args):
         env["JAY_OBSERVER_ACCEPTED"] = "1"
     if args.live_cohort:
         env["JAY_LIVE_COHORT"] = "1"
+    if args.attendance:
+        if not args.live_cohort:
+            raise RuntimeError("--attendance needs --live-cohort")
+        env["JAY_ATTENDANCE"] = "1"
     if args.offline:
         # Scene 4.1: replay the development proof's invitation result with no network (invite_stub.rb).
         api_extra["JAY_INVITE_MODE"] = "offline"
@@ -337,6 +341,18 @@ def up(args):
         raise
 
 
+def reseed_attendance():
+    if not RUN.exists():
+        raise RuntimeError("Start the owned stack with --live-cohort --attendance first")
+    state = json.loads(RUN.read_text())
+    if not state.get("attendance"):
+        raise RuntimeError("This run was started without --attendance")
+    env = db_env(state) | {"RUBYOPT": f"-r{HERE / 'guard.rb'}", "ACTIVE_SCHOOL_SLUGS": "csg,actualize-demo",
+                           "CLERK_DEVELOPMENT_ISSUER": "https://test.clerk.invalid", "CLERK_PRIMARY_ENVIRONMENT": "development"}
+    print(f"Resetting the filmed class in {state['database']} on 127.0.0.1:{PG_PORT}", flush=True)
+    run(["bundle", "exec", "ruby", HERE / "reset_attendance.rb"], env, cwd=REPO / "api")
+
+
 def dump(out):
     if not RUN.exists():
         raise RuntimeError("Start the owned stack before taking a privacy scan dump")
@@ -370,6 +386,8 @@ def main():
                        help="Seed Observer 1 as having accepted the student records acknowledgement (skips the #498 gate in 4.5)")
     start.add_argument("--live-cohort", action="store_true",
                        help="v3: add the live Spring Cohort (Instructor 2, Mira, Jonah, Priya, Teo), class schedule, recordings and messages")
+    start.add_argument("--attendance", action="store_true",
+                       help="v4: with --live-cohort, turn attendance on and record four past classes (Jonah and Priya at 2 absences)")
     start.add_argument("--clerk-env-file", action="append", default=[])
     start.add_argument("--clerk-invites", action="store_true",
                        help="Clerk mode only: let the API create real DEVELOPMENT Clerk invitations (4.1 proof)")
@@ -379,6 +397,7 @@ def main():
     start.add_argument("--publishable-file", type=Path)
     start.add_argument("--lifecycle")
     subs.add_parser("down")
+    subs.add_parser("reseed-attendance", help="v4 retakes: the filmed class back to untaken, Jonah back to 2")
     subs.add_parser("dump").add_argument("output", type=Path)
     args = parser.parse_args()
     with (STATE / "lock").open("w") as lock:
@@ -387,6 +406,8 @@ def main():
             up(args)
         elif args.action == "down":
             down()
+        elif args.action == "reseed-attendance":
+            reseed_attendance()
         else:
             dump(args.output)
 

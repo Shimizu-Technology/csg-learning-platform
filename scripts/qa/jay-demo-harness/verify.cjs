@@ -1,4 +1,10 @@
 // v3: `node verify.cjs live-cohort [scene ...]` walks the live-cohort scenes (rewalk-v3.cjs) instead.
+// v4: `node verify.cjs attendance [scene ...]` walks the attendance scenes (rewalk-v4.cjs) instead.
+if (process.argv[2] === 'attendance') {
+  process.argv.splice(2, 1)
+  require('./rewalk-v4.cjs')
+  return
+}
 if (process.argv[2] === 'live-cohort') {
   process.argv.splice(2, 1)
   require('./rewalk-v3.cjs')

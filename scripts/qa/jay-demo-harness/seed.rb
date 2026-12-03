@@ -147,6 +147,12 @@ ActiveRecord::Base.transaction do
     require_relative "live_cohort"
     live = JayLiveCohort.seed(school: school, policy: policy, self_paced: cohort, repo: repo)
     people.merge!(live[:personas])
+    # v4 (up.sh --live-cohort --attendance): attendance taken through AttendanceSession (live_attendance.rb).
+    if ENV["JAY_ATTENDANCE"] == "1"
+      require_relative "live_attendance"
+      live[:fixture].merge!(JayLiveAttendance.seed(school: school, cohort: Cohort.find(live[:fixture][:live_cohort]),
+        instructor: live[:personas].fetch("instructor2"), learners: live[:personas].slice("mira", "jonah", "priya", "teo")))
+    end
   end
 
   File.write(File.join(ENV.fetch("JAY_STATE"), "fixture.json"), JSON.pretty_generate({

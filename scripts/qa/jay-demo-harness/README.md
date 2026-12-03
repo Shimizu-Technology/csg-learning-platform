@@ -136,3 +136,14 @@ When that happens, `up.sh` and `down.sh` detect it. They release the old lifecyc
 - Behind: `grade_progress_csv` is on for Spring Cohort too. Odette (Demo Cohort A) has a chosen pace with a missed milestone, so that cohort's CSV shows `Behind = Yes, 1`; self-paced learners without a pace leave the column blank.
 
 Check a fresh run with `node verify.cjs live-cohort` (the same as `node rewalk-v3.cjs`): it walks every v3 scene in order as the video does and writes labels, checks and screenshots to `evidence/rewalk-v3-20261203/`. It changes data (resubmit, booking, upload, grade, observer notice), so record from a fresh run.
+
+## v4 attendance (Dec 3)
+
+`./up.sh --offline --live-cohort --attendance` adds attendance on top of the live cohort (`live_attendance.rb`; `--attendance` needs `--live-cohort`, and the v3 paths are unchanged without it). It needs main with W4-ATTEND (`9a62ef78` or later), whose `attendance_records` table comes in with the schema load.
+
+- The Actualize school's `attendance` switch is on. "Notify observers of attendance escalations" (`attendance_notify_observers`) stays **off**, Leon's default. Spring Cohort is a `program` cohort, so it inherits attendance on; its threshold is set to 3 on the cohort.
+- Spring Cohort's enrollments get `enrolled_at` before week 1, so they're on every class roster.
+- Four past classes (Tue Nov 17, Thu Nov 19, Tue Nov 24, Thu Nov 26) are taken **through `AttendanceSession#save!`** as Instructor 2, the same path the app's Save uses, with its audit rows and escalation check. Jonah and Priya end at 2 absences each, Mira has one Late, and Teo one Excused. The most recent class (Tue Dec 1, or the latest past class when the run starts) is left untaken; `fixture.json` names it as `attendance_filmed`.
+- Taking that class with Jonah Absent puts him at 3 of 3. The app then opens his attendance follow-up plan (owner: Instructor 2) and notifies staff. Jonah isn't notified.
+- Retakes: `./reseed-attendance.sh` puts the filmed class back to untaken and removes Spring Cohort's attendance follow-up plans, so Jonah is at 2 again. It prints each learner's counts.
+- `node verify.cjs attendance` (`rewalk-v4.cjs`) walks the v4 scenes on a fresh run: taking attendance, the roster flag, Support's follow-up plan, the staff notification, Jonah's empty inbox, the observer's read-only view and the CSV's five attendance columns. It takes attendance, so run it on a fresh run or after `./reseed-attendance.sh`.
