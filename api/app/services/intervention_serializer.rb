@@ -6,7 +6,7 @@ class InterventionSerializer
       trigger_type: intervention.trigger_type,
       severity: intervention.severity,
       status: intervention.status,
-      evidence_snapshot: intervention.evidence_snapshot,
+      evidence_snapshot: intervention.evidence_snapshot.except("attendance_urgent_notified"),
       action_summary: intervention.action_summary,
       next_follow_up_at: intervention.next_follow_up_at,
       follow_up_due: intervention.active? && intervention.next_follow_up_at.present? && intervention.next_follow_up_at <= Time.current,

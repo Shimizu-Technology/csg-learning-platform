@@ -448,6 +448,9 @@ export class CsgApi {
   createCohortOfficeHour = (cohortId: number, input: Pick<CohortOfficeHour, 'title' | 'starts_at' | 'ends_at' | 'meeting_url' | 'timezone' | 'recurrence' | 'event_kind'> & { description?: string }) => this.request<{ office_hour: CohortOfficeHour }>(`/api/v1/cohorts/${cohortId}/office_hours`, { method: 'POST', body: JSON.stringify(input) });
   updateCohortOfficeHour = (cohortId: number, officeHourId: number, input: Partial<Pick<CohortOfficeHour, 'title' | 'description' | 'starts_at' | 'ends_at' | 'meeting_url' | 'timezone' | 'recurrence' | 'event_kind' | 'active'>>) => this.request<{ office_hour: CohortOfficeHour }>(`/api/v1/cohorts/${cohortId}/office_hours/${officeHourId}`, { method: 'PATCH', body: JSON.stringify(input) });
   weeklyPlan = (signal?: AbortSignal, cohortId?: number | null) => this.request<{ weekly_plan: WeeklyPlan }>(`/api/v1/weekly_plan${queryString({ cohort_id: cohortId })}`, { signal });
+  myAttendance = (cohortId: number, signal?: AbortSignal) => this.request<components['schemas']['AttendanceHistory']>(
+    `/api/v1/me/attendance${queryString({ cohort_id: cohortId })}`, { signal },
+  );
   profile = (signal?: AbortSignal) => this.request<ProfilePayload>('/api/v1/profile', { signal });
   getLearnerWorkExport = (signal?: AbortSignal) => this.request<components['schemas']['LearnerWorkExportStatus']>('/api/v1/learner_work_export', { signal });
   requestLearnerWorkExport = (signal?: AbortSignal) => this.request<components['schemas']['LearnerWorkExportQueued']>('/api/v1/learner_work_export', { method: 'POST', signal });

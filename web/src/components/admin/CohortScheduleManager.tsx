@@ -1,3 +1,4 @@
+import { attendanceSessionPath } from '../../lib/attendance'
 import { QuietWindowWarning } from './QuietWindowWarning'
 import { LiveClassCalendar } from '../shared/AddToCalendar'
 import { ViewerTimeText } from '../shared/ViewerTimeText'
@@ -16,6 +17,25 @@ import { RecordLink } from '../shared/RecordLink'
 type SessionDraft = { title: string; event_kind: 'office_hours' | 'live_class'; starts_at: string; ends_at: string; meeting_url: string; timezone: string; recurrence: 'once' | 'weekly'; description: string }
 const blank = (): SessionDraft => ({ title: '', event_kind: 'office_hours', starts_at: '', ends_at: '', meeting_url: '', timezone: schoolTimeZone, recurrence: 'once', description: '' })
 
+const attendanceLeadTime = 15 * 60 * 1000
+const attendanceLookback = 14 * 24 * 60 * 60 * 1000
+
+function attendanceOccurrenceAt(session: OfficeHour, now: number) {
+  if (session.event_kind !== 'live_class') return
+
+  let latest
+  let latestStart = -Infinity
+  for (const occurrence of [session.attendance_occurrence, ...(session.occurrences ?? [])]) {
+    if (!occurrence) continue
+    const starts = Date.parse(occurrence.starts_at)
+    if (starts > latestStart && starts >= now - attendanceLookback && starts <= now + attendanceLeadTime) {
+      latest = occurrence
+      latestStart = starts
+    }
+  }
+  return latest
+}
+
 function localInput(iso: string, timezone: string) {
   const date = new Date(iso)
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date)
@@ -23,11 +43,12 @@ function localInput(iso: string, timezone: string) {
   return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`
 }
 
-export function CohortScheduleManager({ cohortId, canManage, canManageLearningSchedule }: { cohortId: number; canManage: boolean; canManageLearningSchedule: boolean }) {
+export function CohortScheduleManager({ cohortId, canManage, canManageLearningSchedule, attendanceEnabled = false }: { cohortId: number; canManage: boolean; canManageLearningSchedule: boolean; attendanceEnabled?: boolean }) {
   const toast = useToast()
   const confirm = useConfirm()
   const [sessions, setSessions] = useState<OfficeHour[]>([])
   const [loading, setLoading] = useState(true)
+  const [clock, setClock] = useState(Date.now)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [draft, setDraft] = useState<SessionDraft>(blank)
@@ -41,6 +62,19 @@ export function CohortScheduleManager({ cohortId, canManage, canManageLearningSc
     setLoading(false)
   }, [cohortId])
   useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    if (!attendanceEnabled || !canManage) return
+    let previous = Date.now()
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      if (sessions.some((session) => attendanceOccurrenceAt(session, previous)?.starts_at !== attendanceOccurrenceAt(session, now)?.starts_at)) {
+        void reload()
+      }
+      previous = now
+      setClock(now)
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [attendanceEnabled, canManage, reload, sessions])
 
   function startEdit(session?: OfficeHour) {
     setEditingId(session?.id || null)
@@ -81,6 +115,9 @@ export function CohortScheduleManager({ cohortId, canManage, canManageLearningSc
         This session overlaps the quiet window. You can still save it.
       </QuietWindowWarning>
       <Button disabled={saving} type="submit">{saving ? 'Saving…' : editingId ? 'Save changes' : 'Add to schedule'}</Button></form>}
-    {loading ? <p className="text-sm text-ink-muted">Loading schedule…</p> : sessions.length ? <section className="app-surface divide-y divide-line">{sessions.map((session) => <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><div className="flex min-w-0 flex-1 items-start gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" /></span><div className="min-w-0"><RecordLink record={{ type: 'office_hour', id: session.id }} variant="plain" touchTarget truncate className="font-semibold" title={session.title}>{session.title}</RecordLink><p className="mt-1 text-sm tabular-nums text-ink-muted"><ViewerTimeText value={formatViewerDateTimeRange(session.starts_at, session.ends_at, 'Not scheduled', session.timezone)} /> · {session.event_kind === 'live_class' ? 'Live class' : 'Office hours'}{session.recurrence === 'weekly' ? ' · Weekly' : ''}</p><LiveClassCalendar session={session.occurrences?.[0] ?? session} path={cohortPath(cohortId, 'schedule')} /></div></div>{canManage && <div className="flex shrink-0 gap-1"><IconButton label={`Edit ${session.title}`} onClick={() => startEdit(session)}><Pencil className="h-4 w-4" /></IconButton><IconButton label={`Delete ${session.title}`} variant="danger" onClick={() => void remove(session)}><Trash2 className="h-4 w-4" /></IconButton></div>}</div>)}</section> : <div className="app-surface p-6 text-sm text-ink-muted">No live classes or office hours scheduled yet.</div>}
+    {loading ? <p className="text-sm text-ink-muted">Loading schedule…</p> : sessions.length ? <section className="app-surface divide-y divide-line">{sessions.map((session) => {
+      const take = attendanceEnabled && canManage ? attendanceOccurrenceAt(session, clock) : undefined
+      return <div key={session.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><div className="flex min-w-0 flex-1 items-start gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" /></span><div className="min-w-0"><RecordLink record={{ type: 'office_hour', id: session.id }} variant="plain" touchTarget truncate className="font-semibold" title={session.title}>{session.title}</RecordLink><p className="mt-1 text-sm tabular-nums text-ink-muted"><ViewerTimeText value={formatViewerDateTimeRange(session.starts_at, session.ends_at, 'Not scheduled', session.timezone)} /> · {session.event_kind === 'live_class' ? 'Live class' : 'Office hours'}{session.recurrence === 'weekly' ? ' · Weekly' : ''}</p><LiveClassCalendar session={session.occurrences?.[0] ?? session} path={cohortPath(cohortId, 'schedule')} /></div></div>{take && <LinkButton variant="secondary" to={attendanceSessionPath(cohortId, take)}>Take attendance</LinkButton>}{canManage && <div className="flex shrink-0 gap-1"><IconButton label={`Edit ${session.title}`} onClick={() => startEdit(session)}><Pencil className="h-4 w-4" /></IconButton><IconButton label={`Delete ${session.title}`} variant="danger" onClick={() => void remove(session)}><Trash2 className="h-4 w-4" /></IconButton></div>}</div>
+    })}</section> : <div className="app-surface p-6 text-sm text-ink-muted">No live classes or office hours scheduled yet.</div>}
   </div>
 }

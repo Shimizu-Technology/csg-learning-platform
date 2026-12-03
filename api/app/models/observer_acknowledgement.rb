@@ -1,9 +1,10 @@
 class ObserverAcknowledgement < ApplicationRecord
   # Draft copy for Leon and Jay to approve. Bump the version when the copy changes.
-  VERSION = "1".freeze
+  VERSION = "2".freeze
   STATEMENTS = [
     "You have view-only access to student records.",
     "Student records are confidential.",
+    "You may see attendance records and receive attendance escalation notifications if your school enables them.",
     "Do not share or export these records outside the program.",
     "Your access may be logged."
   ].each(&:freeze).freeze

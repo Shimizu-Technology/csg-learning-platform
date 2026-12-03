@@ -1,3 +1,4 @@
+import { LearnerAttendance, useLearnerAttendanceRefresh } from '@/components/learner-attendance';
 import { LearnerLocalTimeText, useLearnerLocalTime } from '@/components/learner-local-time';
 import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { BackButton } from '@/components/back-button';
@@ -46,8 +47,9 @@ export default function CohortHomeScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
+  const attendanceRefresh = useLearnerAttendanceRefresh(cohortId);
   const auth = useCsgAuth();
-  const { api, user, school, schoolScope: sessionSchoolScope } = useSession();
+  const { api, user, school, enrollments, schoolScope: sessionSchoolScope } = useSession();
   const schoolScope = resolveSchoolScope(sessionSchoolScope);
   const { cohorts, selectedCohortId, selectCohort } = useCohort();
   const syncedRouteId = useRef<number | null>(null);
@@ -89,10 +91,12 @@ export default function CohortHomeScreen() {
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.topbar}><BackButton style={styles.back} /><Text style={styles.topTitle}>Cohort</Text><View style={styles.back} /></View>
-    <ScrollView refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+    <ScrollView refreshControl={<RefreshControl refreshing={query.isRefetching || attendanceRefresh.isFetching} onRefresh={() => void Promise.all([query.refetch(), attendanceRefresh.refetch()])} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
       <CohortSwitcher showHomeLink={false} navigateOnSelect />
       <View style={styles.hero}><Text style={styles.eyebrow}>{home.cohort.cohort_type.toUpperCase()} · {home.cohort.status.toUpperCase()}</Text><Text accessibilityRole="header" style={styles.title}>{home.cohort.name}</Text><Text style={styles.subtitle}>{home.cohort.curriculum_name}</Text><Text style={styles.heroDates}>{dateRange(home.cohort.start_date, home.cohort.end_date)}</Text></View>
 
+      {!staff && !auth.demo && enrollments?.some((entry) => entry.cohort.id === cohortId && entry.cohort.features?.attendance === true) &&
+        <LearnerAttendance key={cohortId} cohortId={cohortId} />}
       {staff && home.counts ? <>
         <View style={styles.metrics}><Metric value={home.counts.active_students} label="active students" /><Metric value={home.counts.ungraded} label="to grade" urgent={home.counts.ungraded > 0} /><Metric value={home.counts.open_help} label="need help" urgent={home.counts.open_help > 0} /></View>
         <View style={styles.section}><Text style={styles.sectionLabel}>PEOPLE & ACCESS</Text><Text style={styles.sectionTitle}>Know who is here</Text><View style={styles.peopleSplit}><View><Text style={styles.largeNumber}>{home.counts.joined}</Text><Text style={styles.smallCaption}>joined cohort</Text></View><View><Text style={styles.largeNumber}>{home.counts.invited}</Text><Text style={styles.smallCaption}>added, not yet opened</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Manage cohort people" onPress={openPeople} style={styles.inlineAction}><ChevronRight color={c.text.body} size={23} /></Pressable></View>

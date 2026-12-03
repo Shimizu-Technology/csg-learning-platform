@@ -624,6 +624,10 @@ module Api
         end
         json[:rubric] = rubric_json(submission)
         json[:github_checks] = GithubCheckRunSerializer.collection_json(submission) if include_github_checks
+        if staff_view && include_github_checks && enrollment && FeatureSwitches.enabled?(:attendance, cohort: enrollment.cohort, school: school_features)
+          attendance = AttendanceCounts.new(enrollment.cohort, school_setting: current_school_setting).for_enrollments([ enrollment.id ]).fetch(enrollment.id)
+          json[:attendance] = attendance if attendance[:at_or_over_attendance_threshold]
+        end
         # Read the captured column, without feature/configuration or binding
         # lookups. Off responses and legacy records keep their existing shape.
         json[:github_revision] = submission.github_revision if staff_view && submission.github_revision.present?

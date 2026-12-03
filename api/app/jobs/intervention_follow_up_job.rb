@@ -77,6 +77,8 @@ class InterventionFollowUpJob < ApplicationJob
   private
 
   def deliver_follow_ups(notifications, metrics)
+    attendance_ids = Intervention.trigger_type_attendance.where(id: notifications.map(&:notifiable_id)).pluck(:id).to_set
+    NotificationDeliveryService.redact_attendance_push_copy(notifications.select { |notice| attendance_ids.include?(notice.notifiable_id) })
     failure = nil
     sent = false
     [ WebPushNotificationService, ExpoPushNotificationService ].each do |provider|

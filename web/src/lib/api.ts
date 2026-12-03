@@ -1,3 +1,4 @@
+import type { AttendanceHistory, AttendanceLearner, AttendanceMark, AttendanceOccurrence, AttendanceSession, AttendanceSettings } from '../types/attendance'
 import type { components } from '../types/api.generated';
 import { SCHOOL_SELECTOR_HEADER } from './schoolContext';
 import {
@@ -864,7 +865,7 @@ export const api = {
 
   getFeatureSettings: (cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { cache: 'no-store' }),
   getFeatureSwitchChanges: (cohortId?: number) => fetchApi<FeatureSwitchChangesResponse>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings/changes` : '/api/v1/feature_settings/changes', { cache: 'no-store' }),
-  saveFeatureSettings: (data: { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
+  saveFeatureSettings: (data: AttendanceSettings & { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
   getSchoolIdentity: () => fetchApi<SchoolIdentityResponse>('/api/v1/school_identity', { cache: 'no-store' }),
   getSchools: () => fetchApi<components['schemas']['SchoolsResponse']>('/api/v1/schools', { cache: 'no-store' }),
   updateSchoolBrand: (id: number, school: SchoolBrandUpdate) => fetchApi<components['schemas']['SchoolResponse']>(`/api/v1/schools/${id}`, { method: 'PATCH', body: JSON.stringify({ school }) }),
@@ -1668,6 +1669,19 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ submission_windows: submissionWindows }),
     }),
+  getAttendanceSession: (cohortId: number, officeHourId: number, occurrence: string, signal?: AbortSignal) =>
+    fetchApi<AttendanceSession>(`/api/v1/cohorts/${cohortId}/attendance/sessions/${officeHourId}/${encodeURIComponent(occurrence)}`, { signal, cache: 'no-store' }),
+  saveAttendance: (cohortId: number, officeHourId: number, occurrence: string, revision: string, records: AttendanceMark[]) =>
+    fetchApi<AttendanceSession>(`/api/v1/cohorts/${cohortId}/attendance/sessions/${officeHourId}/${encodeURIComponent(occurrence)}`, { method: 'PUT', body: JSON.stringify({ revision, records }) }),
+  getAttendanceSchedule: (cohortId: number, before?: string) =>
+    fetchApi<{ occurrences: AttendanceOccurrence[]; before: string | null }>(`/api/v1/cohorts/${cohortId}/attendance/schedule${before ? `?before=${encodeURIComponent(before)}` : ''}`, { cache: 'no-store' }),
+  getAttendanceSummary: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<{ learners: AttendanceLearner[] }>(`/api/v1/cohorts/${cohortId}/attendance/summary`, { signal, cache: 'no-store' }),
+  getLearnerAttendance: (cohortId: number, enrollmentId: number, signal?: AbortSignal) =>
+    fetchApi<AttendanceHistory>(`/api/v1/cohorts/${cohortId}/attendance/learners/${enrollmentId}`, { signal, cache: 'no-store' }),
+  getMyAttendance: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<AttendanceHistory>(`/api/v1/me/attendance?cohort_id=${cohortId}`, { signal, cache: 'no-store' }),
+
   getOfficeHours: (cohortId: number) =>
     fetchApi<OfficeHoursResponse>(`/api/v1/cohorts/${cohortId}/office_hours`),
   createOfficeHour: (cohortId: number, data: { title: string; description?: string | null; starts_at: string; ends_at: string; meeting_url: string; timezone?: string; recurrence?: 'once' | 'weekly'; event_kind?: 'office_hours' | 'live_class'; active?: boolean }) =>

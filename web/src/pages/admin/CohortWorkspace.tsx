@@ -1,3 +1,4 @@
+import { CohortAttendance } from '../../components/attendance/CohortAttendance'
 import { Eye, Settings2, Users } from 'lucide-react'
 import { useParams } from 'react-router-dom'
 import { BulkEnrollment } from '../../components/admin/BulkEnrollment'
@@ -16,6 +17,7 @@ import { WorkspaceSectionMenu } from '../../components/admin/WorkspaceSectionMen
 import { CohortStatusBadge } from '../../components/shared/CohortStatusBadge'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LoadError } from '../../components/shared/LoadError'
 import { NoAccess } from '../../components/shared/NoAccess'
 import { RecordHeader } from '../../components/shared/RecordHeader'
 import { RecordLink } from '../../components/shared/RecordLink'
@@ -263,10 +265,14 @@ function Workspace({ cohortId }: { cohortId: number }) {
               <CohortScheduleManager
                 key={`schedule-${cohort.id}`}
                 cohortId={cohort.id}
+                attendanceEnabled={cohort.features?.attendance === true}
                 canManage={Boolean(home?.permissions?.can_manage_schedule)}
                 canManageLearningSchedule={Boolean(user?.is_admin && home?.permissions?.can_manage_learning_schedule)}
               />
             )}
+            {cohort.features?.attendance === true && homeLoading && <LoadingSpinner message="Checking attendance access…" fullScreen={false} />}
+            {cohort.features?.attendance === true && homeError && <LoadError error={homeError} retry={retryHome} />}
+            {cohort.features?.attendance === true && home?.permissions?.can_manage_schedule && <CohortAttendance key={cohort.id} cohortId={cohort.id} />}
             {enabled('private_meetings') && <StaffPrivateMeetings key={`meetings-${cohort.id}`} cohortId={cohort.id} />}
           </div>
         )}

@@ -1,3 +1,6 @@
+import { AttendanceHistory } from '../../components/attendance/AttendanceHistory'
+import { AttendanceSummary } from '../../components/attendance/AttendanceSummary'
+import type { AttendanceHistory as AttendanceHistoryData, AttendanceLearner } from '../../types/attendance'
 import { showsTimeZoneSettings } from '../../lib/schoolTime'
 import { TimeZoneSettings } from '../../components/shared/TimeZoneSettings'
 import { useEffect, useState } from 'react'
@@ -7,6 +10,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { api, type ApiResponse } from '../../lib/api'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LoadError } from '../../components/shared/LoadError'
 import { MarkdownRenderer } from '../../components/shared/MarkdownRenderer'
 
 type Cohort = {
@@ -15,6 +19,7 @@ type Cohort = {
   curriculum_name: string
   active_count: number
   grade_progress_csv_available: boolean
+  attendance_available?: boolean
   modules: { id: number; name: string; lessons: { id: number; title: string }[] }[]
 }
 type Person = { id: number; full_name: string }
@@ -138,6 +143,39 @@ function Read<T>({ endpoint, back, children }: { endpoint: string; back: string;
   return children(response.data)
 }
 
+function AttendanceNotifications() {
+  type Notices = { notifications: { id: number; title: string; body: string; path: string }[] }
+  const [response, setResponse] = useState<ApiResponse<Notices>>()
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.getObserverData<Notices>('/observer/attendance/notifications', controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setResponse(result)
+      }).catch(() => {
+        if (!controller.signal.aborted) setResponse({ data: null, error: 'Attendance notifications could not be loaded.' })
+      })
+    return () => controller.abort()
+  }, [attempt])
+  if (response?.errorCode === 'feature_disabled') return null
+  const notices = response?.data?.notifications
+  if (notices?.length === 0) return null
+  return <section className={card}>
+    <h2 className="text-xl font-bold">Attendance notifications</h2>
+    {!response && <LoadingSpinner message="Loading attendance notifications…" fullScreen={false} />}
+    {response && !notices && <LoadError error={response.error || 'Attendance notifications could not be loaded.'} retry={() => {
+      setResponse(undefined)
+      setAttempt((value) => value + 1)
+    }} />}
+    {notices && <ul className="divide-y divide-line">
+      {notices.map((notice) => <li key={notice.id}>
+        <Link className={linkStyle} to={notice.path}>{notice.title}</Link>
+        <p className="px-3 pb-2 text-sm text-ink-secondary">{notice.body}</p>
+      </li>)}
+    </ul>}
+  </section>
+}
+
 function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: string; back: string }) {
   const [page, setPage] = useState(1)
   const cohort = cohortId ? `/cohorts/${cohortId}` : ''
@@ -150,12 +188,14 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
         {(summary) => <p className="text-ink-secondary">{summary.cohort_count} {summary.cohort_count === 1 ? 'cohort' : 'cohorts'} · {summary.learner_count} {summary.learner_count === 1 ? 'learner' : 'learners'}</p>}
       </Read>
       <Read<{ cohorts: Cohort[] }> endpoint="/cohorts" back="/dashboard">
-        {({ cohorts }) => cohorts.length ? <div className="grid gap-4 sm:grid-cols-2">
+        {({ cohorts }) => cohorts.length ? <>
+          {cohorts.some((item) => item.attendance_available) && <AttendanceNotifications />}
+          <div className="grid gap-4 sm:grid-cols-2">
           {cohorts.map((item) => <section key={item.id} className={card}>
             <h2 className="text-xl font-bold"><Link className={linkStyle} to={cohortPath(item.id)}>{item.name}</Link></h2>
             <p className="text-sm text-ink-secondary">{item.curriculum_name} · {item.active_count} active learners</p>
           </section>)}
-        </div> : <p>No cohorts yet.</p>}
+        </div></> : <p>No cohorts yet.</p>}
       </Read>
     </>
   }
@@ -165,7 +205,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
       <Link className={linkStyle} to="/dashboard">School overview</Link>
       <h1 className="text-3xl font-bold">{item.name}</h1>
       <nav aria-label="Cohort views" className="flex flex-wrap gap-2">
-        {sections.map((section) => <Link className={`${linkStyle} border border-line`} to={`${cohort}/${section.toLowerCase()}`} key={section}>{section}</Link>)}
+        {(item.attendance_available ? [...sections, 'Attendance'] : sections).map((section) => <Link className={`${linkStyle} border border-line`} to={`${cohort}/${section.toLowerCase()}`} key={section}>{section}</Link>)}
       </nav>
       <section className={`${card} space-y-4`}>
         <h2 className="text-xl font-bold">Curriculum outline</h2>
@@ -176,6 +216,22 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
         </div>)}
       </section>
     </>}</Read>
+  }
+
+  const attendanceLearner = path.match(/^\/cohorts\/\d+\/attendance\/learners\/(\d+)$/)?.[1]
+  if (cohortId && attendanceLearner) {
+    return <Read<AttendanceHistoryData> endpoint={`/observer${cohort}/attendance/learners/${attendanceLearner}`} back={`${back}/attendance`}>
+      {(data) => <Page title={data.full_name} back={`${back}/attendance`} backLabel="Back to attendance"><AttendanceHistory data={data} cohortId={Number(cohortId)} showFlag /></Page>}
+    </Read>
+  }
+  if (cohortId && path === `${cohort}/attendance`) {
+    return <Read<{ learners: AttendanceLearner[] }> endpoint={`/observer${cohort}/attendance/summary`} back={back}>
+      {({ learners }) => <Page title="Attendance" back={back}>
+        <section className={card}><AttendanceSummary learners={learners} learnerLink={(learner) =>
+          <Link className={linkStyle} to={`${cohort}/attendance/learners/${learner.enrollment_id}`}>{learner.full_name}</Link>
+        } /></section>
+      </Page>}
+    </Read>
   }
 
   const moduleId = path.match(/^\/modules\/(\d+)$/)?.[1]
@@ -338,9 +394,9 @@ function formatTime(value: string, timeZone?: string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(value))
 }
 
-function Page({ title, back, children }: { title: string; back: string; children: React.ReactNode }) {
+function Page({ title, back, backLabel = 'Back to cohort overview', children }: { title: string; back: string; backLabel?: string; children: React.ReactNode }) {
   return <>
-    <Link className={linkStyle} to={back}>Back to cohort overview</Link>
+    <Link className={linkStyle} to={back}>{backLabel}</Link>
     <h1 className="text-3xl font-bold">{title}</h1>
     {children}
   </>

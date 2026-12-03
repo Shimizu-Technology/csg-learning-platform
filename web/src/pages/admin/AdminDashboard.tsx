@@ -1,3 +1,4 @@
+import { attendanceDate, attendanceSessionPath } from '../../lib/attendance'
 import { useSearchParams } from 'react-router-dom'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
 import { RefreshCw } from 'lucide-react'
@@ -6,6 +7,7 @@ import { useCohortContext } from '../../contexts/CohortContext'
 import { useStaffResource } from '../../lib/useStaffResource'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { LoadError } from '../../components/shared/LoadError'
+import { RecordLink } from '../../components/shared/RecordLink'
 import { cohortScopeOptions, PageHeader, ScopeControl } from '../../components/ui/PageHeader'
 import { formatHeaderDate } from '../../lib/format'
 import { LinkButton } from '../../components/ui/Button'
@@ -82,6 +84,25 @@ export function AdminDashboard() {
     )}
     {today ? <TodayInbox today={today} /> : <LoadError error="Today couldn’t load. Refresh to try again." retry={() => void reload()} />}
     {today && today.upcoming.length > 0 && <section className="app-surface p-4 sm:p-5" aria-label="Upcoming today"><h2 className="text-base font-bold text-ink">Upcoming today</h2><div className="mt-3 flex flex-wrap gap-2">{today.upcoming.map((event, index) => <Link key={index} to={event.web_path} className="pressable inline-flex min-h-11 items-center gap-2 rounded-xl border border-line bg-surface-sunken/70 px-3.5 text-sm font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface-sunken">{new Date(event.starts_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} · {event.title}</Link>)}</div></section>}
+    {today?.attendance_sessions && <section className="app-surface space-y-3 p-4 sm:p-5">
+      <h2 className="text-base font-bold text-ink">Class attendance</h2>
+      <ul className="divide-y divide-line">
+        {today.attendance_sessions.map((session) => (
+          <li key={`${session.office_hour_id}:${session.starts_at}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <p className="font-semibold text-ink">{session.title}</p>
+              <p className="text-sm text-ink-secondary">
+                <RecordLink record={{ type: 'cohort', id: session.cohort_id }} variant="plain" touchTarget returnLabel="Today">
+                  {session.cohort_name}
+                </RecordLink>
+                {' · '}{attendanceDate(session.class_date)}
+              </p>
+            </div>
+            <LinkButton variant="secondary" to={attendanceSessionPath(session.cohort_id, session)} state={{ fromToday: true }}>Take attendance</LinkButton>
+          </li>
+        ))}
+      </ul>
+    </section>}
     <div className="flex flex-wrap gap-3"><LinkButton variant="secondary" to={data.cohort ? cohortPath(data.cohort.id) : '/admin/cohorts'}>Open cohort</LinkButton><LinkButton variant="secondary" to={scoped('/admin/students?filter=never-signed-in')}>Access &amp; invitations</LinkButton></div>
   </div>
 }

@@ -31,6 +31,12 @@ module Api
         features = params.fetch(:features, ActionController::Parameters.new).to_unsafe_h.slice(*FeatureSwitches::KEYS)
         features.delete("voice_dictation") if cohort || !SchoolContext.enabled?
         FeatureSwitches.validate!(features)
+        attendance_keys = cohort ? AttendanceSettings::COHORT_KEYS : AttendanceSettings::SCHOOL_KEYS
+        attendance = params.permit(*attendance_keys).to_h
+        if attendance_keys.any? { |key| params.key?(key) && !attendance.key?(key) }
+          raise ArgumentError, "Attendance settings must be scalar values"
+        end
+        AttendanceSettings.validate!(attendance)
         context = current_school_context
         result = SchoolSetting.transaction do
           record = cohort || SchoolSetting.find_or_create_for_context!(context)
@@ -39,13 +45,17 @@ module Api
             before = payload(school)
             record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
             if cohort
-              cohort.update!(settings: params.key?(:features) ? (cohort.settings || {}).merge("features" => features.compact) : cohort.settings)
+              settings = cohort.settings.to_h.merge(attendance)
+              settings = settings.merge("features" => features.compact) if params.key?(:features)
+              cohort.update!(settings: settings)
             else
               record.school_id = context.school_id if context
               mode = params[:public_catalog_mode] || record.public_catalog_mode
+              stored = record.features.to_h
               if params.key?(:features)
-                record.features = (record.features || {}).slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY).merge(features.compact)
+                stored = stored.slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY, *AttendanceSettings::SCHOOL_KEYS).merge(features.compact)
               end
+              record.features = stored.merge(attendance).compact
               record.update!(public_catalog_mode: mode)
             end
             after = payload(school)
@@ -101,7 +111,22 @@ module Api
           review_response_time_default: school.review_response_time,
           features: FeatureSwitches.for(cohort: cohort, school: defaults), defaults: defaults,
           overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS),
-          cohort: cohort && { id: cohort.id, name: cohort.name }, public_catalog_mode: school.public_catalog_mode }
+          cohort: cohort && { id: cohort.id, name: cohort.name }, public_catalog_mode: school.public_catalog_mode,
+          **attendance_settings_payload(school, defaults) }
+      end
+
+      def attendance_settings_payload(school, defaults)
+        default_threshold = AttendanceSettings.school_threshold(school)
+        if cohort
+          { attendance_absence_threshold: cohort.settings.to_h[AttendanceSettings::THRESHOLD],
+            attendance_absence_threshold_default: default_threshold,
+            attendance_lates_per_absence: AttendanceSettings.lates_per_absence(cohort),
+            attendance_inherited: defaults["attendance"] == true && cohort.course_delivery == "program" }
+        else
+          { attendance_absence_threshold: school.features.to_h[AttendanceSettings::THRESHOLD],
+            attendance_absence_threshold_default: AttendanceSettings::DEFAULT_THRESHOLD,
+            attendance_notify_observers: AttendanceSettings.notify_observers?(school) }
+        end
       end
 
       def change_json(row)
@@ -120,6 +145,11 @@ module Api
         end
         if row.cohort_id.nil? && before_data["public_catalog_mode"] != after_data["public_catalog_mode"]
           diff << { key: "public_catalog_mode", from: before_data["public_catalog_mode"], to: after_data["public_catalog_mode"] }
+        end
+        (AttendanceSettings::COHORT_KEYS | AttendanceSettings::SCHOOL_KEYS).each do |key|
+          next if before_data[key] == after_data[key]
+
+          diff << { key: key, from: before_data[key], to: after_data[key] }
         end
         before_review = row.cohort_id.present? ? before_data["review_response_time_override"] : before_data["review_response_time"]
         after_review = row.cohort_id.present? ? after_data["review_response_time_override"] : after_data["review_response_time"]

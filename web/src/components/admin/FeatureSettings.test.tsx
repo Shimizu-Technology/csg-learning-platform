@@ -14,7 +14,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.clearAllMocks() })
 it('saves school changes including public catalog preference', async () => {
   await act(async () => root.render(<FeatureSettings />))
-  const select = container.querySelectorAll('select')[2]
+  const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-recordings]')!
   await act(async () => { select.value = 'off'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => container.querySelector('button')!.click())
   expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false }, public_catalog_mode: 'automatic' }, undefined)
@@ -23,7 +23,7 @@ it('saves school changes including public catalog preference', async () => {
 it('shows inherited values and persists explicit cohort overrides', async () => {
   await act(async () => root.render(<FeatureSettings cohortId={12} />))
   expect(container.textContent).toContain('Inherit → On')
-  const select = container.querySelectorAll('select')[2]
+  const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-recordings]')!
   await act(async () => { select.value = 'off'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => container.querySelector('button')!.click())
   expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false } }, 12)
@@ -39,7 +39,7 @@ it('drops removed overrides before saving', async () => {
 it('shows resolved Off inheritance and saves inherit without turning it on', async () => {
   api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { recordings: true }, defaults: { recordings: false }, overrides: { recordings: true } } })
   await act(async () => root.render(<FeatureSettings cohortId={12} />))
-  const select = container.querySelectorAll('select')[2]
+  const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-recordings]')!
   expect(select.textContent).toContain('Inherit → Off')
   expect(select.value).toBe('on')
   await act(async () => { select.value = 'inherit'; select.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -138,4 +138,53 @@ it('keeps Hourly GitHub reconciliation Off by inheritance even when the school s
   await act(async () => { select.value = 'on'; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => container.querySelector('button')!.click())
   expect(api.saveFeatureSettings).toHaveBeenLastCalledWith({ features: { github_reconciliation: true } }, 12)
+})
+
+it('saves the optional school observer setting separately from the attendance switch', async () => {
+  api.getFeatureSettings.mockResolvedValue({ data: {
+    ...data, features: { attendance: true }, attendance_absence_threshold_default: 3, attendance_notify_observers: false,
+  } })
+  await act(async () => root.render(<FeatureSettings />))
+  const notify = container.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  expect(notify.closest('label')?.textContent).toBe('Notify observers of attendance escalations')
+  expect(notify.checked).toBe(false)
+  await act(async () => notify.click())
+  await act(async () => container.querySelector('button')!.click())
+  expect(api.saveFeatureSettings).toHaveBeenLastCalledWith({
+    features: { attendance: true }, attendance_notify_observers: true, public_catalog_mode: 'automatic',
+  }, undefined)
+})
+
+it('shows the derived cohort default and sends the threshold and late rule as numbers', async () => {
+  api.getFeatureSettings.mockResolvedValue({ data: {
+    ...data, features: { attendance: true }, defaults: { attendance: true }, overrides: {},
+    attendance_inherited: true, attendance_absence_threshold_default: 3, attendance_lates_per_absence: null,
+  } })
+  await act(async () => root.render(<FeatureSettings cohortId={12} />))
+  expect(container.querySelector('select[aria-describedby=feature-help-attendance] option:checked')?.textContent).toContain('Inherit → On')
+  const number = (placeholder: string) => container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!
+  const edit = async (input: HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await edit(number('Default: 3'), '4')
+  await edit(number('Off'), '2')
+  await act(async () => container.querySelector('button')!.click())
+  expect(api.saveFeatureSettings).toHaveBeenLastCalledWith({
+    features: {}, attendance_absence_threshold: 4, attendance_lates_per_absence: 2,
+  }, 12)
+})
+
+it('previews the draft delivery mode while preserving an explicit attendance override', async () => {
+  api.getFeatureSettings.mockResolvedValue({ data: {
+    ...data, features: { attendance: true }, defaults: { attendance: true }, overrides: { attendance: true },
+    attendance_inherited: true,
+  } })
+  await act(async () => root.render(<FeatureSettings cohortId={12} courseDelivery="self_paced" />))
+  const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-attendance]')!
+  expect(select.value).toBe('on')
+  expect(select.options[0].textContent).toContain('Inherit → Off')
+  await act(async () => root.render(<FeatureSettings cohortId={12} courseDelivery="program" />))
+  expect(select.value).toBe('on')
+  expect(select.options[0].textContent).toContain('Inherit → On')
 })
