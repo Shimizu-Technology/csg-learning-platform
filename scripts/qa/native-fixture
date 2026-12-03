@@ -182,6 +182,9 @@ def metro_env(state):
 
 
 def up(args):
+    if args.harbor_demo and args.schools != 'on':
+        # Harbor Demo School is an activated school; with --schools off its learner is refused at sign-in.
+        raise SystemExit('--harbor-demo needs --schools on (Harbor Demo School is only reachable with schools active)')
     if FILE.exists():
         raise RuntimeError('Existing native fixture state: run scripts/qa/native-fixture down first')
     tag = args.tag or f'{os.getpid()}_{int(time.time())}'

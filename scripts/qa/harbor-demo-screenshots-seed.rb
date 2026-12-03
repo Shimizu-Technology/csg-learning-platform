@@ -1,20 +1,48 @@
 # App Store screenshot data (docs/app-store/screenshots.md): the fictional
 # Harbor Demo School and its Web Foundations cohort, loaded by
-# `scripts/qa/native-fixture up --harbor-demo` after native-fixture-seed.rb.
-# The native learner persona becomes Ava Rivera, a learner in Harbor Demo
-# School only, so sign-in lands on its brand without a school picker. Every
-# other person is Rails-only and fictional. Local csg_qa_native_* databases only.
+# `scripts/qa/native-fixture up --schools on --harbor-demo` after
+# native-fixture-seed.rb. The native learner persona becomes Ava Rivera, a
+# learner in Harbor Demo School only, so sign-in lands on its brand without a
+# school picker. Every other person is Rails-only and fictional. Local
+# csg_qa_native_* databases only.
+#
+# Re-running is a no-op once Harbor Demo School exists: it prints the people and
+# changes nothing. Dates are relative to the day of the first run, so for fresh
+# dates run `native-fixture down` and `up` again.
+DATABASE = /\Acsg_qa_native_[a-z0-9_]+\z/
+LOOPBACK = [ nil, "127.0.0.1", "::1" ].freeze
 url = ENV.fetch("DATABASE_URL")
 abort "Harbor demo requires matching database URLs" unless ENV.fetch("PRIMARY_DATABASE_URL") == url && url.match?(%r{\Apostgresql://localhost/csg_qa_native_[a-z0-9_]+\z})
+# libpq PG* variables (PGHOST, PGHOSTADDR, PGPORT, PGSERVICE, ...) override the URL.
+refuse_libpq = ->(stage) { (keys = ENV.keys.grep(/\APG/)).empty? or abort "Harbor demo refuses libpq overrides #{stage}: #{keys.sort.join(', ')}" }
+refuse_libpq.call("in the environment")
 require_relative "boot"
 
-SLUG = "harbor-demo".freeze
-abort "Run native-fixture-seed.rb first" unless School.csg && User.exists?(3)
+# api/.env is loaded during boot, so check again and then ask the live
+# connection where it is (as DemoSchoolSeed.check_target! does).
+refuse_libpq.call("after loading api/.env")
+live = ActiveRecord::Base.connection.select_one("SELECT current_database() AS database, host(inet_server_addr()) AS address")
+unless live["database"].to_s.match?(DATABASE) && LOOPBACK.include?(live["address"])
+  abort "Harbor demo refuses #{live['database'].inspect} at #{live['address'].inspect}; use a local csg_qa_native_* database"
+end
 
+SLUG = "harbor-demo".freeze
 # The school's own zone, US Central. Run the capture simulator in the same zone:
 # message times and the greeting use device time.
-zone = ActiveSupport::TimeZone[ENV.fetch("HARBOR_DEMO_TIME_ZONE", "America/Chicago")]
+zone_name = ENV["HARBOR_DEMO_TIME_ZONE"].presence || "America/Chicago"
+zone = ActiveSupport::TimeZone[zone_name] or abort "HARBOR_DEMO_TIME_ZONE #{zone_name.inspect} is not a known time zone"
+abort "Run native-fixture-seed.rb first" unless School.csg && User.exists?(3)
+people_json = -> { JSON.pretty_generate(User.where(id: [ 3, *30..34 ]).order(:id).map { |user| user.slice(:id, :first_name, :last_name, :role) }) }
+if School.exists?(slug: SLUG)
+  puts "Harbor Demo School already exists; nothing changed."
+  puts people_json.call
+  exit
+end
+
 today = zone.today
+# The latest "this morning" event is at 8:52. Before 9:00 the whole timeline
+# moves back a day, so every past event is already in the past.
+today -= 1 if zone.now < zone.local(today.year, today.month, today.day, 9)
 office_day = (today + 1).strftime("%A")
 due_day = (today + 2).strftime("%A")
 at = ->(days_ago, hour, minute = 0) { zone.local(today.year, today.month, today.day, hour, minute) - days_ago.days }
@@ -22,6 +50,9 @@ at = ->(days_ago, hour, minute = 0) { zone.local(today.year, today.month, today.
 previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
 # School-owned rows take their school from the parent only while the school is active.
 ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize-demo,#{SLUG}"
+# Uploaded recordings are checked in storage when S3 is configured (AWS_* from
+# api/.env), and LocalHTTPOnly blocks that request. These keys are synthetic.
+previous_bucket = ENV.delete("AWS_S3_BUCKET")
 begin
   ActiveRecord::Base.transaction do
     harbor = School.create!(name: "Harbor Demo School", slug: SLUG, short_name: "Harbor", time_zone: zone.tzinfo.identifier,
@@ -175,14 +206,28 @@ begin
     replays.each_with_index do |(title, days_ago, duration, watched, description), index|
       recording = cohort.recordings.create!(title: title, description: description, source_kind: "uploaded", status: :published, position: index,
                                             s3_key: "recordings/cohort_#{cohort.id}/#{at.call(days_ago + 1, 19).utc.strftime('%Y%m%d%H%M%S')}_#{SecureRandom.hex(4)}_replay.mp4", content_type: "video/mp4",
-                                            file_size: duration * 250_000, duration_seconds: duration, recorded_date: at.call(days_ago + 1, 18),
-                                            published_at: at.call(days_ago, 9), uploaded_by: kai)
+                                            file_size: duration * 250_000, duration_seconds: duration, uploaded_by: kai,
+                                            # Midday, so the date is the same in UTC, which the API formats it in.
+                                            recorded_date: at.call(days_ago + 1, 12))
+      # Publishing stamps published_at with the current time; backdate it to the evening of the class.
+      recording.update_column(:published_at, at.call(days_ago + 1, 20))
       WatchProgress.create!(user: ava, recording: recording, duration_seconds: duration, total_watched_seconds: watched,
-                            last_position_seconds: watched, last_watched_at: at.call(days_ago, 20))
+                            last_position_seconds: watched, last_watched_at: at.call(days_ago + 1, 21, 30))
     end
+
+    now = Time.current
+    future = {
+      "announcements" => Announcement.where(cohort: cohort).where("published_at > ?", now).count,
+      "messages" => Message.where(channel: channel).where("created_at > ?", now).count,
+      "submissions" => Submission.where(enrollment: ava_enrollment).where("graded_at > ? OR created_at > ?", now, now).count,
+      "recordings" => Recording.where(cohort: cohort).where("published_at > ?", now).count,
+      "watch progress" => WatchProgress.where(user: ava, recording: cohort.recordings).where("last_watched_at > ?", now).count
+    }.select { |_kind, count| count.positive? }
+    raise "Harbor demo seeded future timestamps: #{future}" if future.any?
   end
 ensure
   ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+  ENV["AWS_S3_BUCKET"] = previous_bucket if previous_bucket
 end
 
-puts JSON.pretty_generate(User.where(id: [ 3, *30..34 ]).order(:id).map { |user| user.slice(:id, :first_name, :last_name, :role) })
+puts people_json.call

@@ -183,7 +183,15 @@ hours update and recordings with watch progress. `ACTIVE_SCHOOL_SLUGS` gains
 `harbor-demo` in this mode. The school's zone is US Central (`America/Chicago`,
 override with `HARBOR_DEMO_TIME_ZONE`), and dates are relative to that zone's day when
 you run `up`. Run the capture simulator in the same zone and capture on the same
-day, because message times and the greeting use device time.
+day, because message times and the greeting use device time. Before 9:00 in that zone
+the timeline moves back a day, so the "this morning" posts are never in the future.
+
+`--harbor-demo` requires `--schools on`, and `up` refuses it otherwise. Running the
+seed again is a no-op once Harbor Demo School exists. For fresh dates, run `down` and
+`up`. The seed refuses libpq `PG*` overrides before and after Rails loads `api/.env`,
+and checks that the live connection is a loopback `csg_qa_native_*` database before
+writing anything. It also treats S3 as unconfigured while it runs, because the
+recording keys are synthetic.
 
 ## Teardown
 

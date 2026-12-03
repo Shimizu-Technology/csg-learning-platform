@@ -39,6 +39,14 @@ class LibpqEnvironmentTest(unittest.TestCase):
                          'csg,actualize-demo,harbor-demo')
         self.assertNotIn('ACTIVE_SCHOOL_SLUGS', fixture.rails_env(dict(STATE, harbor_demo=True), 'off'))
 
+    def test_harbor_demo_refuses_schools_off_before_any_side_effect(self):
+        args = mock.Mock(harbor_demo=True, schools='off')
+        with mock.patch.object(fixture, 'node') as node, mock.patch.object(fixture.qa_run, 'command') as command:
+            with self.assertRaisesRegex(SystemExit, '--harbor-demo needs --schools on'):
+                fixture.up(args)
+        node.assert_not_called()
+        command.assert_not_called()
+
     def test_drop_environment_drops_planted_pg_variables(self):
         url = 'postgresql://localhost/csg_qa_native_unit'
         with mock.patch.dict(os.environ, PLANTED):
