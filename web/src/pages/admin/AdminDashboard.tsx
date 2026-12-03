@@ -7,6 +7,7 @@ import { useCohortContext } from '../../contexts/CohortContext'
 import { useStaffResource } from '../../lib/useStaffResource'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { LoadError } from '../../components/shared/LoadError'
+import { RecordLink } from '../../components/shared/RecordLink'
 import { cohortScopeOptions, PageHeader, ScopeControl } from '../../components/ui/PageHeader'
 import { formatHeaderDate } from '../../lib/format'
 import { LinkButton } from '../../components/ui/Button'
@@ -90,7 +91,12 @@ export function AdminDashboard() {
           <li key={`${session.office_hour_id}:${session.starts_at}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <div className="min-w-0 [overflow-wrap:anywhere]">
               <p className="font-semibold text-ink">{session.title}</p>
-              <p className="text-sm text-ink-secondary">{session.cohort_name} · {attendanceDate(session.class_date)}</p>
+              <p className="text-sm text-ink-secondary">
+                <RecordLink record={{ type: 'cohort', id: session.cohort_id }} variant="plain" touchTarget returnLabel="Today">
+                  {session.cohort_name}
+                </RecordLink>
+                {' · '}{attendanceDate(session.class_date)}
+              </p>
             </div>
             <LinkButton variant="secondary" to={attendanceSessionPath(session.cohort_id, session)} state={{ fromToday: true }}>Take attendance</LinkButton>
           </li>

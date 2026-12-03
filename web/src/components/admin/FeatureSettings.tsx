@@ -64,7 +64,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
 export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
   attendance: {
     label: 'Attendance',
-    description: 'Record live class attendance. Program cohorts inherit On when the school switch is On.',
+    description: 'Take attendance for live classes. Turning it on for the school enables it by default for program cohorts.',
   },
   voice_dictation: {
     label: 'Voice dictation',

@@ -61,6 +61,7 @@ export const ROUTE_TITLES: Array<[path: string, name: string]> = [
   ['/admin/cohorts/:id/settings', 'Cohort settings'],
   ['/admin/cohorts/:id/watch-progress', 'Watch progress'],
   ['/admin/cohorts/:id/student-view/*', TERMS.viewAsStudent],
+  ['/admin/cohorts/:cohortId/attendance/:officeHourId', 'Attendance'],
   ['/admin/cohorts/:cohortId/students/:id/:tab?', 'Student'],
   ['/admin/cohorts/:cohortId/modules/:moduleId/grading', 'Module grading'],
   ['/admin/grading', TERMS.grading],
