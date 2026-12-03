@@ -168,6 +168,107 @@ api/v1/announcements#update:
   tests:
     - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#learner:
+  observer: deny
+  scope: school_scoped
+  school_path: enrollment
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.take? then school and cohort roster enrollment"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/attendance/learners/:enrollment_id(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#me:
+  observer: deny
+  scope: school_scoped
+  school_path: enrollment
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.read_own? then current user enrollment with read access in the cohort"
+  routes:
+    - "GET /api/v1/me/attendance(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#observer_learner:
+  observer: read
+  scope: school_scoped
+  school_path: enrollment
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.observe? + school and cohort roster enrollment + observer access audit"
+  routes:
+    - "GET /api/v1/observer/cohorts/:cohort_id/attendance/learners/:enrollment_id(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#observer_notifications:
+  observer: read
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + attendance switch + current active observer and acknowledgement + own attendance-only notifications in accessible enabled cohorts"
+  routes:
+    - "GET /api/v1/observer/attendance/notifications(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "observer_intervention_ids: Enrollment.roster_for_school(context: current_school_context).where(cohort_id: cohort_ids)"
+      guard: "Limits visibility to the selected school roster and attendance-enabled cohorts the observer can access."
+    - lookup: "observer_intervention_ids: current_school_context.scope(Intervention).trigger_type_attendance.where(enrollment_id: visible_enrollments.select(:id))"
+      guard: "Limits notice sources to attendance interventions on the observer's school roster."
+api/v1/attendance#observer_summary:
+  observer: read
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.observe? + school and cohort roster + observer access audit"
+  routes:
+    - "GET /api/v1/observer/cohorts/:cohort_id/attendance/summary(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#schedule:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.take? + school and cohort live classes and attendance records"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/attendance/schedule(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#session:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.take? + live class in school and cohort + real occurrence"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/attendance/sessions/:office_hour_id/:occurrence"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#summary:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.take? + school and cohort roster"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/attendance/summary(.:format)"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/attendance#update_session:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + attendance switch + AttendancePolicy.take? + live class in school and cohort + real occurrence and exact scoped roster"
+  routes:
+    - "PUT /api/v1/cohorts/:cohort_id/attendance/sessions/:office_hour_id/:occurrence"
+  tests:
+    - test/integration/attendance_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/authoring_clones#create:
   observer: deny
   scope: school_scoped

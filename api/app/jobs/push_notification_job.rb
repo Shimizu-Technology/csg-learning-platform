@@ -118,9 +118,16 @@ class PushNotificationJob < ApplicationJob
       deliver(WebPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :help_request_changed, notifiable, notifications, notification_ids)
     when Intervention
-      return unless notifiable.owner_valid?
+      notifications = if notifiable.trigger_type_attendance?
+        enrollment = notifiable.enrollment
+        staff = SchoolRecipients.cohort_staff(cohort: enrollment.cohort, school: notifiable.school_id, exclude: enrollment.user_id)
+        eligible = eligible_school_notifications(notifiable, notifications).where(user_id: staff.select(:id))
+        NotificationDeliveryService.redact_attendance_push_copy(eligible.to_a)
+      else
+        return unless notifiable.owner_valid?
 
-      notifications = eligible_school_notifications(notifiable, notifications).where(user_id: notifiable.owner_id)
+        eligible_school_notifications(notifiable, notifications).where(user_id: notifiable.owner_id)
+      end
       deliver(WebPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
     when ContentReport, DataDeletionRequest, CoursePurchase

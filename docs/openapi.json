@@ -7823,6 +7823,344 @@
           }
         }
       }
+    },
+    "/api/v1/cohorts/{cohort_id}/attendance/sessions/{office_hour_id}/{occurrence}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "office_hour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "occurrence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceSession",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceSession"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "office_hour_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "occurrence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceSession",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceSession"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The roster or marks changed. Reload attendance before saving."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "string",
+                    "description": "Revision returned by the last session read or save."
+                  },
+                  "records": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "enrollment_id": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "present",
+                            "late",
+                            "absent",
+                            "excused"
+                          ]
+                        },
+                        "note": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 280
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "enrollment_id",
+                        "status"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "revision",
+                  "records"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/attendance/summary": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceSummaryResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceSummaryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/attendance/schedule": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceSchedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceSchedule"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/attendance/learners/{enrollment_id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "enrollment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceHistory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/attendance": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceHistory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/observer/cohorts/{cohort_id}/attendance/summary": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceSummaryResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceSummaryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/observer/cohorts/{cohort_id}/attendance/learners/{enrollment_id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "enrollment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AttendanceHistory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/observer/attendance/notifications": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "AttendanceNotifications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceNotifications"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7928,6 +8266,9 @@
                     }
                   }
                 }
+              },
+              "attendance_available": {
+                "type": "boolean"
               }
             }
           }
@@ -12541,6 +12882,9 @@
               "captured_at"
             ],
             "additionalProperties": false
+          },
+          "attendance": {
+            "$ref": "#/components/schemas/AttendanceSummary"
           }
         },
         "required": [
@@ -16635,6 +16979,38 @@
               "string",
               "null"
             ]
+          },
+          "attendance_absence_threshold": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attendance_absence_threshold_default": {
+            "type": "integer"
+          },
+          "attendance_lates_per_absence": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attendance_notify_observers": {
+            "type": "boolean"
+          },
+          "attendance_inherited": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -22754,6 +23130,44 @@
           },
           "attention_remaining": {
             "type": "integer"
+          },
+          "attendance_sessions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "office_hour_id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "starts_at": {
+                  "type": "string"
+                },
+                "class_date": {
+                  "type": "string"
+                },
+                "recorded": {
+                  "type": "boolean"
+                },
+                "cohort_id": {
+                  "type": "integer"
+                },
+                "cohort_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "office_hour_id",
+                "title",
+                "starts_at",
+                "class_date",
+                "cohort_id",
+                "cohort_name"
+              ],
+              "additionalProperties": false
+            }
           }
         }
       },
@@ -24368,6 +24782,9 @@
           },
           "course_certificate": {
             "$ref": "#/components/schemas/StaffCourseCertificate"
+          },
+          "attendance": {
+            "$ref": "#/components/schemas/AttendanceSummary"
           }
         },
         "required": [
@@ -25034,6 +25451,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "attendance": {
+                      "$ref": "#/components/schemas/AttendanceSummary"
                     }
                   },
                   "required": [
@@ -37012,6 +37432,301 @@
             }
           }
         }
+      },
+      "AttendanceSummary": {
+        "type": "object",
+        "properties": {
+          "absences": {
+            "type": "integer"
+          },
+          "lates": {
+            "type": "integer"
+          },
+          "excused": {
+            "type": "integer"
+          },
+          "attendance_sessions_taken": {
+            "type": "integer"
+          },
+          "absence_threshold": {
+            "type": "integer"
+          },
+          "at_or_over_attendance_threshold": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "absences",
+          "lates",
+          "excused",
+          "attendance_sessions_taken",
+          "at_or_over_attendance_threshold"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceSummaryResponse": {
+        "type": "object",
+        "properties": {
+          "learners": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "enrollment_id": {
+                  "type": "integer"
+                },
+                "user_id": {
+                  "type": "integer"
+                },
+                "full_name": {
+                  "type": "string"
+                },
+                "absences": {
+                  "type": "integer"
+                },
+                "lates": {
+                  "type": "integer"
+                },
+                "excused": {
+                  "type": "integer"
+                },
+                "attendance_sessions_taken": {
+                  "type": "integer"
+                },
+                "absence_threshold": {
+                  "type": "integer"
+                },
+                "at_or_over_attendance_threshold": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enrollment_id",
+                "user_id",
+                "full_name",
+                "absences",
+                "lates",
+                "excused",
+                "attendance_sessions_taken",
+                "at_or_over_attendance_threshold"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "learners"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceOccurrence": {
+        "type": "object",
+        "properties": {
+          "office_hour_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "class_date": {
+            "type": "string"
+          },
+          "recorded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "office_hour_id",
+          "title",
+          "starts_at",
+          "class_date"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceSchedule": {
+        "type": "object",
+        "properties": {
+          "occurrences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceOccurrence"
+            }
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "occurrences",
+          "before"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceSession": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/AttendanceOccurrence"
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "roster": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "enrollment_id": {
+                  "type": "integer"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "present",
+                    "late",
+                    "absent",
+                    "excused"
+                  ]
+                },
+                "note": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 280
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "full_name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "enrollment_id",
+                "status",
+                "note",
+                "full_name"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "session",
+          "recorded",
+          "revision",
+          "roster"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceHistory": {
+        "type": "object",
+        "properties": {
+          "full_name": {
+            "type": "string"
+          },
+          "cohort_name": {
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AttendanceSummary"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "class_date": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "present",
+                    "late",
+                    "absent",
+                    "excused"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "class_date",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "full_name",
+          "cohort_name",
+          "summary",
+          "history"
+        ],
+        "additionalProperties": false
+      },
+      "AttendanceNotifications": {
+        "type": "object",
+        "properties": {
+          "notifications": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "body",
+                "path",
+                "updated_at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "notifications"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

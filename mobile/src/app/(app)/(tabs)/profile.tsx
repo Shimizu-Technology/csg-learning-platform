@@ -1,3 +1,4 @@
+import { LearnerAttendance } from '@/components/learner-attendance';
 import { showsTimeZoneSettings } from '@/lib/school-time';
 import { TimeZoneSettings } from '@/components/time-zone-settings';
 import type { CsgApi } from '@/lib/api';
@@ -401,6 +402,9 @@ export default function ProfileScreen() {
           </View>
         );
       })}</View></>}
+      {!auth.demo && user && !user.is_staff && profileQuery.data?.enrollments.filter((item) =>
+        item.can_open && enrollments?.some((entry) => entry.cohort.id === item.cohort_id && entry.cohort.features?.attendance === true)
+      ).map((item) => <LearnerAttendance key={item.id} cohortId={item.cohort_id} showCohort />)}
       <Pressable accessibilityRole="button" accessibilityLabel="Open your activity history" onPress={() => router.push('/activity' as Href)} style={styles.manage}><View style={styles.settingIcon}><Activity color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>Your activity history</Text><Text style={styles.settingCopy}>Review your sign-ins, learning progress, and saved work.</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>
       <Text style={styles.sectionLabel}>APPEARANCE</Text>
       <View style={styles.appearanceGroup} accessibilityRole="radiogroup" accessibilityLabel="App appearance">

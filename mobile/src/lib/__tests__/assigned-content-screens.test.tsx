@@ -1,4 +1,4 @@
-import { Linking } from 'react-native';
+import { Linking, RefreshControl } from 'react-native';
 import { SUPPORT_EMAIL } from '@/lib/config';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import type { StudentDashboard, WeeklyPlan } from '@/lib/types';
@@ -11,6 +11,7 @@ jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual(
 
 const mockPush = jest.fn();
 const mockCreateDm = jest.fn();
+const mockRefreshAttendance = jest.fn(async () => undefined);
 const mockAlert = jest.fn();
 jest.mock('@/lib/alerts', () => ({ themedAlert: { alert: (...args: unknown[]) => mockAlert(...args) } }));
 let mockWeeklyPlan: WeeklyPlan | null = null;
@@ -29,10 +30,10 @@ const mockDashboard: StudentDashboard = {
 };
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
-jest.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: jest.fn(), isPending: false }), useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled: boolean }) => ({ data: queryKey[3] === 'dashboard' ? { dashboard: mockDashboard } : queryKey[3] === 'private-meetings' ? (enabled ? mockMeetings : undefined) : mockWeeklyPlan ? { weekly_plan: mockWeeklyPlan } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false }) }));
+jest.mock('@tanstack/react-query', () => ({ useMutation: () => ({ mutate: jest.fn(), isPending: false }), useIsFetching: () => 0, useQueryClient: () => ({ refetchQueries: mockRefreshAttendance }), useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled: boolean }) => ({ data: queryKey[3] === 'dashboard' ? { dashboard: mockDashboard } : queryKey[3] === 'private-meetings' ? (enabled ? mockMeetings : undefined) : mockWeeklyPlan ? { weekly_plan: mockWeeklyPlan } : undefined, refetch: jest.fn(), isPending: false, isRefetching: false }) }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
-jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: { createCohortDm: mockCreateDm }, user: { id: 1, is_staff: false }, enrollments: [] }) }));
-jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohortId: 1 }) }));
+jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: { createCohortDm: mockCreateDm }, user: { id: 1, is_staff: false }, schoolScope: 'school-1', enrollments: [] }) }));
+jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohortId: 1, refresh: async () => undefined }) }));
 jest.mock('@/components/cohort-switcher', () => ({ CohortSwitcher: () => null }));
 jest.mock('@/components/staff-curriculum', () => ({ StaffCurriculumLibrary: () => null }));
 jest.mock('@/lib/external-links', () => ({ openAuthenticatedWebPage: jest.fn(), openExternalPage: jest.fn() }));
@@ -51,6 +52,13 @@ it('native Learn renders and opens a lesson-only parent module using projected c
   expect(screen.getByText('0 of 1 lessons')).toBeTruthy();
   fireEvent.press(screen.getByLabelText('Open Individual assignments'));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/module/[id]', params: { id: '901', cohort_id: '1' } });
+});
+
+it('native Learn pulls the current learner and cohort attendance query on refresh', () => {
+  mockRefreshAttendance.mockClear();
+  const screen = render(<LearnScreen />);
+  fireEvent(screen.UNSAFE_getByType(RefreshControl), 'refresh');
+  expect(mockRefreshAttendance).toHaveBeenCalledWith({ queryKey: ['learner-attendance', 1, 'school-1', 1], exact: true, type: 'active' });
 });
 it('native Learn names each module type for learners, never the stored value', () => {
   mockDashboard.modules = [{ ...initialModules![0], id: 903, name: 'Python Fundamentals', module_type: 'workshop' }, { ...initialModules![0], id: 904, name: 'Week one', module_type: 'live_class' }];

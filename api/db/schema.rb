@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -94,6 +94,23 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_010000) do
   end
 
   add_check_constraint "announcements", "audience = 0 AND cohort_id IS NOT NULL OR (audience = ANY (ARRAY[1, 2])) AND cohort_id IS NULL", name: "announcements_audience_shape", validate: false
+
+  create_table "attendance_records", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "office_hour_id", null: false
+    t.bigint "enrollment_id", null: false
+    t.bigint "user_id", null: false
+    t.datetime "occurrence_starts_at", null: false
+    t.integer "status", null: false
+    t.string "note", limit: 280
+    t.bigint "marked_by_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["office_hour_id", "occurrence_starts_at", "enrollment_id"], name: "idx_attendance_occurrence_enrollment", unique: true
+    t.index ["school_id", "cohort_id", "enrollment_id", "status"], name: "idx_attendance_school_cohort_enrollment_status"
+    t.check_constraint "status >= 0 AND status <= 3", name: "attendance_records_status"
+  end
 
   create_table "auth_sessions", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -2358,6 +2375,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_010000) do
   add_foreign_key "announcements", "users", column: "author_id"
   add_foreign_key "announcements", "users", column: "edited_by_id", name: "fk_announcements_edited_by", on_delete: :nullify
   add_foreign_key "announcements", "users", column: "scheduled_by_id", name: "fk_announcements_scheduled_by", on_delete: :nullify
+  add_foreign_key "attendance_records", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_attendance_cohort_school"
+  add_foreign_key "attendance_records", "enrollments", column: ["school_id", "cohort_id", "enrollment_id", "user_id"], primary_key: ["school_id", "cohort_id", "id", "user_id"], name: "fk_attendance_enrollment_school_cohort_user", on_delete: :cascade
+  add_foreign_key "attendance_records", "office_hours"
+  add_foreign_key "attendance_records", "school_memberships", column: ["school_id", "marked_by_id"], primary_key: ["school_id", "user_id"], name: "fk_attendance_marked_by_membership"
+  add_foreign_key "attendance_records", "schools"
+  add_foreign_key "attendance_records", "users", column: "marked_by_id"
   add_foreign_key "auth_sessions", "users"
   add_foreign_key "authoring_clones", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_authoring_clones_user_membership", validate: false
   add_foreign_key "authoring_clones", "schools", name: "fk_authoring_clones_school", validate: false

@@ -15,6 +15,7 @@ export const FOLLOW_UP_TRIGGER_LABELS: Record<InterventionTrigger, string> = {
   ungraded: 'Work waiting for review',
   inactivity: 'No recent activity',
   restart: 'Restarted class progress',
+  attendance: 'Attendance',
   extended_absence: 'Back after time away',
 }
 

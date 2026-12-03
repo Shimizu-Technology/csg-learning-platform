@@ -202,6 +202,14 @@ class ApplicationController < ActionController::API
     SchoolSetting.for_context(current_school_context)
   end
 
+  def scoped_school_features
+    @scoped_school_features ||= if current_school_context
+      FeatureSwitches.for_setting(current_school_setting)
+    else
+      FeatureSwitches.school(read_only: true)
+    end
+  end
+
   def current_school_brand
     return SchoolBranding.for(current_user) unless SchoolContext.enabled?
 

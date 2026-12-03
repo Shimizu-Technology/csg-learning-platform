@@ -100,6 +100,17 @@ const chooseAndSave = async (name: string) => {
 }
 
 describe('Grading workbench', () => {
+  it('shows attendance in the grading workbench review', async () => {
+    vi.spyOn(api, 'getSubmission').mockResolvedValue({
+      data: { submission: make(1, { attendance: {
+        absences: 3, lates: 0, excused: 0, attendance_sessions_taken: 4,
+        absence_threshold: 3, at_or_over_attendance_threshold: true,
+      } }) }, error: null,
+    })
+    await render('/admin/grading?submission=1')
+    expect(container.textContent).toContain('Attendance: 3 missed (limit 3)')
+  })
+
   it('refreshes the queue after a batch approval, so Individual review shows what is left', async () => {
     const queue = vi.mocked(api.getGradingQueue).mockImplementation(async (params) => ({ data: gradingQueuePage(store, params), error: null }))
     const exercise = {

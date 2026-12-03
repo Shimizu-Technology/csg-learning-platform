@@ -21,6 +21,7 @@ export function CohortSettings({ onSaved }: { onSaved?: () => Promise<unknown> }
     cohort,
     saving,
     reviewResponseDraft,
+    attendanceDraft,
     featureDraft,
     message,
     forms,
@@ -52,7 +53,7 @@ export function CohortSettings({ onSaved }: { onSaved?: () => Promise<unknown> }
   const githubRelevant = cohort.features?.github_app === true || cohort.modules.some((mod) => mod.requires_github)
   const dirty =
     reviewResponseDraft !== undefined ||
-    featureDraft !== null ||
+    featureDraft !== null || attendanceDraft !== null ||
     settings.nextStepChanged ||
     Object.keys(assignedChanges).length > 0 ||
     Object.keys(offeringDraft).length > 0 ||

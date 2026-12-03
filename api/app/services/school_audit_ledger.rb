@@ -177,9 +177,10 @@ module SchoolAuditLedger
   # the stamp sets its school_id; it is filed under CSG once school 1 exists.
   def setting_updated(setting)
     rows = []
-    features = feature_changes(setting.saved_change_to_features)
+    features = feature_changes(setting.saved_change_to_features&.map { |map| map.to_h.except(*AttendanceSettings::SCHOOL_KEYS) })
     rows << [ "feature_switches.updated", features ] if features.any?
-    changeset = changed_fields(setting, SETTING_FIELDS)
+    changeset = changed_fields(setting, SETTING_FIELDS).merge(
+      attendance_changes(setting.saved_change_to_features, AttendanceSettings::SCHOOL_KEYS))
     rows << [ "school.settings_updated", changeset ] if changeset.any?
     return if rows.empty? || !ledger_available?
 
@@ -199,7 +200,8 @@ module SchoolAuditLedger
       features = feature_changes([ (before || {})["features"], (after || {})["features"] ])
       rows << [ "feature_switches.cohort_updated", features ] if features.any?
     end
-    changeset = changed_fields(cohort, COHORT_SETTING_FIELDS)
+    changeset = changed_fields(cohort, COHORT_SETTING_FIELDS).merge(
+      attendance_changes(cohort.saved_change_to_settings, AttendanceSettings::COHORT_KEYS))
     rows << [ "cohort.settings_updated", changeset ] if changeset.any?
     return if rows.empty? || !ledger_available?
 
@@ -207,6 +209,15 @@ module SchoolAuditLedger
     return unless school_id
 
     write(rows.map { |action, changes| build_row(school_id, action, "Cohort", cohort.id, changes, {}) })
+  end
+
+  def attendance_changes(change, keys)
+    before, after = change || []
+    keys.each_with_object({}) do |key, changed|
+      previous = before.to_h[key]
+      current = after.to_h[key]
+      changed[key] = [ previous, current ] unless previous == current
+    end
   end
 
   # CSG's id once school 1 exists (legacy rows that predate their stamp).

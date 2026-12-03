@@ -80,6 +80,17 @@ Rails.application.routes.draw do
       get "weekly_plan", to: "weekly_plans#show"
       get "course_outline", to: "course_outlines#show"
       get "my_work", to: "my_works#show"
+      get "me/attendance", to: "attendance#me"
+      get "observer/cohorts/:cohort_id/attendance/summary", to: "attendance#observer_summary"
+      get "observer/cohorts/:cohort_id/attendance/learners/:enrollment_id", to: "attendance#observer_learner"
+      get "observer/attendance/notifications", to: "attendance#observer_notifications"
+      scope "cohorts/:cohort_id/attendance", controller: :attendance do
+        get :summary
+        get :schedule
+        get "learners/:enrollment_id", action: :learner
+        get "sessions/:office_hour_id/:occurrence", action: :session, format: false, constraints: { occurrence: /[^\/]+/ }
+        put "sessions/:office_hour_id/:occurrence", action: :update_session, format: false, constraints: { occurrence: /[^\/]+/ }
+      end
       get "support_queue", to: "support_queue#show"
       get "recordings", to: "student_recordings#index"
       get "resources", to: "resources#index"

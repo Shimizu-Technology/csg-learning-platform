@@ -480,11 +480,11 @@
   ],
   [
     200,
-    "﻿Learner,Email,Enrollment status,Module,Lesson,Item,Status,Grade,Grading scale,Feedback,Attempt,Lesson progress,Lesson steps handed in,Lesson steps total,Course steps handed in,Course steps total,Course progress (%),Lessons done,Lessons total,Behind,Weeks behind,Counts toward course progress,Due,Submitted at,Graded,School time zone,Due (UTC),Submitted at (UTC),Graded (UTC),Cohort,Exported at (UTC),Learner ID,Enrollment ID,Module ID,Lesson ID,Item ID\r\nParity Learner,parity-r-student@example.test,Active,Parity Week,Parity Loops,Parity Exercise,Waiting for review,,A / B / C / Redo,,1,Awaiting review,1,1,1,1,100.0,1,1,No,0,Yes,,2026-11-29 20:00,,Pacific/Guam,,2026-11-29T10:00:00Z,,Parity Cohort,2026-11-29T10:00:00Z,47003,47701,47201,47301,47501\r\nSecond Learner,parity-r-student2@example.test,Active,Parity Week,Parity Loops,Parity Exercise,Graded,A,A / B / C / Redo,Nice,1,Done,1,1,1,1,100.0,1,1,No,0,Yes,,2026-11-29 20:00,2026-11-20 10:00,Pacific/Guam,,2026-11-29T10:00:00Z,2026-11-20T00:00:00Z,Parity Cohort,2026-11-29T10:00:00Z,47004,47702,47201,47301,47501\r\nTotal rows: 2\r\n",
+    "﻿Learner,Email,Enrollment status,Module,Lesson,Item,Status,Grade,Grading scale,Feedback,Attempt,Lesson progress,Lesson steps handed in,Lesson steps total,Course steps handed in,Course steps total,Course progress (%),Lessons done,Lessons total,Behind,Weeks behind,Counts toward course progress,Due,Submitted at,Graded,School time zone,Due (UTC),Submitted at (UTC),Graded (UTC),Cohort,Exported at (UTC),Learner ID,Enrollment ID,Module ID,Lesson ID,Item ID,absences,lates,excused,attendance_sessions_taken,at_or_over_attendance_threshold\r\nParity Learner,parity-r-student@example.test,Active,Parity Week,Parity Loops,Parity Exercise,Waiting for review,,A / B / C / Redo,,1,Awaiting review,1,1,1,1,100.0,1,1,No,0,Yes,,2026-11-29 20:00,,Pacific/Guam,,2026-11-29T10:00:00Z,,Parity Cohort,2026-11-29T10:00:00Z,47003,47701,47201,47301,47501,,,,,\r\nSecond Learner,parity-r-student2@example.test,Active,Parity Week,Parity Loops,Parity Exercise,Graded,A,A / B / C / Redo,Nice,1,Done,1,1,1,1,100.0,1,1,No,0,Yes,,2026-11-29 20:00,2026-11-20 10:00,Pacific/Guam,,2026-11-29T10:00:00Z,2026-11-20T00:00:00Z,Parity Cohort,2026-11-29T10:00:00Z,47004,47702,47201,47301,47501,,,,,\r\nTotal rows: 2\r\n",
     {
       "cache-control": "private, no-store",
       "content-disposition": "attachment; filename=\"parity-cohort-grades-2026-11-29.csv\"",
-      "content-length": "1085",
+      "content-length": "1176",
       "content-type": "text/csv; charset=utf-8",
       "referrer-policy": "strict-origin-when-cross-origin",
       "vary": "Origin",

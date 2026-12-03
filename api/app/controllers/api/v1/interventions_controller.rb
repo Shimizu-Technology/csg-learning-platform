@@ -31,6 +31,9 @@ module Api
         enrollment = school_enrollments.includes(:user, :cohort).find(create_params[:enrollment_id])
         return unless require_cohort_access!(enrollment.cohort, teacher: true)
         trigger_type = create_params[:trigger_type].to_s
+        if trigger_type == "attendance"
+          return render json: { error: "Attendance follow-ups are created from class attendance" }, status: :unprocessable_entity
+        end
         help_request = create_params[:help_request_id].present? ? school_help_requests.find(create_params[:help_request_id]) : nil
         existing = enrollment.interventions.active.find_by(trigger_type: trigger_type)
         if existing

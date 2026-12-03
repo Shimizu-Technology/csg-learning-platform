@@ -1,3 +1,4 @@
+import { LearnerAttendance } from '../../components/attendance/AttendanceHistory'
 import { TimeZoneSettings } from '../../components/shared/TimeZoneSettings'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
 import { GithubRepositorySettings } from '../../components/shared/GithubRepositorySettings'
@@ -43,7 +44,7 @@ export function Profile() {
   const { v2 } = useStudentExperience()
   const toast = useToast()
   const confirmAction = useConfirm()
-  const { user: sessionUser, schoolSlug, signOut: signOutSession } = useAuthContext()
+  const { user: sessionUser, enrollments: sessionEnrollments, schoolSlug, signOut: signOutSession } = useAuthContext()
   const nonCsgSchool = isNonCsgSchool(schoolSlug)
   const policy = nonCsgSchool ? sessionUser?.community_policy : undefined
   const deletionSupport = isHafaClassHost || nonCsgSchool
@@ -463,6 +464,9 @@ export function Profile() {
           </ul>
         )}
       </section>
+      {!sessionUser?.is_staff && data.enrollments.filter((enrollment) => enrollment.can_open &&
+        sessionEnrollments?.some((entry) => entry.cohort.id === enrollment.cohort_id && entry.cohort.features?.attendance === true)
+      ).map((enrollment) => <LearnerAttendance key={enrollment.id} enabled cohortId={enrollment.cohort_id} showCohort />)}
       {data.enrollments.map((enrollment) => (
         <CourseCompletionStatus key={enrollment.id} completion={enrollment.course_completion} />
       ))}

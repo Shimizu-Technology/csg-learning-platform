@@ -221,7 +221,7 @@ export type StaffAttention = Omit<components['schemas']['StaffAttention'], 'stud
 
 export type SupportQueueStudent = Omit<Pick<components['schemas']['SupportQueueStudent'], 'enrollment_id' | 'user_id' | 'cohort_id' | 'full_name' | 'email' | 'cohort_name' | 'progress_percentage' | 'completed_blocks' | 'total_blocks' | 'last_activity_at' | 'help_request_count' | 'urgent_help_count' | 'redo_count' | 'ungraded_count' | 'inactive' | 'active_intervention_id' | 'intervention_status' | 'follow_up_due' | 'recovery_plan_id' | 'recovery_check_in_due' | 'priority'> & Partial<Pick<components['schemas']['SupportQueueStudent'], 'needs_attention' | 'reasons' | 'next_action' | 'released_blocks' | 'released_unfinished_blocks' | 'completed_lessons' | 'total_lessons' | 'status_label'>>, 'reasons' | 'next_action'> & { reasons?: AttentionReason[]; next_action?: AttentionAction | null };
 
-export type InterventionTrigger = 'manual' | 'help_request' | 'redo' | 'ungraded' | 'inactivity' | 'restart' | 'extended_absence';
+export type InterventionTrigger = 'manual' | 'help_request' | 'redo' | 'ungraded' | 'inactivity' | 'restart' | 'extended_absence' | 'attendance';
 export type InterventionSeverity = 'normal' | 'urgent';
 export type InterventionStatus = 'open' | 'contacted' | 'waiting_on_student' | 'monitoring' | 'resolved' | 'canceled';
 export type InterventionOutcome = 're_engaged' | 'plan_completed' | 'support_resolved' | 'referred' | 'paused' | 'withdrawn' | 'no_change';
@@ -334,6 +334,7 @@ export type StaffStudentSummary = Omit<Pick<components['schemas']['SupportQueueS
 export type StaffCohortDashboard = Omit<components['schemas']['StaffCohortDashboard'], 'students'> & { students: StaffStudentSummary[] };
 
 export interface StudentProgressDetail {
+  attendance?: components['schemas']['AttendanceSummary'];
   status?: components['schemas']['StudentWorkspaceStatus'] | null;
   enrollments?: components['schemas']['StudentWorkspaceEnrollment'][];
   media_summary?: components['schemas']['StudentMediaSummary'];

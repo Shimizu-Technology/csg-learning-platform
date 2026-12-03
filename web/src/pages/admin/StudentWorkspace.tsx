@@ -1,3 +1,4 @@
+import { LearnerAttendance } from '../../components/attendance/AttendanceHistory'
 import { useState } from 'react'
 import { RefreshCw, UserRound } from 'lucide-react'
 import { NavLink, useParams } from 'react-router-dom'
@@ -170,6 +171,9 @@ function Workspace() {
           </ScrollableNavStrip>
         </nav>
 
+        {activeTab === 'overview' && cohort.features?.attendance === true && (
+          <LearnerAttendance enabled cohortId={cohortId} enrollmentId={progress.enrollment.id} />
+        )}
         {activeTab === 'overview' && progress.course_certificate && (
           <StudentCertificatePanel summary={progress.course_certificate} enrollmentId={progress.enrollment.id} onSaved={() => load(false)} />
         )}

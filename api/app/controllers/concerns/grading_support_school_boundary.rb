@@ -118,14 +118,6 @@ module GradingSupportSchoolBoundary
     current_school_context ? current_school_context.scope(PrivateMeetingBooking) : PrivateMeetingBooking.all
   end
 
-  def scoped_school_features
-    @scoped_school_features ||= if current_school_context
-      FeatureSwitches.for_setting(current_school_setting)
-    else
-      FeatureSwitches.school(read_only: true)
-    end
-  end
-
   def default_school_timezone
     return OfficeHour::DEFAULT_TIMEZONE unless current_school_context
 

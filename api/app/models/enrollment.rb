@@ -272,6 +272,7 @@ class Enrollment < ApplicationRecord
   before_create :set_invited_at
   after_create :assign_alumni_curriculum_modules, if: :active_alumni_enrollment?
   after_update :assign_alumni_curriculum_modules, if: :reactivated_alumni_enrollment?
+  after_update :record_attendance_status_change, if: :saved_change_to_status?
   # Every way a learner starts or comes back (an admin, a bulk import, a
   # purchase, a restart or a reactivation) gets the class items marked
   # auto-copy in their own folder, after the enrollment commits so storage
@@ -494,6 +495,14 @@ class Enrollment < ApplicationRecord
 
   def guided_date_boundary(date)
     (date + 1).in_time_zone(LearningCalendar.time_zone(school_id: cohort.school_id)) if date
+  end
+
+  def record_attendance_status_change
+    return unless school_id
+
+    SchoolAuditLedger.record!(school_id: school_id, action: "attendance.enrollment_status_changed",
+      subject_type: "Enrollment", subject_id: id, changeset: { "status" => saved_change_to_status },
+      details: { "cohort" => cohort_id })
   end
 
   def set_enrolled_at

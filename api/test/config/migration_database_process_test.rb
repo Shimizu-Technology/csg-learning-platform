@@ -84,6 +84,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   CHANNEL_SCHOOL_VERSION = "20261201110000"
   MUTABLE_ATTRIBUTION_VERSION = "20261201140000"
   SEND_BUDGET_VERSION = "20261201150000"
+  ATTENDANCE_VERSION = "20261203020000"
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -91,7 +92,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION, ATTENDANCE_VERSION ]).freeze
 
   test "purchase school ownership explicitly rolls back and restores the unvalidated foreign key" do
     assert_migration_succeeds("db:schema:load")
@@ -628,6 +629,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       refute status.success?
       assert_includes err, "ActiveRecord::IrreversibleMigration"
       assert_includes err, "fk_pm_bookings_enrollment_school"
+      assert_includes err, "fk_attendance_enrollment_school_cohort_user"
       assert_includes err, "newest-first"
       assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ "20261130021100" ]).ntuples
       assert_equal "idx_enrollments_school_cohort_id_user",
@@ -641,6 +643,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_includes err, "newest-first"
       assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ "20261130021000" ]).ntuples
 
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{ATTENDANCE_VERSION}")
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130021200")
 
       _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021000")

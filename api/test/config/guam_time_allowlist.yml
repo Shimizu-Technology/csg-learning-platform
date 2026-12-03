@@ -61,12 +61,16 @@ api/test/fixtures/school_grading_and_support_legacy.json:
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
 api/test/fixtures/school_records_and_dashboard_legacy.json:
   count: 2
-  signature: d1223fcfe04d7c3ad718b1486c3034b475e37ae2f341be9d820bcbbda3f42e5d
-  reason: Recorded flag-off CSG Today, search and record payloads that name the CSG school time zone.
+  signature: 05fcb9157df11c38b4bffafeabec65b0995a4009fc4147d74fcf268721aa14f2
+  reason: Flag-off CSG snapshot retains its school timezone. Blank attendance CSV columns changed the serialized line.
 api/test/golden/personal_pace_off_cohorts.json:
   count: 8
   signature: c543e4d08e2f06210053b26646d03710dc1be23201cb14fd5d17bdd588be7438
   reason: Frozen CSG parity baseline.
+api/test/integration/attendance_test.rb:
+  count: 2
+  signature: 2c6a9fcc0dc0d1c177b87a5a0fda6feca41d334432c5a32a34bca8a5b21d9a49
+  reason: CSG bootstrap fixtures exercise legacy parity and school activation. Recorded class dates use the event timezone.
 api/test/integration/activity_history_test.rb:
   count: 1
   signature: 4d8cea1775a4bb9534994ef74328994a1fcc2b55837fc2bd6761f3d69d579019

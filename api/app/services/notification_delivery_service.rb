@@ -1,4 +1,11 @@
 class NotificationDeliveryService
+  ATTENDANCE_PUSH_COPY = { title: "Attendance update", body: "Open the app to see the attendance follow-up." }.freeze
+
+  # Push uses safe display text while the authenticated in-app notice keeps the details.
+  def self.redact_attendance_push_copy(notifications)
+    notifications.each { |notice| notice.assign_attributes(ATTENDANCE_PUSH_COPY) }
+  end
+
   def self.system_notice(record, notifications)
     PushNotificationJob.perform_later(record.class.name, record.id, notifications.map(&:id)) if notifications.any?
   end
@@ -62,6 +69,10 @@ class NotificationDeliveryService
 
   def self.intervention_assigned(intervention, push: true)
     new.intervention_assigned(intervention, push: push)
+  end
+
+  def self.attendance_escalation(intervention, urgent_update: false, notify_observers: false)
+    new.attendance_escalation(intervention, urgent_update: urgent_update, notify_observers: notify_observers)
   end
 
   def self.intervention_follow_up_due(intervention, push: true)
@@ -332,6 +343,7 @@ class NotificationDeliveryService
   end
 
   def intervention_assigned(intervention, push: true)
+    return [] if intervention.trigger_type_attendance? && intervention.owner_id == intervention.enrollment.user_id
     return [] unless intervention.owner_valid?
 
     sid = SchoolContext.enabled? ? intervention.school_id : nil
@@ -351,7 +363,31 @@ class NotificationDeliveryService
     [ notification ]
   end
 
+  def attendance_escalation(intervention, urgent_update:, notify_observers:)
+    enrollment = intervention.enrollment
+    school_id = intervention.school_id
+    recipients = SchoolRecipients.cohort_staff(cohort: enrollment.cohort, school: school_id, exclude: enrollment.user_id)
+    owner_eligible = recipients.exists?(id: intervention.owner_id)
+    recipients = recipients.where(id: intervention.owner_id) if urgent_update && owner_eligible
+    name = AttendanceRosterNames.for([ enrollment ], school_id: (school_id if SchoolContext.enabled?)).fetch(enrollment.id)
+    title = "#{intervention.severity_urgent? ? 'Urgent attendance' : 'Attendance'} follow-up for #{name}"
+    body = "#{intervention.evidence_snapshot.fetch('absences')} missed classes"
+    staff_notices = recipients.find_each.filter_map do |user|
+      attendance_notification_for(intervention, user, title, body, "/admin/interventions/#{intervention.id}")
+    end
+    if notify_observers && SchoolContext.enabled?
+      observers = SchoolMembership.active.observer.where(school_id: school_id).select(:user_id)
+      path = "/cohorts/#{enrollment.cohort_id}/attendance/learners/#{enrollment.id}"
+      User.not_archived.where(id: observers).where.not(id: enrollment.user_id).find_each do |observer|
+        attendance_notification_for(intervention, observer, title, body, path)
+      end
+    end
+    staff_notices.select! { |notice| notice.user_id == intervention.owner_id } if owner_eligible
+    NotificationDeliveryService.system_notice(intervention, staff_notices)
+  end
+
   def intervention_follow_up_due(intervention, push: true)
+    return [] if intervention.trigger_type_attendance? && intervention.owner_id == intervention.enrollment.user_id
     return [] unless intervention.owner_valid?
 
     sid = SchoolContext.enabled? ? intervention.school_id : nil
@@ -509,6 +545,11 @@ class NotificationDeliveryService
     # Recovery may enqueue this job more than once after a crash. The job's
     # per-provider attempt checkpoint is the durable deduplication boundary.
     PushNotificationJob.perform_later("Message", message.id, notification_ids)
+  end
+
+  def attendance_notification_for(intervention, user, title, body, path)
+    support_notification_for(intervention, user, school_id: intervention.school_id, actor: intervention.created_by,
+      notification_type: :intervention, title: title, body: body, path: path, read_at: nil)
   end
 
   def intervention_notification_for(intervention, title:, body:, actor:, school_id: nil)

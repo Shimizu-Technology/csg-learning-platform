@@ -1,3 +1,4 @@
+import { LearnerAttendance, useLearnerAttendanceRefresh } from '@/components/learner-attendance';
 import { PausedLearningCard } from '@/components/paused-learning-card';
 import { SearchHeaderButton } from '@/components/search-header-button';
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -41,6 +42,7 @@ export default function LearnScreen() {
   const auth = useCsgAuth();
   const { api, user, enrollments } = useSession();
   const { selectedCohortId, selectedCohort, loading: cohortLoading, error: cohortError, stale: cohortStale, refresh } = useCohort();
+  const attendanceRefresh = useLearnerAttendanceRefresh(selectedCohortId);
   const [filter, setFilter] = useState('');
   const [outlineFilterState, setOutlineFilterState] = useState<{ cohortId: number | null; filter: OutlineFilter }>({ cohortId: selectedCohortId, filter: 'all' });
   const outlineFilter: OutlineFilter = outlineFilterState.cohortId === selectedCohortId ? outlineFilterState.filter : 'all';
@@ -141,18 +143,20 @@ export default function LearnScreen() {
   if (activeQuery.error && !activeQuery.data) return <SafeAreaView style={styles.safe}><ErrorState message={(activeQuery.error as Error).message} retry={() => void activeQuery.refetch()} /></SafeAreaView>;
 
   const handleRefresh = () => {
-    const tasks: Promise<unknown>[] = [refresh(), activeQuery.refetch()];
+    const tasks: Promise<unknown>[] = [refresh(), activeQuery.refetch(), attendanceRefresh.refetch()];
     if (!isStaff && !auth.demo && !isAlumniOnly && typeof api.courseOutline === 'function') tasks.push(outlineQuery.refetch());
     void Promise.all(tasks);
   };
 
-  return <SafeAreaView edges={['top']} style={styles.safe}><ScrollView refreshControl={<RefreshControl refreshing={activeQuery.isRefetching || outlineQuery.isRefetching} onRefresh={handleRefresh} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+  return <SafeAreaView edges={['top']} style={styles.safe}><ScrollView refreshControl={<RefreshControl refreshing={activeQuery.isRefetching || outlineQuery.isRefetching || attendanceRefresh.isFetching} onRefresh={handleRefresh} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
     <View style={styles.topRow}><CohortSwitcher compact /><SearchHeaderButton inline /></View>
     <View style={styles.heroBlock}>
       <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.title}>Learn</Text>
       <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.subtitle}>{isStaff ? 'Review what students see, wherever you are' : outline?.course_title || student?.cohort?.name || 'Lessons, resources, and progress'}</Text>
     </View>
     <PausedLearningCard cohortId={selectedCohortId} />
+    {!isStaff && !auth.demo && selectedCohortId && selectedCohort?.features?.attendance === true &&
+      <LearnerAttendance key={selectedCohortId} cohortId={selectedCohortId} />}
     {!isStaff && outline?.next_lesson && (
       <Pressable
         accessibilityRole="button"
