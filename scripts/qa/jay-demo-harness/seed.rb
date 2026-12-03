@@ -66,11 +66,13 @@ ActiveRecord::Base.transaction do
   recording.update!(position: 2)
   intro = lesson.content_blocks.create!(block_type: :recording, title: "Load the seedling list", position: 1)
   attach_clip.call(intro, "load", 40)
+  # Section 3 start (seconds), tunable with up.sh --section3-start so the stop lands on its narration word.
+  section3 = Integer(ENV.fetch("JAY_SECTION3_START", "53"))
   attach_clip.call(recording, "sort", 60, title: "Walkthrough: sort and print", metadata: {
     video_segments: [
       { label: "Start the seedling list", start_seconds: 0, end_seconds: 20, required: true },
-      { label: "Loop through the list", start_seconds: 20, end_seconds: 53, required: true },
-      { label: "Sort and print the list", start_seconds: 53, end_seconds: 60, required: true }
+      { label: "Loop through the list", start_seconds: 20, end_seconds: section3, required: true },
+      { label: "Sort and print the list", start_seconds: section3, end_seconds: 60, required: true }
     ]
   })
   extra = lesson.content_blocks.create!(block_type: :recording, title: "Sort by two fields", position: 4,
@@ -101,8 +103,8 @@ ActiveRecord::Base.transaction do
   Progress.create!(user: wren, enrollment: enrollment, content_block: intro, status: :completed, completed_at: 1.day.ago)
   source = LessonVideoSections.new(recording).sources.fetch("default")
   Progress.create!(user: wren, enrollment: enrollment, content_block: recording, status: :in_progress,
-    video_duration: 60, video_last_position: 53, video_total_watched: 53,
-    completed_video_sections: { source => %w[0:20 20:53] })
+    video_duration: 60, video_last_position: section3, video_total_watched: section3,
+    completed_video_sections: { source => ["0:20", "20:#{section3}"] })
 
   # Dec 3 (N-6): both open slots sit in the CURRENT course week (Week 5, the week of
   # Lesson 2), so My meetings shows one card. Course week 5 runs from today through

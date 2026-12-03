@@ -274,6 +274,10 @@ def up(args):
     env["CLERK_PRIMARY_ENVIRONMENT"] = "development"
     if args.queue_only:
         env["JAY_QUEUE_ONLY"] = "1"
+    if args.section3_start is not None:
+        if not 21 <= args.section3_start <= 59:
+            raise RuntimeError("--section3-start must be between 21 and 59 seconds")
+        env["JAY_SECTION3_START"] = str(args.section3_start)
     if args.observer_accepted:
         env["JAY_OBSERVER_ACCEPTED"] = "1"
     if args.offline:
@@ -357,6 +361,8 @@ def main():
     start = subs.add_parser("up")
     start.add_argument("--offline", action="store_true")
     start.add_argument("--queue-only", action="store_true", help="Hold the learner ZIP job in the test queue for Act 5.3")
+    start.add_argument("--section3-start", type=int,
+                       help="Start of video B section 3 in seconds (default 53); tune so the 2.2 stop lands on its word")
     start.add_argument("--observer-accepted", action="store_true",
                        help="Seed Observer 1 as having accepted the student records acknowledgement (skips the #498 gate in 4.5)")
     start.add_argument("--clerk-env-file", action="append", default=[])

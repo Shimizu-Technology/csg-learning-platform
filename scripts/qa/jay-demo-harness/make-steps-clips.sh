@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 out=${1:?supply the demo worktree media directory}
+section3=${JAY_SECTION3_START:-53}
+# The sort clips captions change at section 3s start; rebuild it when that start changes.
+if [[ "$(cat "$out/w4g-jay-sort.section3" 2>/dev/null)" != "$section3" ]]; then rm -f "$out/w4g-jay-sort.mp4"; fi
 temp=$(mktemp -d)
 finish() {
   find "$temp" -type f -delete
@@ -17,7 +20,7 @@ make_clip() {
       extra) caption='Sort by two fields' ;;
       sort)
         if (( seconds < 20 )); then caption='1  Start the seedling list'
-        elif (( seconds < 53 )); then caption='2  Loop through the list'
+        elif (( seconds < section3 )); then caption='2  Loop through the list'
         else caption='3  Sort and print the list'
         fi ;;
     esac
@@ -31,4 +34,5 @@ make_clip() {
 }
 make_clip load 40 '#25433c'
 make_clip sort 60 '#1f3a34'
+echo "$section3" > "$out/w4g-jay-sort.section3"
 make_clip extra 20 '#173e52'
