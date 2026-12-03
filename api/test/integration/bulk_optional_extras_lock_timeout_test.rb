@@ -27,39 +27,49 @@ class BulkOptionalExtrasLockTimeoutTest < ActiveSupport::TestCase
   end
 
   test "a lesson locked by another save times out to busy with nothing saved, and a retry saves" do
-    connection = ApplicationRecord.lease_connection
-    original_lock_timeout = connection.select_value("SHOW lock_timeout")
-    BulkOptionalExtras.lock_timeout = "300ms"
-    holding = Queue.new
-    release = Queue.new
-    begin
-      worker = Thread.new do
-        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
-          ApplicationRecord.transaction do
-            Lesson.where(id: @lesson.id).lock("FOR NO KEY UPDATE").pluck(:id)
-            holding << :holding
-            Timeout.timeout(30) { release.pop }
+    ApplicationRecord.with_connection do |connection|
+      # Use savepoints so the service can recover from the first lock timeout.
+      connection.transaction(joinable: false) do
+        backend_pid = connection.select_value("SELECT pg_backend_pid()")
+        original_lock_timeout = connection.select_value("SHOW lock_timeout")
+        BulkOptionalExtras.lock_timeout = "300ms"
+        holding = Queue.new
+        release = Queue.new
+        begin
+          worker = Thread.new do
+            ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+              ApplicationRecord.transaction do
+                Lesson.where(id: @lesson.id).lock("FOR NO KEY UPDATE").pluck(:id)
+                holding << :holding
+                Timeout.timeout(30) { release.pop }
+              end
+              :released
+            end
           end
-          :released
+          Timeout.timeout(30) { holding.pop }
+
+          result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
+          assert result[:busy]
+          assert_equal 0, result[:video_count]
+          assert_equal [ [ @lesson.id, BulkOptionalExtras::BUSY ] ], result[:skipped].map { |item| [ item[:id], item[:reason] ] }
+          assert_not @recording.reload.optional_extra?
+        ensure
+          release << :go
+          finish_test_threads(worker)
         end
+
+        # End each attempt's transaction without letting PgBouncer release its backend.
+        assert_equal :released, Timeout.timeout(30) { worker.value }
+        connection.execute("COMMIT AND CHAIN")
+        result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
+        assert_nil result[:busy]
+        assert_equal 1, result[:video_count]
+        connection.execute("COMMIT AND CHAIN")
+
+        assert_equal backend_pid, connection.select_value("SELECT pg_backend_pid()"), "the retry's backend is still pinned"
+        assert_equal original_lock_timeout, connection.select_value("SHOW lock_timeout"), "SET LOCAL ended with the transaction"
+        assert @recording.reload.optional_extra?
       end
-      Timeout.timeout(30) { holding.pop }
-
-      result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
-      assert result[:busy]
-      assert_equal 0, result[:video_count]
-      assert_equal [ [ @lesson.id, BulkOptionalExtras::BUSY ] ], result[:skipped].map { |item| [ item[:id], item[:reason] ] }
-      assert_not @recording.reload.optional_extra?
-    ensure
-      release << :go
-      finish_test_threads(worker)
     end
-
-    assert_equal :released, Timeout.timeout(30) { worker.value }
-    result = BulkOptionalExtras.new(curriculum: @curriculum).apply!(block_ids: [ @recording.id ])
-    assert_nil result[:busy]
-    assert_equal 1, result[:video_count]
-    assert @recording.reload.optional_extra?
-    assert_equal original_lock_timeout, connection.select_value("SHOW lock_timeout"), "SET LOCAL ended with the transaction"
   end
 end
