@@ -80,7 +80,15 @@ test('real school session and account switch', async ({ page }, info) => {
   })
   const chooseOther = page.waitForResponse(response => response.url().endsWith('/api/v1/sessions') && response.request().headers()['x-school-slug'] === 'pacific-demo')
   await dialog.getByRole('button', { name: otherSchool }).click()
-  expect((await chooseOther).status()).toBe(200)
+  const otherSession = await chooseOther
+  expect(otherSession.status()).toBe(200)
+  expect((await otherSession.json()).user.community_policy).toMatchObject({
+    version: 'qa-pacific-demo-v1',
+    accepted: false,
+    privacy_url: 'https://example.invalid/privacy',
+    terms_url: 'https://example.invalid/terms',
+    deletion_url: 'https://example.invalid/account-deletion',
+  })
 
   await expect(page).toHaveURL(/\/dashboard$/)
   const gateTitle = page.getByRole('heading', { name: 'Before class: our community guidelines' })
@@ -102,6 +110,21 @@ test('real school session and account switch', async ({ page }, info) => {
   await expect(page.getByRole('heading', { name: 'Before class: our community guidelines' })).toHaveCount(0)
   await expect(page.locator('html')).not.toHaveAttribute('data-school-brand', 'school')
   expect(await page.evaluate(() => localStorage.getItem('csg-learn:school-selection:qa_3'))).toBe('csg')
+})
+
+test('explicitly activated CSG loads the seeded learner session', async ({ page }) => {
+  test.skip(process.env.QA_SCHOOL_SWITCHER !== 'csg')
+  const response = page.waitForResponse(res => res.url().endsWith('/api/v1/sessions'))
+  await page.goto('/dashboard?qa_user=3', { waitUntil: 'domcontentloaded' })
+  const session = await response
+  expect(session.status()).toBe(200)
+  expect(await session.json()).toMatchObject({
+    school: { slug: 'csg' },
+    schools: [{ slug: 'csg' }],
+    user: { id: 3, role: 'student', community_policy: { accepted: true } },
+    enrollments: [{ cohort: { name: 'QA Program' }, status: 'active' }],
+  })
+  await openAccount(page)
 })
 
 test('flag-off CSG account menu', async ({ page }, info) => {

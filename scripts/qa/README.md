@@ -583,11 +583,15 @@ fail-fix-pass and submit, the Grading workbench's check card, and Batch review a
 
 With PostgreSQL and the web and API dependencies available, run
 `scripts/qa/school-switcher-gate.sh` from the project root. It runs the existing
-harness twice with separately owned `csg_qa_*` databases and drops each database
-on exit. The enabled run seeds a synthetic learner with two memberships. The
+harness in three modes with separately owned `csg_qa_*` databases and drops each
+database on exit. `ACTIVE_SCHOOL_SLUGS=csg scripts/qa/run start` prepares the
+legacy synthetic fixtures for CSG activation before serving them. The gate
+checks that the activated learner can sign in and see their seeded enrollment.
+The two-school run seeds a synthetic learner with two memberships. The
 spec pauses and restores one membership to verify real Rails rejection and the
 updated school list. It also checks keyboard focus, navigation, branding and
-persistence. The disabled run checks the legacy CSG account menu.
+persistence, including Pacific Demo's synthetic community policy. The default
+startup checks the legacy CSG account menu.
 
 The matrix uses Chromium and WebKit at 1280×800 and 390×844. Use the ASUS runner
 for the full matrix from the headless Mac mini. `QA_CHROMIUM_ONLY=1` limits a
