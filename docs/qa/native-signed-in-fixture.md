@@ -180,9 +180,10 @@ lands on its brand without a school picker. Instructor Kai Tan and the classmate
 Rails-only. The seed covers the six shots: Today, "Build an accessible form", a redo
 with feedback on the newsletter form, the "Web Foundations" thread, the pinned office
 hours update and recordings with watch progress. `ACTIVE_SCHOOL_SLUGS` gains
-`harbor-demo` in this mode. Dates are relative to the day you run `up`, in
-`HARBOR_DEMO_TIME_ZONE` (default `Pacific/Guam`, which should match the capture Mac,
-because message times and the greeting use device time).
+`harbor-demo` in this mode. The school's zone is US Central (`America/Chicago`,
+override with `HARBOR_DEMO_TIME_ZONE`), and dates are relative to that zone's day when
+you run `up`. Run the capture simulator in the same zone and capture on the same
+day, because message times and the greeting use device time.
 
 ## Teardown
 

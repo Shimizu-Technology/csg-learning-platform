@@ -11,9 +11,12 @@ require_relative "boot"
 SLUG = "harbor-demo".freeze
 abort "Run native-fixture-seed.rb first" unless School.csg && User.exists?(3)
 
-# Match the capture Mac's zone so message times, due dates and greetings agree.
-zone = ActiveSupport::TimeZone[ENV.fetch("HARBOR_DEMO_TIME_ZONE", "Pacific/Guam")]
+# The school's own zone, US Central. Run the capture simulator in the same zone:
+# message times and the greeting use device time.
+zone = ActiveSupport::TimeZone[ENV.fetch("HARBOR_DEMO_TIME_ZONE", "America/Chicago")]
 today = zone.today
+office_day = (today + 1).strftime("%A")
+due_day = (today + 2).strftime("%A")
 at = ->(days_ago, hour, minute = 0) { zone.local(today.year, today.month, today.day, hour, minute) - days_ago.days }
 
 previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
@@ -155,9 +158,9 @@ begin
     end
 
     Announcement.create!(cohort: cohort, school_id: harbor.id, author: kai, title: "Week 3 office hours", audience: :cohort, status: :published, pinned: true,
-                         published_at: at.call(1, 16), body: "Drop in Friday from 5:00 to 6:00 PM for help with forms and validation. Bring your contact form and any questions about labels.")
-    Announcement.create!(cohort: cohort, school_id: harbor.id, author: kai, title: "Reminder: newsletter form due Friday", audience: :cohort, status: :published,
-                         published_at: at.call(0, 7, 30), body: "Submit your newsletter sign-up form by Friday at 9:00 PM. Check that every field has a visible label before you send it.")
+                         published_at: at.call(1, 16), body: "Drop in #{office_day} from 5:00 to 6:00 PM for help with forms and validation. Bring your contact form and any questions about labels.")
+    Announcement.create!(cohort: cohort, school_id: harbor.id, author: kai, title: "Reminder: newsletter form due #{due_day}", audience: :cohort, status: :published,
+                         published_at: at.call(0, 7, 30), body: "Submit your newsletter sign-up form by #{due_day} at 9:00 PM. Check that every field has a visible label before you send it.")
     Announcement.create!(cohort: cohort, school_id: harbor.id, author: kai, title: "Welcome to week 3", audience: :cohort, status: :published,
                          published_at: at.call(3, 9), body: "This week is all about forms: labels, grouping and validation.")
     cohort.office_hours.create!(title: "Week 3 office hours", starts_at: at.call(-1, 17), ends_at: at.call(-1, 18), recurrence: :weekly,
