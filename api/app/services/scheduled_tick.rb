@@ -82,7 +82,9 @@ class ScheduledTick
       daily_hour: nil,
       hold_lock: false,
       call: ->(now, _last_date, metrics) { GithubIssueDeliveryDrain.new(max_duration: GithubIssueDeliveryDrain::DEFAULT_MAX_DURATION).call(now: now, metrics: metrics) }
-    )
+    ),
+    Task.new(name: "db_backup_freshness", daily_hour: nil,
+      call: ->(now, _last_date, metrics) { DbBackupFreshness.new.call(now: now, metrics: metrics) })
   ].freeze
 
   def initialize(now: Time.current, dry_run: self.class.dry_run, tasks: TASKS, logger: Rails.logger)
@@ -211,6 +213,7 @@ class ScheduledTick
     case task.name
     when "intervention_follow_ups" then InterventionFollowUpJob.preview(@now, school_id: school&.id)
     when "daily_unlocks" then DailyUnlockNotifications.new.preview(now: @now, last_date: state&.last_school_date, school_id: school&.id, **unlock_options)
+    when "db_backup_freshness" then DbBackupFreshness.preview
     when "scheduled_updates" then ScheduledAnnouncementPublisher.preview(@now)
     when "expo_push_receipts" then { would_claim: ExpoPushReceipt.due.limit(ExpoPushReceiptJob::BATCH_SIZE).count }
     when "learner_nudges" then LearnerNudges.preview(@now, school_id: school&.id)
