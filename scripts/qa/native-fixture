@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native signed-in QA fixture: a local API with development Clerk personas.
 
-  scripts/qa/native-fixture up [--clerk-env-file FILE]... [--offline-clerk] [--schools off|on] [--port N] [--tag TAG]
+  scripts/qa/native-fixture up [--clerk-env-file FILE]... [--offline-clerk] [--schools off|on] [--harbor-demo] [--port N] [--tag TAG]
   scripts/qa/native-fixture restart --schools off|on
   scripts/qa/native-fixture verify [--clerk-env-file FILE]...
   scripts/qa/native-fixture status
@@ -85,7 +85,7 @@ def rails_env(state, schools):
                CLERK_PRIMARY_ENVIRONMENT='development', CLERK_DEVELOPMENT_ISSUER=state['issuer'],
                NATIVE_QA_STATE=str(CLERK_STATE), QA_API_PORT=str(state['api_port']))
     if schools == 'on':
-        env['ACTIVE_SCHOOL_SLUGS'] = 'csg,actualize-demo'
+        env['ACTIVE_SCHOOL_SLUGS'] = 'csg,actualize-demo' + (',harbor-demo' if state.get('harbor_demo') else '')
     return env
 
 
@@ -192,7 +192,8 @@ def up(args):
     if args.port and args.port in (5432, 3000, 5173):
         raise RuntimeError('Choose a port other than a shared default (5432, 3000, 5173)')
     (STATE / 'api.log').write_text('')
-    state = {'created': False, 'database': database, 'api_port': api_port, 'processes': [], 'schools': args.schools}
+    state = {'created': False, 'database': database, 'api_port': api_port, 'processes': [], 'schools': args.schools,
+             'harbor_demo': args.harbor_demo}
     # Development Clerk users (or an offline synthetic issuer) first, so the
     # seed can link Rails users to the Clerk subjects.
     if args.offline_clerk:
@@ -216,6 +217,8 @@ def up(args):
         with (STATE / 'seed.log').open('w') as log:
             command(['bundle', 'exec', 'ruby', '../scripts/qa/seed.rb'], log)
             command(['bundle', 'exec', 'ruby', '../scripts/qa/native-fixture-seed.rb'], log)
+            if args.harbor_demo:
+                command(['bundle', 'exec', 'ruby', '../scripts/qa/harbor-demo-screenshots-seed.rb'], log)
         start_api(state, args.schools)
         print_summary(state)
     except BaseException:
@@ -277,6 +280,8 @@ def main():
     p.add_argument('--clerk-env-file', action='append', help='local env file with the development Clerk keys (repeatable)')
     p.add_argument('--offline-clerk', action='store_true', help='synthetic local issuer for headless checks; no Clerk calls')
     p.add_argument('--schools', choices=['off', 'on'], default='off', help='off = production CSG parity; on = csg,actualize-demo')
+    p.add_argument('--harbor-demo', action='store_true',
+                   help='App Store screenshot data: the learner becomes Ava Rivera in Harbor Demo School (needs --schools on)')
     p.add_argument('--port', type=int)
     p.add_argument('--tag')
     p = sub.add_parser('restart')

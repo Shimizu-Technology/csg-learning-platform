@@ -33,6 +33,12 @@ class LibpqEnvironmentTest(unittest.TestCase):
                 self.assertEqual(env['DATABASE_URL'], 'postgresql://localhost/csg_qa_native_unit')
                 fixture.assert_database(env, STATE['database'])
 
+    def test_harbor_demo_school_is_active_only_when_seeded(self):
+        self.assertEqual(fixture.rails_env(STATE, 'on')['ACTIVE_SCHOOL_SLUGS'], 'csg,actualize-demo')
+        self.assertEqual(fixture.rails_env(dict(STATE, harbor_demo=True), 'on')['ACTIVE_SCHOOL_SLUGS'],
+                         'csg,actualize-demo,harbor-demo')
+        self.assertNotIn('ACTIVE_SCHOOL_SLUGS', fixture.rails_env(dict(STATE, harbor_demo=True), 'off'))
+
     def test_drop_environment_drops_planted_pg_variables(self):
         url = 'postgresql://localhost/csg_qa_native_unit'
         with mock.patch.dict(os.environ, PLANTED):
