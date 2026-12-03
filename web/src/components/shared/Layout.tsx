@@ -1,7 +1,7 @@
 import { conversationAttentionCount, subscribeUnreadRefresh, unreadRefreshVersion } from '../../lib/unread'
 import { ConversationSummaryFreshness } from '../../lib/conversationSummaryFreshness'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, Outlet, useLocation } from 'react-router-dom'
+import { Link, matchPath, Outlet, useLocation } from 'react-router-dom'
 import { ReturnOrigin } from '../../contexts/PreviewNavigationContext'
 import { originLabel } from '../../lib/recordOrigin'
 import { usePageFade } from '../../lib/motion'
@@ -349,17 +349,22 @@ export function Layout({ children }: LayoutProps) {
   }, [collapsedTooltip, hideCollapsedTooltip])
   useEffect(() => () => cancelCollapsedTooltipHide(), [cancelCollapsedTooltipHide])
 
+  const activePathname = location.state?.fromToday === true &&
+    matchPath('/admin/cohorts/:cohortId/attendance/:officeHourId', location.pathname)
+    ? '/admin'
+    : location.pathname
+
   const isActive = (path: string, exact?: boolean) => {
     const pathname = path.split('?')[0]
-    if (pathname === '/dashboard' || exact) return location.pathname === pathname
+    if (pathname === '/dashboard' || exact) return activePathname === pathname
     if (pathname === '/materials') {
       return (
-        location.pathname.startsWith('/materials') ||
-        location.pathname.startsWith('/lessons/') ||
-        location.pathname.startsWith('/modules/')
+        activePathname.startsWith('/materials') ||
+        activePathname.startsWith('/lessons/') ||
+        activePathname.startsWith('/modules/')
       )
     }
-    return location.pathname.startsWith(pathname)
+    return activePathname.startsWith(pathname)
   }
 
   const getNavUnreadCount = (path: string) => {
