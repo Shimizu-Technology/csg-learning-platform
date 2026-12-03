@@ -79,6 +79,7 @@ it.each([1280, 390])('queues and downloads work from the mocked Profile at %ipx'
   container.style.width = `${width}px`
   try {
     vi.mocked(api.getLearnerWorkExport)
+      .mockReset()
       .mockResolvedValueOnce({ data: { download_url: null, pending: false }, error: null })
       .mockResolvedValueOnce({ data: { download_url: null, pending: true }, error: null })
       .mockResolvedValueOnce({ data: { download_url: 'https://storage.example.test/archive.zip', pending: false }, error: null })
@@ -88,7 +89,7 @@ it.each([1280, 390])('queues and downloads work from the mocked Profile at %ipx'
     const archive = container.querySelector('#download-my-work')!
     await act(async () => archive.querySelector('button')!.click())
     expect(api.requestLearnerWorkExport).toHaveBeenCalledTimes(1)
-    expect(archive.querySelector('[role="status"]')?.textContent).toContain('when your ZIP is ready')
+    expect(archive.querySelector('[role="status"]')?.textContent).toBe('We’ll let you know in Notifications when your ZIP is ready.')
     await act(async () => archive.querySelector('button')!.click())
     expect(archive.querySelector('[role="status"]')?.textContent).toContain('Check Notifications')
     expect(api.requestLearnerWorkExport).toHaveBeenCalledTimes(1)

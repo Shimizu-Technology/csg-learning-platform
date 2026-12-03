@@ -47,7 +47,7 @@ export function DownloadMyWork() {
           setError(request.error)
         } else {
           setQueued(true)
-          setMessage('We’ll notify you here when your ZIP is ready.')
+          setMessage('We’ll let you know in Notifications when your ZIP is ready.')
         }
       }
     } catch {
