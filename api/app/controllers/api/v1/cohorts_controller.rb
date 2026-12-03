@@ -808,7 +808,7 @@ module Api
           end_date: cohort.end_date, curriculum_name: CurriculumName.in_cohort(cohort),
           enrolled_count: roster.count, active_count: roster.active.count,
           grade_progress_csv_available: observer_grade_csv_enabled?(cohort),
-          **(FeatureSwitches.enabled?(:attendance, cohort: cohort) ? { attendance_available: true } : {})
+          **(FeatureSwitches.enabled?(:attendance, cohort: cohort, school: scoped_school_features) ? { attendance_available: true } : {})
         }
       end
 

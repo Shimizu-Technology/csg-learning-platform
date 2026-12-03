@@ -205,7 +205,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
 
       <PageHeader title={library ? `${brand.schoolAbbreviation} Alumni library` : outline.course_title} description={<>{context.map((item, index) => <span key={index}>{index > 0 && ' · '}{item}</span>)}</>} />
 
-      {!preview && enrollments?.some((entry) => entry.cohort.id === outline.cohort.id && entry.cohort.features?.attendance === true) &&
+      {!preview && !user?.is_staff && enrollments?.some((entry) => entry.cohort.id === outline.cohort.id && entry.cohort.features?.attendance === true) &&
         <LearnerAttendance enabled cohortId={outline.cohort.id} />}
       {outline.enrollment_status === 'paused' && <PausedLearningBanner cohortId={cohortId} pausedSince={outline.paused_since} />}
       {outline.read_only && outline.enrollment_status !== 'paused' && (

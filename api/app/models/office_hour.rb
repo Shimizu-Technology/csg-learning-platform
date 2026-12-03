@@ -63,8 +63,8 @@ class OfficeHour < ApplicationRecord
   end
 
   def scheduled_occurrence?(time)
-    return false if time < starts_at
     return time == starts_at if recurrence_once?
+    return false if time < starts_at.change(usec: 0)
 
     offset = ((time.in_time_zone(timezone).to_date - starts_at.in_time_zone(timezone).to_date).to_i / 7)
     weekly_start_at(offset) == time

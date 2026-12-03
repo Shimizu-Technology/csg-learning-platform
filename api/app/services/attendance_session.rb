@@ -70,12 +70,10 @@ class AttendanceSession
   end
 
   def active_at_occurrence?(enrollment, transitions)
-    if transitions.present?
-      following = transitions.find { |event| event.created_at > @starts_at }
-      return following.changeset.fetch("status").first == "active" if following
+    following = transitions&.find { |event| event.created_at > @starts_at }
+    return following.changeset.fetch("status").first == "active" if following
 
-      return transitions.last.changeset.fetch("status").last == "active"
-    end
+    # Changes made while attendance was off are absent from the ledger.
 
     enrollment.status == "active" ||
       (enrollment.paused? && enrollment.paused_at && enrollment.paused_at > @starts_at) ||

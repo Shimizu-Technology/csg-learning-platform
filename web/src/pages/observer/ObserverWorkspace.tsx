@@ -209,7 +209,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   const attendanceLearner = path.match(/^\/cohorts\/\d+\/attendance\/learners\/(\d+)$/)?.[1]
   if (cohortId && attendanceLearner) {
     return <Read<AttendanceHistoryData> endpoint={`/observer${cohort}/attendance/learners/${attendanceLearner}`} back={`${back}/attendance`}>
-      {(data) => <Page title={data.full_name} back={`${back}/attendance`}><AttendanceHistory data={data} showCohort showFlag /></Page>}
+      {(data) => <Page title={data.full_name} back={`${back}/attendance`} backLabel="Back to attendance"><AttendanceHistory data={data} showCohort showFlag /></Page>}
     </Read>
   }
   if (cohortId && path === `${cohort}/attendance`) {
@@ -382,9 +382,9 @@ function formatTime(value: string, timeZone?: string) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(value))
 }
 
-function Page({ title, back, children }: { title: string; back: string; children: React.ReactNode }) {
+function Page({ title, back, backLabel = 'Back to cohort overview', children }: { title: string; back: string; backLabel?: string; children: React.ReactNode }) {
   return <>
-    <Link className={linkStyle} to={back}>Back to cohort overview</Link>
+    <Link className={linkStyle} to={back}>{backLabel}</Link>
     <h1 className="text-3xl font-bold">{title}</h1>
     {children}
   </>

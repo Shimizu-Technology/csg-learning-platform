@@ -375,7 +375,7 @@ module Api
 
       def staff_attendance(enrollment)
         cohort = enrollment.cohort
-        return {} unless FeatureSwitches.enabled?(:attendance, cohort: cohort)
+        return {} unless FeatureSwitches.enabled?(:attendance, cohort: cohort, school: scoped_school_features)
 
         { attendance: AttendanceCounts.new(cohort, school_setting: current_school_setting).for_enrollments([ enrollment.id ]).fetch(enrollment.id) }
       end
