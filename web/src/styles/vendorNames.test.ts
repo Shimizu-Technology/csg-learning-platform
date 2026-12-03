@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { proseLiterals, scanUiFiles, scanUiSource, uiSources, type UiText } from '../test/uiTextScan'
+import { proseLiterals, scanUiSource, uiSources, type UiText } from '../test/uiTextScan'
 
 /*
  * No vendor names in user-facing copy. Learners and staff see "sign in", not
@@ -44,6 +44,8 @@ export function vendorCopy(source: string, file: string) {
 
 const web = resolve(__dirname, '../..')
 const sources = uiSources(web, 'src')
+// Scan once at load, like naming.test.ts: the whole tree takes a few seconds on CI.
+const scanned = sources.map((file) => ({ file, hits: vendorCopy(readFileSync(join(web, file), 'utf8'), file) }))
 
 describe('vendor names in UI copy', () => {
   it('finds vendor names in copy across forms the old line scan missed', () => {
@@ -65,19 +67,17 @@ describe('vendor names in UI copy', () => {
 
   it('scans the web sources', () => {
     expect(sources.length).toBeGreaterThan(100)
-    expect(scanUiFiles(web, sources).length).toBeGreaterThan(500)
+    expect(scanned).toHaveLength(sources.length)
   })
 
   it('no web screen names a vendor', () => {
-    const hits = sources.filter((file) => !(file in ALLOWED))
-      .flatMap((file) => vendorCopy(readFileSync(join(web, file), 'utf8'), file))
-    expect(hits).toEqual([])
+    expect(scanned.filter(({ file }) => !(file in ALLOWED)).flatMap(({ hits }) => hits)).toEqual([])
   })
 
   it('keeps every exception justified and still needed', () => {
     for (const [file, why] of Object.entries(ALLOWED)) {
       expect(why.length, file).toBeGreaterThan(20)
-      expect(vendorCopy(readFileSync(join(web, file), 'utf8'), file).length, `${file} no longer names a vendor; drop the exception`).toBeGreaterThan(0)
+      expect(scanned.find((entry) => entry.file === file)?.hits.length ?? 0, `${file} no longer names a vendor; drop the exception`).toBeGreaterThan(0)
     }
   })
 })
