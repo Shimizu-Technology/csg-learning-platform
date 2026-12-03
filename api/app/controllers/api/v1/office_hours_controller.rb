@@ -75,13 +75,23 @@ module Api
       def attach_attendance_occurrences(events, rows)
         now = Time.current
         window = (now - 14.days)..(now + 15.minutes)
-        events.zip(rows).each do |event, row|
+        attendance_rows = events.zip(rows).filter_map do |event, row|
           next unless event.event_kind_live_class? && event.school_id == @cohort.school_id
 
           starts_at = event.previous_occurrence_starts(before: window.end, limit: 1, inclusive: true).last
           next unless starts_at && window.cover?(starts_at)
 
           row[:attendance_occurrence] = AttendanceSchedule.occurrence_json(event, starts_at)
+        end
+        return if attendance_rows.empty?
+
+        recorded = AttendanceRecord.for_cohort(@cohort)
+          .where(office_hour_id: attendance_rows.pluck(:office_hour_id), occurrence_starts_at: window)
+          .group(:office_hour_id, :occurrence_starts_at).pluck(:office_hour_id, :occurrence_starts_at)
+          .to_set { |event_id, starts_at| [ event_id, starts_at.utc.iso8601(6) ] }
+
+        attendance_rows.each do |row|
+          row[:recorded] = recorded.include?([ row[:office_hour_id], row[:starts_at] ])
         end
       end
 

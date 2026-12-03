@@ -1,4 +1,4 @@
-import type { AttendanceOccurrence, AttendanceSummary } from './attendance'
+import type { AttendanceSummary } from './attendance'
 import type { components } from './api.generated';
 
 // Saved caches and synthetic previews may omit newer metadata; wire schemas stay strict.
@@ -376,7 +376,7 @@ export interface OfficeHour {
   event_kind: 'office_hours' | 'live_class';
   active: boolean;
   occurrences: OfficeHourOccurrence[];
-  attendance_occurrence?: AttendanceOccurrence;
+  attendance_occurrence?: components['schemas']['CohortOfficeHoursResponse']['office_hours'][number]['attendance_occurrence'];
   created_by?: {
     id: number;
     full_name: string;

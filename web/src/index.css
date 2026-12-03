@@ -565,6 +565,19 @@ a {
     transition: border-color var(--duration-local) var(--ease-out), box-shadow var(--duration-local) var(--ease-out);
   }
 
+  /* Mobile WebKit's native select face ignores the shared control height. */
+  select.app-control:not([multiple]):not([size]) {
+    @apply max-sm:appearance-none max-sm:min-h-11 max-sm:pr-9;
+
+    @variant max-sm {
+      background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+        linear-gradient(-45deg, transparent 50%, currentColor 50%);
+      background-position: right 1.3125rem center, right 1rem center;
+      background-size: 0.3125rem 0.3125rem;
+      background-repeat: no-repeat;
+    }
+  }
+
   .app-link {
     @apply rounded-md font-semibold text-primary-ink underline-offset-4 hover:text-primary-soft-ink hover:underline;
     transition: color var(--duration-local) ease;

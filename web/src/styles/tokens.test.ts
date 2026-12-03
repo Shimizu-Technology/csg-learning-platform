@@ -20,6 +20,11 @@ function ruleBody(selector: RegExp) {
   return css.slice(open + 1, close)
 }
 
+it('styles single-select app controls to maintain their touch height on mobile WebKit', () => {
+  expect(ruleBody(/^ {2}select\.app-control:not\(\[multiple\]\):not\(\[size\]\)\s*\{/m))
+    .toMatch(/@apply[^;]*\bmax-sm:appearance-none\b[^;]*\bmax-sm:min-h-11\b/)
+})
+
 const themeInline = declarations(ruleBody(/@theme inline\s*\{/))
 const staticTheme = declarations(ruleBody(/@theme\s*\{/))
 const lightVars = declarations(ruleBody(/^:root\s*\{/m))

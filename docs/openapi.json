@@ -7824,6 +7824,32 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/office_hours": {
+      "get": {
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cohort office hours and live classes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortOfficeHoursResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/attendance/sessions/{office_hour_id}/{occurrence}": {
       "get": {
         "parameters": [
@@ -19189,6 +19215,203 @@
             "const": "canceled"
           }
         ]
+      },
+      "CohortOfficeHoursResponse": {
+        "type": "object",
+        "properties": {
+          "office_hours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "cohort_id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "starts_at": {
+                  "type": "string"
+                },
+                "ends_at": {
+                  "type": "string"
+                },
+                "meeting_url": {
+                  "type": "string",
+                  "description": "Omitted for observers."
+                },
+                "timezone": {
+                  "type": "string"
+                },
+                "recurrence": {
+                  "type": "string"
+                },
+                "event_kind": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "occurrences": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CohortOfficeHourOccurrence"
+                  }
+                },
+                "created_by": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "full_name": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "full_name",
+                        "email"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Omitted for observers."
+                },
+                "attendance_occurrence": {
+                  "description": "Latest occurrence within the attendance window, included for teachers when attendance is enabled.",
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AttendanceOccurrence"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "recorded": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "recorded"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "cohort_id",
+                "title",
+                "description",
+                "starts_at",
+                "ends_at",
+                "timezone",
+                "recurrence",
+                "event_kind",
+                "active",
+                "occurrences"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "upcoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortOfficeHourOccurrence"
+            }
+          }
+        },
+        "required": [
+          "office_hours",
+          "upcoming"
+        ],
+        "additionalProperties": false
+      },
+      "CohortOfficeHourOccurrence": {
+        "type": "object",
+        "properties": {
+          "office_hour_id": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "meeting_url": {
+            "type": "string",
+            "description": "Omitted for observers."
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "const": "once"
+              },
+              {
+                "const": "weekly"
+              }
+            ]
+          },
+          "event_kind": {
+            "anyOf": [
+              {
+                "const": "office_hours"
+              },
+              {
+                "const": "live_class"
+              }
+            ]
+          }
+        },
+        "required": [
+          "office_hour_id",
+          "title",
+          "description",
+          "starts_at",
+          "ends_at",
+          "timezone",
+          "recurrence",
+          "event_kind"
+        ],
+        "additionalProperties": false
       },
       "OfficeHourOccurrence": {
         "type": "object",

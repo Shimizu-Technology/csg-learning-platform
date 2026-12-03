@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { CohortScheduleManager } from './CohortScheduleManager'
 const api = vi.hoisted(() => ({ getOfficeHours: vi.fn(), createOfficeHour: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ schoolSlug: 'csg', user: null, enrollments: [] }) }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn() }) }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => vi.fn() }))
 it('saves office hours description and timezone with wall-clock times', async () => {
@@ -25,6 +26,41 @@ it('saves office hours description and timezone with wall-clock times', async ()
     await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     expect(api.createOfficeHour).toHaveBeenCalledWith(1, expect.objectContaining({ description: 'Bring your exercises', timezone: 'Asia/Tokyo', starts_at: '2026-12-01T10:00', ends_at: '2026-12-01T11:00' }))
   } finally { act(() => root.unmount()); container.remove() }
+})
+
+it('stacks the session details above all row actions on phones and shows recorded attendance', async () => {
+  const starts = '2026-12-02T16:00:00.000Z'
+  const ends = '2026-12-02T17:00:00.000Z'
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-02T15:50:00.000Z'))
+  const event = {
+    id: 10, title: 'Example live class', starts_at: starts, ends_at: ends, timezone: 'America/Chicago',
+    recurrence: 'once', event_kind: 'live_class', meeting_url: 'https://example.test/class',
+  }
+  api.getOfficeHours.mockResolvedValue({ data: { office_hours: [{ ...event,
+    attendance_occurrence: { office_hour_id: event.id, title: event.title, starts_at: starts, class_date: '2026-12-02', recorded: true },
+  }] } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter><CohortScheduleManager cohortId={1} canManage canManageLearningSchedule={false} attendanceEnabled /></MemoryRouter>))
+    const row = host.querySelector('section > div')!
+    const details = row.firstElementChild!
+    const actions = row.lastElementChild!
+    expect(row.classList.contains('flex-col')).toBe(true)
+    expect(details.textContent).toContain('Example live class')
+    expect(details.querySelector('p')?.textContent).toContain('Live class')
+    expect(actions.classList.contains('flex-wrap')).toBe(true)
+    expect([...actions.querySelectorAll('a, button')].map((control) => control.getAttribute('aria-label') || control.textContent)).toEqual([
+      'Edit attendance', 'Edit Example live class', 'Delete Example live class', 'Add to calendar',
+    ])
+    expect(actions.textContent).toContain('Taken')
+    expect(actions.querySelector('a')?.search).toContain(encodeURIComponent(starts))
+    expect(actions.querySelector('a')?.dataset.variant).toBe('secondary')
+  } finally {
+    act(() => root.unmount())
+    vi.useRealTimers()
+  }
 })
 
 it('switches the attendance link and refreshes when the next weekly class enters the window', async () => {

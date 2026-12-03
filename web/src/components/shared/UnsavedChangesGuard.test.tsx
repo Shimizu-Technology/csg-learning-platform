@@ -17,7 +17,7 @@ it('blocks links and history, keeps editing, confirms leave, and clears after sa
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   const router = createMemoryRouter([{ element: <LeaveGuardProvider><Outlet /></LeaveGuardProvider>, children: [{ path: '/', element: <Form /> }, { path: '/away', element: <p>Away</p> }] }])
-  const click = async (label: string) => { await act(async () => { Array.from(document.querySelectorAll('button,a')).find((node) => node.textContent === label)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) }) }
+  const click = async (label: string) => { await act(async () => { Array.from(document.querySelectorAll('button,a')).find((node) => !node.closest('[inert]') && node.textContent === label)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) }) }
   try {
     await act(async () => root.render(<RouterProvider router={router} />))
     await click('Edit')
@@ -28,6 +28,11 @@ it('blocks links and history, keeps editing, confirms leave, and clears after sa
     await click('Back')
     expect(router.state.location.pathname).toBe('/')
     expect(document.body.textContent).toContain('Leave without saving?')
+    const actions = [...document.querySelectorAll('[role="dialog"] button')].filter((button) =>
+      ['Keep editing', 'Discard changes and leave'].includes(button.textContent ?? ''))
+    expect(actions).toHaveLength(2)
+    expect(actions[0].parentElement).toBe(actions[1].parentElement)
+    expect(actions[0].parentElement?.classList.contains('gap-2')).toBe(true)
     await click('Keep editing'); expect(router.state.location.pathname).toBe('/')
     await click('Back'); await click('Discard changes and leave')
     expect(router.state.location.pathname).toBe('/away')

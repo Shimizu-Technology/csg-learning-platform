@@ -98,6 +98,26 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     refute body.fetch("office_hours").sole.key?("attendance_occurrence")
   end
 
+  test "office hours batch the recorded state for the selected attendance occurrences" do
+    start = 2.days.ago.in_time_zone("America/Chicago").change(hour: 12)
+    recorded = class_at(start)
+    weekly = class_at(start - 1.week, recurrence: :weekly)
+    put_marks(recorded, "present")
+    assert_response :success
+    put_marks(weekly, "late")
+    assert_response :success
+
+    path = "/api/v1/cohorts/#{@cohort.id}/office_hours"
+    queries = capture_queries { get path, headers: headers(@instructor) }
+    assert_response :success
+    occurrences = body.fetch("office_hours").to_h { |row| [ row.fetch("id"), row.fetch("attendance_occurrence") ] }
+    assert_equal [ start.utc.iso8601(6), true ], occurrences.fetch(recorded.id).values_at("starts_at", "recorded")
+    assert_equal [ start.utc.iso8601(6), false ], occurrences.fetch(weekly.id).values_at("starts_at", "recorded")
+    attendance_queries = queries.grep(/SELECT .*FROM "attendance_records"/)
+    assert_equal 1, attendance_queries.size
+    assert_match(/"school_id".*"cohort_id".*GROUP BY/, attendance_queries.first)
+  end
+
   test "historical rosters use the enrollment status at class time" do
     earlier = class_at(4.days.ago)
     later = class_at(2.days.ago)

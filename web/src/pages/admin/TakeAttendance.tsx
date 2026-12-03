@@ -125,9 +125,11 @@ function AttendanceEditor({ cohortId, officeHourId, occurrence, returnTo }: { co
             ))}
           </ul>
           {saveError && <p role="alert" className="text-sm text-danger-ink">{saveError}</p>}
-          {conflict && <Button variant="secondary" onClick={reload}>Reload attendance</Button>}
           {saved && <p role="status" className="text-sm text-ink-secondary">Attendance saved.</p>}
-          <Button type="submit" disabled={saving || saved || conflict}><ClipboardCheck className="size-4" aria-hidden="true" />{saving ? 'Saving…' : 'Save attendance'}</Button>
+          <div className="flex flex-wrap gap-2">
+            {conflict && <Button variant="secondary" onClick={reload}>Reload attendance</Button>}
+            <Button type="submit" disabled={saving || saved || conflict}><ClipboardCheck className="size-4" aria-hidden="true" />{saving ? 'Saving…' : 'Save attendance'}</Button>
+          </div>
         </form>
       ) : <section className="app-surface p-4 text-ink-secondary">No learners were enrolled for this class.</section>)}
     </div>

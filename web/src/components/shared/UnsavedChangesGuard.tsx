@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Modal } from './Modal'
 import { Button } from '../ui/Button'
 import { leavesPath, useLeaveGuard } from '../../lib/useLeaveGuard'
@@ -44,8 +45,16 @@ export function useUnsavedChangesGuard({ dirty, pathnameOnly = true, onDiscard }
     if (!dirty && answer.current) finish(false)
   }, [dirty])
   useEffect(() => () => answer.current?.(false), [])
-  return { release, dialog: <Modal open={asking} onClose={() => finish(false)} title="Leave without saving?" subtitle="Your unsaved changes will be discarded." footer={<>
-    <Button variant="secondary" onClick={() => finish(false)}>Keep editing</Button>
-    <Button variant="danger" onClick={() => finish(true)}>Discard changes and leave</Button>
-  </>} /> }
+  return {
+    release,
+    dialog: asking ? createPortal(
+      <Modal open onClose={() => finish(false)} title="Leave without saving?" subtitle="Your unsaved changes will be discarded." footer={
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => finish(false)}>Keep editing</Button>
+          <Button variant="danger" onClick={() => finish(true)}>Discard changes and leave</Button>
+        </div>
+      } />,
+      document.body,
+    ) : null,
+  }
 }

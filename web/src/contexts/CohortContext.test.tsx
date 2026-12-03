@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CohortSwitcher } from '../components/shared/CohortSwitcher'
 import { api } from '../lib/api'
 import { CohortProvider, useCohortContext } from './CohortContext'
+import type { User } from '../types/api'
 
-const auth = vi.hoisted(() => ({ user: { id: 7, is_staff: true, is_admin: true } }))
+const auth = vi.hoisted(() => ({ user: { id: 7, is_staff: true, is_admin: true, role: 'admin' } as Pick<User, 'id' | 'is_staff' | 'is_admin' | 'role' | 'observer_acknowledgement'> }))
 vi.mock('./AuthContext', () => ({ useAuthContext: () => auth }))
 
 const cohorts = [
@@ -36,8 +37,7 @@ describe('cohort selection', () => {
 
   beforeEach(() => {
     localStorage.clear()
-    auth.user.is_staff = true
-    auth.user.is_admin = true
+    auth.user = { id: 7, is_staff: true, is_admin: true, role: 'admin' }
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
@@ -47,6 +47,27 @@ describe('cohort selection', () => {
     container.remove()
     vi.restoreAllMocks()
     localStorage.clear()
+  })
+
+  it('defers the cohort request and refreshes until the observer accepts the notice', async () => {
+    const getCohorts = vi.spyOn(api, 'getAccessibleCohorts').mockResolvedValue({ data: { cohorts }, error: null, status: 200 })
+    auth.user = { id: 7, is_staff: false, is_admin: false, role: 'observer' }
+    function Controls() {
+      const { refreshCohorts } = useCohortContext()
+      return <button onClick={() => void refreshCohorts()}>Refresh</button>
+    }
+    const router = createMemoryRouter([{ path: '*', element: <CohortProvider><Controls /><TestSurface /></CohortProvider> }])
+    await act(async () => root.render(<RouterProvider router={router} />))
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      container.querySelector<HTMLButtonElement>('button')?.click()
+    })
+    expect(getCohorts).not.toHaveBeenCalled()
+
+    auth.user = { ...auth.user, observer_acknowledgement: { version: 'v1', accepted: true, statements: [], accepted_at: '2026-12-02T15:00:00Z' } }
+    await act(async () => router.navigate('/?after=acknowledgement'))
+    expect(getCohorts).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('Cohort One')
   })
 
   it('uses an authorized deep link and switches from a stale detail route to the new cohort home', async () => {
