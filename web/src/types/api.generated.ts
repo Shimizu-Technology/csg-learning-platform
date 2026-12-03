@@ -12624,7 +12624,7 @@ export interface components {
                 title: string;
                 starts_at: string;
                 class_date: string;
-                recorded?: boolean;
+                recorded: boolean;
                 cohort_id: number;
                 cohort_name: string;
             }[];

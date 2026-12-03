@@ -23163,6 +23163,7 @@
                 "title",
                 "starts_at",
                 "class_date",
+                "recorded",
                 "cohort_id",
                 "cohort_name"
               ],

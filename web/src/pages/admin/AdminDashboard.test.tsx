@@ -61,3 +61,26 @@ it('marks the active summary filter pill and toggles it off when clicked again',
   expect(helpPill.getAttribute('data-selected')).toBe('true')
   expect(helpPill.getAttribute('href')).toBe('/admin?cohort_id=3')
 })
+
+it('marks taken attendance and gives each class the appropriate action', async () => {
+  const session = { office_hour_id: 12, class_date: '2026-11-16', cohort_id: 3, cohort_name: 'Cohort 3' }
+  vi.mocked(api.getDashboard).mockResolvedValue({
+    data: { dashboard: { cohorts: [], today: { ...today, attendance_sessions: [
+      { ...session, starts_at: '2026-11-16T01:00:00.123456Z', title: 'Recorded class', recorded: true },
+      { ...session, starts_at: '2026-11-23T01:00:00.000000Z', class_date: '2026-11-23', title: 'Unrecorded class', recorded: false },
+    ] } } },
+    error: null,
+  } as never)
+
+  await render('/admin')
+  const edit = link('Edit attendance')
+  const take = link('Take attendance')
+  expect(edit.closest('li')?.textContent).toContain('Taken')
+  expect(take.closest('li')?.textContent).not.toContain('Taken')
+  expect(edit.dataset.variant).toBe('secondary')
+  expect(take.dataset.variant).toBe('primary')
+  expect(edit.getAttribute('href')).toBe('/admin/cohorts/3/attendance/12?occurrence=2026-11-16T01%3A00%3A00.123456Z')
+  expect(take.getAttribute('href')).toBe('/admin/cohorts/3/attendance/12?occurrence=2026-11-23T01%3A00%3A00.000000Z')
+  expect(edit.classList.contains('min-h-11')).toBe(true)
+  expect(take.classList.contains('min-h-11')).toBe(true)
+})
