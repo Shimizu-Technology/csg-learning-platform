@@ -139,6 +139,102 @@ for (const width of [1280, 390]) {
   })
 }
 
+for (const width of [1280, 390]) {
+  test(`D-15 keeps the finished section open without a scroll jump at ${width}px`, async ({ page, baseURL }) => {
+    const video = media && await readFile(media)
+    if (!video) throw new Error('Set LESSON_VIDEO_MOCK_MP4 to a synthetic MP4 at least 4 seconds long')
+    const [first, second] = fixture.parts
+    const source = 'fixture-source'
+    const finalRange = '2:4'
+    let completed = false
+    const progress = () => ({
+      status: completed ? 'completed' : 'in_progress',
+      completed_at: null,
+      completed_video_sections: { [source]: completed ? ['0:2', finalRange] : ['0:2'] },
+    })
+    // Let the player show the confirmation before the lesson refresh updates the parts list.
+    let releaseCompletion = () => {}
+    const completionGate = new Promise<void>((resolve) => { releaseCompletion = resolve })
+    await page.setViewportSize({ width, height: width === 1280 ? 850 : 844 })
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.origin !== baseURL) return route.abort()
+      const path = url.pathname
+      if (path === '/fixture.mp4') return route.fulfill({ body: video, contentType: 'video/mp4' })
+      if (!path.startsWith('/api/v1/')) return route.continue()
+      if (path === '/api/v1/sessions') return route.fulfill({ json: {
+        user: { id: 51, clerk_id: 'observer-fixture', first_name: 'Fixture', full_name: 'Fixture Learner', role: 'student', is_staff: false },
+        enrollments: [{ id: 1, status: 'active', cohort }],
+      } })
+      if (path === '/api/v1/cohorts/accessible') return route.fulfill({ json: { cohorts: [cohort] } })
+      if (path === `/api/v1/records/lesson/${lessonId}/related`) return route.fulfill({ json: { related: {
+        type: 'lesson', id: lessonId, context: { cohort, module: { id: 31, name: 'React' } }, items: [],
+      } } })
+      if (path === `/api/v1/lessons/${lessonId}`) {
+        if (completed) await completionGate
+        return route.fulfill({ json: { lesson: {
+          id: lessonId, title: fixture.title, module_id: 31, lesson_type: 'video', cohort_id: cohort.id,
+          video_layout: 'steps', capabilities: { read_only: false, can_submit: true }, objectives: [],
+          content_blocks: [
+            { id: 1, position: 0, title: first.title, block_type: 'video', s3_video_key: 'part-1.mp4', metadata: {},
+              progress: { status: 'completed', completed_at: null } },
+            { id: 2, position: 1, title: second.title, block_type: 'video', s3_video_key: 'part-2.mp4',
+              video_progress_sources: { default: source }, progress: progress(), metadata: { video_segments: [
+                { label: 'Review the task list', start_seconds: 0, end_seconds: 2, required: true },
+                { label: 'Check the result', start_seconds: 2, end_seconds: 4, required: true },
+              ] } },
+            ...[first, second].map(({ section, instructions }, index) => ({
+              id: index + 11, position: index + 2, block_type: 'text', metadata: {},
+              body: `## ${section}\n\n<div data-lesson-video="${index + 1}"></div>\n\n${instructions}`,
+            })),
+          ],
+        } } })
+      }
+      if (path.endsWith('/video_stream')) return route.fulfill({ json: { stream_url: `${baseURL}/fixture.mp4` } })
+      if (path === '/api/v1/content_blocks/2/video_progress') {
+        if (route.request().postDataJSON().completed_section_ranges?.includes(finalRange)) completed = true
+        return route.fulfill({ json: { video_progress: { ...progress(), completed } } })
+      }
+      return route.fulfill({ status: 404, json: { error: 'Fixture endpoint unavailable' } })
+    })
+
+    await page.goto(`/lessons/${lessonId}?cohort_id=${cohort.id}`)
+    const parts = page.getByRole('navigation', { name: 'Lesson video parts' })
+    const part = page.locator('#block-12 #video-part-2 details')
+    const watchedInList = parts.getByRole('link', { name: /Add a task/ }).getByRole('img', { name: 'Watched' })
+    const watchedInSummary = part.locator('summary').getByRole('img', { name: 'Watched' })
+    const play = part.getByRole('button', { name: /Play Check the result/ })
+    const confirmation = play.getByText('Section finished', { exact: true })
+    const position = () => part.evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect()
+      return { top, bottom, scrollY: window.scrollY }
+    })
+    try {
+      await expect(part).toHaveAttribute('open')
+      await expect(watchedInList).toHaveCount(0)
+      await page.evaluate(() => document.fonts.ready)
+      await play.click()
+      await expect(confirmation).toBeInViewport()
+      const before = await position()
+      expect(before.scrollY).toBeGreaterThan(0)
+      releaseCompletion()
+      await expect(watchedInList).toHaveCount(1)
+      await expect(watchedInSummary).toBeVisible()
+      await expect(part).toHaveAttribute('open')
+      await expect(confirmation).toBeInViewport()
+      expect(await position()).toEqual(before)
+      if (output) await page.screenshot({
+        path: resolve(output, `d15-section-finished-${width}.png`), fullPage: true, animations: 'disabled',
+      })
+    } finally {
+      releaseCompletion()
+    }
+    await page.reload()
+    await expect(watchedInSummary).toBeVisible()
+    await expect(part).not.toHaveAttribute('open')
+  })
+}
+
 test('staff can insert, move and delete a placement chip', async ({ page, baseURL }) => {
   const blocks = [
     ...fixture.parts.map((part, index) => ({

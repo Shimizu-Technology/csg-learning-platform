@@ -173,6 +173,11 @@ function hastText(node: HastNode | undefined): string {
   return (node.children || []).map(hastText).join('')
 }
 
+// Keep the video and its disclosure mounted when lesson progress is refreshed.
+function MarkdownVideoPlacement({ 'data-lesson-video': id }: { 'data-lesson-video': string }) {
+  return <LessonVideoPlacement id={id} />
+}
+
 /**
  * The long-form Markdown renderer: lessons, updates, grading feedback, help
  * replies and text submissions. Fenced code always renders as <CodeBlock>,
@@ -189,7 +194,7 @@ export function MarkdownRenderer({ content, starterLinks, variant = 'lesson', on
 
   const components: Components = {
     ...(hasPlacements ? {
-      'lesson-video-placement': ({ 'data-lesson-video': id }: { 'data-lesson-video': string }) => <LessonVideoPlacement id={id} />,
+      'lesson-video-placement': MarkdownVideoPlacement,
     } : {}),
     pre({ node }) {
       const code = (node as HastNode | undefined)?.children?.find((child) => child.type === 'element' && child.tagName === 'code')
