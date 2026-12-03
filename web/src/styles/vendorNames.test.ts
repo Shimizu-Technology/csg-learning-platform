@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { proseLiterals, scanUiSource, uiSources } from '../test/uiTextScan'
+import { proseLiterals, scanUiSource, uiSources, type UiText } from '../test/uiTextScan'
 
 /*
  * No vendor names in user-facing copy. Learners and staff see "sign in", not
@@ -26,8 +26,11 @@ const ALLOWED: Record<string, string> = {
   'src/main.tsx': 'boot error shown only when a deployment is missing its sign-in configuration (operators, not learners)',
 }
 
-export function vendorCopy(source: string, file: string) {
-  const items = [...scanUiSource(source, file), ...proseLiterals(source, file)]
+function scanCopy(source: string, file: string) {
+  return [...scanUiSource(source, file), ...proseLiterals(source, file)]
+}
+
+function vendorHits(items: UiText[], file: string) {
   const seen = new Set<string>()
   return items.filter((item) => {
     const key = `${item.line}:${item.text}`
@@ -37,10 +40,17 @@ export function vendorCopy(source: string, file: string) {
   }).map((item) => `${file}:${item.line}: ${item.text}`)
 }
 
+export function vendorCopy(source: string, file: string) {
+  return vendorHits(scanCopy(source, file), file)
+}
+
 const web = resolve(__dirname, '../..')
 const sources = uiSources(web, 'src')
 // Scan once at load, like naming.test.ts: the whole tree takes a few seconds on CI.
-const scanned = sources.map((file) => ({ file, hits: vendorCopy(readFileSync(join(web, file), 'utf8'), file) }))
+const scanned = sources.map((file) => {
+  const items = scanCopy(readFileSync(join(web, file), 'utf8'), file)
+  return { file, copyCount: items.length, hits: vendorHits(items, file) }
+})
 
 describe('vendor names in UI copy', () => {
   it('finds vendor names in copy across forms the old line scan missed', () => {
@@ -66,7 +76,8 @@ describe('vendor names in UI copy', () => {
 
   it('scans the web sources', () => {
     expect(sources.length).toBeGreaterThan(100)
-    expect(scanned).toHaveLength(sources.length)
+    // The scanner must actually find copy, or the vendor check could pass by seeing nothing.
+    expect(scanned.reduce((total, { copyCount }) => total + copyCount, 0)).toBeGreaterThan(1000)
   })
 
   it('no web screen names a vendor', () => {
