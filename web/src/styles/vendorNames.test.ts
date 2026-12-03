@@ -11,7 +11,15 @@ import { describe, expect, it } from 'vitest'
  * like a sentence (it has a space before the name). Imports, identifiers,
  * comments and env names are fine. "Resend" is left out on purpose: in copy
  * it is the verb ("Resend invite").
+ *
+ * Adding an exception: only where naming the provider is the point. Add
+ * `'<file>': '<why>'` below.
  */
+const ALLOWED: Record<string, string> = {
+  'web/src/pages/Legal.tsx': 'the privacy policy and terms must name the service providers that handle personal data',
+  'web/src/main.tsx': 'boot error shown only when a deployment is missing its sign-in configuration (operators, not learners)',
+}
+
 const VENDORS = 'Clerk|Netlify|Render|Neon|PostHog'
 const JSX_TEXT = new RegExp(`>[^<>{}]*\\b(?:${VENDORS})\\b[^<>{}]*<`, 'g')
 const SENTENCE_STRING = new RegExp(`(['"\`])(?:(?!\\1).)*\\s(?:${VENDORS})\\b(?:(?!\\1).)*\\1`, 'g')
@@ -49,8 +57,17 @@ describe('vendor names in UI copy', () => {
   })
 
   it('no web or native screen names a vendor', () => {
-    const hits = roots.flatMap((root) => sources(root).flatMap((file) =>
-      findVendorCopy(readFileSync(file, 'utf8')).map((hit) => `${relative(resolve(web, '..'), file)}:${hit}`)))
+    const hits = roots.flatMap((root) => sources(root).flatMap((file) => {
+      const name = relative(resolve(web, '..'), file)
+      return name in ALLOWED ? [] : findVendorCopy(readFileSync(file, 'utf8')).map((hit) => `${name}:${hit}`)
+    }))
     expect(hits).toEqual([])
+  })
+
+  it('keeps every exception justified and still needed', () => {
+    for (const [file, why] of Object.entries(ALLOWED)) {
+      expect(why.length, file).toBeGreaterThan(20)
+      expect(findVendorCopy(readFileSync(resolve(web, '..', file), 'utf8')).length, `${file} no longer names a vendor; drop the exception`).toBeGreaterThan(0)
+    }
   })
 })
