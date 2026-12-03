@@ -18,7 +18,8 @@ class AttendanceSchedule
     records = AttendanceRecord.for_cohort(@cohort).where(office_hour_id: events.keys)
       .where("occurrence_starts_at < ?", before).distinct.order(occurrence_starts_at: :desc)
     recorded = records.limit(PAGE_SIZE + 1).pluck(:office_hour_id, :occurrence_starts_at)
-    if recorded.size > PAGE_SIZE
+    more_recorded = recorded.size > PAGE_SIZE
+    if more_recorded
       recorded = records.where("occurrence_starts_at >= ?", recorded.last.last).pluck(:office_hour_id, :occurrence_starts_at)
     end
     rows = (rows + recorded).uniq.sort_by { |id, starts_at| [ -starts_at.to_f, id ] }
@@ -27,10 +28,12 @@ class AttendanceSchedule
       cutoff = page.last.last
       page = rows.take_while { |_, start| start >= cutoff }
     end
+    cutoff = page.last&.last
+    has_older = rows.length > page.length || (more_recorded && records.where("occurrence_starts_at < ?", cutoff).exists?)
     recorded = recorded.to_set
     { occurrences: page.map do |id, starts_at|
         self.class.occurrence_json(events.fetch(id), starts_at).merge(recorded: recorded.include?([ id, starts_at ]))
       end,
-      before: (page.last.last.iso8601(6) if rows.length > page.length) }
+      before: (cutoff.iso8601(6) if has_older) }
   end
 end

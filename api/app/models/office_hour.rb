@@ -24,6 +24,7 @@ class OfficeHour < ApplicationRecord
   validate :meeting_url_is_http
   validate :timezone_is_valid
   validate :preserve_attendance_kind, if: :will_save_change_to_event_kind?
+  validate :preserve_attendance_timezone, if: :will_save_change_to_timezone?
 
   before_validation :set_default_timezone
 
@@ -70,12 +71,14 @@ class OfficeHour < ApplicationRecord
     weekly_start_at(offset) == time
   end
 
-  def previous_occurrence_starts(before:, limit:)
-    return [] if before <= starts_at
+  def previous_occurrence_starts(before:, limit:, inclusive: false)
+    within_bound = ->(start) { start < before || (inclusive && start == before) }
+    first_start = recurrence_once? ? starts_at : weekly_start_at(0)
+    return [] unless within_bound.call(first_start)
     return [ starts_at ] if recurrence_once?
 
     offset, start = next_weekly_start(before)
-    offset -= 1 if start >= before
+    offset -= 1 unless within_bound.call(start)
     [ offset - limit + 1, 0 ].max.upto(offset).map { |week| weekly_start_at(week) }
   end
 
@@ -171,6 +174,12 @@ class OfficeHour < ApplicationRecord
     return unless attendance_recorded?
 
     errors.add(:event_kind, "cannot change for a class with attendance records")
+  end
+
+  def preserve_attendance_timezone
+    return if new_record? || !attendance_recorded?
+
+    errors.add(:timezone, "cannot change for a class with attendance records")
   end
 
   def timezone_is_valid

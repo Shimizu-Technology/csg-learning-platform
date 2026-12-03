@@ -1,5 +1,5 @@
 class AttendanceSession
-  class RosterChanged < StandardError; end
+  class SaveConflict < StandardError; end
 
   def initialize(cohort:, event:, starts_at:, actor:, school_setting:, context:)
     @cohort, @event, @starts_at, @actor, @school_setting = cohort, event, starts_at, actor, school_setting
@@ -13,6 +13,7 @@ class AttendanceSession
     {
       session: AttendanceSchedule.occurrence_json(@event, @starts_at),
       recorded: records_by_enrollment.any?,
+      revision: mark_revision(records_by_enrollment.values),
       roster: enrollments.sort_by { |enrollment| [ names.fetch(enrollment.id).downcase, enrollment.id ] }.map do |enrollment|
         record = records_by_enrollment[enrollment.id]
         { enrollment_id: enrollment.id, full_name: names.fetch(enrollment.id),
@@ -21,7 +22,7 @@ class AttendanceSession
     }
   end
 
-  def save!(marks)
+  def save!(marks, revision:)
     SchoolAuditLedger.batch do
       @event.lock!
       raise ActiveRecord::RecordNotFound unless @event.event_kind_live_class?
@@ -29,18 +30,26 @@ class AttendanceSession
       raise ActiveRecord::RecordNotFound unless existing.any? || (@event.active? && @event.scheduled_occurrence?(@starts_at))
       enrollments = roster(existing.keys, lock: true)
       ids = enrollments.map(&:id).sort
-      raise RosterChanged, "The roster has changed. Reload attendance before saving." unless marks.keys.sort == ids
+      raise SaveConflict, "The roster has changed. Reload attendance before saving." unless marks.keys.sort == ids
+      unless revision == mark_revision(existing.values)
+        raise SaveConflict, "Attendance changed since you opened this class. Reload attendance and reapply your edits."
+      end
       counts = AttendanceCounts.new(@cohort, school_setting: @school_setting)
       before = counts.for_enrollments(ids)
       enrollments.each { |enrollment| save_mark!(enrollment, existing[enrollment.id], marks.fetch(enrollment.id)) }
       after = counts.for_enrollments(ids)
       escalations = AttendanceEscalation.new(@cohort, actor: @actor, school_setting: @school_setting, counts: counts)
       enrollments.each { |enrollment| escalations.call(enrollment, before.fetch(enrollment.id), after.fetch(enrollment.id)) }
+      payload
     end
-    payload
   end
 
   private
+
+  def mark_revision(marks)
+    values = marks.sort_by(&:id).map { |mark| [ mark.id, mark.updated_at.iso8601(6), mark.status, mark.note ] }
+    Digest::SHA256.hexdigest(values.to_json)
+  end
 
   def records
     AttendanceRecord.for_cohort(@cohort).where(office_hour_id: @event.id, occurrence_starts_at: @starts_at)
@@ -73,8 +82,7 @@ class AttendanceSession
     following = transitions&.find { |event| event.created_at > @starts_at }
     return following.changeset.fetch("status").first == "active" if following
 
-    # Changes made while attendance was off are absent from the ledger.
-
+    # Older changes or updates that bypass callbacks may be absent from the ledger.
     enrollment.status == "active" ||
       (enrollment.paused? && enrollment.paused_at && enrollment.paused_at > @starts_at) ||
       (enrollment.completed? && enrollment.completed_at && enrollment.completed_at > @starts_at)

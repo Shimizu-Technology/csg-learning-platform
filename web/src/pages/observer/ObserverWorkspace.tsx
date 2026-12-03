@@ -10,6 +10,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { api, type ApiResponse } from '../../lib/api'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LoadError } from '../../components/shared/LoadError'
 import { MarkdownRenderer } from '../../components/shared/MarkdownRenderer'
 
 type Cohort = {
@@ -143,24 +144,35 @@ function Read<T>({ endpoint, back, children }: { endpoint: string; back: string;
 }
 
 function AttendanceNotifications() {
-  const [notices, setNotices] = useState<{ id: number; title: string; body: string; path: string }[]>([])
+  type Notices = { notifications: { id: number; title: string; body: string; path: string }[] }
+  const [response, setResponse] = useState<ApiResponse<Notices>>()
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    void api.getObserverData<{ notifications: typeof notices }>('/observer/attendance/notifications', controller.signal)
+    void api.getObserverData<Notices>('/observer/attendance/notifications', controller.signal)
       .then((result) => {
-        if (!controller.signal.aborted && result.data) setNotices(result.data.notifications)
-      }).catch(() => {})
+        if (!controller.signal.aborted) setResponse(result)
+      }).catch(() => {
+        if (!controller.signal.aborted) setResponse({ data: null, error: 'Attendance notifications could not be loaded.' })
+      })
     return () => controller.abort()
-  }, [])
-  if (notices.length === 0) return null
+  }, [attempt])
+  if (response?.errorCode === 'feature_disabled') return null
+  const notices = response?.data?.notifications
+  if (notices?.length === 0) return null
   return <section className={card}>
     <h2 className="text-xl font-bold">Attendance notifications</h2>
-    <ul className="divide-y divide-line">
+    {!response && <LoadingSpinner message="Loading attendance notifications…" fullScreen={false} />}
+    {response && !notices && <LoadError error={response.error || 'Attendance notifications could not be loaded.'} retry={() => {
+      setResponse(undefined)
+      setAttempt((value) => value + 1)
+    }} />}
+    {notices && <ul className="divide-y divide-line">
       {notices.map((notice) => <li key={notice.id}>
         <Link className={linkStyle} to={notice.path}>{notice.title}</Link>
         <p className="px-3 pb-2 text-sm text-ink-secondary">{notice.body}</p>
       </li>)}
-    </ul>
+    </ul>}
   </section>
 }
 
@@ -209,7 +221,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
   const attendanceLearner = path.match(/^\/cohorts\/\d+\/attendance\/learners\/(\d+)$/)?.[1]
   if (cohortId && attendanceLearner) {
     return <Read<AttendanceHistoryData> endpoint={`/observer${cohort}/attendance/learners/${attendanceLearner}`} back={`${back}/attendance`}>
-      {(data) => <Page title={data.full_name} back={`${back}/attendance`} backLabel="Back to attendance"><AttendanceHistory data={data} showCohort showFlag /></Page>}
+      {(data) => <Page title={data.full_name} back={`${back}/attendance`} backLabel="Back to attendance"><AttendanceHistory data={data} cohortId={Number(cohortId)} showFlag /></Page>}
     </Read>
   }
   if (cohortId && path === `${cohort}/attendance`) {

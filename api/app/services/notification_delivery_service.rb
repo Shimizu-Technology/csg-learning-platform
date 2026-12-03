@@ -1,4 +1,11 @@
 class NotificationDeliveryService
+  ATTENDANCE_PUSH_COPY = { title: "Attendance update", body: "Open the app to see the attendance follow-up." }.freeze
+
+  # Push uses safe display text while the authenticated in-app notice keeps the details.
+  def self.redact_attendance_push_copy(notifications)
+    notifications.each { |notice| notice.assign_attributes(ATTENDANCE_PUSH_COPY) }
+  end
+
   def self.system_notice(record, notifications)
     PushNotificationJob.perform_later(record.class.name, record.id, notifications.map(&:id)) if notifications.any?
   end
@@ -359,15 +366,14 @@ class NotificationDeliveryService
   def attendance_escalation(intervention, urgent_update:, notify_observers:)
     enrollment = intervention.enrollment
     school_id = intervention.school_id
-    recipients = SchoolRecipients.cohort_staff(cohort: enrollment.cohort, school: school_id)
-    recipients = recipients.where(id: intervention.owner_id) if urgent_update
+    recipients = SchoolRecipients.cohort_staff(cohort: enrollment.cohort, school: school_id, exclude: enrollment.user_id)
+    owner_eligible = recipients.exists?(id: intervention.owner_id)
+    recipients = recipients.where(id: intervention.owner_id) if urgent_update && owner_eligible
     name = AttendanceRosterNames.for([ enrollment ], school_id: (school_id if SchoolContext.enabled?)).fetch(enrollment.id)
     title = "#{intervention.severity_urgent? ? 'Urgent attendance' : 'Attendance'} follow-up for #{name}"
     body = "#{intervention.evidence_snapshot.fetch('absences')} missed classes"
-    owner_notice = nil
-    recipients.where.not(id: enrollment.user_id).find_each do |user|
-      notice = attendance_notification_for(intervention, user, title, body, "/admin/interventions/#{intervention.id}")
-      owner_notice = notice if user.id == intervention.owner_id
+    staff_notices = recipients.find_each.filter_map do |user|
+      attendance_notification_for(intervention, user, title, body, "/admin/interventions/#{intervention.id}")
     end
     if notify_observers && SchoolContext.enabled?
       observers = SchoolMembership.active.observer.where(school_id: school_id).select(:user_id)
@@ -376,7 +382,8 @@ class NotificationDeliveryService
         attendance_notification_for(intervention, observer, title, body, path)
       end
     end
-    NotificationDeliveryService.system_notice(intervention, [ owner_notice ].compact)
+    staff_notices.select! { |notice| notice.user_id == intervention.owner_id } if owner_eligible
+    NotificationDeliveryService.system_notice(intervention, staff_notices)
   end
 
   def intervention_follow_up_due(intervention, push: true)

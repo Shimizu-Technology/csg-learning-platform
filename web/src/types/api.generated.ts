@@ -8993,6 +8993,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** @description Revision returned by the last session read or save. */
+                        revision: string;
                         records: {
                             enrollment_id: number;
                             /** @enum {string} */
@@ -9011,6 +9013,13 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["AttendanceSession"];
                     };
+                };
+                /** @description The roster or marks changed. Reload attendance before saving. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -15789,6 +15798,7 @@ export interface components {
         AttendanceSummaryResponse: {
             learners: {
                 enrollment_id: number;
+                user_id: number;
                 full_name: string;
                 absences: number;
                 lates: number;
@@ -15812,6 +15822,7 @@ export interface components {
         AttendanceSession: {
             session: components["schemas"]["AttendanceOccurrence"];
             recorded: boolean;
+            revision: string;
             roster: {
                 enrollment_id: number;
                 /** @enum {string} */

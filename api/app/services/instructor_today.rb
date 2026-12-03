@@ -106,7 +106,7 @@ class InstructorToday
     window = (@now - 14.days)..(@now + 15.minutes)
     @cohorts.select { |cohort| ids.include?(cohort.id) && cohort.school_id.present? }.flat_map do |cohort|
       cohort.office_hours.active.where(school_id: cohort.school_id, event_kind: :live_class).flat_map do |event|
-        event.previous_occurrence_starts(before: window.end + 1.second, limit: 3).filter_map do |starts_at|
+        event.previous_occurrence_starts(before: window.end, limit: 3, inclusive: true).filter_map do |starts_at|
           next unless window.cover?(starts_at)
 
           AttendanceSchedule.occurrence_json(event, starts_at).merge(cohort_id: cohort.id, cohort_name: cohort.name)

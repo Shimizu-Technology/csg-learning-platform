@@ -1671,8 +1671,8 @@ export const api = {
     }),
   getAttendanceSession: (cohortId: number, officeHourId: number, occurrence: string, signal?: AbortSignal) =>
     fetchApi<AttendanceSession>(`/api/v1/cohorts/${cohortId}/attendance/sessions/${officeHourId}/${encodeURIComponent(occurrence)}`, { signal, cache: 'no-store' }),
-  saveAttendance: (cohortId: number, officeHourId: number, occurrence: string, records: AttendanceMark[]) =>
-    fetchApi<AttendanceSession>(`/api/v1/cohorts/${cohortId}/attendance/sessions/${officeHourId}/${encodeURIComponent(occurrence)}`, { method: 'PUT', body: JSON.stringify({ records }) }),
+  saveAttendance: (cohortId: number, officeHourId: number, occurrence: string, revision: string, records: AttendanceMark[]) =>
+    fetchApi<AttendanceSession>(`/api/v1/cohorts/${cohortId}/attendance/sessions/${officeHourId}/${encodeURIComponent(occurrence)}`, { method: 'PUT', body: JSON.stringify({ revision, records }) }),
   getAttendanceSchedule: (cohortId: number, before?: string) =>
     fetchApi<{ occurrences: AttendanceOccurrence[]; before: string | null }>(`/api/v1/cohorts/${cohortId}/attendance/schedule${before ? `?before=${encodeURIComponent(before)}` : ''}`, { cache: 'no-store' }),
   getAttendanceSummary: (cohortId: number, signal?: AbortSignal) =>

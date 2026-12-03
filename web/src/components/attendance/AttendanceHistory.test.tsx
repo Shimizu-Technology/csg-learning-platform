@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AttendanceHistory as HistoryPanel, LearnerAttendance } from './AttendanceHistory'
 import type { AttendanceHistory } from '../../types/attendance'
 
 const api = vi.hoisted(() => ({ getMyAttendance: vi.fn(), getLearnerAttendance: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: false } }) }))
 
 const fixture: AttendanceHistory = {
   full_name: 'Rowan Example',
@@ -38,10 +40,11 @@ it('makes no request or UI change with the switch off', async () => {
 
 it('uses the class calendar date, shows only the learner record, and hides the limit below threshold', async () => {
   api.getMyAttendance.mockResolvedValue({ data: fixture })
-  await act(async () => root.render(<LearnerAttendance cohortId={5} enabled showCohort />))
+  await act(async () => root.render(<MemoryRouter><LearnerAttendance cohortId={5} enabled showCohort /></MemoryRouter>))
   expect(api.getMyAttendance).toHaveBeenCalledWith(5, expect.any(AbortSignal))
   expect(api.getLearnerAttendance).not.toHaveBeenCalled()
   expect(host.textContent).toContain('Attendance · Synthetic Cohort')
+  expect(host.querySelector('a')?.getAttribute('href')).toBe('/cohorts/5')
   expect(host.textContent).toContain('Dec 2, 2026')
   expect(host.textContent).toContain('Absent')
   expect(host.textContent).not.toContain('limit')

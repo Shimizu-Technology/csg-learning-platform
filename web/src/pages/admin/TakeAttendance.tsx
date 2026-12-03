@@ -3,6 +3,7 @@ import { ClipboardCheck } from 'lucide-react'
 import { useLocation, useParams } from 'react-router-dom'
 import { LoadError } from '../../components/shared/LoadError'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { UnsavedChangesGuard } from '../../components/shared/UnsavedChangesGuard'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { api } from '../../lib/api'
 import { attendanceDate, attendanceStatusLabels, attendanceStatuses } from '../../lib/attendance'
@@ -22,9 +23,10 @@ function AttendanceEditor({ cohortId, officeHourId, occurrence, returnTo }: { co
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saveError, setSaveError] = useState('')
-  const [rosterChanged, setRosterChanged] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [dirty, setDirty] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -40,23 +42,25 @@ function AttendanceEditor({ cohortId, officeHourId, occurrence, returnTo }: { co
 
   function updateMark(rowId: number, patch: Partial<AttendanceMark>) {
     setSaved(false)
+    setDirty(true)
     setData((current) => current && { ...current, roster: current.roster.map((row) => row.enrollment_id === rowId ? { ...row, ...patch } : row) })
   }
 
   async function save() {
-    if (!data || saving) return
+    if (!data || saving || conflict) return
     setSaveError('')
     setSaved(false)
     setSaving(true)
     try {
       const records = data.roster.map(({ enrollment_id, status, note }) => ({ enrollment_id, status, note }))
-      const result = await api.saveAttendance(cohortId, officeHourId, occurrence, records)
+      const result = await api.saveAttendance(cohortId, officeHourId, occurrence, data.revision, records)
       if (!result.data) {
-        setRosterChanged(result.status === 409)
+        setConflict(result.status === 409)
         throw new Error(result.error || 'Attendance could not be saved.')
       }
       setData(result.data)
       setSaved(true)
+      setDirty(false)
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Attendance could not be saved.')
     } finally {
@@ -66,14 +70,16 @@ function AttendanceEditor({ cohortId, officeHourId, occurrence, returnTo }: { co
 
   function reload() {
     setData(undefined)
+    setDirty(false)
     setLoadError('')
     setSaveError('')
-    setRosterChanged(false)
+    setConflict(false)
     setLoadAttempt((value) => value + 1)
   }
 
   return (
     <div className="app-page space-y-5">
+      <UnsavedChangesGuard dirty={dirty} pathnameOnly={false} />
       <LinkButton to={returnTo} variant="secondary">{returnTo === '/admin' ? 'Back to Today' : 'Back to schedule'}</LinkButton>
       <header>
         <h1 className="app-title">{data?.recorded ? 'Edit attendance' : 'Take attendance'}</h1>
@@ -107,9 +113,9 @@ function AttendanceEditor({ cohortId, officeHourId, occurrence, returnTo }: { co
             ))}
           </ul>
           {saveError && <p role="alert" className="text-sm text-danger-ink">{saveError}</p>}
-          {rosterChanged && <Button variant="secondary" onClick={reload}>Reload roster</Button>}
+          {conflict && <Button variant="secondary" onClick={reload}>Reload attendance</Button>}
           {saved && <p role="status" className="text-sm text-ink-secondary">Attendance saved.</p>}
-          <Button type="submit" disabled={saving || saved || rosterChanged}><ClipboardCheck className="size-4" aria-hidden="true" />{saving ? 'Saving…' : 'Save attendance'}</Button>
+          <Button type="submit" disabled={saving || saved || conflict}><ClipboardCheck className="size-4" aria-hidden="true" />{saving ? 'Saving…' : 'Save attendance'}</Button>
         </form>
       ) : <section className="app-surface p-4 text-ink-secondary">No learners were enrolled for this class.</section>)}
     </div>

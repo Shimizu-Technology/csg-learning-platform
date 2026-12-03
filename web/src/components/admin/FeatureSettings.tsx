@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from 'react-router-dom'
 import { History, Settings2 } from 'lucide-react'
 import { api, type FeatureSettingsData } from '../../lib/api'
 import type { AttendanceSettings } from '../../types/attendance'
+import type { CohortSummary } from '../../types/api'
 import { humanize } from '../../lib/glossary'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -224,12 +225,14 @@ function SafeLink({ to, className, children }: { to: string; className?: string;
 
 export function FeatureSettings({
   cohortId,
+  courseDelivery,
   onDraftChange,
   onAttendanceDraftChange,
   showReviewResponse = true,
   onEffectiveChange,
 }: {
   cohortId?: number
+  courseDelivery?: CohortSummary['course_delivery']
   onDraftChange?: (values: Record<string, boolean | null> | null) => void
   onAttendanceDraftChange?: (values: AttendanceSettings | null) => void
   showReviewResponse?: boolean
@@ -242,6 +245,9 @@ export function FeatureSettings({
   const [attendanceDraft, setAttendanceDraft] = useState<AttendanceSettings>({})
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const attendanceInherited = courseDelivery === undefined
+    ? Boolean(data?.attendance_inherited)
+    : Boolean(data?.defaults.attendance) && courseDelivery === 'program'
 
   useEffect(() => {
     let active = true
@@ -303,12 +309,12 @@ export function FeatureSettings({
           key,
           cohortId,
           value: values[key],
-          schoolDefault: key === 'attendance' && cohortId ? Boolean(data.attendance_inherited) : Boolean(data.defaults[key]),
+          schoolDefault: key === 'attendance' && cohortId ? attendanceInherited : Boolean(data.defaults[key]),
         }).effectiveOn
       }
       onEffectiveChange(next)
     }
-  }, [data, values, cohortId, onDraftChange, onEffectiveChange])
+  }, [data, values, cohortId, attendanceInherited, onDraftChange, onEffectiveChange])
 
   async function save() {
     setSaving(true)
@@ -386,7 +392,7 @@ export function FeatureSettings({
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
                     const schoolOn = key === 'attendance' && cohortId
-                      ? Boolean(data.attendance_inherited)
+                      ? attendanceInherited
                       : Boolean(data.defaults[key])
                     const state = resolveEffectiveSwitchState({
                       key,

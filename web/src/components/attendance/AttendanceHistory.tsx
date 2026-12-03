@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Badge } from '../ui/Badge'
 import { LoadError } from '../shared/LoadError'
+import { RecordLink } from '../shared/RecordLink'
 import { api } from '../../lib/api'
 import { attendanceDate, attendanceStatusLabels } from '../../lib/attendance'
 import type { AttendanceHistory as History, AttendanceSummary } from '../../types/attendance'
@@ -10,13 +11,13 @@ export function AttendanceFlag({ summary }: { summary?: AttendanceSummary }) {
   return <Badge tone="warning">Attendance: {summary.absences} missed (limit {summary.absence_threshold})</Badge>
 }
 
-export function AttendanceHistory({ data, showCohort = false, showFlag = false }: { data: History; showCohort?: boolean; showFlag?: boolean }) {
+export function AttendanceHistory({ data, cohortId, showFlag = false }: { data: History; cohortId?: number; showFlag?: boolean }) {
   const { summary, history } = data
   const headingId = useId()
   return (
     <section className="app-surface space-y-3 p-4 sm:p-5" aria-labelledby={headingId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="text-lg font-bold text-ink">Attendance{showCohort ? ` · ${data.cohort_name}` : ''}</h2>
+        <h2 id={headingId} className="text-lg font-bold text-ink">Attendance{cohortId && <> · <RecordLink record={{ type: 'cohort', id: cohortId }} touchTarget>{data.cohort_name}</RecordLink></>}</h2>
         {showFlag && <AttendanceFlag summary={summary} />}
       </div>
       <p className="text-sm text-ink-secondary">
@@ -67,5 +68,5 @@ function AttendanceResource({ cohortId, enrollmentId, showCohort }: { cohortId: 
   if (!response) return <p className="text-sm text-ink-secondary" role="status">Loading attendance…</p>
   if (response.errorCode === 'feature_disabled') return null
   if (!response.data) return <LoadError error={response.error || 'Attendance could not be loaded.'} retry={() => { setResponse(undefined); setAttempt((value) => value + 1) }} />
-  return <AttendanceHistory data={response.data} showCohort={showCohort} showFlag={Boolean(enrollmentId)} />
+  return <AttendanceHistory data={response.data} cohortId={showCohort ? cohortId : undefined} showFlag={Boolean(enrollmentId)} />
 }

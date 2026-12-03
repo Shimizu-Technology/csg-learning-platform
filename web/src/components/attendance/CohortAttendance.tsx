@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { LinkButton, Button } from '../ui/Button'
 import { LoadError } from '../shared/LoadError'
+import { RecordLink } from '../shared/RecordLink'
 import { api } from '../../lib/api'
 import { attendanceDate, attendanceSessionPath } from '../../lib/attendance'
 import type { AttendanceOccurrence } from '../../types/attendance'
@@ -72,7 +73,9 @@ export function CohortAttendance({ cohortId }: { cohortId: number }) {
       <section className="app-surface space-y-2 p-4 sm:p-5">
         <h2 className="text-lg font-bold text-ink">Attendance summary</h2>
         {!summary && <p className="text-sm text-ink-secondary" role="status">Loading attendance…</p>}
-        {summary?.data && <AttendanceSummary learners={summary.data.learners} />}
+        {summary?.data && <AttendanceSummary learners={summary.data.learners} learnerLink={(learner) => (
+          <RecordLink record={{ type: 'student', id: learner.user_id, cohortId }} variant="plain" touchTarget returnLabel="Attendance summary">{learner.full_name}</RecordLink>
+        )} />}
         {summary && !summary.data && <LoadError error={summary.error || 'Attendance summary could not be loaded.'} retry={() => { setSummary(undefined); setSummaryAttempt((value) => value + 1) }} />}
       </section>
     </div>

@@ -1,19 +1,34 @@
-import { useQuery } from '@tanstack/react-query';
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { StyleSheet, Text, View } from 'react-native';
 import { LearningCard } from '@/components/learning-ui';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
 import type { components } from '@/lib/api.generated';
 import { formatCourseDate } from '@/lib/course-time';
+import type { SchoolScope } from '@/lib/school-context';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles } from '@/providers/theme-provider';
 
 const statusLabels = { present: 'Present', late: 'Late', absent: 'Absent', excused: 'Excused' };
 
+const attendanceKey = (userId: number | undefined, schoolScope: SchoolScope, cohortId: number | null) =>
+  ['learner-attendance', userId, schoolScope, cohortId] as const;
+
+export function useLearnerAttendanceRefresh(cohortId: number | null) {
+  const { user, schoolScope } = useSession();
+  const client = useQueryClient();
+  const queryKey = attendanceKey(user?.id, schoolScope, cohortId);
+  const fetching = useIsFetching({ queryKey, exact: true });
+  return {
+    isFetching: fetching > 0,
+    refetch: () => client.refetchQueries({ queryKey, exact: true, type: 'active' }),
+  };
+}
+
 export function LearnerAttendance({ cohortId, showCohort }: { cohortId: number; showCohort?: boolean }) {
   const { api, user, schoolScope } = useSession();
   const query = useQuery({
-    queryKey: ['learner-attendance', user?.id, schoolScope, cohortId],
+    queryKey: attendanceKey(user?.id, schoolScope, cohortId),
     queryFn: ({ signal }) => api.myAttendance(cohortId, signal),
     retry: false,
     gcTime: 0,

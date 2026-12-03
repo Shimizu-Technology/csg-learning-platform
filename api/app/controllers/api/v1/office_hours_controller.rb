@@ -78,7 +78,7 @@ module Api
         events.zip(rows).each do |event, row|
           next unless event.event_kind_live_class? && event.school_id == @cohort.school_id
 
-          starts_at = event.previous_occurrence_starts(before: window.end + 1.second, limit: 1).last
+          starts_at = event.previous_occurrence_starts(before: window.end, limit: 1, inclusive: true).last
           next unless starts_at && window.cover?(starts_at)
 
           row[:attendance_occurrence] = AttendanceSchedule.occurrence_json(event, starts_at)

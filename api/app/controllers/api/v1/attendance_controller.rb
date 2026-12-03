@@ -17,8 +17,8 @@ module Api
       end
 
       def update_session
-        render json: @session.save!(marks)
-      rescue AttendanceSession::RosterChanged => error
+        render json: @session.save!(marks, revision: params[:revision])
+      rescue AttendanceSession::SaveConflict => error
         render json: { error: error.message }, status: :conflict
       rescue ArgumentError, ActiveRecord::RecordInvalid => error
         render json: { error: error.message }, status: :unprocessable_entity
@@ -117,9 +117,7 @@ module Api
       end
 
       def parse_occurrence(value)
-        Time.iso8601(value).utc if value.is_a?(String) && Iso8601TimeInput.explicit_offset?(value)
-      rescue ArgumentError
-        nil
+        Iso8601TimeInput.parse_strict(value)&.utc
       end
 
       def marks
@@ -153,7 +151,7 @@ module Api
         enrollments.sort_by! { |enrollment| [ names.fetch(enrollment.id).downcase, enrollment.id ] }
         summaries = counts.for_enrollments(enrollments.map(&:id))
         learners = enrollments.map do |enrollment|
-          { enrollment_id: enrollment.id, full_name: names.fetch(enrollment.id), **summaries.fetch(enrollment.id) }
+          { enrollment_id: enrollment.id, user_id: enrollment.user_id, full_name: names.fetch(enrollment.id), **summaries.fetch(enrollment.id) }
         end
         record_observer_access!(@cohort, kind: "attendance_summary", row_count: learners.size)
         render json: { learners: learners }

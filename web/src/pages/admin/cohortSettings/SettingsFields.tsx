@@ -127,6 +127,7 @@ export function SettingsFields({ settings }: { settings: CohortSettingsControlle
           <FeatureSettings
             key={`features-${cohort.id}-${savedRevision}`}
             cohortId={cohort.id}
+            courseDelivery={editCourseDelivery}
             onDraftChange={setFeatureDraft}
             onAttendanceDraftChange={setAttendanceDraft}
             onEffectiveChange={setEffectiveFeatures}

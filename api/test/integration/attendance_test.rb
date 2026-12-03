@@ -7,7 +7,7 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,attendance-test"
     @school = School.create!(slug: "attendance-test", name: "Attendance Test", time_zone: "America/Chicago")
-    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: "CSG", time_zone: "Pacific/Guam")
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: "CSG", time_zone: School::CSG_TIME_ZONE)
     @cohort = cohort_for(@school)
     @admin = person("admin", :admin)
     @second_admin = person("second-admin", :admin)
@@ -70,7 +70,7 @@ class AttendanceTest < ActionDispatch::IntegrationTest
         { enrollment_id: @enrollment.id, status: "present", note: "Documented late arrival" },
         { enrollment_id: @other_enrollment.id, status: "present" }
       ]
-      put session_path(event), headers: headers(@instructor), params: { records: rows }, as: :json
+      put_rows(event, rows, actor: @instructor)
       assert_response :success
     end
     change = SchoolAuditEvent.where(action: "attendance.changed").sole
@@ -106,6 +106,87 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     get session_path(later), headers: headers(@instructor)
     assert_response :success
     refute_includes body.fetch("roster").pluck("enrollment_id"), @enrollment.id
+  end
+
+  test "historical rosters include learners active before a drop while attendance was off" do
+    event = class_at(5.days.ago)
+    @setting.update!(features: @setting.features.merge("attendance" => false))
+    travel_to(4.days.ago) { @enrollment.update!(status: :dropped) }
+    @setting.update!(features: @setting.features.merge("attendance" => true))
+    travel_to(3.days.ago) { @enrollment.update!(status: :active) }
+
+    get session_path(event), headers: headers(@instructor)
+    assert_response :success
+    assert_includes body.fetch("roster").pluck("enrollment_id"), @enrollment.id
+  end
+
+  test "rejects a stale attendance form with the same roster and accepts edits after reload" do
+    event = class_at(2.days.ago)
+    path = session_path(event)
+    get path, headers: headers(@instructor)
+    revision = body["revision"]
+    rows = [ { enrollment_id: @enrollment.id, status: "absent" },
+      { enrollment_id: @other_enrollment.id, status: "present" } ]
+    put path, headers: headers(@instructor), params: { records: rows, revision: revision }, as: :json
+    assert_response :success
+
+    stale_rows = [ rows.first.merge(status: "present"), rows.last.merge(status: "late") ]
+    assert_no_difference "SchoolAuditEvent.count" do
+      put path, headers: headers(@second_instructor), params: { records: stale_rows, revision: revision }, as: :json
+      assert_response :conflict
+      assert_match(/Attendance changed/, body.fetch("error"))
+    end
+    get path, headers: headers(@second_instructor)
+    fresh_revision = body.fetch("revision")
+    refute_equal revision, fresh_revision
+    put path, headers: headers(@second_instructor), params: { records: [ rows.first, stale_rows.last ], revision: fresh_revision }, as: :json
+    assert_response :success
+    assert_equal %w[absent late], AttendanceRecord.where(office_hour: event).order(:enrollment_id).pluck(:status)
+  end
+
+  test "rejects impossible dates for attendance sessions and history cursors" do
+    travel_to(Time.utc(2026, 3, 4, 16)) do
+      event = class_at(Time.utc(2026, 3, 2, 16))
+      invalid = CGI.escape("2026-02-30T16:00:00Z")
+      get cohort_path("sessions/#{event.id}/#{invalid}"), headers: headers(@instructor)
+      assert_response :not_found
+      get cohort_path("schedule"), headers: headers(@instructor), params: { before: "2026-02-30T16:00:00Z" }
+      assert_response :unprocessable_entity
+    end
+  end
+
+  test "schedule selects the latest weekly occurrence at or before the attendance window" do
+    start = 2.days.ago.change(usec: 0)
+    event = class_at(start - 1.week, recurrence: :weekly)
+    path = "/api/v1/cohorts/#{@cohort.id}/office_hours"
+
+    travel_to(start - 15.minutes - 0.5.seconds, with_usec: true) do
+      get path, headers: headers(@instructor)
+      assert_equal event.starts_at.utc.iso8601(6), body.fetch("office_hours").sole.dig("attendance_occurrence", "starts_at")
+    end
+    travel_to(start - 15.minutes) do
+      get path, headers: headers(@instructor)
+      assert_equal start.utc.iso8601(6), body.fetch("office_hours").sole.dig("attendance_occurrence", "starts_at")
+    end
+  end
+
+  test "attendance history paginates older recorded sessions after a full tie of inactive classes" do
+    start = 2.days.ago.change(usec: 0)
+    tied = Array.new(AttendanceSchedule::PAGE_SIZE + 1) { class_at(start) }
+    older = class_at(start - 1.day)
+    (tied + [ older ]).each do |event|
+      AttendanceRecord.create!(office_hour: event, occurrence_starts_at: event.starts_at, school: @school, cohort: @cohort,
+        enrollment: @enrollment, user: @learner, status: :present, marked_by: @admin)
+      event.update!(active: false)
+    end
+    get cohort_path("schedule"), headers: headers(@instructor)
+    assert_response :success
+    assert_equal tied.map(&:id).sort, body.fetch("occurrences").pluck("office_hour_id").sort
+    assert_equal start.utc.iso8601(6), body.fetch("before")
+    get cohort_path("schedule"), headers: headers(@instructor), params: { before: body.fetch("before") }
+    assert_response :success
+    assert_equal [ older.id ], body.fetch("occurrences").pluck("office_hour_id")
+    assert_nil body.fetch("before")
   end
 
   test "later rosters include a learner reactivated while attendance was off" do
@@ -268,6 +349,46 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     get endpoint, headers: headers(@observer)
     assert_response :success
     assert_empty body.fetch("notifications")
+  end
+
+  test "urgent attendance updates reach current instructors and admins if the owner lost cohort access" do
+    mark_absences(2.days.ago, 3.days.ago, 4.days.ago, 5.days.ago)
+    intervention = cases.sole
+    assert_equal @second_instructor, intervention.owner
+    intervention.notifications.update_all(read_at: 1.minute.ago)
+    @cohort.update!(support_instructor: nil)
+    @cohort.cohort_instructor_assignments.find_by!(user: @second_instructor).destroy!
+
+    mark_absences(6.days.ago)
+    assert intervention.reload.severity_urgent?
+    assert_equal [ @admin.id, @second_admin.id, @instructor.id ].sort, intervention.notifications.unread.pluck(:user_id).sort
+    assert_equal 1, cases.count
+  end
+
+  test "attendance escalations keep names and counts out of push copy while preserving the in-app notice" do
+    @setting.update!(features: @setting.features.merge("attendance_notify_observers" => true))
+    mark_absences(2.days.ago, 3.days.ago, 4.days.ago)
+    intervention = cases.sole
+    owner_notice = intervention.notifications.find_by!(user: @second_instructor)
+    observer_notice = intervention.notifications.find_by!(user: @observer)
+    providers = [ WebPushNotificationService, ExpoPushNotificationService ]
+    deliveries = {}
+    originals = providers.to_h { |provider| [ provider, provider.method(:intervention_changed) ] }
+    providers.each do |provider|
+      provider.define_singleton_method(:intervention_changed) { |_, notices| deliveries[provider] = notices.map { |notice| [ notice.user_id, notice.title, notice.body ] } }
+    end
+
+    PushNotificationJob.perform_now("Intervention", intervention.id, [ owner_notice.id, observer_notice.id ])
+
+    providers.each do |provider|
+      assert_equal [ [ @second_instructor.id, "Attendance update", "Open the app to see the attendance follow-up." ] ], deliveries.fetch(provider)
+    end
+    [ owner_notice, observer_notice ].each do |notice|
+      assert_includes notice.reload.title, @learner.full_name
+      assert_equal "3 missed classes", notice.body
+    end
+  ensure
+    originals&.each { |provider, original| provider.define_singleton_method(:intervention_changed, original) }
   end
 
   test "observer notifications are disabled when every accessible cohort has attendance off" do
@@ -435,6 +556,11 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     assert_match(/cannot change for a class with attendance records/, body.fetch("errors").join)
     assert event.reload.event_kind_live_class?
 
+    patch path, headers: headers(@instructor), params: { timezone: "UTC" }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/Timezone cannot change for a class with attendance records/, body.fetch("errors").join)
+    assert_equal "America/Chicago", event.reload.timezone
+
     assert_no_difference [ "OfficeHour.count", "AttendanceRecord.count" ] do
       delete path, headers: headers(@instructor)
       assert_response :no_content
@@ -450,7 +576,7 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     admin = person("csg-admin", :admin, school: @csg)
     learner = person("csg-learner", :student, school: @csg)
     enrollment = cohort.enrollments.create!(user: learner)
-    SchoolSetting.create!(id: 1, school_id: @csg.id, features: { "grade_progress_csv" => true })
+    SchoolSetting.find_or_initialize_by(id: 1).update!(school_id: @csg.id, features: { "grade_progress_csv" => true })
     cohort.update!(settings: { "features" => { "grade_progress_csv" => true } })
     get "/api/v1/session", headers: headers(learner, school: @csg)
     assert_response :success
@@ -552,7 +678,15 @@ class AttendanceTest < ActionDispatch::IntegrationTest
 
       { enrollment_id: enrollment.id, status: (enrollment == @enrollment ? status : "present"), note: note }
     end
-    put session_path(event, starts_at: starts_at), headers: headers(actor, school: school), params: { records: rows }, as: :json
+    put_rows(event, rows, actor: actor, school: school, starts_at: starts_at)
+  end
+
+  def put_rows(event, rows, actor: @admin, school: @school, starts_at: event.starts_at)
+    path = session_path(event, starts_at: starts_at)
+    request_headers = headers(actor, school: school)
+    get path, headers: request_headers
+    revision = body["revision"] if response.successful?
+    put path, headers: request_headers, params: { records: rows, revision: revision }, as: :json
   end
 
   def mark_absences(*times)
@@ -583,7 +717,7 @@ class AttendanceRacesTest < ActionDispatch::IntegrationTest
     @slug = "attendance-race-#{SecureRandom.hex(4)}"
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,#{@slug}"
     unless School.csg
-      @created_csg = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Pacific/Guam")
+      @created_csg = School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
     end
     @school = School.create!(slug: @slug, name: "Attendance Race", time_zone: "America/Chicago")
     @users = []
@@ -618,7 +752,9 @@ class AttendanceRacesTest < ActionDispatch::IntegrationTest
 
   test "concurrent saves of one session record one absence and notify once" do
     event = live_class(2.days.ago)
-    assert_enqueued_jobs(1, only: PushNotificationJob) { save_together([ event, event ], blocked_on: event) }
+    assert_enqueued_jobs(1, only: PushNotificationJob) do
+      save_together([ event, event ], blocked_on: event, expected: [ 200, 409 ])
+    end
 
     assert_equal [ event.id ], AttendanceRecord.where(enrollment_id: @enrollment.id, status: :absent).pluck(:office_hour_id)
     assert_one_escalation(absences: 1)
@@ -649,7 +785,7 @@ class AttendanceRacesTest < ActionDispatch::IntegrationTest
       timezone: "America/Chicago", meeting_url: "https://example.test/synthetic-class", event_kind: :live_class, created_by: @instructor)
   end
 
-  def save_together(events, blocked_on:)
+  def save_together(events, blocked_on:, expected: [ 200, 200 ])
     blocked_on.with_lock do
       holder_pid = ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
       @threads = events.zip([ @instructor, @admin ]).map do |event, actor|
@@ -657,7 +793,7 @@ class AttendanceRacesTest < ActionDispatch::IntegrationTest
       end
       wait_for_lock_waiters(holder_pid, workers: @threads)
     end
-    assert_equal [ 200, 200 ], @threads.map { |thread| thread.join(15) && thread.value }
+    assert_equal expected, @threads.map { |thread| thread.join(15) && thread.value }.sort
   end
 
   def save_attendance(event, actor)
@@ -666,7 +802,9 @@ class AttendanceRacesTest < ActionDispatch::IntegrationTest
       occurrence = CGI.escape(event.starts_at.utc.iso8601(6))
       path = "/api/v1/cohorts/#{@cohort.id}/attendance/sessions/#{event.id}/#{occurrence}"
       headers = { "Authorization" => "Bearer #{actor.clerk_id}", "X-School-Slug" => @slug }
-      request.put path, params: { records: [ { enrollment_id: @enrollment.id, status: "absent" } ] }, headers: headers, as: :json
+      request.get path, headers: headers
+      revision = request.response.parsed_body.fetch("revision")
+      request.put path, params: { revision: revision, records: [ { enrollment_id: @enrollment.id, status: "absent" } ] }, headers: headers, as: :json
       request.response.status
     end
   end

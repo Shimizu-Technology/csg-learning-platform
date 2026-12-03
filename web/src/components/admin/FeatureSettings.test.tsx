@@ -174,3 +174,17 @@ it('shows the derived cohort default and sends the threshold and late rule as nu
     features: {}, attendance_absence_threshold: 4, attendance_lates_per_absence: 2,
   }, 12)
 })
+
+it('previews the draft delivery mode while preserving an explicit attendance override', async () => {
+  api.getFeatureSettings.mockResolvedValue({ data: {
+    ...data, features: { attendance: true }, defaults: { attendance: true }, overrides: { attendance: true },
+    attendance_inherited: true,
+  } })
+  await act(async () => root.render(<FeatureSettings cohortId={12} courseDelivery="self_paced" />))
+  const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-attendance]')!
+  expect(select.value).toBe('on')
+  expect(select.options[0].textContent).toContain('Inherit → Off')
+  await act(async () => root.render(<FeatureSettings cohortId={12} courseDelivery="program" />))
+  expect(select.value).toBe('on')
+  expect(select.options[0].textContent).toContain('Inherit → On')
+})

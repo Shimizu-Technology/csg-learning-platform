@@ -500,9 +500,6 @@ class Enrollment < ApplicationRecord
   def record_attendance_status_change
     return unless school_id
 
-    school_features = FeatureSwitches.for_setting(SchoolSetting.for_school_id(school_id))
-    return unless FeatureSwitches.enabled?(:attendance, cohort: cohort, school: school_features)
-
     SchoolAuditLedger.record!(school_id: school_id, action: "attendance.enrollment_status_changed",
       subject_type: "Enrollment", subject_id: id, changeset: { "status" => saved_change_to_status },
       details: { "cohort" => cohort_id })

@@ -7902,6 +7902,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The roster or marks changed. Reload attendance before saving."
           }
         },
         "requestBody": {
@@ -7911,6 +7914,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "revision": {
+                    "type": "string",
+                    "description": "Revision returned by the last session read or save."
+                  },
                   "records": {
                     "type": "array",
                     "items": {
@@ -7949,6 +7956,7 @@
                   }
                 },
                 "required": [
+                  "revision",
                   "records"
                 ],
                 "additionalProperties": false
@@ -37467,6 +37475,9 @@
                 "enrollment_id": {
                   "type": "integer"
                 },
+                "user_id": {
+                  "type": "integer"
+                },
                 "full_name": {
                   "type": "string"
                 },
@@ -37491,6 +37502,7 @@
               },
               "required": [
                 "enrollment_id",
+                "user_id",
                 "full_name",
                 "absences",
                 "lates",
@@ -37569,6 +37581,9 @@
           "recorded": {
             "type": "boolean"
           },
+          "revision": {
+            "type": "string"
+          },
           "roster": {
             "type": "array",
             "items": {
@@ -37614,6 +37629,7 @@
         "required": [
           "session",
           "recorded",
+          "revision",
           "roster"
         ],
         "additionalProperties": false
