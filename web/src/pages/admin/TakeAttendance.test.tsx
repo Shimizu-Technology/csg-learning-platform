@@ -54,6 +54,28 @@ async function save() {
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
 }
 
+it.each([
+  ['Present', 'bg-success-soft', 'check'],
+  ['Late', 'bg-warning-soft', 'clock'],
+  ['Absent', 'bg-danger-soft', 'x'],
+  ['Excused', 'bg-info-soft', 'shield-check'],
+])('shows the %s color and icon only when selected', async (label, fill, icon) => {
+  await render()
+  const selected = statusButton('Rowan Example', label)
+  await act(async () => selected.click())
+
+  expect(selected.getAttribute('aria-pressed')).toBe('true')
+  expect(selected.classList.contains(fill)).toBe(true)
+  expect(selected.querySelector(`svg.lucide-${icon}[aria-hidden="true"]`)).not.toBeNull()
+
+  const unselected = Array.from(selected.parentElement!.querySelectorAll('button[aria-pressed="false"]'))
+  expect(unselected).toHaveLength(3)
+  for (const button of unselected) {
+    expect(button.classList.contains('border-line')).toBe(true)
+    expect(button.querySelector('svg')).toBeNull()
+  }
+})
+
 it('starts present, saves the full roster, and shows the stored status on reopen', async () => {
   await render()
   expect(statusButton('Rowan Example', 'Present').getAttribute('aria-pressed')).toBe('true')

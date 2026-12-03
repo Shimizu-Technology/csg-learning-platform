@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ClipboardCheck } from 'lucide-react'
+import { Check, ClipboardCheck, Clock, ShieldCheck, X } from 'lucide-react'
 import { useLocation, useParams } from 'react-router-dom'
 import { LoadError } from '../../components/shared/LoadError'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
@@ -9,6 +9,13 @@ import { api } from '../../lib/api'
 import { attendanceDate, attendanceStatusLabels, attendanceStatuses } from '../../lib/attendance'
 import type { AttendanceMark, AttendanceSession } from '../../types/attendance'
 import { cohortPath } from '../../lib/routes'
+
+const selectedStatus = {
+  present: { Icon: Check, colors: 'border-success-line bg-success-soft text-success-ink' },
+  late: { Icon: Clock, colors: 'border-warning-line bg-warning-soft text-warning-ink' },
+  absent: { Icon: X, colors: 'border-danger-line bg-danger-soft text-danger-ink' },
+  excused: { Icon: ShieldCheck, colors: 'border-info-line bg-info-soft text-info-ink' },
+}
 
 export function TakeAttendance() {
   const { cohortId, officeHourId } = useParams()
@@ -92,16 +99,21 @@ function AttendanceEditor({ cohortId, officeHourId, occurrence, returnTo }: { co
           <ul className="app-surface divide-y divide-line">
             {data.roster.map((row) => (
               <li key={row.enrollment_id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-end">
-                <div className="min-w-0 space-y-2">
+                <div className="@container min-w-0 space-y-2">
                   <p className="font-semibold text-ink [overflow-wrap:anywhere]">{row.full_name}</p>
-                  <div role="group" aria-label={`Attendance for ${row.full_name}`} className="grid grid-cols-2 gap-1.5 min-[400px]:grid-cols-4">
-                    {attendanceStatuses.map((status) => (
-                      <button key={status} type="button" disabled={saving} aria-pressed={status === row.status}
-                        onClick={() => updateMark(row.enrollment_id, { status })}
-                        className={`min-h-11 rounded-xl border px-1.5 text-sm font-semibold ${status === row.status ? 'border-ink bg-surface-sunken text-ink' : 'border-line text-ink-secondary hover:border-line-strong'}`}>
-                        {attendanceStatusLabels[status]}
-                      </button>
-                    ))}
+                  <div role="group" aria-label={`Attendance for ${row.full_name}`} className="grid grid-cols-2 gap-1.5 @min-[25rem]:grid-cols-4">
+                    {attendanceStatuses.map((status) => {
+                      const selected = status === row.status
+                      const { Icon, colors } = selectedStatus[status]
+                      return (
+                        <button key={status} type="button" disabled={saving} aria-pressed={selected}
+                          onClick={() => updateMark(row.enrollment_id, { status })}
+                          className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-1.5 text-sm font-semibold ${selected ? colors : 'border-line text-ink-secondary hover:border-line-strong'}`}>
+                          {selected && <Icon className="size-4 shrink-0" aria-hidden="true" />}
+                          {attendanceStatusLabels[status]}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
                 <label className="min-w-0 text-sm text-ink-secondary">
