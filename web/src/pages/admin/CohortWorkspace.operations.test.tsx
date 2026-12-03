@@ -3,17 +3,58 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
+import { api } from '../../lib/api'
 import { CohortWorkspace } from './CohortWorkspace'
 const state = vi.hoisted(() => ({ admin: false, features: {} as Record<string, boolean> }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: state.admin }, schoolFeatures: state.features }) }))
 vi.mock('../../lib/api', () => ({ api: {
-  getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python' } } }),
-  getCohortHome: async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } }),
+  getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
+  getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
+  getAttendanceSummary: vi.fn(async () => ({ data: { learners: [] }, error: null })),
   getChannels: async () => ({ data: { channels: [{ id: 21, cohort_id: 4, name: 'Class Chat', visibility: 'cohort' }, { id: 22, cohort_id: 5, name: 'Elsewhere', visibility: 'cohort' }] } }),
 } }))
 vi.mock('../../components/admin/CohortScheduleManager', () => ({ CohortScheduleManager: ({ canManage, canManageLearningSchedule }: { canManage: boolean; canManageLearningSchedule: boolean }) => <p>Classes & office hours · {canManage ? 'Add session' : 'Read only'} · {canManageLearningSchedule ? 'Lesson releases' : 'No release edits'}</p> }))
 vi.mock('../../components/admin/RecordingUploadManager', () => ({ RecordingUploadManager: ({ cohortId }: { cohortId: number }) => <p>Recording manager for {cohortId}</p> }))
 vi.mock('./PrivateMeetings', () => ({ StaffPrivateMeetings: ({ cohortId }: { cohortId: number }) => <p>Private meetings for {cohortId}</p> }))
+
+it('shows attendance access loading, then retries a home error before opening attendance', async () => {
+  state.features = { attendance: true, private_meetings: false }
+  const getHome = vi.mocked(api.getCohortHome)
+  const getSummary = vi.mocked(api.getAttendanceSummary)
+  getHome.mockClear()
+  getSummary.mockClear()
+  let resolveHome!: (result: Awaited<ReturnType<typeof api.getCohortHome>>) => void
+  getHome.mockReturnValueOnce(new Promise((resolve) => { resolveHome = resolve }))
+
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=schedule'],
+  })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.querySelector('[role="status"][aria-busy="true"]')?.textContent).toContain('Checking attendance access…')
+    expect(getSummary).not.toHaveBeenCalled()
+
+    await act(async () => resolveHome({ data: null, error: 'Cohort updates unavailable', status: 503 }))
+    expect(container.textContent).not.toContain('Checking attendance access…')
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain('Cohort updates unavailable')
+    const retry = alert?.querySelector('button')
+    expect(retry?.textContent).toBe('Retry')
+    expect(getSummary).not.toHaveBeenCalled()
+
+    await act(async () => retry!.click())
+    expect(getHome.mock.calls).toEqual([[4], [4]])
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).toContain('Attendance summary')
+    expect(getSummary).toHaveBeenCalledWith(4, expect.any(AbortSignal))
+  } finally {
+    act(() => root.unmount())
+    state.features = {}
+  }
+})
+
 it('retains teacher recording/session operations while administrative learning settings stay admin-only', async () => {
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
   const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], { initialEntries: ['/admin/cohorts/4?tab=learning'] })

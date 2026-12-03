@@ -3401,7 +3401,16 @@ api/v1/office_hours#index:
     - "GET /api/v1/cohorts/:cohort_id/office_hours(.:format)"
   tests:
     - test/integration/school_grading_and_support_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "attach_attendance_occurrences: AttendanceRecord.for_cohort(@cohort)\n          .where(office_hour_id: attendance_rows.pluck(:office_hour_id), occurrence_starts_at: window)"
+      guard: "The attendance-enabled teacher path uses a cohort resolved through school_cohorts. AttendanceRecord.for_cohort limits the lookup by both school_id and cohort_id. The event IDs come from that cohort's live classes."
 api/v1/office_hours#update:
   observer: deny
   scope: school_scoped

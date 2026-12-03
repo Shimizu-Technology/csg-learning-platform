@@ -22,6 +22,24 @@ class InterventionFollowUpJobTest < ActiveJob::TestCase
     @originals.each { |service, original| service.define_singleton_method(:intervention_follow_ups, original) }
   end
 
+  test "redacts attendance follow-up pushes and preserves other follow-up copy" do
+    attendance = build_follow_up("attendance", trigger_type: :attendance)
+    attendance_title = "Follow-up due for #{attendance.enrollment.user.full_name}"
+    inactivity_title = "Follow-up due for #{@intervention.enrollment.user.full_name}"
+
+    InterventionFollowUpJob.perform_now
+
+    expected = {
+      attendance.id => [ @owner.id, "Attendance update", "Open the app to see the attendance follow-up." ],
+      @intervention.id => [ @owner.id, inactivity_title, "Inactivity" ]
+    }
+    payloads = @calls.map do |provider, notices|
+      [ provider, notices.to_h { |notice| [ notice.notifiable_id, notice.values_at(:user_id, :title, :body) ] } ]
+    end
+    assert_equal [ [ WebPushNotificationService, expected ], [ ExpoPushNotificationService, expected ] ], payloads
+    assert_equal [ attendance_title, "Attendance" ], attendance.notifications.sole.values_at(:title, :body)
+  end
+
   test "notifies an owner once for the current due date and excludes invalid owners" do
     InterventionFollowUpJob.perform_now
     notification = Notification.find_by!(notifiable: @intervention, user: @owner)
@@ -201,10 +219,10 @@ class InterventionFollowUpJobTest < ActiveJob::TestCase
     ENV["ACTIVE_SCHOOL_SLUGS"] = previous
   end
 
-  def build_follow_up(name, owner: @owner)
+  def build_follow_up(name, owner: @owner, trigger_type: :inactivity)
     user = User.create!(clerk_id: "follow_up_#{name}", email: "follow-up-#{name}@example.test", role: :student)
     enrollment = Enrollment.create!(user: user, cohort: @cohort)
-    Intervention.create!(enrollment: enrollment, trigger_type: :inactivity, severity: :normal, status: :contacted,
+    Intervention.create!(enrollment: enrollment, trigger_type: trigger_type, severity: :normal, status: :contacted,
       evidence_snapshot: {}, owner: owner, created_by: owner, next_follow_up_at: 1.hour.ago)
   end
 end

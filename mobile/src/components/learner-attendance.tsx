@@ -1,5 +1,5 @@
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { LearningCard } from '@/components/learning-ui';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/lib/api';
@@ -27,6 +27,8 @@ export function useLearnerAttendanceRefresh(cohortId: number | null) {
 
 export function LearnerAttendance({ cohortId, showCohort }: { cohortId: number; showCohort?: boolean }) {
   const { api, user, schoolScope } = useSession();
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= 1.5;
   const query = useQuery({
     queryKey: attendanceKey(user?.id, schoolScope, cohortId),
     queryFn: ({ signal }) => api.myAttendance(cohortId, signal),
@@ -43,8 +45,8 @@ export function LearnerAttendance({ cohortId, showCohort }: { cohortId: number; 
       {query.isError && <Button label="Retry attendance" variant="secondary" onPress={() => void query.refetch()} />}
       {data && <AttendanceCounts summary={data.summary} />}
       {data && (data.history.length > 0 ? data.history.map((mark) => (
-        <View style={styles.row} key={mark.id}>
-          <View style={styles.className}>
+        <View testID="learner-attendance-row" style={[styles.row, largeText && styles.stackedRow]} key={mark.id}>
+          <View style={!largeText && styles.classDetailsInRow}>
             <Text style={styles.body}>{mark.title}</Text>
             <Text style={styles.body}>{formatCourseDate(mark.class_date, { withYear: true })}</Text>
           </View>
@@ -69,5 +71,6 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   body: { color: c.text.body, fontSize: 14, lineHeight: 20 },
   title: { color: c.text.strong, fontSize: 17, fontWeight: '700' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 8 },
-  className: { flex: 1 },
+  stackedRow: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
+  classDetailsInRow: { flex: 1 },
 }));

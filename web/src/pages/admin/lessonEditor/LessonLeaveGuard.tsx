@@ -64,11 +64,11 @@ export function LessonLeaveGuard({ dirty, rubricDirty = false, checkPolicyDirty 
       title="Leave without saving?"
       subtitle={unfinished || "You changed this lesson and haven't saved. Students don't see these changes until you save."}
       footer={(
-        <>
+        <div className="flex flex-wrap gap-2">
           <Button variant="quiet" onClick={() => finish(false)} disabled={saving}>Keep editing</Button>
           <Button variant="secondary" onClick={() => { onDiscard?.(); finish(true) }} disabled={saving}>Discard</Button>
           {!problem && !rubricDirty && !checkPolicyDirty && <Button onClick={() => void saveAndLeave()} disabled={saving}>{saving ? 'Saving…' : 'Save and leave'}</Button>}
-        </>
+        </div>
       )}
     >
       {problem && <p className="text-sm text-ink-secondary">This lesson can't save yet: {problem}</p>}

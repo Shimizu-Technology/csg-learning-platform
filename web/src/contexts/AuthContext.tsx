@@ -1,5 +1,6 @@
 import { brand } from '../lib/brand'
 import { useViewerTimeZone } from '../lib/useViewerTimeZone'
+import { requiresObserverAcknowledgement } from '../lib/observerAcknowledgement'
 import { configureSchoolTime, configureViewerTime } from '../lib/schoolTime'
 import { applySchoolBrand, awaitSchoolBrandSession, isSchoolBrandPending, resetSchoolBrand, schoolBrandNeedsRecheck, SCHOOL_BRAND_HINT_KEY, useSchoolBrand } from '../lib/schoolBrand'
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
@@ -415,7 +416,8 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
     setUser((current) => current && { ...current, ...preference })
   }, [])
   const currentUser = isSignedIn && clerkScopeRef.current === `clerk:${clerkUserId}` ? user : null
-  const timeZoneSettings = useViewerTimeZone(currentUser, clerkUserId, saveTimeZone)
+  const observerGated = requiresObserverAcknowledgement(currentUser)
+  const timeZoneSettings = useViewerTimeZone(observerGated ? null : currentUser, observerGated ? null : clerkUserId, saveTimeZone)
   configureViewerTime(currentUser)
 
   return (

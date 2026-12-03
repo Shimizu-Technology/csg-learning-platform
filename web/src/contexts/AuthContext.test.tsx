@@ -13,6 +13,7 @@ import { brand } from '../lib/brand'
 import { applySchoolBrand, identityTag, isSchoolBrandPending, resetSchoolBrand, SCHOOL_BRAND_HINT_KEY, type SessionSchoolBrand } from '../lib/schoolBrand'
 import { resetRealtimeConnection, subscribeToUserMessages } from '../lib/realtime'
 import { readPlaybackRate, rememberPlaybackRate } from '../lib/playbackRate'
+import { deviceTimeZone } from '../lib/schoolTime'
 
 const authState = vi.hoisted(() => ({
   isLoaded: true,
@@ -21,8 +22,8 @@ const authState = vi.hoisted(() => ({
   authUserId: undefined as string | undefined,
   signOut: undefined as undefined | ((options: { redirectUrl: string }) => Promise<void>),
 }))
-const { createSession, getSession, getMySchools, createCableToken } = vi.hoisted(() => ({
-  createSession: vi.fn(), getSession: vi.fn(), getMySchools: vi.fn(), createCableToken: vi.fn(),
+const { createSession, getSession, getMySchools, createCableToken, updateTimeZone } = vi.hoisted(() => ({
+  createSession: vi.fn(), getSession: vi.fn(), getMySchools: vi.fn(), createCableToken: vi.fn(), updateTimeZone: vi.fn(),
 }))
 const getToken = vi.hoisted(() => vi.fn().mockResolvedValue('token'))
 
@@ -40,7 +41,7 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>()
   return {
-    api: { createSession, getSession, getMySchools, createCableToken },
+    api: { createSession, getSession, getMySchools, createCableToken, updateTimeZone },
     clearApiCache: vi.fn(actual.clearApiCache),
     clearApiCacheForAccount: vi.fn(actual.clearApiCacheForAccount),
     setApiCacheScope: vi.fn(actual.setApiCacheScope),
@@ -97,9 +98,40 @@ afterEach(() => {
   createSession.mockReset()
   getSession.mockReset()
   getMySchools.mockReset()
+  updateTimeZone.mockReset()
   setPostHogIdentity.mockReset()
   clearRecordSummaryCache.mockReset()
   clearRecordRelatedCache.mockReset()
+})
+
+it('defers syncing the observer time zone until their acknowledgement is accepted', async () => {
+  const zone = deviceTimeZone()
+  expect(zone).toBeTruthy()
+  vi.useFakeTimers()
+  const session = (accepted: boolean) => ({ data: { user: {
+    id: 7, role: 'observer', observer_acknowledgement: { version: 'v1', accepted }, time_zone: null, time_zone_source: 'auto',
+  }, enrollments: [] } })
+  createSession.mockResolvedValue(session(false))
+  updateTimeZone.mockResolvedValue({ data: { time_zone: zone, time_zone_source: 'auto' } })
+  let syncSession: ReturnType<typeof useAuthContext>['syncSession']
+  function Probe() {
+    const auth = useAuthContext()
+    useEffect(() => { syncSession = auth.syncSession }, [auth.syncSession])
+    return null
+  }
+  root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => root?.render(<AuthProvider><Probe /></AuthProvider>))
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(updateTimeZone).not.toHaveBeenCalled()
+
+    createSession.mockResolvedValue(session(true))
+    await act(async () => syncSession())
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(updateTimeZone).toHaveBeenCalledWith({ time_zone: zone, time_zone_source: 'auto', explicit: false }, expect.any(AbortSignal))
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 describe('session bootstrap through the API client', () => {

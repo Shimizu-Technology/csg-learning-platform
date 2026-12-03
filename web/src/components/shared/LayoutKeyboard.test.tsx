@@ -59,6 +59,42 @@ it.each([
   }
 })
 
+it.each([
+  { fromToday: true, activePath: '/admin' },
+  { fromToday: undefined, activePath: '/admin/cohorts' },
+])('highlights $activePath for attendance with fromToday=$fromToday', async ({ fromToday, activePath }) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={[{
+        pathname: '/admin/cohorts/5/attendance/7',
+        search: '?occurrence=2026-12-03T05%3A30%3A00.000000Z',
+        state: fromToday ? { fromToday } : null,
+      }]}>
+        <Layout />
+      </MemoryRouter>,
+    ))
+
+    const currentSidebarLinks = [...host.querySelectorAll('aside a[aria-current="page"]')]
+    expect(currentSidebarLinks.map((link) => link.getAttribute('href'))).toEqual([activePath])
+    expect(currentSidebarLinks[0].classList.contains('nav-selected')).toBe(true)
+    const currentBottomLinks = [...host.querySelectorAll('nav[aria-label="Primary navigation"] a[aria-current="page"]')]
+    expect(currentBottomLinks.map((link) => link.getAttribute('href'))).toEqual(fromToday ? ['/admin'] : [])
+
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More navigation"]')!.click())
+    const drawer = host.querySelector('[role="dialog"][aria-label="Site navigation"]')!
+    expect(drawer.getAttribute('aria-hidden')).toBe('false')
+    const currentDrawerLinks = [...drawer.querySelectorAll('a[aria-current="page"]')]
+    expect(currentDrawerLinks.map((link) => link.getAttribute('href'))).toEqual([activePath])
+    expect(currentDrawerLinks[0].classList.contains('nav-selected')).toBe(true)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
+
 it('shows an accessible, truncating school pill only for multiple schools', async () => {
   const name = 'Actualize School of Software Development'
   schoolSession.schools = [{ slug: 'actualize', name }, { slug: 'csg', name: 'Code School of Guam' }]

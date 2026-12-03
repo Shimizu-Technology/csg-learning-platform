@@ -54,6 +54,34 @@ async function save() {
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
 }
 
+it.each([
+  ['Present', 'success', 'check'],
+  ['Late', 'warning', 'clock'],
+  ['Absent', 'danger', 'x'],
+  ['Excused', 'info', 'shield-check'],
+])('shows the %s colors and icon only when selected', async (label, color, icon) => {
+  await render()
+  const selected = statusButton('Rowan Example', label)
+  if (label === 'Present') {
+    await act(async () => statusButton('Rowan Example', 'Absent').click())
+  }
+  expect(selected.getAttribute('aria-pressed')).toBe('false')
+  await act(async () => selected.click())
+
+  expect(selected.getAttribute('aria-pressed')).toBe('true')
+  expect([...selected.classList]).toEqual(expect.arrayContaining([
+    `border-${color}-line`, `bg-${color}-soft`, `text-${color}-ink`,
+  ]))
+  expect(selected.querySelector(`svg.lucide-${icon}[aria-hidden="true"]`)).not.toBeNull()
+
+  const unselected = Array.from(selected.parentElement!.querySelectorAll('button[aria-pressed="false"]'))
+  expect(unselected).toHaveLength(3)
+  for (const button of unselected) {
+    expect(button.classList.contains('border-line')).toBe(true)
+    expect(button.querySelector('svg')).toBeNull()
+  }
+})
+
 it('starts present, saves the full roster, and shows the stored status on reopen', async () => {
   await render()
   expect(statusButton('Rowan Example', 'Present').getAttribute('aria-pressed')).toBe('true')
@@ -81,7 +109,11 @@ it('reloads the latest marks and revision after a conflict', async () => {
   api.saveAttendance.mockResolvedValueOnce({ data: null, status: 409, error: 'Attendance changed. Reload before saving.' })
   await save()
   expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/Attendance changed/)
-  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  const reload = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Reload attendance')!
+  expect(submit.disabled).toBe(true)
+  expect(reload.parentElement).toBe(submit.parentElement)
+  expect(submit.parentElement?.classList.contains('gap-2')).toBe(true)
   api.getAttendanceSession.mockResolvedValueOnce({ data: { ...fixture, recorded: true, revision: 'new-revision',
     roster: [{ ...fixture.roster[0], status: 'absent' }, fixture.roster[1]] } })
   await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Reload attendance')?.click())
@@ -100,8 +132,9 @@ it('warns on browser unload and asks before leaving unsaved marks', async () => 
   await act(async () => statusButton('Rowan Example', 'Absent').click())
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false)
   await act(async () => host.querySelector('a')?.click())
-  const button = (name: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === name)
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((item) => item.textContent === name)
   expect(button('Keep editing')).toBeDefined()
+  expect(document.querySelector('[role="dialog"]')?.closest('.space-y-5')).toBeNull()
   await act(async () => button('Keep editing')?.click())
   expect(statusButton('Rowan Example', 'Absent').getAttribute('aria-pressed')).toBe('true')
   await act(async () => host.querySelector('a')?.click())

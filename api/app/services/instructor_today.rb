@@ -116,13 +116,13 @@ class InstructorToday
     end
     return [] if sessions.empty?
 
-    recorded = AttendanceRecord.where(school_id: cohorts.map(&:school_id).uniq,
+    recorded = AttendanceRecord.where(school_id: cohorts.map(&:school_id).uniq, cohort_id: cohorts.map(&:id),
       office_hour_id: sessions.pluck(:office_hour_id).uniq, occurrence_starts_at: window)
-      .group(:office_hour_id, :occurrence_starts_at).pluck(:office_hour_id, :occurrence_starts_at)
-      .to_set { |event_id, starts_at| [ event_id, starts_at.utc.iso8601(6) ] }
+      .group(:cohort_id, :office_hour_id, :occurrence_starts_at).pluck(:cohort_id, :office_hour_id, :occurrence_starts_at)
+      .to_set { |cohort_id, event_id, starts_at| [ cohort_id, event_id, starts_at.utc.iso8601(6) ] }
 
     sessions.each do |row|
-      row[:recorded] = recorded.include?([ row[:office_hour_id], row[:starts_at] ])
+      row[:recorded] = recorded.include?([ row[:cohort_id], row[:office_hour_id], row[:starts_at] ])
     end.sort_by { |row| [ -Time.iso8601(row[:starts_at]).to_f, row[:office_hour_id] ] }
   end
 
