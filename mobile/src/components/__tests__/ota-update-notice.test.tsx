@@ -1,7 +1,9 @@
 import { fireEvent, render } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
+import appConfig from '../../../app.json';
 import { OtaRestartRow, OtaUpdateNotice, OtaUpdateProvider } from '../ota-update-notice';
 
+const nativeAppName = appConfig.expo.name;
 const mockBrand = { productName: 'CSG Learn' };
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -27,19 +29,19 @@ describe('OtaUpdateNotice branding', () => {
   it('names the installed app, which is what the app switcher shows', () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     const ios = render(<OtaUpdateNotice />);
-    expect(ios.getByText(/Swipe Hafa Class away in the app switcher, then reopen it\./)).toBeTruthy();
+    expect(ios.getByText(`Swipe ${nativeAppName} away in the app switcher, then reopen it.`, { exact: false })).toBeTruthy();
     ios.unmount();
 
     Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
     const android = render(<OtaUpdateNotice />);
-    expect(android.getByText(/Close Hafa Class from recent apps, then reopen it\./)).toBeTruthy();
+    expect(android.getByText(`Close ${nativeAppName} from recent apps, then reopen it.`, { exact: false })).toBeTruthy();
   });
 
   it('keeps the app name when the school has its own product name', () => {
     mockBrand.productName = 'Actualize Learn';
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     const ios = render(<OtaUpdateNotice />);
-    expect(ios.getByText(/Swipe Hafa Class away in the app switcher, then reopen it\./)).toBeTruthy();
+    expect(ios.getByText(`Swipe ${nativeAppName} away in the app switcher, then reopen it.`, { exact: false })).toBeTruthy();
     expect(ios.queryByText(/Actualize Learn|CSG Learn/)).toBeNull();
   });
 });
