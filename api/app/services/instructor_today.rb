@@ -104,7 +104,8 @@ class InstructorToday
   def attendance_sessions
     ids = feature_ids("attendance")
     window = (@now - 14.days)..(@now + 15.minutes)
-    @cohorts.select { |cohort| ids.include?(cohort.id) && cohort.school_id.present? }.flat_map do |cohort|
+    cohorts = @cohorts.select { |cohort| ids.include?(cohort.id) && cohort.school_id.present? }
+    sessions = cohorts.flat_map do |cohort|
       cohort.office_hours.active.where(school_id: cohort.school_id, event_kind: :live_class).flat_map do |event|
         event.previous_occurrence_starts(before: window.end, limit: 3, inclusive: true).filter_map do |starts_at|
           next unless window.cover?(starts_at)
@@ -112,6 +113,16 @@ class InstructorToday
           AttendanceSchedule.occurrence_json(event, starts_at).merge(cohort_id: cohort.id, cohort_name: cohort.name)
         end
       end
+    end
+    return [] if sessions.empty?
+
+    recorded = AttendanceRecord.where(school_id: cohorts.map(&:school_id).uniq,
+      office_hour_id: sessions.pluck(:office_hour_id).uniq, occurrence_starts_at: window)
+      .group(:office_hour_id, :occurrence_starts_at).pluck(:office_hour_id, :occurrence_starts_at)
+      .to_set { |event_id, starts_at| [ event_id, starts_at.utc.iso8601(6) ] }
+
+    sessions.each do |row|
+      row[:recorded] = recorded.include?([ row[:office_hour_id], row[:starts_at] ])
     end.sort_by { |row| [ -Time.iso8601(row[:starts_at]).to_f, row[:office_hour_id] ] }
   end
 
