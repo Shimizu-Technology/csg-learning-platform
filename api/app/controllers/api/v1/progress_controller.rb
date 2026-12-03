@@ -265,6 +265,7 @@ module Api
         no_store_scoped_staff_response!
         render json: {
           **CourseCompletion.staff_summary(enrollment),
+          **staff_attendance(enrollment),
           personal_plan: LearningPlanProjection.new(enrollment, progress: learner_progress).call,
           continue_lesson: next_lesson && { id: next_lesson.id, title: next_lesson.title },
           status: attention && {
@@ -370,6 +371,13 @@ module Api
         return "server_record" unless progress.completed? && params[:completion_source] == "player"
 
         LessonVideoSections.new(content_block.reload).embeddable_linked_video? ? "player_reported" : "server_record"
+      end
+
+      def staff_attendance(enrollment)
+        cohort = enrollment.cohort
+        return {} unless FeatureSwitches.enabled?(:attendance, cohort: cohort)
+
+        { attendance: AttendanceCounts.new(cohort, school_setting: current_school_setting).for_enrollments([ enrollment.id ]).fetch(enrollment.id) }
       end
 
       def learner_nudge_history_flag(enrollment)

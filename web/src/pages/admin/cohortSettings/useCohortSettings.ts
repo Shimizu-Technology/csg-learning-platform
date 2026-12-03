@@ -1,3 +1,4 @@
+import type { AttendanceSettings } from '../../../types/attendance'
 import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useParams } from 'react-router-dom'
 import type { CohortDelivery } from './DeliveryChoice'
@@ -37,6 +38,7 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
   const [saving, setSaving] = useState(false)
   const [reviewResponseDraft, setReviewResponseDraft] = useState<string | null | undefined>(undefined)
   const [savedReviewResponse, setSavedReviewResponse] = useState<SavedReviewResponse>()
+  const [attendanceDraft, setAttendanceDraft] = useState<AttendanceSettings | null>(null)
   const [featureDraft, setFeatureDraft] = useState<Record<string, boolean | null> | null>(null)
   const [editNextStep, setEditNextStep] = useState(nextStepFields)
   const [savedRevision, setSavedRevision] = useState(0)
@@ -273,16 +275,17 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
           if (result.error) throw new Error(result.error)
           savedSections.push('class resources')
         }
-        if (featureDraft || reviewResponseDraft !== undefined) {
+        if (featureDraft || attendanceDraft || reviewResponseDraft !== undefined) {
           currentSection = 'feature switches'
           const result = await api.saveFeatureSettings(
             {
               ...(featureDraft ? { features: featureDraft } : {}),
+              ...attendanceDraft,
               ...(reviewResponseDraft !== undefined ? { review_response_time: reviewResponseDraft } : {}),
             },
             Number(id),
           )
-          if (result.error || !result.data) throw new Error('Could not save features')
+          if (result.error || !result.data) throw new Error(result.error || 'Could not save features')
           savedSections.push('feature switches')
           if (reviewResponseDraft !== undefined)
             setSavedReviewResponse({ cohortId: Number(id), value: reviewResponseDraft })
@@ -292,6 +295,7 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
         if (!fresh) throw new Error('Could not refresh settings')
         setOfferingDraft({})
         setFeatureDraft(null)
+        setAttendanceDraft(null)
         setReviewResponseDraft(undefined)
         setSavedReviewResponse(undefined)
         setAssignedChanges({})
@@ -385,6 +389,8 @@ export function useCohortSettings({ onSaved }: { onSaved?: () => Promise<unknown
     reviewResponseDraft,
     setReviewResponseDraft,
     savedReviewResponse,
+    attendanceDraft,
+    setAttendanceDraft,
     featureDraft,
     setFeatureDraft,
     editNextStep,

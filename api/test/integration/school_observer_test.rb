@@ -314,6 +314,7 @@ class SchoolObserverTest < ActionDispatch::IntegrationTest
     grading_queue#index submissions#index submissions#show cohort_grading#index cohort_grading#export_csv
     staff_private_meetings#index office_hours#index cohort_files#index cohort_files#doc cohort_files#download
     recordings#index recordings#show recordings#stream_url
+    attendance#observer_summary attendance#observer_learner attendance#observer_notifications
   ].map { |action| "api/v1/#{action}" }.freeze
 
   test "cohorts roster overview and learner progress are scoped and read only" do

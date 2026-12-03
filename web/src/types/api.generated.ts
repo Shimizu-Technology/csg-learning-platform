@@ -8948,6 +8948,340 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/attendance/sessions/{office_hour_id}/{occurrence}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    office_hour_id: number;
+                    occurrence: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceSession */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceSession"];
+                    };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    office_hour_id: number;
+                    occurrence: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        records: {
+                            enrollment_id: number;
+                            /** @enum {string} */
+                            status: "present" | "late" | "absent" | "excused";
+                            note?: string | null;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description AttendanceSession */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceSession"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/attendance/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceSummaryResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceSummaryResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/attendance/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    before?: string;
+                };
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceSchedule */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceSchedule"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/attendance/learners/{enrollment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    enrollment_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceHistory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceHistory"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    cohort_id: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceHistory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceHistory"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/observer/cohorts/{cohort_id}/attendance/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceSummaryResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceSummaryResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/observer/cohorts/{cohort_id}/attendance/learners/{enrollment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    enrollment_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceHistory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceHistory"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/observer/attendance/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description AttendanceNotifications */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AttendanceNotifications"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -8974,6 +9308,7 @@ export interface components {
                         title: string;
                     }[];
                 }[];
+                attendance_available?: boolean;
             };
         };
         ObserverCohortViewResponse: components["schemas"]["CohortWorkspaceResponse"] | components["schemas"]["ObserverCohortView"];
@@ -10082,6 +10417,7 @@ export interface components {
                     };
                 };
             };
+            attendance?: components["schemas"]["AttendanceSummary"];
         };
         GithubChecks: {
             head_sha: null | string;
@@ -10887,6 +11223,11 @@ export interface components {
             review_response_time?: string;
             review_response_time_default?: string;
             review_response_time_override?: string | null;
+            attendance_absence_threshold?: number | null;
+            attendance_absence_threshold_default?: number;
+            attendance_lates_per_absence?: number | null;
+            attendance_notify_observers?: boolean;
+            attendance_inherited?: boolean;
         };
         ContentReportsResponse: {
             content_reports: components["schemas"]["ContentReport"][];
@@ -12269,6 +12610,15 @@ export interface components {
                 web_path: string;
             }[];
             attention_remaining: number;
+            attendance_sessions?: {
+                office_hour_id: number;
+                title: string;
+                starts_at: string;
+                class_date: string;
+                recorded?: boolean;
+                cohort_id: number;
+                cohort_name: string;
+            }[];
         };
         /** @description Set when this curriculum is one cohort's own copy: the cohort, the curriculum it was copied from (null once that is deleted) and when. */
         CurriculumCopyOrigin: {
@@ -12619,6 +12969,7 @@ export interface components {
             }[];
             can_message: boolean;
             course_certificate?: components["schemas"]["StaffCourseCertificate"];
+            attendance?: components["schemas"]["AttendanceSummary"];
         };
         CohortModuleLearning: {
             id: number;
@@ -12741,6 +13092,7 @@ export interface components {
                         unlocked: boolean;
                         unlock_date_override: string | null;
                     }[];
+                    attendance?: components["schemas"]["AttendanceSummary"];
                 }[];
                 modules: components["schemas"]["CohortModuleLearning"][];
                 public_slug: string | null;
@@ -15425,6 +15777,69 @@ export interface components {
                 /** @description The most videos one request may change. Apply refuses more with 422 code too_many_videos. */
                 max_video_count?: number;
             };
+        };
+        AttendanceSummary: {
+            absences: number;
+            lates: number;
+            excused: number;
+            attendance_sessions_taken: number;
+            absence_threshold?: number;
+            at_or_over_attendance_threshold: boolean;
+        };
+        AttendanceSummaryResponse: {
+            learners: {
+                enrollment_id: number;
+                full_name: string;
+                absences: number;
+                lates: number;
+                excused: number;
+                attendance_sessions_taken: number;
+                absence_threshold?: number;
+                at_or_over_attendance_threshold: boolean;
+            }[];
+        };
+        AttendanceOccurrence: {
+            office_hour_id: number;
+            title: string;
+            starts_at: string;
+            class_date: string;
+            recorded?: boolean;
+        };
+        AttendanceSchedule: {
+            occurrences: components["schemas"]["AttendanceOccurrence"][];
+            before: string | null;
+        };
+        AttendanceSession: {
+            session: components["schemas"]["AttendanceOccurrence"];
+            recorded: boolean;
+            roster: {
+                enrollment_id: number;
+                /** @enum {string} */
+                status: "present" | "late" | "absent" | "excused";
+                note: string | null;
+                full_name: string;
+            }[];
+        };
+        AttendanceHistory: {
+            full_name: string;
+            cohort_name: string;
+            summary: components["schemas"]["AttendanceSummary"];
+            history: {
+                id: number;
+                title: string;
+                class_date: string;
+                /** @enum {string} */
+                status: "present" | "late" | "absent" | "excused";
+            }[];
+        };
+        AttendanceNotifications: {
+            notifications: {
+                id: number;
+                title: string;
+                body: string;
+                path: string;
+                updated_at: string;
+            }[];
         };
     };
     responses: {

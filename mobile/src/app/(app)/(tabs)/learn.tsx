@@ -1,3 +1,4 @@
+import { LearnerAttendance } from '@/components/learner-attendance';
 import { PausedLearningCard } from '@/components/paused-learning-card';
 import { SearchHeaderButton } from '@/components/search-header-button';
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -153,6 +154,8 @@ export default function LearnScreen() {
       <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.subtitle}>{isStaff ? 'Review what students see, wherever you are' : outline?.course_title || student?.cohort?.name || 'Lessons, resources, and progress'}</Text>
     </View>
     <PausedLearningCard cohortId={selectedCohortId} />
+    {!isStaff && !auth.demo && selectedCohortId && selectedCohort?.features?.attendance === true &&
+      <LearnerAttendance key={selectedCohortId} cohortId={selectedCohortId} />}
     {!isStaff && outline?.next_lesson && (
       <Pressable
         accessibilityRole="button"

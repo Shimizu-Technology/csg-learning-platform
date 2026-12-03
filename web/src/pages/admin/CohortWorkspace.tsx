@@ -1,3 +1,4 @@
+import { CohortAttendance } from '../../components/attendance/CohortAttendance'
 import { Eye, Settings2, Users } from 'lucide-react'
 import { useParams } from 'react-router-dom'
 import { BulkEnrollment } from '../../components/admin/BulkEnrollment'
@@ -263,10 +264,12 @@ function Workspace({ cohortId }: { cohortId: number }) {
               <CohortScheduleManager
                 key={`schedule-${cohort.id}`}
                 cohortId={cohort.id}
+                attendanceEnabled={cohort.features?.attendance === true}
                 canManage={Boolean(home?.permissions?.can_manage_schedule)}
                 canManageLearningSchedule={Boolean(user?.is_admin && home?.permissions?.can_manage_learning_schedule)}
               />
             )}
+            {cohort.features?.attendance === true && home?.permissions?.can_manage_schedule && <CohortAttendance key={cohort.id} cohortId={cohort.id} />}
             {enabled('private_meetings') && <StaffPrivateMeetings key={`meetings-${cohort.id}`} cohortId={cohort.id} />}
           </div>
         )}

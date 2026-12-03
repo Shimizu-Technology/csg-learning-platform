@@ -139,7 +139,9 @@ class Notification < ApplicationRecord
       blocked_actor_ids = user.blocked_relationship_user_ids
       scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
       owned_case_ids = if context.staff?
-        Intervention.joins(:enrollment).where(owner_id: user.id, enrollments: { school_id: context.school_id, cohort_id: context.accessible_cohorts(user).select(:id) }).select(:id)
+        cases = Intervention.joins(:enrollment)
+          .where(enrollments: { school_id: context.school_id, cohort_id: context.accessible_cohorts(user).select(:id) })
+        cases.where(owner_id: user.id).or(cases.trigger_type_attendance.where(school_id: context.school_id)).select(:id)
       else
         Intervention.none.select(:id)
       end
@@ -168,7 +170,8 @@ class Notification < ApplicationRecord
     blocked_actor_ids = user.blocked_relationship_user_ids
     scope = blocked_actor_ids.empty? ? scope : scope.where.not(notification_type: %i[message direct_message], actor_id: blocked_actor_ids)
     owned_case_ids = if user.staff?
-      Intervention.joins(:enrollment).where(owner_id: user.id, enrollments: { cohort_id: user.accessible_cohorts.select(:id) }).select(:id)
+      cases = Intervention.joins(:enrollment).where(enrollments: { cohort_id: user.accessible_cohorts.select(:id) })
+      cases.where(owner_id: user.id).or(cases.trigger_type_attendance.where(school_id: School::CSG_ID)).select(:id)
     else
       Intervention.none.select(:id)
     end

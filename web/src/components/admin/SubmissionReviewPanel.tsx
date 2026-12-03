@@ -1,3 +1,4 @@
+import { AttendanceFlag } from '../attendance/AttendanceHistory'
 import { LearnerLocalTime } from '../shared/LearnerLocalTime'
 import { NoAccess } from '../shared/NoAccess'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -699,6 +700,7 @@ export function SubmissionReviewPanel({
         {submission.grade && <GradeDisplay grade={submission.grade} size="md" />}
       </header>
       </>}
+      <AttendanceFlag summary={submission.attendance} />
       {review.storedDraft && (review.storedDraft.kind === 'set_aside' || review.dirty) && (
         <GradingDraftNotice
           stored={review.storedDraft}

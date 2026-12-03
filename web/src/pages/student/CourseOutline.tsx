@@ -1,3 +1,4 @@
+import { LearnerAttendance } from '../../components/attendance/AttendanceHistory'
 import { PausedLearningBanner } from '../../components/student/PausedLearningBanner'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -63,7 +64,7 @@ interface CourseOutlineProps {
 }
 
 export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutlineProps = {}) {
-  const { user } = useAuthContext()
+  const { user, enrollments } = useAuthContext()
   const { selectedCohortId } = useCohortContext()
   const cohortId = previewCohortId ?? selectedCohortId
   const paths = useLearnerPaths(cohortId)
@@ -204,6 +205,8 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
 
       <PageHeader title={library ? `${brand.schoolAbbreviation} Alumni library` : outline.course_title} description={<>{context.map((item, index) => <span key={index}>{index > 0 && ' · '}{item}</span>)}</>} />
 
+      {!preview && enrollments?.some((entry) => entry.cohort.id === outline.cohort.id && entry.cohort.features?.attendance === true) &&
+        <LearnerAttendance enabled cohortId={outline.cohort.id} />}
       {outline.enrollment_status === 'paused' && <PausedLearningBanner cohortId={cohortId} pausedSince={outline.paused_since} />}
       {outline.read_only && outline.enrollment_status !== 'paused' && (
         <div className="flex items-start gap-3 rounded-2xl border border-info-line bg-info-soft px-4 py-3 text-sm text-info-ink" role="status">

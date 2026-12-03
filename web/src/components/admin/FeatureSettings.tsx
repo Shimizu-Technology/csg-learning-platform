@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
 import { History, Settings2 } from 'lucide-react'
 import { api, type FeatureSettingsData } from '../../lib/api'
+import type { AttendanceSettings } from '../../types/attendance'
 import { humanize } from '../../lib/glossary'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -34,7 +35,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
   {
     title: 'Sessions and recordings',
     description: 'Live meetings, office hours, and recorded class replays.',
-    keys: ['private_meetings', 'office_hours', 'recordings'],
+    keys: ['private_meetings', 'office_hours', 'attendance', 'recordings'],
   },
   {
     title: 'Communication and support',
@@ -61,6 +62,10 @@ export const FEATURE_SWITCH_GROUPS: Array<{
 ]
 
 export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
+  attendance: {
+    label: 'Attendance',
+    description: 'Record live class attendance. Program cohorts inherit On when the school switch is On.',
+  },
   voice_dictation: {
     label: 'Voice dictation',
     description: 'Lets users turn microphone recordings into editable drafts with OpenAI.',
@@ -149,6 +154,9 @@ export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
 
 export function featureSwitchLabel(key: string): string {
   if (key === 'public_catalog_mode') return 'Public course catalog link'
+  if (key === 'attendance_absence_threshold') return 'Attendance absence threshold'
+  if (key === 'attendance_lates_per_absence') return 'Lates per absence'
+  if (key === 'attendance_notify_observers') return 'Notify observers of attendance escalations'
   if (key === 'review_response_time') return 'Typical review response time'
   return FEATURE_SWITCH_META[key]?.label || humanize(key)
 }
@@ -217,11 +225,13 @@ function SafeLink({ to, className, children }: { to: string; className?: string;
 export function FeatureSettings({
   cohortId,
   onDraftChange,
+  onAttendanceDraftChange,
   showReviewResponse = true,
   onEffectiveChange,
 }: {
   cohortId?: number
   onDraftChange?: (values: Record<string, boolean | null> | null) => void
+  onAttendanceDraftChange?: (values: AttendanceSettings | null) => void
   showReviewResponse?: boolean
   onEffectiveChange?: (effective: Record<string, boolean>) => void
 }) {
@@ -229,6 +239,7 @@ export function FeatureSettings({
   const [data, setData] = useState<FeatureSettingsData | null>(null)
   const [values, setValues] = useState<Record<string, boolean | null>>({})
   const [mode, setMode] = useState('automatic')
+  const [attendanceDraft, setAttendanceDraft] = useState<AttendanceSettings>({})
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -256,6 +267,28 @@ export function FeatureSettings({
   }, [cohortId])
 
   useEffect(() => {
+    onAttendanceDraftChange?.(Object.keys(attendanceDraft).length ? attendanceDraft : null)
+  }, [attendanceDraft, onAttendanceDraftChange])
+
+  function setAttendance<K extends keyof AttendanceSettings>(key: K, value: AttendanceSettings[K]) {
+    setAttendanceDraft((draft) => {
+      const next = { ...draft }
+      if (value === data?.[key]) delete next[key]
+      else next[key] = value
+      return next
+    })
+  }
+
+  function setAttendanceNumber(key: 'attendance_absence_threshold' | 'attendance_lates_per_absence', input: HTMLInputElement) {
+    if (input.validity.badInput || (input.value !== '' && !Number.isFinite(input.valueAsNumber))) {
+      setMessage('Enter a whole number or leave the field blank.')
+      return
+    }
+    setMessage('')
+    setAttendance(key, input.value === '' ? null : input.valueAsNumber)
+  }
+
+  useEffect(() => {
     if (!data) return
     if (onDraftChange) {
       const saved = cohortId ? data.overrides : data.features
@@ -270,7 +303,7 @@ export function FeatureSettings({
           key,
           cohortId,
           value: values[key],
-          schoolDefault: Boolean(data.defaults[key]),
+          schoolDefault: key === 'attendance' && cohortId ? Boolean(data.attendance_inherited) : Boolean(data.defaults[key]),
         }).effectiveOn
       }
       onEffectiveChange(next)
@@ -282,14 +315,15 @@ export function FeatureSettings({
     setMessage('')
     try {
       const result = await api.saveFeatureSettings(
-        { features: values, ...(!cohortId ? { public_catalog_mode: mode } : {}) },
+        { features: values, ...attendanceDraft, ...(!cohortId ? { public_catalog_mode: mode } : {}) },
         cohortId,
       )
       if (result.data) {
         setData(result.data)
+        setAttendanceDraft({})
         setMessage('Features saved. Changes appear when learners refresh.')
       } else {
-        setMessage('Could not save features. Your choices are preserved; try again.')
+        setMessage(result.error || 'Could not save features. Your choices are preserved; try again.')
       }
     } catch {
       setMessage('Could not save features. Your choices are preserved; try again.')
@@ -351,7 +385,9 @@ export function FeatureSettings({
                     if (key === 'voice_dictation' && (cohortId || !schoolSlug)) return null
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
-                    const schoolOn = Boolean(data.defaults[key])
+                    const schoolOn = key === 'attendance' && cohortId
+                      ? Boolean(data.attendance_inherited)
+                      : Boolean(data.defaults[key])
                     const state = resolveEffectiveSwitchState({
                       key,
                       cohortId,
@@ -359,10 +395,8 @@ export function FeatureSettings({
                       schoolDefault: schoolOn,
                     })
                     return (
-                      <label
-                        key={key}
-                        className="flex flex-col gap-2 rounded-xl border border-line bg-surface-sunken/50 p-3.5 text-sm font-semibold text-ink"
-                      >
+                      <div key={key} className="flex flex-col gap-3 rounded-xl border border-line bg-surface-sunken/50 p-3.5 text-sm font-semibold text-ink">
+                      <label className="flex flex-col gap-2">
                         <span className="flex flex-wrap items-center justify-between gap-2">
                           <span>{meta.label}</span>
                           <span className="flex flex-wrap items-center gap-1.5">
@@ -399,6 +433,32 @@ export function FeatureSettings({
                           )}
                         </span>
                       </label>
+                      {key === 'attendance' && data.attendance_absence_threshold_default !== undefined && (
+                        <div className="grid gap-3 border-t border-line pt-3">
+                          <label className="space-y-1">
+                            <span>Missed classes before follow-up</span>
+                            <input type="number" min={1} max={20} step={1} disabled={saving}
+                              placeholder={`Default: ${data.attendance_absence_threshold_default}`}
+                              className="app-control min-h-11 w-full text-base font-normal"
+                              value={('attendance_absence_threshold' in attendanceDraft ? attendanceDraft.attendance_absence_threshold : data.attendance_absence_threshold) ?? ''}
+                              onChange={(event) => setAttendanceNumber('attendance_absence_threshold', event.target)} />
+                          </label>
+                          {cohortId ? <label className="space-y-1">
+                            <span>Lates per absence</span>
+                            <input type="number" min={1} step={1} disabled={saving} placeholder="Off"
+                              className="app-control min-h-11 w-full text-base font-normal"
+                              value={('attendance_lates_per_absence' in attendanceDraft ? attendanceDraft.attendance_lates_per_absence : data.attendance_lates_per_absence) ?? ''}
+                              onChange={(event) => setAttendanceNumber('attendance_lates_per_absence', event.target)} />
+                            <span className="block text-xs font-normal text-ink-secondary">Leave blank to keep late arrivals out of the absence count.</span>
+                          </label> : <label className="flex min-h-11 items-center gap-3">
+                            <input type="checkbox" className="size-5 shrink-0" disabled={saving}
+                              checked={attendanceDraft.attendance_notify_observers ?? data.attendance_notify_observers ?? false}
+                              onChange={(event) => setAttendance('attendance_notify_observers', event.target.checked)} />
+                            <span>Notify observers of attendance escalations</span>
+                          </label>}
+                        </div>
+                      )}
+                      </div>
                     )
                   })}
                 </div>

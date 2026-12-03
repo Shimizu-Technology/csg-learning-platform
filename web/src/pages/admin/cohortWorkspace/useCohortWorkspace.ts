@@ -55,7 +55,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
       (tab.id !== 'team' || user?.is_admin) &&
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
-      (tab.id !== 'schedule' || enabled('office_hours') || enabled('private_meetings')) &&
+      (tab.id !== 'schedule' || enabled('office_hours') || enabled('private_meetings') || features?.attendance === true) &&
       (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements')),
   )
   const requestedTab = searchParams.get('tab')

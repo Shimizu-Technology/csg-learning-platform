@@ -1,3 +1,4 @@
+import type { AttendanceOccurrence, AttendanceSummary } from './attendance'
 import type { components } from './api.generated';
 
 // Saved caches and synthetic previews may omit newer metadata; wire schemas stay strict.
@@ -113,7 +114,7 @@ export type StaffAttention = Omit<components['schemas']['StaffAttention'], 'stud
 
 export type SupportQueueStudent = Omit<Pick<components['schemas']['SupportQueueStudent'], 'enrollment_id' | 'user_id' | 'cohort_id' | 'full_name' | 'email' | 'cohort_name' | 'progress_percentage' | 'completed_blocks' | 'total_blocks' | 'last_activity_at' | 'help_request_count' | 'urgent_help_count' | 'redo_count' | 'ungraded_count' | 'inactive' | 'active_intervention_id' | 'intervention_status' | 'follow_up_due' | 'recovery_plan_id' | 'recovery_check_in_due' | 'priority'> & Partial<Pick<components['schemas']['SupportQueueStudent'], 'needs_attention' | 'reasons' | 'next_action' | 'released_blocks' | 'released_unfinished_blocks' | 'completed_lessons' | 'total_lessons' | 'status_label'>>, 'reasons' | 'next_action'> & { reasons?: AttentionReason[]; next_action?: AttentionAction | null };
 
-export type InterventionTrigger = 'manual' | 'help_request' | 'redo' | 'ungraded' | 'inactivity' | 'restart' | 'extended_absence';
+export type InterventionTrigger = 'manual' | 'help_request' | 'redo' | 'ungraded' | 'inactivity' | 'restart' | 'extended_absence' | 'attendance';
 export type InterventionSeverity = 'normal' | 'urgent';
 export type InterventionStatus = 'open' | 'contacted' | 'waiting_on_student' | 'monitoring' | 'resolved' | 'canceled';
 export type InterventionOutcome = 're_engaged' | 'plan_completed' | 'support_resolved' | 'referred' | 'paused' | 'withdrawn' | 'no_change';
@@ -375,6 +376,7 @@ export interface OfficeHour {
   event_kind: 'office_hours' | 'live_class';
   active: boolean;
   occurrences: OfficeHourOccurrence[];
+  attendance_occurrence?: AttendanceOccurrence;
   created_by?: {
     id: number;
     full_name: string;
@@ -413,6 +415,7 @@ export interface CohortSummary extends Partial<CourseOfferingTerms>, ReviewAndGu
 }
 
 export interface CohortStudent {
+  attendance?: AttendanceSummary;
   time_zone?: string;
   invite_state?: InviteState;
   invite_expires_at?: string | null;

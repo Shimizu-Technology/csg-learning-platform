@@ -31,6 +31,7 @@ class FeatureSwitches
     "learner_nudges" => false,
     "certificates" => false,
     "grade_progress_csv" => false,
+    "attendance" => false,
     "voice_dictation" => false
   }.freeze
   # Switches a cohort only gets by opting in itself, with the school switch on:
@@ -43,6 +44,9 @@ class FeatureSwitches
     defaults = school || self.school
     overrides = (cohort&.settings&.dig("features") || {}).slice(*KEYS).except("voice_dictation").compact
     resolved = defaults.merge(overrides)
+    if cohort && !overrides.key?("attendance")
+      resolved["attendance"] = defaults["attendance"] == true && cohort.course_delivery == "program"
+    end
     # Opt-in switches require both school activation and an explicit cohort opt-in.
     COHORT_OPT_IN.each { |key| resolved[key] = defaults[key] == true && overrides[key] == true } if cohort
     resolved
@@ -59,7 +63,7 @@ class FeatureSwitches
 
   # Disabled opt-in switches added after the baseline stay implicit in existing
   # client payloads. The management endpoint still includes explicit defaults and overrides.
-  IMPLICIT_OFF_FOR_CLIENT = %w[certificates].freeze
+  IMPLICIT_OFF_FOR_CLIENT = %w[certificates attendance].freeze
 
   def self.for_client(features, scoped_session: false)
     hidden = SERVER_ONLY + IMPLICIT_OFF_FOR_CLIENT.reject { |key| features[key] == true }

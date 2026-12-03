@@ -1,6 +1,9 @@
 require "csv"
 
 class CohortGradeProgressExport
+  ATTENDANCE_COLUMNS = %i[absences lates excused attendance_sessions_taken at_or_over_attendance_threshold].freeze
+  ATTENDANCE_HEADERS = ATTENDANCE_COLUMNS.map(&:to_s).freeze
+
   HEADERS = [
     "Learner", "Email", "Enrollment status", "Module", "Lesson", "Item",
     "Status", "Grade", "Grading scale", "Feedback", "Attempt",
@@ -9,7 +12,8 @@ class CohortGradeProgressExport
     "Lessons done", "Lessons total", "Behind", "Weeks behind", "Counts toward course progress",
     "Due", "Submitted at", "Graded", "School time zone", "Due (UTC)", "Submitted at (UTC)",
     "Graded (UTC)", "Cohort", "Exported at (UTC)", "Learner ID", "Enrollment ID",
-    "Module ID", "Lesson ID", "Item ID"
+    "Module ID", "Lesson ID", "Item ID",
+    *ATTENDANCE_HEADERS
   ].freeze
 
   FORMULA_PREFIX = /\A[[:space:]]*[=+\-@＝＋－＠]|\A[\t\r\n]/
@@ -42,9 +46,11 @@ class CohortGradeProgressExport
     yield "\uFEFF" + csv_row(HEADERS)
     each_enrollment_batch do |batch|
       projections = LearnerProgress.for_all(batch, now: @now, school_features: @school_features)
+      attendance = attendance_counts(batch)
       batch.each do |enrollment|
         each_learner_row(enrollment, projections.fetch(enrollment.id)) do |row|
-          yield csv_row(row)
+          values = attendance.fetch(enrollment.id, {})
+          yield csv_row(row + values.values_at(*ATTENDANCE_COLUMNS))
           rows_written += 1
         end
       end
@@ -59,6 +65,13 @@ class CohortGradeProgressExport
   end
 
   private
+
+  def attendance_counts(batch)
+    return {} unless FeatureSwitches.enabled?(:attendance, cohort: @cohort, school: @school_features)
+
+    @attendance_counts ||= AttendanceCounts.new(@cohort, school_setting: SchoolSetting.for_school_id(@cohort.school_id))
+    @attendance_counts.for_enrollments(batch.map(&:id))
+  end
 
   def each_enrollment_batch
     enrollments = @context ? Enrollment.for_school(context: @context).where(cohort_id: @cohort.id) : @cohort.enrollments

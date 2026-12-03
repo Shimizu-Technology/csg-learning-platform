@@ -28,6 +28,7 @@ require Rails.root.join("db/migrate/20261201110000_require_school_for_channels_i
 require Rails.root.join("db/migrate/20261201140000_constrain_mutable_staff_attribution").to_s
 require Rails.root.join("db/migrate/20261201150000_create_school_delivery_signals_and_send_holds").to_s
 require Rails.root.join("db/migrate/20261203010000_create_observer_acknowledgements").to_s
+require Rails.root.join("db/migrate/20261203020000_create_attendance_records").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -87,6 +88,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
     [
+      CreateAttendanceRecords,
       CreateObserverAcknowledgements,
       CreateSchoolDeliverySignalsAndSendHolds,
       ConstrainMutableStaffAttribution,

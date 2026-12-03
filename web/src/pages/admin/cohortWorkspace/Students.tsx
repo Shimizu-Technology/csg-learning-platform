@@ -1,3 +1,4 @@
+import { AttendanceFlag } from '../../../components/attendance/AttendanceHistory'
 import { LearnerLocalTime } from '../../../components/shared/LearnerLocalTime'
 import { AlertTriangle, MessageSquareText, RefreshCw, Users } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -309,6 +310,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
                     {student.email}
                     {student.github_username ? ` · @${student.github_username}` : ''}
                   </p>
+                  <AttendanceFlag summary={student.attendance} />
                   <LearnerLocalTime name={student.full_name || student.email} zone={student.time_zone} />
                   <div className="mt-2 flex flex-wrap gap-2">
                     <Badge tone={student.joined_at ? 'success' : 'warning'}>

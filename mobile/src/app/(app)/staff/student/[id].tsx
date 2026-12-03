@@ -1,3 +1,4 @@
+import { AttendanceCounts } from '@/components/learner-attendance';
 import { BackButton } from '@/components/back-button';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,7 @@ import { ENROLLMENT_STATUS_LABELS, FOLLOW_UP_REASON_LABELS, FOLLOW_UP_STATUS_LAB
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 
-const FOLLOW_UP_REASONS = (Object.keys(FOLLOW_UP_REASON_LABELS) as InterventionTrigger[]).map((value) => ({
+const FOLLOW_UP_REASONS = (Object.keys(FOLLOW_UP_REASON_LABELS) as InterventionTrigger[]).filter((value) => value !== 'attendance').map((value) => ({
   value,
   label: FOLLOW_UP_REASON_LABELS[value],
 }));
@@ -147,6 +148,7 @@ export default function StaffStudentScreen() {
       {!!data.unavailable?.length && <View style={styles.offline}><Text style={styles.offlineText}>Some details are temporarily unavailable: {data.unavailable.join(', ')}. Pull to try again.</Text></View>}
       <View style={styles.identity}><View style={styles.avatar}><Text allowFontScaling={false} style={styles.initials}>{initials(data.progress.user.full_name)}</Text></View><View style={styles.flex}><Text style={styles.name}>{data.progress.user.full_name}</Text><Text style={styles.email}>{data.progress.user.email}</Text><View style={styles.identityMeta}>{data.progress.user.github_username && <Pressable accessibilityRole="link" onPress={() => void openExternalPage(`https://github.com/${encodeURIComponent(data.progress.user.github_username!)}`).catch((error: Error) => Alert.alert("Could not open GitHub", error.message))} style={[styles.metaChip, { minHeight: 44 }]}><GitBranch color={c.text.body} size={12} /><Text style={styles.metaChipText}>{data.progress.user.github_username}</Text></Pressable>}<Pressable accessibilityRole="link" onPress={() => router.push(`/cohort/${data.progress.cohort.id}`)} style={[styles.metaChip, { minHeight: 44 }]}><UserRound color={c.status.success.fg} size={12} /><Text style={[styles.metaChipText, { color: c.status.success.fg }]}>{data.progress.cohort.name}</Text></Pressable></View></View></View>
       <LearningCard><View style={styles.progressTop}><View><Text style={styles.progressKicker}>OVERALL PROGRESS</Text><Text style={styles.progressNumber}>{Math.round(data.progress.overall_progress.percentage)}%</Text></View><View style={styles.stepCount}><Text style={styles.stepCountValue}>{data.progress.overall_progress.completed}/{data.progress.overall_progress.total}</Text><Text style={styles.stepCountLabel}>steps complete</Text></View></View><ProgressBar value={data.progress.overall_progress.percentage} label={`${data.progress.user.full_name} progress`} /><Text style={styles.lastSeen}>Last seen {formatRelative(data.progress.user.last_seen_at || data.progress.user.last_sign_in_at)}</Text></LearningCard>
+      {data.progress.attendance && <LearningCard><Text style={styles.cardTitle}>Attendance</Text><AttendanceCounts staff summary={data.progress.attendance} /></LearningCard>}
       <View style={styles.signalGrid}><SignalCard icon={Clock3} value={data.progress.status?.ungraded_count ?? null} label="waiting for review" tone="pending" /><SignalCard icon={RotateCcw} value={data.progress.status?.redo_count ?? null} label="redo requested" tone="warning" /><SignalCard icon={Film} value={data.progress.media_summary?.videos_completed ?? null} label="videos complete" tone="success" /></View>
       {data.progress.status?.needs_attention && <LearningCard><Text style={styles.cardTitle}>Why flagged</Text><Text style={styles.cardMeta}>{data.progress.status.label}</Text>{data.progress.status.reasons.map(reason => <Text key={reason.code} style={styles.cardMeta}>{reason.label}</Text>)}</LearningCard>}
       {(data.progress.enrollments?.length || 0) > 1 && <View style={styles.stack}><SectionHeading title="Enrollments" />{data.progress.enrollments!.map(enrollment => <LearningCard key={enrollment.id} onPress={() => router.push({ pathname: '/staff/student/[id]', params: { id: String(studentId), cohort_id: String(enrollment.cohort_id) } })} label={`Open ${enrollment.cohort_name} enrollment`}><Text style={styles.cardTitle}>{enrollment.cohort_name}</Text><Text style={styles.cardMeta}>{humanize(enrollment.status, ENROLLMENT_STATUS_LABELS)}</Text></LearningCard>)}</View>}

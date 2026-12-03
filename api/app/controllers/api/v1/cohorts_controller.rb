@@ -790,13 +790,25 @@ module Api
         end
       end
 
+      def public_cohort_settings(cohort)
+        return cohort.settings unless cohort.settings.is_a?(Hash)
+
+        settings = cohort.settings.except(*AttendanceSettings::COHORT_KEYS)
+        if settings["features"].is_a?(Hash) && settings["features"].key?("attendance")
+          remaining = settings["features"].except("attendance")
+          remaining.empty? ? settings.delete("features") : settings["features"] = remaining
+        end
+        settings
+      end
+
       def observer_cohort_json(cohort)
         roster = cohort.roster(context: current_school_context)
         {
           id: cohort.id, name: cohort.name, status: cohort.effective_status, start_date: cohort.start_date,
           end_date: cohort.end_date, curriculum_name: CurriculumName.in_cohort(cohort),
           enrolled_count: roster.count, active_count: roster.active.count,
-          grade_progress_csv_available: observer_grade_csv_enabled?(cohort)
+          grade_progress_csv_available: observer_grade_csv_enabled?(cohort),
+          **(FeatureSwitches.enabled?(:attendance, cohort: cohort) ? { attendance_available: true } : {})
         }
       end
 
@@ -810,9 +822,10 @@ module Api
       def cohort_json(cohort, include_students: false, include_modules: false)
         active_office_hours = OfficeHourSerializer.active_for(cohort)
         office_hours_payload = OfficeHourSerializer.collection_json(active_office_hours)
+        features = FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort))
         json = {
           id: cohort.id,
-          features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort)),
+          features: features,
           name: cohort.name,
           cohort_type: cohort.cohort_type,
           course_delivery: cohort.course_delivery,
@@ -846,7 +859,7 @@ module Api
           repository_name: cohort.repository_name,
           requires_github: cohort.requires_github,
           status: cohort.effective_status,
-          settings: cohort.settings,
+          settings: public_cohort_settings(cohort),
           enrolled_count: cohort.roster(context: current_school_context).count,
           active_count: cohort.roster(context: current_school_context).active.count,
           announcements: Array((cohort.settings || {})["announcements"]),
@@ -872,6 +885,11 @@ module Api
           last_active = LearnerActivity.for_all(enrollments)
           pending_learners = current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))&.index_by(&:user_id)
           class_zone = LearningCalendar.time_zone(school_id: cohort.school_id)
+          attendance = if features["attendance"] && current_user.can_teach_cohort?(cohort)
+            AttendanceCounts.new(cohort, school_setting: current_school_setting).for_enrollments(enrollments.map(&:id))
+          else
+            {}
+          end
           json[:students] = enrollments.map { |e|
             pending = pending_learners&.[](e.user_id)
             sent_at = pending&.current_invitation_sent_at
@@ -880,6 +898,7 @@ module Api
             zone = SchoolTime.staff_learner_zone(e.user, staff: current_user, school_zone: class_zone) if current_school_staff? && !pending
             {
               **(zone ? { time_zone: zone } : {}),
+              **(attendance.dig(e.id, :at_or_over_attendance_threshold) ? { attendance: attendance[e.id] } : {}),
               enrollment_id: e.id,
               user_id: e.user.id,
               full_name: pending ? e.user.email.split("@").first : e.user.full_name,

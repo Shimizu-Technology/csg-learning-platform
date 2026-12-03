@@ -23,6 +23,7 @@ class OfficeHour < ApplicationRecord
   validate :ends_after_starts
   validate :meeting_url_is_http
   validate :timezone_is_valid
+  validate :preserve_attendance_kind, if: :will_save_change_to_event_kind?
 
   before_validation :set_default_timezone
 
@@ -55,6 +56,27 @@ class OfficeHour < ApplicationRecord
       current_start = weekly_start_at(week_offset + index + 1)
     end
     occurrences
+  end
+
+  def attendance_recorded?
+    AttendanceRecord.where(school_id: school_id, cohort_id: cohort_id, office_hour_id: id).exists?
+  end
+
+  def scheduled_occurrence?(time)
+    return false if time < starts_at
+    return time == starts_at if recurrence_once?
+
+    offset = ((time.in_time_zone(timezone).to_date - starts_at.in_time_zone(timezone).to_date).to_i / 7)
+    weekly_start_at(offset) == time
+  end
+
+  def previous_occurrence_starts(before:, limit:)
+    return [] if before <= starts_at
+    return [ starts_at ] if recurrence_once?
+
+    offset, start = next_weekly_start(before)
+    offset -= 1 if start >= before
+    [ offset - limit + 1, 0 ].max.upto(offset).map { |week| weekly_start_at(week) }
   end
 
   private
@@ -142,6 +164,13 @@ class OfficeHour < ApplicationRecord
     errors.add(:meeting_url, "must be a valid HTTP or HTTPS URL")
   rescue URI::InvalidURIError
     errors.add(:meeting_url, "must be a valid HTTP or HTTPS URL")
+  end
+
+  def preserve_attendance_kind
+    return if new_record? || event_kind_live_class?
+    return unless attendance_recorded?
+
+    errors.add(:event_kind, "cannot change for a class with attendance records")
   end
 
   def timezone_is_valid

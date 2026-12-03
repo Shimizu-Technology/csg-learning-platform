@@ -27,6 +27,8 @@ module Api
             event[:occurrences].each { |occurrence| occurrence.delete(:meeting_url) }
           end
           payload[:upcoming].each { |event| event.delete(:meeting_url) }
+        elsif current_user.can_teach_cohort?(@cohort) && FeatureSwitches.enabled?(:attendance, cohort: @cohort, school: scoped_school_features)
+          attach_attendance_occurrences(office_hours, payload[:office_hours])
         end
         render json: payload
       end
@@ -47,7 +49,7 @@ module Api
 
       # PATCH /api/v1/cohorts/:cohort_id/office_hours/:id
       def update
-        if @office_hour.update(office_hour_params)
+        if @office_hour.with_lock { @office_hour.update(office_hour_params) }
           render json: { office_hour: OfficeHourSerializer.as_json(@office_hour) }
         else
           render json: { errors: @office_hour.errors.full_messages }, status: :unprocessable_entity
@@ -58,11 +60,30 @@ module Api
 
       # DELETE /api/v1/cohorts/:cohort_id/office_hours/:id
       def destroy
-        @office_hour.destroy
+        @office_hour.with_lock do
+          if @office_hour.attendance_recorded?
+            @office_hour.update!(active: false)
+          else
+            @office_hour.destroy!
+          end
+        end
         head :no_content
       end
 
       private
+
+      def attach_attendance_occurrences(events, rows)
+        now = Time.current
+        window = (now - 14.days)..(now + 15.minutes)
+        events.zip(rows).each do |event, row|
+          next unless event.event_kind_live_class? && event.school_id == @cohort.school_id
+
+          starts_at = event.previous_occurrence_starts(before: window.end + 1.second, limit: 1).last
+          next unless starts_at && window.cover?(starts_at)
+
+          row[:attendance_occurrence] = AttendanceSchedule.occurrence_json(event, starts_at)
+        end
+      end
 
       def set_cohort
         @cohort = school_cohorts.find(params[:cohort_id])

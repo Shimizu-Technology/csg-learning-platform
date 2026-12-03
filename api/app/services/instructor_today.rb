@@ -52,7 +52,10 @@ class InstructorToday
     represented = visible.map { |entry| [ entry[:user_id], entry[:cohort_id] ] }
     represented_count = @attention[:students].count { |row| represented.include?([ row[:user_id], row[:cohort_id] ]) }
     remaining = @attention[:summary][:student_count] - represented_count
-    { items: visible, counts: counts, attention_remaining: remaining, upcoming: upcoming }
+    { items: visible, counts: counts, attention_remaining: remaining, upcoming: upcoming }.tap do |payload|
+      attendance = attendance_sessions
+      payload[:attendance_sessions] = attendance if attendance.any?
+    end
   end
 
   private
@@ -96,6 +99,20 @@ class InstructorToday
         cohort_id: conversation.cohort_id, cohort_name: conversation.cohort&.name }
       item(row, "message", conversation.id, message.created_at, MessageJson.preview(message, blocked: @blocked_ids.include?(message.author_id)), "Open message", "/messages/dm/#{conversation.id}", "/conversation/dm/#{conversation.id}")
     end
+  end
+
+  def attendance_sessions
+    ids = feature_ids("attendance")
+    window = (@now - 14.days)..(@now + 15.minutes)
+    @cohorts.select { |cohort| ids.include?(cohort.id) && cohort.school_id.present? }.flat_map do |cohort|
+      cohort.office_hours.active.where(school_id: cohort.school_id, event_kind: :live_class).flat_map do |event|
+        event.previous_occurrence_starts(before: window.end + 1.second, limit: 3).filter_map do |starts_at|
+          next unless window.cover?(starts_at)
+
+          AttendanceSchedule.occurrence_json(event, starts_at).merge(cohort_id: cohort.id, cohort_name: cohort.name)
+        end
+      end
+    end.sort_by { |row| [ -Time.iso8601(row[:starts_at]).to_f, row[:office_hour_id] ] }
   end
 
   def upcoming
