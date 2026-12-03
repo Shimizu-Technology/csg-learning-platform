@@ -23,8 +23,8 @@ interface WorkspaceValue {
   activeWorkspace: WorkspaceSummary | null;
   loading: boolean;
   error: string | null;
-  refresh: () => Promise<void>;
-  selectWorkspace: (workspaceId: number) => Promise<void>;
+  refresh: () => Promise<WorkspaceSummary[] | undefined>;
+  selectWorkspace: (workspaceId: number, workspaceList?: WorkspaceSummary[]) => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
@@ -132,6 +132,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       setError(null);
       markScopedKeyWritten(listKey);
       await AsyncStorage.setItem(listKey, JSON.stringify(nextWorkspaces));
+      return isCurrentContext() ? nextWorkspaces : undefined;
     } catch (requestError) {
       if (!isCurrentContext()) return;
       const [cachedList, cachedActive] = await Promise.all([
@@ -206,9 +207,9 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
     });
   }, [contextIdentity, persistWorkspaceSelection, selectedCohortId, userId, workspaces]);
 
-  const selectWorkspace = useCallback(async (workspaceId: number) => {
-    const workspace = workspaces.find((item) => item.id === workspaceId);
-    if (!userId || !workspace) return;
+  const selectWorkspace = useCallback(async (workspaceId: number, workspaceList = workspaces) => {
+    const workspace = workspaceList.find((item) => item.id === workspaceId);
+    if (!userId || !workspace || activeContextKeyRef.current !== contextIdentity) return;
     const selection = {};
     pendingWorkspaceSelectionRef.current = selection;
     const override = workspace.workspace_type === 'community'
