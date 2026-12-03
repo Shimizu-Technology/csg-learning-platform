@@ -156,16 +156,6 @@ class S3Service
       s3_client.copy_object(**options)
     end
 
-    private
-
-    def bucket_name
-      ENV.fetch("AWS_S3_BUCKET", "")
-    end
-
-    def region
-      ENV.fetch("AWS_REGION", "us-east-1")
-    end
-
     def s3_client
       # Use the same accessor style as `configured?` so a missing env var causes
       # `configured?` to return false rather than `s3_client` raising KeyError.
@@ -176,6 +166,16 @@ class S3Service
         access_key_id: ENV["AWS_ACCESS_KEY_ID"],
         secret_access_key: ENV["AWS_SECRET_ACCESS_KEY"]
       )
+    end
+
+    private
+
+    def bucket_name
+      ENV.fetch("AWS_S3_BUCKET", "")
+    end
+
+    def region
+      ENV.fetch("AWS_REGION", "us-east-1")
     end
 
     def s3_resource
