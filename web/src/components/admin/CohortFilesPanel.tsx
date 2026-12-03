@@ -1008,7 +1008,7 @@ export function StudentFolderView({ cohortId, folder, storage, linkedFileId = nu
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h3 className="text-base font-semibold text-ink [overflow-wrap:anywhere]">
-            <RecordLink record={{ type: 'student', id: folder.student_id, cohortId }} variant="plain" touchTarget>{folder.student_name}</RecordLink>'s folder
+            <RecordLink record={{ type: 'student', id: folder.student_id, cohortId }} variant="plain" touchTarget>{`${folder.student_name}'s folder`}</RecordLink>
           </h3>
           <p className="mt-1 text-sm text-ink-secondary">Private: only {firstName} and cohort staff can see these files.</p>
         </div>

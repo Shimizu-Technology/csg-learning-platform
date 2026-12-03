@@ -23,6 +23,7 @@ class OfficeHour < ApplicationRecord
   validate :ends_after_starts
   validate :meeting_url_is_http
   validate :timezone_is_valid
+  validate :preserve_attendance_cohort, if: :will_save_change_to_cohort_id?
   validate :preserve_attendance_kind, if: :will_save_change_to_event_kind?
   validate :preserve_attendance_timezone, if: :will_save_change_to_timezone?
 
@@ -60,7 +61,8 @@ class OfficeHour < ApplicationRecord
   end
 
   def attendance_recorded?
-    AttendanceRecord.where(school_id: school_id, cohort_id: cohort_id, office_hour_id: id).exists?
+    # The foreign key points to the event even if an earlier move left marks in another cohort.
+    AttendanceRecord.exists?(office_hour_id: id)
   end
 
   def scheduled_occurrence?(time)
@@ -167,6 +169,12 @@ class OfficeHour < ApplicationRecord
     errors.add(:meeting_url, "must be a valid HTTP or HTTPS URL")
   rescue URI::InvalidURIError
     errors.add(:meeting_url, "must be a valid HTTP or HTTPS URL")
+  end
+
+  def preserve_attendance_cohort
+    return if new_record? || !attendance_recorded?
+
+    errors.add(:cohort_id, "cannot change for a class with attendance records")
   end
 
   def preserve_attendance_kind

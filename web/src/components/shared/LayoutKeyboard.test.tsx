@@ -80,8 +80,15 @@ it.each([
     const currentSidebarLinks = [...host.querySelectorAll('aside a[aria-current="page"]')]
     expect(currentSidebarLinks.map((link) => link.getAttribute('href'))).toEqual([activePath])
     expect(currentSidebarLinks[0].classList.contains('nav-selected')).toBe(true)
-    const mobileToday = host.querySelector('nav[aria-label="Primary navigation"] a[href="/admin"]')!
-    expect(mobileToday.getAttribute('aria-current')).toBe(fromToday ? 'page' : null)
+    const currentBottomLinks = [...host.querySelectorAll('nav[aria-label="Primary navigation"] a[aria-current="page"]')]
+    expect(currentBottomLinks.map((link) => link.getAttribute('href'))).toEqual(fromToday ? ['/admin'] : [])
+
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="More navigation"]')!.click())
+    const drawer = host.querySelector('[role="dialog"][aria-label="Site navigation"]')!
+    expect(drawer.getAttribute('aria-hidden')).toBe('false')
+    const currentDrawerLinks = [...drawer.querySelectorAll('a[aria-current="page"]')]
+    expect(currentDrawerLinks.map((link) => link.getAttribute('href'))).toEqual([activePath])
+    expect(currentDrawerLinks[0].classList.contains('nav-selected')).toBe(true)
   } finally {
     await act(async () => root.unmount())
     host.remove()

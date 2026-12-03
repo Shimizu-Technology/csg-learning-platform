@@ -123,12 +123,12 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
   return (
     <Modal open onClose={close} size="md" title="Make videos optional extras"
       subtitle={`In ${scope}. Students can still watch them, in an optional section, and they no longer count toward finishing a lesson.`}
-      footer={applied ? <Button onClick={close}>Done</Button> : <>
+      footer={applied ? <Button onClick={close}>Done</Button> : <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={close} disabled={saving}>Cancel</Button>
         <Button onClick={() => void apply()} disabled={!count || overLimit || loading || saving}>
           {saving ? 'Saving…' : count ? `Make ${plural(count, 'video')} optional` : 'Nothing to change'}
         </Button>
-      </>}>
+      </div>}>
       <div className="space-y-4">
         <fieldset className="grid gap-2 sm:grid-cols-2">
           <legend className="mb-2 text-sm font-semibold">Which videos?</legend>

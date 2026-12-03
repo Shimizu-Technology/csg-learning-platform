@@ -4,6 +4,7 @@ require_relative "../support/lock_wait_helpers"
 require_relative "../support/query_counter"
 
 class AttendanceTest < ActionDispatch::IntegrationTest
+  include ActiveJob::TestHelper
   include QueryCounter
 
   setup do
@@ -383,10 +384,16 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     @cohort.update!(support_instructor: nil)
     @cohort.cohort_instructor_assignments.find_by!(user: @second_instructor).destroy!
 
-    mark_absences(6.days.ago)
+    fallback_notices = intervention.notifications.unread
+    fallback_push_args = ->(args) do
+      type, id, notice_ids = args
+      type == "Intervention" && id == intervention.id && notice_ids.sort == fallback_notices.ids.sort
+    end
+    assert_enqueued_with(job: PushNotificationJob, args: fallback_push_args) do
+      mark_absences(6.days.ago)
+    end
     assert intervention.reload.severity_urgent?
     recipient_ids = [ @admin.id, @second_admin.id, @instructor.id ].sort
-    fallback_notices = intervention.notifications.unread
     assert_equal recipient_ids, fallback_notices.pluck(:user_id).sort
     assert_equal 1, cases.count
 
@@ -531,13 +538,13 @@ class AttendanceTest < ActionDispatch::IntegrationTest
     assert_match(/"attendance_records"\."cohort_id"\s*(?:=|IN\b)/, predicate)
   end
 
-  test "staff Today ignores marks from the original cohort after a live class changes cohorts" do
+  test "staff Today ignores marks from the original cohort of a previously moved live class" do
     other_cohort = cohort_for(@school)
     event = class_at(2.days.ago)
     put_marks(event, "present")
     assert_response :success
     original_session = class_at(1.day.ago)
-    event.update!(cohort: other_cohort)
+    event.update_column(:cohort_id, other_cohort.id) # Simulate a move before the model guard existed.
 
     get "/api/v1/dashboard", headers: headers(@admin)
 
@@ -602,6 +609,49 @@ class AttendanceTest < ActionDispatch::IntegrationTest
       put session_path(event), headers: headers(@admin), params: { records: rows }, as: :json
       assert_response :conflict
     end
+  end
+
+  test "the model allows moving a live class without attendance" do
+    event = class_at(2.days.ago)
+    other_cohort = cohort_for(@school)
+
+    event.update!(cohort: other_cohort)
+
+    assert_equal other_cohort.id, event.reload.cohort_id
+  end
+
+  test "the model refuses to move a live class with attendance" do
+    event = class_at(2.days.ago)
+    put_marks(event, "present")
+    assert_response :success
+    other_cohort = cohort_for(@school)
+
+    refute event.update(cohort: other_cohort)
+    assert_includes event.errors[:cohort_id], "cannot change for a class with attendance records"
+    assert_equal @cohort.id, event.reload.cohort_id
+  end
+
+  test "attendance in a previous cohort still protects kind, timezone, and deletion" do
+    event = class_at(2.days.ago)
+    put_marks(event, "present")
+    assert_response :success
+    other_cohort = cohort_for(@school)
+    event.update_column(:cohort_id, other_cohort.id) # Simulate a move before the model guard existed.
+    path = "/api/v1/cohorts/#{other_cohort.id}/office_hours/#{event.id}"
+
+    { event_kind: "office_hours", timezone: "UTC" }.each do |attribute, value|
+      patch path, headers: headers(@admin), params: { attribute => value }, as: :json
+      assert_response :unprocessable_entity
+      assert_match(/cannot change for a class with attendance records/, body.fetch("errors").join)
+    end
+    assert event.reload.event_kind_live_class?
+    assert_equal "America/Chicago", event.timezone
+
+    assert_no_difference [ "OfficeHour.count", "AttendanceRecord.count" ] do
+      delete path, headers: headers(@admin)
+      assert_response :no_content
+    end
+    refute event.reload.active?
   end
 
   test "a live class without attendance can change timezone" do

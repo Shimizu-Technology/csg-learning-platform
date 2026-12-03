@@ -994,10 +994,10 @@ function BlockLessonEditor({
         size="md"
         title={pendingDelete ? `Delete the ${BLOCK_LABELS[pendingDelete.block_type].toLowerCase()} block?` : 'Delete block?'}
         subtitle={pendingDelete ? `"${blockTitle(pendingDelete)}" is removed from the lesson when you save. Students haven't done any work on it.` : undefined}
-        footer={<>
+        footer={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setPendingDelete(null)}>Keep block</Button>
           <Button variant="danger" onClick={() => pendingDelete && deleteBlock(pendingDelete)}>Delete block</Button>
-        </>}
+        </div>}
       />
 
       <Modal
@@ -1006,10 +1006,10 @@ function BlockLessonEditor({
         size="md"
         title="Duplicate this lesson?"
         subtitle="The copy gets new blocks and no student work. It starts archived on the same day, so students don't see it until you restore it."
-        footer={<>
+        footer={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setConfirmDuplicate(false)}>Cancel</Button>
           <Button onClick={() => void duplicateLesson()}><Copy className="h-4 w-4" />Duplicate lesson</Button>
-        </>}
+        </div>}
       />
 
       {moveOpen && (
@@ -1041,10 +1041,10 @@ function BlockLessonEditor({
         size="md"
         title="Archive this lesson?"
         subtitle="Students stop seeing it. Its content, progress and submissions are kept, and you can restore it."
-        footer={<>
+        footer={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setConfirmArchive(false)}>Cancel</Button>
           <Button variant="danger" onClick={() => void archive(false)}>Archive lesson</Button>
-        </>}
+        </div>}
       />
 
       <Modal
@@ -1053,10 +1053,10 @@ function BlockLessonEditor({
         size="md"
         title="Unpublish to draft?"
         subtitle="Students will no longer see this lesson until you publish it again. Existing progress and submissions are kept."
-        footer={<>
+        footer={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setConfirmUnpublish(false)}>Keep published</Button>
           <Button variant="danger" disabled={publishing} onClick={() => void togglePublish(false)}>Unpublish to draft</Button>
-        </>}
+        </div>}
       />
       {/* Leave questions sit above Settings; save confirmations below sit above the leave question. */}
       <LessonLeaveGuard
@@ -1068,10 +1068,10 @@ function BlockLessonEditor({
         problem={firstProblem}
       />
 
-      <Modal open={Boolean(reopen)} onClose={() => { setReopen(null); finishLeaveSave(false) }} title="Reopen finished lessons?" subtitle={reopen ? `${reopen.impact.completed_learners} ${reopen.impact.completed_learners === 1 ? 'learner' : 'learners'} finished this lesson. Adding new work reopens it for them until they finish that work.` : ''} size="md" footer={<>
+      <Modal open={Boolean(reopen)} onClose={() => { setReopen(null); finishLeaveSave(false) }} title="Reopen finished lessons?" subtitle={reopen ? `${reopen.impact.completed_learners} ${reopen.impact.completed_learners === 1 ? 'learner' : 'learners'} finished this lesson. Adding new work reopens it for them until they finish that work.` : ''} size="md" footer={<div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={() => { setReopen(null); finishLeaveSave(false) }}>Keep editing</Button>
         <Button variant="danger" onClick={() => { const warning = reopen; setReopen(null); if (warning) void save(warning.watchReset, warning.impact.completed_learners) }}>Add work and reopen</Button>
-      </>}>
+      </div>}>
         <ul className="space-y-2 text-sm text-ink-muted">{reopen?.impact.cohorts.map((cohort) => <li key={cohort.id}><Link className="app-link" to={cohortPath(cohort.id)}>{cohort.name}</Link>: {cohort.completed_learners} {cohort.completed_learners === 1 ? 'learner' : 'learners'}</li>)}</ul>
         {Boolean(reopen?.impact.other_cohorts_completed_learners) && <p className="mt-2 text-sm text-ink-muted">Other cohorts: {reopen?.impact.other_cohorts_completed_learners} {reopen?.impact.other_cohorts_completed_learners === 1 ? 'learner' : 'learners'}</p>}
         <p className="mt-3 text-sm text-ink-muted">Their saved work stays recorded, but their lesson and course completion percentages may go down.</p>
@@ -1083,14 +1083,14 @@ function BlockLessonEditor({
         size="md"
         title="Replace the video?"
         subtitle={watchReset?.message}
-        footer={<>
+        footer={<div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => { setWatchReset(null); finishLeaveSave(false) }}>Keep the old video</Button>
           <Button variant="danger" onClick={() => {
             const ids = watchReset?.ids || []
             setWatchReset(null)
             void save(ids)
           }}>Replace and reset watch time</Button>
-        </>}
+        </div>}
       />
 
     </div>
