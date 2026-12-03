@@ -7,15 +7,14 @@ import { scanUiSource, uiSources } from '../../test-utils/ui-text-scan';
  * web/src/styles/vendorNames.test.ts). The scanner collects JSX text, copy
  * props, Alert and toast arguments and every prose-like string literal.
  * "Resend" is only flagged as the provider ("RESEND_", "via Resend"); in copy
- * it is the verb ("Resend invite"). Developer-only text (console, thrown
- * errors) is skipped.
+ * it is the verb ("Resend invite"). Thrown and logged messages are scanned
+ * too, since a catch block can show them in an Alert.
  */
 const VENDOR = /\b(?:Clerk|Netlify|Render|Neon|PostHog)\b|RESEND_\w*|\b(?:via|with|in|on|from|through) Resend\b/;
 
 function vendorCopy(source: string, file: string) {
-  const lines = source.split('\n');
   return scanUiSource(source, file)
-    .filter((item) => VENDOR.test(item.text) && !/\bconsole\.\w+\(|\bthrow new \w*Error\(/.test(lines[item.line - 1] ?? ''))
+    .filter((item) => VENDOR.test(item.text))
     .map((item) => `${file}:${item.line}: ${item.text}`);
 }
 
