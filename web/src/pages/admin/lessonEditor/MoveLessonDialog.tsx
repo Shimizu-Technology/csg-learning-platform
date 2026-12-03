@@ -159,10 +159,10 @@ export function MoveLessonDialog({ open, onClose, lesson, curriculumId, onMoved 
       size="md"
       title="Move lesson"
       subtitle={`"${lesson.title}" keeps its students' progress and work wherever it goes.`}
-      footer={<>
+      footer={<div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button onClick={() => void submit()} disabled={!modules || unchanged || busy || blocked}>{busy ? 'Moving…' : impact && changesAccess(impact) ? 'Move anyway' : 'Move lesson'}</Button>
-      </>}
+      </div>}
     >
       {loadError ? <p role="alert" className="text-sm text-danger-ink">{loadError}</p> : !modules ? <p className="text-sm text-ink-muted">Loading modules…</p> : (
         <div className="space-y-4">

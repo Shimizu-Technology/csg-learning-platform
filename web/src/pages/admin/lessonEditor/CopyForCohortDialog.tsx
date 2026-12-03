@@ -108,12 +108,12 @@ export function CopyForCohortDialog({ open, onClose, curriculumId, cohorts, onCo
       onClose={busy ? () => undefined : onClose}
       size="md"
       title={`Make a copy for ${cohortName}?`}
-      footer={<>
+      footer={<div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button onClick={() => void submit()} disabled={!ready || busy}>
           {busy ? 'Making the copy…' : current?.already_copied ? 'Open the copy' : 'Make a copy'}
         </Button>
-      </>}
+      </div>}
     >
       <div className="space-y-4 text-sm text-ink-secondary">
         {cohorts.length > 1 && (

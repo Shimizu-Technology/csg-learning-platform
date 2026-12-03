@@ -55,17 +55,23 @@ async function save() {
 }
 
 it.each([
-  ['Present', 'bg-success-soft', 'check'],
-  ['Late', 'bg-warning-soft', 'clock'],
-  ['Absent', 'bg-danger-soft', 'x'],
-  ['Excused', 'bg-info-soft', 'shield-check'],
-])('shows the %s color and icon only when selected', async (label, fill, icon) => {
+  ['Present', 'success', 'check'],
+  ['Late', 'warning', 'clock'],
+  ['Absent', 'danger', 'x'],
+  ['Excused', 'info', 'shield-check'],
+])('shows the %s colors and icon only when selected', async (label, color, icon) => {
   await render()
   const selected = statusButton('Rowan Example', label)
+  if (label === 'Present') {
+    await act(async () => statusButton('Rowan Example', 'Absent').click())
+  }
+  expect(selected.getAttribute('aria-pressed')).toBe('false')
   await act(async () => selected.click())
 
   expect(selected.getAttribute('aria-pressed')).toBe('true')
-  expect(selected.classList.contains(fill)).toBe(true)
+  expect([...selected.classList]).toEqual(expect.arrayContaining([
+    `border-${color}-line`, `bg-${color}-soft`, `text-${color}-ink`,
+  ]))
   expect(selected.querySelector(`svg.lucide-${icon}[aria-hidden="true"]`)).not.toBeNull()
 
   const unselected = Array.from(selected.parentElement!.querySelectorAll('button[aria-pressed="false"]'))
