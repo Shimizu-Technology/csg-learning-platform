@@ -161,7 +161,7 @@ class MessageSource
     # their membership in the message's school (none: the card is unavailable
     # to them). The cost doesn't grow with the number of recipients. Returns
     # user id => Preloaded, to pass to `json` through MessageJson.render.
-    def preload_recipients(message, recipients, contexts:)
+    def preload_recipients(message, recipients, contexts:, school: nil)
       return {} unless message.source_type
 
       preload([ message ], viewer: nil)
@@ -175,7 +175,7 @@ class MessageSource
       features = SourceRecordAccess.features(reader_context) if reader_context && source.is_a?(HelpRequest)
       cohort_id = message.direct_conversation&.cohort_id
       lesson_access = if source.is_a?(Lesson)
-        LessonReadAccess.check_users(recipients, source, cohort_id: cohort_id, contexts: contexts).transform_values(&:allowed?)
+        LessonReadAccess.check_users(recipients, source, cohort_id: cohort_id, contexts: contexts, school: school).transform_values(&:allowed?)
       else
         {}
       end

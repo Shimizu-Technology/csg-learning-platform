@@ -57,9 +57,9 @@ class LessonReadAccess
   # school context (`contexts`: user id => SchoolContext, all for one school),
   # keyed by user id. The learners' readable enrollments load in one query
   # instead of one per user, so a message broadcast costs the same however
-  # many people it reaches.
-  def self.check_users(users, lesson, cohort_id: nil, contexts: {})
-    school_zones = {}
+  # many people it reaches. The broadcast can supply its preloaded school.
+  def self.check_users(users, lesson, cohort_id: nil, contexts: {}, school: nil)
+    school_zones = school ? { school.id => school.time_zone } : {}
     checks = users.to_h { |user| [ user.id, new(user, lesson, cohort_id: cohort_id, context: contexts[user.id], school_zones: school_zones) ] }
     results = checks.transform_values(&:precheck)
     pending = checks.reject { |user_id, _check| results[user_id] }
