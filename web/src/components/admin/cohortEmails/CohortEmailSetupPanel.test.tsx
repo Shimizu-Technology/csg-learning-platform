@@ -308,3 +308,47 @@ it('sends the selected template without choosing a learner and refreshes a refus
   expect(host.textContent).toContain('0 for you in this school')
   expect(button('Send test to me').disabled).toBe(true)
 })
+
+it.each([true, false])('clears test-send feedback on template change when success is %s', async (success) => {
+  const template = { id: 10, template_key: 'welcome', name: 'Welcome note', version: 1, cohort_id: null,
+    archived_at: null, selectable: true, variants: [], recipient_local_send_window: true }
+  const reminder = { ...template, id: 11, template_key: 'reminder', name: 'Reminder' }
+  const inbox = { recipient_email: 'sample-admin@example.test', admin_remaining: 2, school_remaining: 10, retry_after: 0 }
+  const message = success ? `Test sent to ${inbox.recipient_email}.` : 'Could not send the test email.'
+  vi.spyOn(api, 'getCohortEmailPreviewRecipients').mockResolvedValue({ data: { recipients: [] }, error: null })
+  vi.spyOn(api, 'getCohortEmailTestStatus').mockResolvedValue({ data: inbox, error: null })
+  vi.spyOn(api, 'sendCohortEmailTest').mockResolvedValue(success
+    ? { data: inbox, error: null }
+    : { data: null, error: message, status: 503 })
+
+  await openDraft({ ...draft, templates: [template, reminder] })
+  await select('Email to preview', 'template:welcome')
+  await act(async () => button('Send test to me').click())
+  expect(host.textContent).toContain(message)
+  await select('Email to preview', 'template:reminder')
+  expect(host.textContent).not.toContain(message)
+})
+
+it('updates the allowance without showing feedback for a send from the previous template', async () => {
+  const template = { id: 10, template_key: 'welcome', name: 'Welcome note', version: 1, cohort_id: null,
+    archived_at: null, selectable: true, variants: [], recipient_local_send_window: true }
+  const reminder = { ...template, id: 11, template_key: 'reminder', name: 'Reminder' }
+  const inbox = { recipient_email: 'sample-admin@example.test', admin_remaining: 2, school_remaining: 10, retry_after: 0 }
+  const updated = { ...inbox, admin_remaining: 1, school_remaining: 9 }
+  let resolveSend!: (result: Awaited<ReturnType<typeof api.sendCohortEmailTest>>) => void
+  const pending = new Promise<Awaited<ReturnType<typeof api.sendCohortEmailTest>>>((resolve) => { resolveSend = resolve })
+  vi.spyOn(api, 'getCohortEmailPreviewRecipients').mockResolvedValue({ data: { recipients: [] }, error: null })
+  vi.spyOn(api, 'getCohortEmailTestStatus').mockResolvedValue({ data: inbox, error: null })
+  vi.spyOn(api, 'sendCohortEmailTest').mockReturnValue(pending)
+
+  await openDraft({ ...draft, templates: [template, reminder] })
+  await select('Email to preview', 'template:welcome')
+  await act(async () => button('Send test to me').click())
+  await select('Email to preview', 'template:reminder')
+  expect(button('Sending test…').disabled).toBe(true)
+
+  await act(async () => resolveSend({ data: updated, error: null }))
+  expect(host.textContent).toContain('1 for you in this school')
+  expect(host.textContent).not.toContain('Test sent to')
+  expect(button('Send test to me').disabled).toBe(false)
+})

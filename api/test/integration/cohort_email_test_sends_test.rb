@@ -4,7 +4,7 @@ require "mail"
 
 class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
   ISSUER = "https://test.clerk.invalid".freeze
-  ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS PUBLIC_FRONTEND_URL RESEND_FROM_EMAIL EMAIL_SENDER_NAME PLATFORM_OWNER_USER_ID SCHOOL_SEND_BUDGETS].freeze
+  ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS PUBLIC_FRONTEND_URL RESEND_FROM_EMAIL EMAIL_SENDER_NAME PLATFORM_OWNER_USER_ID SCHOOL_SEND_BUDGETS RESEND_API_KEY].freeze
 
   setup do
     @original_env = ENV.to_h.slice(*ENV_KEYS)
@@ -131,11 +131,11 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
     assert_empty Mail::TestMailer.deliveries
   end
 
-  test "respects existing school suppression" do
+  test "respects existing school suppression without spending quota or budget" do
     SchoolMailDelivery.record_acceptance(@school.id, @admin.email, "test-original-send")
     ResendMailEvent.create!(webhook_id: "test-complaint", provider_id: "test-original-send", kind: "email.complained",
       recipient_digest: SchoolMailDelivery.recipient_digest(@admin.email), suppress: true)
-    assert_no_difference [ "SchoolMailDelivery.count", "SchoolDeliveryAlert.count" ] do
+    assert_no_difference [ "DeliveryCounter.count", "SchoolMailDelivery.count", "SchoolDeliveryAlert.count" ] do
       attempt_send
       assert_response :unprocessable_entity
       assert_equal "test_email_suppressed", payload.fetch("code")
@@ -157,7 +157,7 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
           assert_equal "private, no-store", response.headers["Cache-Control"]
         end
       end
-      assert_nil ApiRateLimits::STORE.read("rate-limit:authenticated-api:all:#{@admin.id}")
+      assert_equal 2, ApiRateLimits::STORE.read("rate-limit:authenticated-api:all:#{@admin.id}")
       assert_empty Mail::TestMailer.deliveries
     end
   end
@@ -173,7 +173,8 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
     assert_empty Mail::TestMailer.deliveries
   end
 
-  test "requires authentication and applies the general rate limit after authentication" do
+  test "applies the general rate limit between authentication and eligibility checks" do
+    DataDeletionRequest.create!(user: @admin, status: :pending, retention_note: "Test fixture")
     key = "rate-limit:authenticated-api:all:#{@admin.id}"
     ApiRateLimits::STORE.write(key, ApiRateLimits::AUTHENTICATED.fetch(:all).fetch(:to))
     [ :get, :post ].each do |method|
@@ -219,10 +220,73 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
     assert_empty Mail::TestMailer.deliveries
   end
 
-  test "requires an available template that can be safely rendered" do
-    attempt_send(params: { template_key: "missing" })
-    assert_response :unprocessable_entity
-    assert_equal "invalid_preview_template", payload.fetch("code")
+  test "missing or unrenderable templates spend no quota or budget" do
+    CohortEmailTemplateVersion.create!(school: @school, template_key: "broken", name: "Broken", version: 1,
+      subject: "Welcome", body: "Hello {not_a_supported_field}")
+    assert_no_difference "DeliveryCounter.count" do
+      attempt_send(params: { template_key: "missing" })
+      assert_response :unprocessable_entity
+      assert_equal "invalid_preview_template", payload.fetch("code")
+
+      attempt_send(params: { template_key: "broken" })
+      assert_response :unprocessable_entity
+      assert_equal "unresolved_preview_field", payload.fetch("code")
+    end
+    assert_equal 0, SendBudget.usage(@school.id).fetch("email")
+    assert_empty Mail::TestMailer.deliveries
+  end
+
+  test "staff templates allow staff resources and reject student-only resources" do
+    url = "https://docs.example.test/guide"
+    link = { "key" => "guide", "label" => "Guide", "url" => url, "allowed_audiences" => %w[staff] }
+    configuration = CohortEmailConfiguration.create!(school: @school, cohort: @cohort, approved_resource_links: [ link ])
+    CohortEmailTemplateVersion.create!(school: @school, template_key: "staff-guide", name: "Staff guide", version: 1,
+      subject: "Guide", body: "{resource.guide.link}",
+      rules: { "audience" => { "staff" => true, "students" => false, "include_pending_students" => false } })
+
+    attempt_send(params: { template_key: "staff-guide" })
+    assert_response :ok
+    assert_includes Mail::TestMailer.deliveries.sole.body.decoded, %(href="#{url}")
+
+    configuration.update!(approved_resource_links: [ link.merge("allowed_audiences" => %w[students]) ])
+    assert_no_difference "DeliveryCounter.sum(:count)" do
+      attempt_send(params: { template_key: "staff-guide" })
+      assert_response :unprocessable_entity
+      assert_equal "unresolved_preview_field", payload.fetch("code")
+      assert_equal "resource.guide.link", payload.fetch("field")
+    end
+    assert_equal 1, Mail::TestMailer.deliveries.size
+  end
+
+  test "mixed audience templates require resource approval for every selected audience" do
+    link = { "key" => "guide", "label" => "Guide", "url" => "https://docs.example.test/guide",
+      "allowed_audiences" => %w[students staff] }
+    configuration = CohortEmailConfiguration.create!(school: @school, cohort: @cohort, approved_resource_links: [ link ])
+    CohortEmailTemplateVersion.create!(school: @school, template_key: "shared-guide", name: "Shared guide", version: 1,
+      subject: "Guide", body: "{resource.guide.link}",
+      rules: { "audience" => { "staff" => true, "students" => true, "include_pending_students" => true } })
+
+    assert_no_difference "DeliveryCounter.count" do
+      attempt_send(params: { template_key: "shared-guide" })
+      assert_response :unprocessable_entity
+      assert_equal "resource.guide.link", payload.fetch("field")
+    end
+
+    configuration.update!(approved_resource_links: [ link.merge("allowed_audiences" => %w[students staff pending_students]) ])
+    attempt_send(params: { template_key: "shared-guide" })
+    assert_response :ok
+    assert_equal 1, Mail::TestMailer.deliveries.size
+  end
+
+  test "a missing provider key outside local environments spends no quota or budget" do
+    ENV.delete("RESEND_API_KEY")
+    Rails.env.stub(:local?, false) do
+      assert_no_difference "DeliveryCounter.count" do
+        attempt_send
+        assert_response :service_unavailable
+        assert_equal "test_delivery_unavailable", payload.fetch("code")
+      end
+    end
     assert_equal 0, SendBudget.usage(@school.id).fetch("email")
     assert_empty Mail::TestMailer.deliveries
   end

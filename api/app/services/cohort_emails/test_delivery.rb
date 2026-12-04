@@ -4,6 +4,10 @@ module CohortEmails
   class TestDelivery
     class Failed < StandardError; end
 
+    def self.configured?
+      Rails.env.local? || ENV["RESEND_API_KEY"].present?
+    end
+
     def self.call(to:, from:, reply_to:, preview:)
       signature = preview.fetch(:signature).values_at(:name, :title).compact
         .map { |line| CGI.escapeHTML(line) }.join("<br>")
@@ -21,8 +25,17 @@ module CohortEmails
         message.delivery_method(:test)
         message.deliver!
       else
-        result = Resend::Emails.send(payload)
-        raise Failed unless (result[:id] || result["id"]).present?
+        # The pinned Resend SDK does not forward timeout options to HTTParty.
+        response = HTTParty.post(
+          URI.join(Resend::Request::BASE_URL, "emails").to_s,
+          headers: {
+            "Authorization" => "Bearer #{ENV.fetch('RESEND_API_KEY')}",
+            "Content-Type" => "application/json"
+          },
+          body: payload.to_json, timeout: 5, follow_redirects: false
+        )
+        result = response.parsed_response
+        raise Failed unless (200..299).cover?(response.code) && result.is_a?(Hash) && result["id"].present?
       end
     rescue StandardError => error
       # Provider failures on a private test must not feed school delivery alerts.

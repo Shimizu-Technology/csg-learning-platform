@@ -10,11 +10,16 @@ type TestSelection = components['schemas']['CohortEmailTestRequest']
 export function CohortEmailTestSend({ cohortId, selection }: { cohortId: number; selection: TestSelection }) {
   const [status, setStatus] = useState<TestStatus | null>(null)
   const [statusError, setStatusError] = useState('')
-  const [sendError, setSendError] = useState('')
-  const [sentTo, setSentTo] = useState('')
+  const selectionKey = JSON.stringify([cohortId, selection.template_key, selection.entry_key])
+  const [feedback, setFeedback] = useState({ selectionKey, sendError: '', sentTo: '' })
   const [sending, setSending] = useState(false)
   const [refreshing, setRefreshing] = useState(true)
   const [refresh, setRefresh] = useState(0)
+
+  if (feedback.selectionKey !== selectionKey) {
+    setFeedback({ selectionKey, sendError: '', sentTo: '' })
+  }
+  const { sendError, sentTo } = feedback
 
   useEffect(() => {
     const request = new AbortController()
@@ -36,17 +41,18 @@ export function CohortEmailTestSend({ cohortId, selection }: { cohortId: number;
   async function sendTest() {
     if (sending || refreshing || !status || status.retry_after > 0) return
     setSending(true)
-    setSendError('')
-    setSentTo('')
+    const pending = { selectionKey, sendError: '', sentTo: '' }
+    setFeedback(pending)
     const result = await api.sendCohortEmailTest(cohortId, selection)
     setSending(false)
-    if (result.data) {
-      setStatus(result.data)
-      setSentTo(result.data.recipient_email)
-    } else {
-      setSendError(result.error || 'Could not confirm that the test email was sent.')
-      refreshStatus()
-    }
+    const data = result.data
+    if (data) setStatus(data)
+    else refreshStatus()
+    setFeedback((current) => current === pending ? {
+      ...pending,
+      sendError: data ? '' : result.error || 'Could not confirm that the test email was sent.',
+      sentTo: data?.recipient_email || '',
+    } : current)
   }
 
   return (
@@ -80,7 +86,7 @@ export function CohortEmailTestSend({ cohortId, selection }: { cohortId: number;
         </Button>
         {(statusError || (status && status.retry_after > 0)) && (
           <Button variant="quiet" className="min-h-11" disabled={refreshing} onClick={() => {
-            setSendError('')
+            setFeedback((current) => ({ ...current, sendError: '' }))
             refreshStatus()
           }}>Refresh test allowance</Button>
         )}

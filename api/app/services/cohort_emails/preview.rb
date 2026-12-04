@@ -50,11 +50,16 @@ module CohortEmails
       render_copy(selected_variant)
     end
 
-    # Test mail renders the base copy with a fictional learner, independent of
-    # the live audience, enrollment data and progress variants.
+    # Test mail renders the base copy with a fictional learner and checks
+    # resource links against the template's configured audiences.
     def synthetic
       @recipient = nil
-      @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: "students")
+      audience = @rules.fetch("audience")
+      audiences = {
+        "students" => audience["students"], "staff" => audience["staff"],
+        "pending_students" => audience["include_pending_students"]
+      }.select { |_name, enabled| enabled }.keys
+      @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: audiences)
       render_copy(nil)
     end
 
@@ -197,7 +202,7 @@ module CohortEmails
 
     def start_date
       return @cohort.start_date unless @rules.dig("trigger", "kind") == "personal_start"
-      return @cohort.start_date || @now.to_date unless @recipient
+      return @cohort.start_date || LearningCalendar.today(at: @now, school_id: @school.id) unless @recipient
 
       enrollment = @recipient.enrollment
       enrollment.personal_start_on(@cohort) ||

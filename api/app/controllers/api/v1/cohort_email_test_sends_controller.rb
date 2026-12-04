@@ -5,9 +5,9 @@ module Api
 
       before_action :private_response!
       before_action :authenticate_user!
+      include AuthenticatedRateLimits
       before_action :require_test_access!
       before_action :require_eligible_user!
-      include AuthenticatedRateLimits
       before_action :load_cohort!
       before_action :require_storage!
       before_action :load_verified_address!
@@ -30,6 +30,16 @@ module Api
       end
 
       def create
+        if SchoolMailDelivery.suppressed?(@school.id, @address)
+          return render json: { error: "Email delivery to your address is suppressed.", code: "test_email_suppressed" }, status: :unprocessable_entity
+        end
+
+        rendered = CohortEmails::Preview.new(@cohort, school: @school, context: current_school_context, setting: @setting,
+          template_key: params[:template_key], entry_key: params[:entry_key]).synthetic
+        unless CohortEmails::TestDelivery.configured?
+          return render json: { error: "Test email delivery is unavailable.", code: "test_delivery_unavailable" }, status: :service_unavailable
+        end
+
         # Data deletion writes take the same user lock. Check again under it
         # before counting an attempt, with no provider I/O inside the lock.
         current_user.with_lock("FOR NO KEY UPDATE") do
@@ -46,12 +56,6 @@ module Api
         end
         return if performed?
 
-        if SchoolMailDelivery.suppressed?(@school.id, @address)
-          return render json: { error: "Email delivery to your address is suppressed.", code: "test_email_suppressed" }, status: :unprocessable_entity
-        end
-
-        rendered = CohortEmails::Preview.new(@cohort, school: @school, context: current_school_context, setting: @setting,
-          template_key: params[:template_key], entry_key: params[:entry_key]).synthetic
         case SendBudget.consume_test_email(@school)
         when :held
           return render json: { error: "Email sending is paused for this school.", code: "school_send_held" }, status: :unprocessable_entity
