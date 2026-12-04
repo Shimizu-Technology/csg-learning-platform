@@ -505,13 +505,13 @@ class CurriculumCopyForCohort
     @counts["lesson_recordings"] = remap_column(LessonRecording.where(recording_id: cohort.recordings.select(:id)), :lesson_id, @lesson_map, curriculum_id: @copy.id)
     @counts["cohort_module_schedules"] = remap_column(CohortModuleSchedule.where(cohort_id: cohort.id), :module_id, @module_map, curriculum_id: @copy.id)
     @counts["cohort_module_submission_windows"] = remap_column(CohortModuleSubmissionWindow.where(cohort_id: cohort.id), :module_id, @module_map, curriculum_id: @copy.id)
-    @counts["cohort_learning_date_adjustments"] = remap_learning_date_adjustments!(cohort)
+    remap_learning_date_adjustments!(cohort)
     remap_column(CohortFile.where(cohort_id: cohort.id), :source_curriculum_file_id, @template_map)
     CohortFile.where(cohort_id: cohort.id).where.not(school_id: nil).where.not(curriculum_id: nil).update_all(curriculum_id: @copy.id)
   end
 
   def remap_learning_date_adjustments!(cohort)
-    cohort.cohort_learning_date_adjustments.find_each.count do |adjustment|
+    cohort.cohort_learning_date_adjustments.find_each do |adjustment|
       key = adjustment.parsed_key || {}
       new_key = case key[:kind]
       when :module_slot
@@ -531,8 +531,6 @@ class CurriculumCopyForCohort
       unless new_key && adjustment.update_columns(schedule_item_key: new_key)
         raise Blocked.new("unmapped_learning_date", "A published learning date could not be matched to the curriculum copy.")
       end
-
-      true
     end
   end
 
@@ -973,7 +971,6 @@ class CurriculumCopyForCohort
       "cohorts" => 1,
       "cohort_module_schedules" => CohortModuleSchedule.where(cohort_id: cohort.id, module_id: module_ids).count,
       "cohort_module_submission_windows" => window_scope.where(cohort_id: cohort.id, module_id: module_ids).count,
-      "cohort_learning_date_adjustments" => cohort.cohort_learning_date_adjustments.count,
       "github_repository_bindings" => GithubRepositoryBinding.where(enrollment_id: enrollment_ids, curriculum_module_id: module_ids).count,
       "module_assignments" => ModuleAssignment.where(enrollment_id: enrollment_ids, module_id: module_ids).count,
       "lesson_assignments" => LessonAssignment.where(enrollment_id: enrollment_ids, lesson_id: lesson_ids).count,
