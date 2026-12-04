@@ -72,7 +72,7 @@ function checklistTasks(setup: SetupChecklist, cohort: CohortDetail, isAdmin: bo
       details: setup.chat_issues.map(issue => issue.reason),
       action: chatSettings
         ? (isAdmin ? { label: 'Review chat settings', to: settings } : undefined)
-        : { label: 'Review Class chat', to: cohortPath(id, 'communication') },
+        : { label: 'Review class chat', to: cohortPath(id, 'communication') },
     },
   ]
 
