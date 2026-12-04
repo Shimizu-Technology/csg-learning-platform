@@ -305,6 +305,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
         )}
         {activeTab === 'communication' && (
           <Communication
+            key={cohort.id}
             cohort={cohort}
             home={home}
             loading={homeLoading}

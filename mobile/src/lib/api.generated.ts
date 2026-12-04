@@ -10401,6 +10401,218 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/email_timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the cohort email timeline */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cohort email timeline and current review state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTimeline"];
+                    };
+                };
+                /** @description The selected school or role cannot access the action */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/email_schedule/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve the reviewed cohort email schedule */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailScheduleApproval"];
+                };
+            };
+            responses: {
+                /** @description Cohort email timeline and current review state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTimeline"];
+                    };
+                };
+                /** @description The selected school or role cannot access the action */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The reviewed draft, template or activation changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Activation or schedule validation prevents the change */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/email_schedule/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Adopt a newer version for a cohort email draft entry */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailTemplateAdoption"];
+                };
+            };
+            responses: {
+                /** @description Cohort email timeline and current review state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTimeline"];
+                    };
+                };
+                /** @description The selected school or role cannot access the action */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The reviewed draft, template or activation changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Activation or schedule validation prevents the change */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -17638,6 +17850,177 @@ export interface components {
                 path: string;
                 updated_at: string;
             }[];
+        };
+        CohortEmailTimeline: {
+            activation_version: number;
+            draft_fingerprint: string | null;
+            /** Format: date */
+            cohort_start: string | null;
+            /** Format: date */
+            cohort_end: string | null;
+            school_time_zone: string;
+            /** @description The timeline includes a progress check-in and inactivity reminders are enabled for this cohort. */
+            inactivity_reminder_overlap: boolean;
+            send_window: components["schemas"]["CohortEmailSendWindow"];
+            phases: {
+                key: string;
+                label: string;
+                /** Format: date */
+                start_date: string | null;
+                /** Format: date */
+                end_date: string | null;
+            }[];
+            entries: {
+                key: string;
+                template: {
+                    id: number;
+                    name: string;
+                    version: number;
+                    subject?: string;
+                    body?: string;
+                    trigger?: {
+                        /** @enum {string} */
+                        kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued" | "first_eligible_day" | "phase_week_end";
+                        anchor?: string;
+                        phase_key?: string;
+                        weekday?: string;
+                        week?: number;
+                        offset_days?: number;
+                        event?: string;
+                    };
+                    cutoff_rule?: {
+                        /** @enum {string} */
+                        kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued" | "first_eligible_day" | "phase_week_end";
+                        anchor?: string;
+                        phase_key?: string;
+                        weekday?: string;
+                        week?: number;
+                        offset_days?: number;
+                        event?: string;
+                    };
+                    /** @enum {string} */
+                    category?: "optional" | "required_logistics";
+                    audience_rule?: {
+                        students: boolean;
+                        staff: boolean;
+                        include_pending_students: boolean;
+                        progress_filter?: string | null;
+                        threshold_percent?: number;
+                    };
+                    recipient_local?: boolean;
+                    variant_keys?: string[];
+                } | null;
+                newer_template: {
+                    id: number;
+                    name: string;
+                    version: number;
+                    subject?: string;
+                    body?: string;
+                    trigger?: {
+                        /** @enum {string} */
+                        kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued" | "first_eligible_day" | "phase_week_end";
+                        anchor?: string;
+                        phase_key?: string;
+                        weekday?: string;
+                        week?: number;
+                        offset_days?: number;
+                        event?: string;
+                    };
+                    cutoff_rule?: {
+                        /** @enum {string} */
+                        kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued" | "first_eligible_day" | "phase_week_end";
+                        anchor?: string;
+                        phase_key?: string;
+                        weekday?: string;
+                        week?: number;
+                        offset_days?: number;
+                        event?: string;
+                    };
+                    /** @enum {string} */
+                    category?: "optional" | "required_logistics";
+                    audience_rule?: {
+                        students: boolean;
+                        staff: boolean;
+                        include_pending_students: boolean;
+                        progress_filter?: string | null;
+                        threshold_percent?: number;
+                    };
+                    recipient_local?: boolean;
+                    variant_keys?: string[];
+                } | null;
+                trigger: {
+                    /** @enum {string} */
+                    kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued" | "first_eligible_day" | "phase_week_end";
+                    anchor?: string;
+                    phase_key?: string;
+                    weekday?: string;
+                    week?: number;
+                    offset_days?: number;
+                    event?: string;
+                } | null;
+                /** Format: date */
+                date: string | null;
+                /** Format: date */
+                cutoff: string | null;
+                recipient_local: boolean;
+                /** @enum {string} */
+                category?: "optional" | "required_logistics";
+                variants?: string[];
+                warnings: {
+                    /** @enum {string} */
+                    code: "date_shift" | "recipient_before_session" | "recipient_at_or_after_session" | "no_eligible_tick";
+                    zone: string;
+                    count: number;
+                    /** Format: date */
+                    school_date?: string;
+                    /** Format: date */
+                    recipient_date?: string;
+                    /** Format: date-time */
+                    session_at?: string;
+                    /** Format: date-time */
+                    school_send_at?: string;
+                    /** Format: date-time */
+                    recipient_send_at?: string;
+                }[];
+                audience: {
+                    students: number;
+                    pending_students: number;
+                    staff: number;
+                } | null;
+            }[];
+            validation_errors: components["schemas"]["CohortEmailTemplateIssue"][];
+            changes: {
+                key: string;
+                name: string;
+                /** @enum {string} */
+                kind: "added" | "removed" | "changed";
+                /** Format: date */
+                previous_date: string | null;
+                /** Format: date */
+                date: string | null;
+                previous_version: number | null;
+                version: number | null;
+            }[];
+            needs_reapproval: boolean;
+            can_approve: boolean;
+            last_approval: {
+                revision: number;
+                /** Format: date-time */
+                approved_at: string;
+                approved_by_id: number | null;
+                active: boolean;
+            } | null;
+        };
+        CohortEmailScheduleApproval: {
+            draft_fingerprint: string;
+            activation_version: number;
+            acknowledge_date_shift_warnings?: boolean;
+        };
+        CohortEmailTemplateAdoption: {
+            draft_fingerprint: string;
+            activation_version: number;
+            entry_key: string;
+            template_version_id: number;
         };
     };
     responses: {
