@@ -434,11 +434,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.string "schedule_item_key", limit: 128, null: false
     t.string "nominal_value", limit: 64, null: false
     t.string "effective_value", limit: 64, null: false
+    t.date "caused_by_skip_dates", default: [], null: false, array: true
     t.datetime "frozen_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["cohort_id", "schedule_item_key"], name: "idx_cohort_learning_date_adjustments_cohort_item", unique: true
     t.index ["school_id", "cohort_id"], name: "idx_cohort_learning_date_adjustments_school_cohort"
+    t.check_constraint "array_position(caused_by_skip_dates, NULL::date) IS NULL", name: "chk_learning_date_adjustments_causes_no_nulls"
     t.check_constraint "effective_value::text <> ''::text", name: "chk_learning_date_adjustments_effective_nonempty"
     t.check_constraint "nominal_value::text <> ''::text", name: "chk_learning_date_adjustments_nominal_nonempty"
     t.check_constraint "schedule_item_key::text <> ''::text", name: "chk_learning_date_adjustments_key_nonempty"

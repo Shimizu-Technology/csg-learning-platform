@@ -29,9 +29,7 @@ class LearningDateProjector
     fixed_overrides: [],
     submitted_lesson_ids: Set.new,
     learner_extensions: [],
-    active_enrollment_ids: [],
-    orphaned_lesson_module_ids: {},
-    module_patterns_by_id: {}
+    active_enrollment_ids: []
   )
     @cohort = cohort
     @modules = modules
@@ -46,8 +44,6 @@ class LearningDateProjector
     @submitted_lesson_ids = submitted_lesson_ids.to_set
     @learner_extensions = learner_extensions
     @active_enrollment_ids = active_enrollment_ids
-    @orphaned_lesson_module_ids = orphaned_lesson_module_ids || {}
-    @module_patterns_by_id = module_patterns_by_id || {}
   end
 
   def call
@@ -88,6 +84,7 @@ class LearningDateProjector
         projected_windows = project_submission_windows(
           mod: mod,
           projected_slots: [],
+          slot_causes_by_release_day: {},
           adjustments: adjustments,
           conflicts: conflicts,
           shortening_warnings: shortening_warnings
@@ -99,12 +96,19 @@ class LearningDateProjector
       nominal_first_date = mod.nominal_start_date + (release_days.first - first_day_index)
       nominal_last_date = mod.nominal_start_date + (release_days.last - first_day_index)
 
-      cross_module_floor = prior_module_spans
-        .select { |span| span[:nominal_last_date] < nominal_first_date }
-        .map { |span| span[:effective_last_date] }
-        .max
+      disjoint_prior = prior_module_spans.select { |span| span[:nominal_last_date] < nominal_first_date }
+      cross_module_floor = disjoint_prior.map { |span| span[:effective_last_date] }.max
+      cross_module_floor_causes = if cross_module_floor
+        disjoint_prior
+          .select { |span| span[:effective_last_date] == cross_module_floor }
+          .each_with_object(Set.new) { |span, set| set.merge(span[:effective_last_date_causes]) }
+      else
+        Set.new
+      end
 
       last_occupied_date = nil
+      last_occupied_causes = Set.new
+      slot_causes_by_release_day = {}
       projected_slots = []
       projected_lessons = []
 
@@ -121,6 +125,7 @@ class LearningDateProjector
 
         if slot_frozen
           effective_date = previous_slot_date
+          slot_causes = existing_slot ? existing_slot.caused_by_skip_dates.to_a : []
           if cross_module_floor && last_occupied_date.nil? && effective_date <= cross_module_floor
             conflicts << build_conflict(
               code: "impossible_order",
@@ -143,16 +148,22 @@ class LearningDateProjector
             )
           end
         else
-          min_date = [
-            nominal_date,
-            last_occupied_date ? last_occupied_date + 1 : nil,
-            (last_occupied_date.nil? && cross_module_floor) ? cross_module_floor + 1 : nil
-          ].compact.max
+          candidates = [ [ nominal_date, Set.new ] ]
+          candidates << [ last_occupied_date + 1, last_occupied_causes ] if last_occupied_date
+          candidates << [ cross_module_floor + 1, cross_module_floor_causes ] if last_occupied_date.nil? && cross_module_floor
+          min_date = candidates.map(&:first).max
+          inherited_causes = Set.new
+          if min_date > nominal_date
+            candidates.each do |cand_date, cand_causes|
+              inherited_causes.merge(cand_causes) if cand_date == min_date
+            end
+          end
 
           if min_date == nominal_date && !@skip_dates.include?(nominal_date)
             effective_date = nominal_date
+            direct_skipped = []
           else
-            effective_date, _skipped_dates = next_eligible_date_with_skipped(min_date, pattern, nominal_date: nominal_date)
+            effective_date, direct_skipped = next_eligible_date_with_skipped(min_date, pattern, nominal_date: nominal_date)
             if effective_date.nil?
               effective_date = min_date
               conflicts << build_conflict(
@@ -166,9 +177,28 @@ class LearningDateProjector
               )
             end
           end
+
+          slot_causes = if effective_date == nominal_date
+            []
+          else
+            causes = inherited_causes.dup
+            causes.merge(direct_skipped)
+            if existing_slot && existing_slot_effect_in_past?(existing_slot)
+              existing_slot.caused_by_skip_dates.each do |past_cause|
+                causes.add(past_cause) if past_cause <= @today && @skip_dates.include?(past_cause)
+              end
+            end
+            causes.to_a.sort
+          end
         end
 
-        last_occupied_date = [ last_occupied_date, effective_date ].compact.max
+        if last_occupied_date.nil? || effective_date > last_occupied_date
+          last_occupied_date = effective_date
+          last_occupied_causes = slot_causes.to_set
+        elsif effective_date == last_occupied_date
+          last_occupied_causes = last_occupied_causes | slot_causes
+        end
+        slot_causes_by_release_day[release_day] = slot_causes
 
         if !slot_frozen && @cohort.end_date.present? && effective_date > @cohort.end_date
           conflicts << build_conflict(
@@ -200,7 +230,8 @@ class LearningDateProjector
             schedule_item_key: slot_key,
             nominal_value: nominal_date.iso8601,
             effective_value: effective_date.iso8601,
-            frozen_at: slot_frozen_at
+            frozen_at: slot_frozen_at,
+            caused_by_skip_dates: slot_causes
           }
         end
 
@@ -215,6 +246,17 @@ class LearningDateProjector
             existing_lesson&.frozen_at&.utc || slot_frozen_at || local_midnight_utc(previous_lesson_date)
           end
           lesson_effective_date = lesson_frozen ? previous_lesson_date : effective_date
+          lesson_causes = if lesson_frozen
+            if existing_lesson
+              existing_lesson.caused_by_skip_dates.to_a
+            elsif existing_slot
+              existing_slot.caused_by_skip_dates.to_a
+            else
+              []
+            end
+          else
+            slot_causes
+          end
           lesson_changed = lesson_effective_date != previous_lesson_date
 
           lesson_record = {
@@ -237,13 +279,20 @@ class LearningDateProjector
               schedule_item_key: lesson_key,
               nominal_value: nominal_date.iso8601,
               effective_value: lesson_effective_date.iso8601,
-              frozen_at: lesson_frozen_at
+              frozen_at: lesson_frozen_at,
+              caused_by_skip_dates: lesson_causes
             }
           end
         end
       end
 
       effective_dates = projected_slots.map { |s| Date.iso8601(s[:effective_date]) }
+      effective_last_date = effective_dates.max
+      effective_last_date_causes = projected_slots.each_with_object(Set.new) do |slot, set|
+        next unless Date.iso8601(slot[:effective_date]) == effective_last_date
+
+        set.merge(slot_causes_by_release_day.fetch(slot[:release_day], []))
+      end
       slot_projections_by_module[mod.id] = projected_slots
       prior_module_spans << {
         module_id: mod.id,
@@ -252,12 +301,14 @@ class LearningDateProjector
         nominal_first_date: nominal_first_date,
         nominal_last_date: nominal_last_date,
         effective_first_date: effective_dates.min,
-        effective_last_date: effective_dates.max
+        effective_last_date: effective_last_date,
+        effective_last_date_causes: effective_last_date_causes
       }
 
       projected_windows = project_submission_windows(
         mod: mod,
         projected_slots: projected_slots,
+        slot_causes_by_release_day: slot_causes_by_release_day,
         adjustments: adjustments,
         conflicts: conflicts,
         shortening_warnings: shortening_warnings
@@ -318,112 +369,6 @@ class LearningDateProjector
       changed_items_count: changed_count,
       frozen_items_count: frozen_count
     }
-  end
-
-  # Attributes published shifts in @existing_adjustments to the specific dates
-  # in @skip_dates that the projector actually skipped (eligible teaching days
-  # per the module's pattern, a legacy off-pattern slot's own nominal_date, or
-  # consecutive skipped dates advancing a weekly submission close).
-  def affected_skip_dates
-    return Set.new if ineligible_reason || @existing_adjustments.empty? || @skip_dates.empty?
-
-    affected = Set.new
-    visited_keys = Set.new
-    prior_module_spans = []
-    patterns_by_module_id = @module_patterns_by_id.dup
-
-    @modules.each do |mod|
-      pattern = CurriculumModule::SCHEDULE_PATTERNS[mod.schedule_days] || CurriculumModule::SCHEDULE_PATTERNS["weekdays"]
-      patterns_by_module_id[mod.id] = pattern
-      first_day_index = pattern.min || 0
-      lessons_by_day = mod.lessons.group_by(&:release_day)
-      release_days = lessons_by_day.keys.sort
-
-      if release_days.empty?
-        collect_affected_window_skip_dates(
-          mod: mod,
-          slot_entries: [],
-          affected: affected,
-          visited_keys: visited_keys
-        )
-        next
-      end
-
-      nominal_first_date = mod.nominal_start_date + (release_days.first - first_day_index)
-      nominal_last_date = mod.nominal_start_date + (release_days.last - first_day_index)
-
-      cross_module_floor = prior_module_spans
-        .select { |span| span[:nominal_last_date] < nominal_first_date }
-        .map { |span| span[:effective_last_date] }
-        .max
-
-      last_occupied_date = nil
-      slot_entries = []
-
-      release_days.each do |release_day|
-        nominal_date = mod.nominal_start_date + (release_day - first_day_index)
-        slot_key = CohortLearningDateAdjustment.module_slot_key(mod.id, release_day)
-        visited_keys.add(slot_key)
-
-        existing_slot = @existing_adjustments[slot_key]
-        slot_nominal = existing_slot ? (parse_local_date(existing_slot.nominal_value) || nominal_date) : nominal_date
-        slot_effective = existing_slot ? (parse_local_date(existing_slot.effective_value) || slot_nominal) : slot_nominal
-
-        min_date = [
-          slot_nominal,
-          last_occupied_date ? last_occupied_date + 1 : nil,
-          (last_occupied_date.nil? && cross_module_floor) ? cross_module_floor + 1 : nil
-        ].compact.max
-
-        if slot_effective > slot_nominal
-          walk_start = min_date <= slot_effective ? min_date : slot_nominal
-          collect_skipped_eligible_dates(walk_start, slot_effective, pattern, nominal_date: slot_nominal, into: affected)
-        end
-
-        lessons_by_day.fetch(release_day).each do |lesson|
-          lesson_key = CohortLearningDateAdjustment.lesson_key(lesson.id)
-          visited_keys.add(lesson_key)
-
-          existing_lesson = @existing_adjustments[lesson_key]
-          next unless existing_lesson
-
-          lesson_nominal = parse_local_date(existing_lesson.nominal_value) || slot_nominal
-          lesson_effective = parse_local_date(existing_lesson.effective_value) || lesson_nominal
-          next unless lesson_effective > lesson_nominal && lesson_effective > slot_effective
-
-          walk_start = min_date <= lesson_effective ? min_date : lesson_nominal
-          collect_skipped_eligible_dates(walk_start, lesson_effective, pattern, nominal_date: lesson_nominal, into: affected)
-        end
-
-        last_occupied_date = [ last_occupied_date, slot_effective ].compact.max
-        slot_entries << {
-          release_day: release_day,
-          nominal_date: slot_nominal,
-          effective_date: slot_effective
-        }
-      end
-
-      effective_dates = slot_entries.map { |s| s[:effective_date] }
-      prior_module_spans << {
-        nominal_last_date: nominal_last_date,
-        effective_last_date: effective_dates.max
-      }
-
-      collect_affected_window_skip_dates(
-        mod: mod,
-        slot_entries: slot_entries,
-        affected: affected,
-        visited_keys: visited_keys
-      )
-    end
-
-    collect_orphaned_affected_skip_dates(
-      visited_keys: visited_keys,
-      patterns_by_module_id: patterns_by_module_id,
-      affected: affected
-    )
-
-    affected
   end
 
   private
@@ -510,103 +455,23 @@ class LearningDateProjector
     @skip_dates.include?(date) && (pattern.include?(self.class.weekday_index(date)) || date == nominal_date)
   end
 
-  def collect_skipped_eligible_dates(start_date, end_date, pattern, nominal_date:, into:)
-    current = start_date
-    while current < end_date
-      into.add(current) if eligible_skipped_date?(current, pattern, nominal_date: nominal_date)
-      current += 1
-    end
-  end
+  def existing_slot_effect_in_past?(fact)
+    return true if fact.frozen_at.present?
 
-  def collect_affected_window_skip_dates(mod:, slot_entries:, affected:, visited_keys:)
-    slots_by_week = slot_entries.group_by { |s| SubmissionWindowStatus.week_number_for_release_day(s[:release_day]) }
-
-    mod.submission_windows.sort_by(&:week_number).each do |window|
-      next if window.submissions_close_at.blank?
-
-      key = CohortLearningDateAdjustment.week_close_key(mod.id, window.week_number)
-      visited_keys.add(key)
-
-      existing = @existing_adjustments[key]
-      next unless existing
-
-      nominal_date = parse_local_date(existing.nominal_value)
-      effective_date = parse_local_date(existing.effective_value)
-      next if nominal_date.nil? || effective_date.nil? || effective_date <= nominal_date
-
-      week_slots = slots_by_week.fetch(window.week_number, [])
-      shifted_slots = week_slots.select { |s| s[:effective_date] != s[:nominal_date] }
-      delay_days = if shifted_slots.any?
-        last_shifted = shifted_slots.max_by { |s| s[:release_day] }
-        (last_shifted[:effective_date] - last_shifted[:nominal_date]).to_i
-      else
-        0
-      end
-
-      delayed_start = nominal_date + delay_days
-      start_date = delayed_start <= effective_date ? delayed_start : nominal_date
-
-      # Mirrors project_submission_windows's `while @skip_dates.include?(target_date)`:
-      # collect consecutive skipped dates advancing target_date toward effective_date.
-      current = start_date
-      while current < effective_date && @skip_dates.include?(current)
-        affected.add(current)
-        current += 1
-      end
-    end
-  end
-
-  def collect_orphaned_affected_skip_dates(visited_keys:, patterns_by_module_id:, affected:)
-    @existing_adjustments.each do |key, fact|
-      next if visited_keys.include?(key)
-
-      nominal_date = parse_local_date(fact.nominal_value)
-      effective_date = parse_local_date(fact.effective_value)
-      next if nominal_date.nil? || effective_date.nil? || effective_date <= nominal_date
-
-      case key
-      when /\Amodule:(\d+):slot:\d+\z/
-        pattern = patterns_by_module_id[$1.to_i]
-        collect_orphaned_slot_dates(nominal_date, effective_date, pattern, into: affected)
-      when /\Alesson:(\d+)\z/
-        module_id = @orphaned_lesson_module_ids[$1.to_i]
-        pattern = module_id ? patterns_by_module_id[module_id] : nil
-        collect_orphaned_slot_dates(nominal_date, effective_date, pattern, into: affected)
-      when /\Amodule:\d+:week:\d+:close\z/
-        current = nominal_date
-        while current < effective_date
-          affected.add(current) if @skip_dates.include?(current)
-          current += 1
-        end
-      end
-    end
-  end
-
-  def collect_orphaned_slot_dates(nominal_date, effective_date, pattern, into:)
-    if pattern
-      collect_skipped_eligible_dates(nominal_date, effective_date, pattern, nominal_date: nominal_date, into: into)
-    else
-      current = nominal_date
-      while current < effective_date
-        into.add(current) if @skip_dates.include?(current)
-        current += 1
-      end
-    end
-  end
-
-  def parse_local_date(raw_value)
-    return nil if raw_value.blank?
-
-    if raw_value.include?("T")
-      Time.iso8601(raw_value).in_time_zone(@time_zone).to_date
-    else
-      Date.iso8601(raw_value)
-    end
+    fact.nominal_date <= @today || fact.effective_date <= @today
   rescue ArgumentError
-    nil
+    false
   end
 
-  def project_submission_windows(mod:, projected_slots:, adjustments:, conflicts:, shortening_warnings:)
+  def existing_window_effect_in_past?(fact)
+    return true if fact.frozen_at.present?
+
+    fact.nominal_time <= @evaluated_at || fact.effective_time <= @evaluated_at
+  rescue ArgumentError
+    false
+  end
+
+  def project_submission_windows(mod:, projected_slots:, slot_causes_by_release_day:, adjustments:, conflicts:, shortening_warnings:)
     slots_by_week = projected_slots.group_by { |s| SubmissionWindowStatus.week_number_for_release_day(s[:release_day]) }
 
     mod.submission_windows.sort_by(&:week_number).filter_map do |window|
@@ -624,20 +489,25 @@ class LearningDateProjector
 
       if window_frozen
         effective_close_at = previous_close_at
+        window_causes = existing ? existing.caused_by_skip_dates.to_a : []
       else
         week_slots = slots_by_week.fetch(window.week_number, [])
         shifted_slots = week_slots.select { |s| s[:effective_date] != s[:nominal_date] }
-        delay_days = if shifted_slots.any?
+        if shifted_slots.any?
           last_shifted = shifted_slots.max_by { |s| s[:release_day] }
-          (Date.iso8601(last_shifted[:effective_date]) - Date.iso8601(last_shifted[:nominal_date])).to_i
+          delay_days = (Date.iso8601(last_shifted[:effective_date]) - Date.iso8601(last_shifted[:nominal_date])).to_i
+          delay_causes = slot_causes_by_release_day.fetch(last_shifted[:release_day], [])
         else
-          0
+          delay_days = 0
+          delay_causes = []
         end
 
         nominal_local = nominal_close_at.in_time_zone(@time_zone)
         target_date = nominal_local.to_date + delay_days
         advanced = 0
+        window_direct_skipped = []
         while @skip_dates.include?(target_date) && advanced < MAX_SEARCH_DAYS
+          window_direct_skipped << target_date
           target_date += 1
           advanced += 1
         end
@@ -645,6 +515,7 @@ class LearningDateProjector
         if target_date == nominal_local.to_date
           effective_close_at = nominal_close_at
           dst_issue = nil
+          window_causes = []
         else
           effective_close_at, dst_issue = resolve_local_wall_time(
             date: target_date,
@@ -652,6 +523,14 @@ class LearningDateProjector
             min: nominal_local.min,
             sec: nominal_local.sec
           )
+          causes = Set.new(delay_causes)
+          causes.merge(window_direct_skipped)
+          if existing && existing_window_effect_in_past?(existing)
+            existing.caused_by_skip_dates.each do |past_cause|
+              causes.add(past_cause) if past_cause <= @today && @skip_dates.include?(past_cause)
+            end
+          end
+          window_causes = causes.to_a.sort
         end
 
         if dst_issue == :gap
@@ -712,7 +591,8 @@ class LearningDateProjector
           schedule_item_key: key,
           nominal_value: nominal_close_at.iso8601,
           effective_value: effective_close_at.iso8601,
-          frozen_at: window_frozen_at
+          frozen_at: window_frozen_at,
+          caused_by_skip_dates: window_causes
         }
       end
 

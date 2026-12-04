@@ -3,7 +3,17 @@
 # schedule milestones, B2 calendar feeds) read committed facts through this
 # contract even when the `learning_skip_dates` school switch is turned off.
 class CohortLearningDateLookup
-  Fact = Data.define(:schedule_item_key, :nominal_value, :effective_value, :frozen_at) do
+  Fact = Data.define(:schedule_item_key, :nominal_value, :effective_value, :frozen_at, :caused_by_skip_dates) do
+    def initialize(schedule_item_key:, nominal_value:, effective_value:, frozen_at:, caused_by_skip_dates: [])
+      super(
+        schedule_item_key: schedule_item_key,
+        nominal_value: nominal_value,
+        effective_value: effective_value,
+        frozen_at: frozen_at,
+        caused_by_skip_dates: Array(caused_by_skip_dates).freeze
+      )
+    end
+
     def frozen? = frozen_at.present?
     def effective_date = Date.iso8601(effective_value)
     def nominal_date = Date.iso8601(nominal_value)
@@ -18,12 +28,13 @@ class CohortLearningDateLookup
     scope = CohortLearningDateAdjustment.where(cohort_id: ids)
     scope = scope.where(school_id: school_id) if school_id
     grouped = ids.index_with { {} }
-    scope.pluck(:cohort_id, :schedule_item_key, :nominal_value, :effective_value, :frozen_at).each do |cid, key, nominal, effective, frozen_at|
+    scope.pluck(:cohort_id, :schedule_item_key, :nominal_value, :effective_value, :frozen_at, :caused_by_skip_dates).each do |cid, key, nominal, effective, frozen_at, caused_by_skip_dates|
       grouped[cid][key] = Fact.new(
         schedule_item_key: key,
         nominal_value: nominal,
         effective_value: effective,
-        frozen_at: frozen_at
+        frozen_at: frozen_at,
+        caused_by_skip_dates: caused_by_skip_dates || []
       )
     end
     grouped

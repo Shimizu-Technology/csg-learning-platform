@@ -474,9 +474,11 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
     end
   end
 
-  test "affected_skip_dates attributes shifts only to skipped eligible teaching days and window skip dates" do
+  test "projector records exact caused_by_skip_dates for slots, cascades, cross-module pushes, weekly closes, and frozen facts" do
     cohort = build_cohort(start_date: Date.new(2027, 3, 8))
-    # Weekday module: Friday Mar 12 lesson shifted to Monday Mar 15; holidays on Fri Mar 12 and Sat Mar 13.
+
+    # 1. Weekday-only module: Friday Mar 12 + Saturday Mar 13 holidays shift Friday lesson to Monday Mar 15.
+    # Saturday is not an eligible teaching day, so only Friday is recorded as a cause.
     weekdays_mod = build_module(
       id: 20, name: "Weekdays",
       schedule_days: "weekdays",
@@ -484,75 +486,126 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       lessons: [ build_lesson(id: 201, module_id: 20, title: "Friday Lab", release_day: 4) ],
       submission_windows: []
     )
-    friday_fact = CohortLearningDateLookup::Fact.new(
-      schedule_item_key: "module:20:slot:4",
-      nominal_value: "2027-03-12",
-      effective_value: "2027-03-15",
-      frozen_at: nil
-    )
-
-    affected = LearningDateProjector.new(
+    weekdays_result = LearningDateProjector.new(
       cohort: cohort,
       modules: [ weekdays_mod ],
       skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ],
-      existing_adjustments: { "module:20:slot:4" => friday_fact },
+      existing_adjustments: {},
       school_time_zone: "America/Chicago",
-      evaluated_at: Time.utc(2027, 3, 14, 18, 0, 0)
-    ).affected_skip_dates
+      evaluated_at: Time.utc(2027, 3, 11, 18, 0, 0)
+    ).call
+    weekdays_by_key = weekdays_result[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal [ Date.new(2027, 3, 12) ], weekdays_by_key.fetch("module:20:slot:4")[:caused_by_skip_dates]
+    assert_equal [ Date.new(2027, 3, 12) ], weekdays_by_key.fetch("lesson:201")[:caused_by_skip_dates]
 
-    assert_equal Set[Date.new(2027, 3, 12)], affected
-
-    # MWF module: Monday Mar 8 lesson shifted to Wednesday Mar 10; holidays on Mon Mar 8 and Tue Mar 9.
-    # Tuesday is not an eligible MWF teaching day.
-    mwf_mod = build_module(
-      id: 21, name: "MWF",
-      schedule_days: "mwf",
+    # 2. weekdays_sat module: Saturday IS an eligible teaching day, so both Friday and Saturday are causes.
+    sat_mod = build_module(
+      id: 21, name: "Weekdays+Sat",
+      schedule_days: "weekdays_sat",
       nominal_start_date: Date.new(2027, 3, 8),
-      lessons: [ build_lesson(id: 211, module_id: 21, title: "Monday Lecture", release_day: 0) ],
+      lessons: [ build_lesson(id: 211, module_id: 21, title: "Friday Lab", release_day: 4) ],
       submission_windows: []
     )
-    mwf_fact = CohortLearningDateLookup::Fact.new(
-      schedule_item_key: "module:21:slot:0",
-      nominal_value: "2027-03-08",
-      effective_value: "2027-03-10",
-      frozen_at: nil
-    )
+    sat_result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ sat_mod ],
+      skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 11, 18, 0, 0)
+    ).call
+    sat_by_key = sat_result[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ], sat_by_key.fetch("module:21:slot:4")[:caused_by_skip_dates]
+    assert_equal [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ], sat_by_key.fetch("lesson:211")[:caused_by_skip_dates]
 
-    mwf_affected = LearningDateProjector.new(
+    # 3. MWF module: Monday Mar 8 + Tuesday Mar 9 holidays shift Monday lesson to Wednesday Mar 10.
+    # Tuesday is not an eligible MWF teaching day, so only Monday is recorded.
+    mwf_mod = build_module(
+      id: 22, name: "MWF",
+      schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 221, module_id: 22, title: "Monday Lecture", release_day: 0) ],
+      submission_windows: []
+    )
+    mwf_result = LearningDateProjector.new(
       cohort: cohort,
       modules: [ mwf_mod ],
       skip_dates: [ Date.new(2027, 3, 8), Date.new(2027, 3, 9) ],
-      existing_adjustments: { "module:21:slot:0" => mwf_fact },
+      existing_adjustments: {},
       school_time_zone: "America/Chicago",
-      evaluated_at: Time.utc(2027, 3, 11, 18, 0, 0)
-    ).affected_skip_dates
+      evaluated_at: Time.utc(2027, 3, 1, 18, 0, 0)
+    ).call
+    mwf_by_key = mwf_result[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal [ Date.new(2027, 3, 8) ], mwf_by_key.fetch("module:22:slot:0")[:caused_by_skip_dates]
 
-    assert_equal Set[Date.new(2027, 3, 8)], mwf_affected
-
-    # Saturday holiday directly pushing a Saturday submission close to Sunday IS attributed to Saturday.
-    window_mod = build_module(
-      id: 22, name: "Windowed",
+    # 4. Cascading slot + delayed weekly close pushed again by a later holiday + cross-module push.
+    mod_a = build_module(
+      id: 23, name: "Module A",
       schedule_days: "weekdays",
       nominal_start_date: Date.new(2027, 3, 8),
-      lessons: [ build_lesson(id: 221, module_id: 22, title: "Monday Intro", release_day: 0) ],
-      submission_windows: [ build_window(id: 222, module_id: 22, week_number: 1, submissions_close_at: Time.utc(2027, 3, 13, 23, 0, 0)) ]
+      lessons: [ build_lesson(id: 231, module_id: 23, title: "Friday Lab", release_day: 4) ],
+      submission_windows: [ build_window(id: 232, module_id: 23, week_number: 1, submissions_close_at: Time.utc(2027, 3, 13, 23, 0, 0)) ]
     )
-    window_fact = CohortLearningDateLookup::Fact.new(
-      schedule_item_key: "module:22:week:1:close",
-      nominal_value: "2027-03-13T23:00:00Z",
-      effective_value: "2027-03-14T22:00:00Z",
-      frozen_at: nil
+    mod_b = build_module(
+      id: 24, name: "Module B",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 241, module_id: 24, title: "Next Mon", release_day: 0) ],
+      submission_windows: []
     )
-
-    window_affected = LearningDateProjector.new(
+    cascade_result = LearningDateProjector.new(
       cohort: cohort,
-      modules: [ window_mod ],
-      skip_dates: [ Date.new(2027, 3, 13) ],
-      existing_adjustments: { "module:22:week:1:close" => window_fact },
+      modules: [ mod_a, mod_b ],
+      skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 16) ],
+      existing_adjustments: {},
       school_time_zone: "America/Chicago",
-      evaluated_at: Time.utc(2027, 3, 14, 18, 0, 0)
-    ).affected_skip_dates
+      evaluated_at: Time.utc(2027, 3, 11, 18, 0, 0)
+    ).call
+    cascade_by_key = cascade_result[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal [ Date.new(2027, 3, 12) ], cascade_by_key.fetch("module:23:slot:4")[:caused_by_skip_dates]
+    assert_equal [ Date.new(2027, 3, 12), Date.new(2027, 3, 16) ], cascade_by_key.fetch("module:23:week:1:close")[:caused_by_skip_dates]
+    # Module B's Monday Mar 15 slot is pushed by Module A's Friday shift (Mar 12) onto Tuesday Mar 16, which is also skipped -> Wed Mar 17.
+    assert_equal "2027-03-17", cascade_by_key.fetch("module:24:slot:0")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 12), Date.new(2027, 3, 16) ], cascade_by_key.fetch("module:24:slot:0")[:caused_by_skip_dates]
 
-    assert_equal Set[Date.new(2027, 3, 13)], window_affected
+    # 5. Re-publishing after freeze preserves stored causes; reverting a future shift clears causes.
+    frozen_fact = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:21:slot:4",
+      nominal_value: "2027-03-12",
+      effective_value: "2027-03-15",
+      frozen_at: nil,
+      caused_by_skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ]
+    )
+    # After Mar 15, even if module pattern is edited to weekdays, frozen fact keeps its stored causes.
+    edited_weekdays_mod = build_module(
+      id: 21, name: "Edited to Weekdays",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 211, module_id: 21, title: "Friday Lab", release_day: 4) ],
+      submission_windows: []
+    )
+    frozen_republish = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ edited_weekdays_mod ],
+      skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ],
+      existing_adjustments: { "module:21:slot:4" => frozen_fact },
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 16, 18, 0, 0)
+    ).call
+    frozen_by_key = frozen_republish[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ], frozen_by_key.fetch("module:21:slot:4")[:caused_by_skip_dates]
+
+    # Removing future holidays before Mar 12 reverts slot to nominal and clears caused_by_skip_dates.
+    reverted = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ sat_mod ],
+      skip_dates: [],
+      existing_adjustments: { "module:21:slot:4" => frozen_fact },
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 11, 18, 0, 0)
+    ).call
+    reverted_by_key = reverted[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal "2027-03-12", reverted_by_key.fetch("module:21:slot:4")[:effective_value]
+    assert_equal [], reverted_by_key.fetch("module:21:slot:4")[:caused_by_skip_dates]
   end
 end

@@ -98,18 +98,23 @@ class FeatureSwitches
 
   def self.for_setting(setting, school_id: SchoolContext.current&.school_id, school_slug: SchoolContext.current&.school_slug)
     overrides = (setting&.features || {}).slice(*KEYS)
+    explicit_school_slug = school_slug
+    if overrides["cohort_emails"] == true
+      if school_slug.nil? && SchoolContext.enabled?
+        owner_id = school_id || setting.school_id
+        school_slug = School.where(id: owner_id).pick(:slug) if owner_id
+      end
+      overrides.delete("cohort_emails") unless SchoolContext.active_slugs.include?(school_slug)
+    end
     return DEFAULTS.merge(overrides.except(*SCHOOL_ONLY)) unless SchoolContext.enabled?
 
-    resolved_school_id = school_id || setting&.school_id
-    resolved_slug = school_slug
-    resolved_slug = School.where(id: resolved_school_id).pick(:slug) if resolved_slug.nil? && resolved_school_id
-    active_school = resolved_slug.present? && SchoolContext.active_slugs.include?(resolved_slug)
-    overrides = overrides.except("cohort_emails", "calendar_subscriptions", "class_templates", "learning_skip_dates") unless active_school
+    overrides.delete("class_templates") unless SchoolContext.active_slugs.include?(school_slug)
+    overrides.delete("learning_skip_dates") unless SchoolContext.active_slugs.include?(explicit_school_slug)
 
     # Keep deployment opt-ins as defaults for named schools. A saved school
     # override takes precedence during activation.
     enabled_slugs = ENV.fetch("VOICE_DICTATION_SCHOOL_SLUGS", "").split(",").map(&:strip)
-    voice_default = resolved_school_id == School::CSG_ID || enabled_slugs.include?(resolved_slug)
+    voice_default = school_id == School::CSG_ID || enabled_slugs.include?(school_slug)
     DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)
   end
 

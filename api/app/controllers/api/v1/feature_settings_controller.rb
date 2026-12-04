@@ -37,6 +37,9 @@ module Api
         if !context && features.delete("calendar_subscriptions") == true
           raise ArgumentError, "School-only features require an activated school"
         end
+        if !context && features.delete("learning_skip_dates") == true
+          raise ArgumentError, "School-only features require an activated school"
+        end
         if !context && features.key?("class_templates")
           raise ArgumentError, "Class templates can only be configured for an active school"
         end

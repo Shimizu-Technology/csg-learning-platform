@@ -8,12 +8,15 @@ class CohortLearningDateAdjustment < ApplicationRecord
   belongs_to :school
   belongs_to :cohort
 
+  before_validation :normalize_caused_by_skip_dates
+
   validates :school_id, :cohort_id, :schedule_item_key, :nominal_value, :effective_value, presence: true
   validates :schedule_item_key, length: { maximum: 128 }, uniqueness: { scope: :cohort_id }
   validates :nominal_value, :effective_value, length: { maximum: 64 }
   validate :cohort_belongs_to_same_school
   validate :schedule_item_key_format
   validate :value_formats_match_key
+  validate :caused_by_skip_dates_are_valid_dates
 
   scope :for_school, ->(school_id) { where(school_id: school_id) }
   scope :for_cohort, ->(cohort_id) { where(cohort_id: cohort_id) }
@@ -109,6 +112,19 @@ class CohortLearningDateAdjustment < ApplicationRecord
       end
     rescue ArgumentError
       errors.add(attr, parsed[:kind] == :week_close ? "must be a valid ISO-8601 timestamp" : "must be a valid ISO-8601 date")
+    end
+  end
+
+  def normalize_caused_by_skip_dates
+    return unless caused_by_skip_dates.is_a?(Array)
+    return if caused_by_skip_dates.any? { |value| !value.is_a?(Date) }
+
+    self.caused_by_skip_dates = caused_by_skip_dates.uniq.sort
+  end
+
+  def caused_by_skip_dates_are_valid_dates
+    if caused_by_skip_dates.nil? || !caused_by_skip_dates.is_a?(Array) || caused_by_skip_dates.any? { |value| !value.is_a?(Date) }
+      errors.add(:caused_by_skip_dates, "must be an array of valid dates")
     end
   end
 end
